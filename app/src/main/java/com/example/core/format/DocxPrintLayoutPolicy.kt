@@ -2,9 +2,10 @@ package com.example.core.format
 
 import kotlin.math.abs
 
-/** Validates that the isolated renderer is printable without confusing screen and paper widths. */
+/** Validates the renderer's preflight before handing DOCX HTML to Android PrintManager. */
 object DocxPrintLayoutPolicy {
     private const val UNIT_SCALE_TOLERANCE = 0.01
+    private const val WIDTH_TOLERANCE = 0.01
 
     fun isReadyForPrint(
         scale: Double,
@@ -14,10 +15,10 @@ object DocxPrintLayoutPolicy {
         transform: String
     ): Boolean {
         if (!listOf(scale, viewportWidth, rootWidth, pageWidth).all { it.isFinite() }) return false
-        if (abs(scale - 1.0) > UNIT_SCALE_TOLERANCE) return false
-        if (viewportWidth <= 0.0 || rootWidth <= 0.0 || pageWidth <= 0.0) return false
-        // The detached WebView is measured to the phone display, while PrintManager lays it out
-        // against A4's printable area. Equality with the screen viewport is not a print invariant.
+        if (abs(scale - 1.0) > UNIT_SCALE_TOLERANCE || viewportWidth <= 0.0) return false
+        if (rootWidth < viewportWidth * (1.0 - WIDTH_TOLERANCE) ||
+            pageWidth < viewportWidth * (1.0 - WIDTH_TOLERANCE)
+        ) return false
         return transform == "none"
     }
 }

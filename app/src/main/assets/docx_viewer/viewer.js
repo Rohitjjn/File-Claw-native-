@@ -320,10 +320,11 @@
                 };
                 window.__docxZoomCorrectionFrames = (window.__docxZoomCorrectionFrames || 0) + 1;
             }
+            zoomAnchorFrame = requestAnimationFrame(correct);
         };
         window.__docxZoomCorrectionFrames = 0;
         window.__docxZoomCorrectionStartedAt = performance.now();
-        correct();
+        zoomAnchorFrame = requestAnimationFrame(correct);
         return true;
     }
 

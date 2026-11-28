@@ -52,7 +52,7 @@ class DocxPreviewInstrumentationTest {
         val linkIntentDispatched = CountDownLatch(1)
         val linkTapResolved = CountDownLatch(1)
         val resolvedTapCount = java.util.concurrent.atomic.AtomicInteger()
-        val zoomAnimationScaleSamples = java.util.concurrent.CopyOnWriteArrayList<Float>()
+        val nativeZoomScaleSamples = java.util.concurrent.CopyOnWriteArrayList<Float>()
         lateinit var web: WebView
         instrumentation.runOnMainSync {
             val loader = WebViewAssetLoader.Builder()
@@ -85,7 +85,7 @@ class DocxPreviewInstrumentationTest {
                         )
                     },
                     onDoubleTap = { event ->
-                        animateDocxDoubleTapZoom(event, onScaleFrame = { scale -> zoomAnimationScaleSamples.add(scale) })
+                        animateDocxDoubleTapZoom(event, onScaleUpdate = { scale -> nativeZoomScaleSamples.add(scale) })
                     }
                 )
                 addJavascriptInterface(object {
@@ -156,12 +156,12 @@ class DocxPreviewInstrumentationTest {
                 dispatchTap(web, now + 130, tapPoint.get()[0], tapPoint.get()[1])
             }
             awaitVisualViewportScale(instrumentation, web, fitScale * 4f)
-            val intermediateAnimationScales = zoomAnimationScaleSamples.filter {
+            val intermediateNativeScales = nativeZoomScaleSamples.filter {
                 it > initialScale + .02f && it < fitScale * 4f - .02f
             }.distinct()
             assertTrue(
-                "Double-tap should visibly pass through an intermediate render scale: start=$initialScale samples=$zoomAnimationScaleSamples target=${fitScale * 4f}",
-                intermediateAnimationScales.isNotEmpty()
+                "Double-tap must animate through intermediate native zoomBy scales: start=$initialScale samples=$nativeZoomScaleSamples target=${fitScale * 4f}",
+                intermediateNativeScales.size >= 3
             )
             val zoomRequest = evaluateJson(instrumentation, web, "JSON.stringify(window.__docxZoomRequest)")
             assertTrue("Double-tap must compute its target from the measured fit scale: $zoomRequest fit=$fitScale",
@@ -780,9 +780,10 @@ class DocxPreviewInstrumentationTest {
             assertTrue("Print-mode document failure: ${failure.get()}", failure.get() == null)
             val prepared = evaluateJson(instrumentation, web,
                 "(function(){DocxViewer.setTheme(true,'#181715','#252320','#faf9f5','#2d2c2a');var d=document.getElementById('scaled-document');d.style.transform='translateX(12px) scale(0.5)';var state=DocxViewer.prepareForPrint();return JSON.stringify({ready:state.ready,printScale:state.scale,printPreparedWidth:state.rootWidth,pageWidth:state.pageWidth,viewportWidth:state.viewportWidth,transform:state.transform,inlineTransform:d.style.transform,prepared:document.documentElement.classList.contains('print-prepared'),paper:getComputedStyle(document.documentElement).getPropertyValue('--paper').trim(),pagePaper:getComputedStyle(document.documentElement).getPropertyValue('--page-paper').trim()});})()")
-            assertTrue("Print preparation should remove mobile scale and retain measurable page geometry: $prepared",
+            assertTrue("Print preparation should remove mobile scale and fill the page width: $prepared",
                 prepared.optBoolean("ready") && kotlin.math.abs(prepared.optDouble("printScale") - 1.0) < .01 &&
-                    prepared.optDouble("printPreparedWidth") > 0.0 && prepared.optDouble("pageWidth") > 0.0 &&
+                    prepared.optDouble("printPreparedWidth") >= prepared.optDouble("viewportWidth") * .99 &&
+                    prepared.optDouble("pageWidth") >= prepared.optDouble("viewportWidth") * .99 &&
                     prepared.optString("transform") == "none" && prepared.optString("inlineTransform") == "none" &&
                     prepared.optBoolean("prepared"))
             assertTrue("Print preparation must retain the active theme and print paper tokens: $prepared",
