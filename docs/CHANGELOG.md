@@ -1,5 +1,12 @@
 # Changelog
 
+## [Unreleased] 2026-11-21 — DOCX motion, print readiness and focus chrome
+
+- Double-tap zoom now animates the WebView render node around the tap pivot on Android's frame clock, then commits the final Chromium scale once; the focal anchor continues to be corrected while the transition runs. Emulator/device profiling is still required before claiming sustained 60 fps.
+- Print preflight validates unit scale, positive viewport/root/page geometry and absence of transforms without requiring a phone-width detached WebView to match printable paper width.
+- Preview header, action tray and focus pill now overlay the reader viewport and share a synchronized 280 ms `FastOutSlowInEasing` transition, preventing focus mode from resizing the document while chrome moves.
+- Regression coverage updated for zoom anchor/frame behavior, paper-vs-phone dimensions and synchronized focus chrome.
+
 ## [Unreleased] 2026-11-21 — DOCX instrumentation warning cleanup (native pinch floor still open)
 
 - Kept JavaScript bridge callback signatures and added narrowly scoped unused-parameter annotations only where the payload is intentionally ignored; retained payload use in failure callbacks.

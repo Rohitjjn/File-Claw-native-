@@ -81,107 +81,8 @@ internal fun PreviewScreenSurface(
 ) {
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
-        topBar = {
-            PreviewHeader(
-                state = PreviewHeaderState(
-                    visible = screenState.isBarsVisible,
-                    title = fileState.fileOrNull?.name ?: "Preview",
-                    searchOpen = isSearchInViewerOpen,
-                    query = inViewerSearchQuery,
-                    isPdfSearch = fileState is MainViewModel.FileContentState.PdfSuccess,
-                    isLargeTextSearchable = isLargeTextSearchable,
-                    isPdfSearchLoading = screenState.isPdfSearchLoading,
-                    isFullTextLoading = isFullTextLoading,
-                    pdfSearchError = screenState.pdfSearchError,
-                    largeTextSearchError = screenState.largeTextSearchError,
-                    totalMatches = screenState.totalMatchesCount,
-                    searchResultsTruncated = screenState.searchResultsTruncated,
-                    currentMatchIndex = screenState.currentMatchIndex,
-                    pdfPageInfo = screenState.pdfSearchSnapshot.matches.getOrNull(screenState.currentMatchIndex)?.pageNumber?.let { " (p.$it)" }.orEmpty(),
-                    navigableMatchCount = when {
-                        fileState is MainViewModel.FileContentState.PdfSuccess -> screenState.pdfSearchSnapshot.matches.size
-                        isLargeTextSearchable -> screenState.largeTextSearchMatches.size
-                        activeFile?.extension?.lowercase() in setOf("docx", "doc") -> minOf(screenState.totalMatchesCount, 5_000)
-                        activeFile?.extension?.lowercase() in setOf("txt", "md") -> minOf(screenState.totalMatchesCount, 1_000)
-                        else -> screenState.totalMatchesCount
-                    },
-                    isEditMode = isEditMode
-                ),
-                actions = PreviewHeaderActions(
-                    onNavigation = handleBack,
-                    onDiscardEdits = { if (hasUnsavedEdits) screenState.showDiscardEditsDialog = true else viewModel.exitEditMode() },
-                    onQueryChange = { value ->
-                        onSearchQueryChange(value)
-                        screenState.currentMatchIndex = 0
-                        screenState.totalMatchesCount = 0
-                        screenState.searchResultsTruncated = false
-                        screenState.pdfSearchError = null
-                        screenState.largeTextSearchMatches = emptyList()
-                        screenState.largeTextSearchCompletedQuery = ""
-                        screenState.largeTextSearchError = null
-                        if (fileState is MainViewModel.FileContentState.PdfSuccess) {
-                            screenState.isPdfSearchLoading = value.isNotBlank()
-                            screenState.pdfSearchSnapshot = PdfSearchSnapshot()
-                        }
-                    },
-                    onCloseSearch = { closeInViewerSearch() },
-                    onClearSearch = {
-                        onSearchQueryChange("")
-                        screenState.currentMatchIndex = 0
-                        screenState.totalMatchesCount = 0
-                        screenState.searchResultsTruncated = false
-                        screenState.pdfSearchSnapshot = PdfSearchSnapshot()
-                        screenState.isPdfSearchLoading = false
-                        screenState.pdfSearchError = null
-                        screenState.largeTextSearchMatches = emptyList()
-                        screenState.largeTextSearchCompletedQuery = ""
-                        screenState.largeTextSearchError = null
-                    },
-                    onKeyboardSearch = { goToNextMatch() },
-                    onPrevious = { goToPrevMatch() },
-                    onNext = { goToNextMatch() },
-                    menu = PreviewOverflowMenuActions(
-                        share = { if (!isEditMode) activeFile?.let { shareFile(context, File(it.path), if (fileState is MainViewModel.FileContentState.DocxSuccess) "docx" else it.extension) } },
-                        saveChanges = { if (hasUnsavedEdits) screenState.showSaveConfirmDialog = true else viewModel.exitEditMode() },
-                        exportCopy = { screenState.showEditSaveAsDialog = true },
-                        jumpToPage = { screenState.showJumpDialog = true },
-                        openSystemViewer = { activeFile?.let { openPdfInBrowser(context, File(it.path)) } },
-                        openOutline = { screenState.showOutlineBottomSheet = true },
-                        openAppearance = { screenState.showAppearanceBottomSheet = true },
-                        goToLine = { screenState.showJumpToLineDialog = true },
-                        printOrExport = {
-                            activeFile?.let { entity ->
-                                val ext = entity.extension.lowercase()
-                                when {
-                                    ext == "pdf" -> com.example.utils.FilePrintHelper.printPdf(context, File(entity.path), entity.name)
-                                    fileState is MainViewModel.FileContentState.DocxSuccess || fileState is MainViewModel.FileContentState.DocxPreviewLimitExceeded || ext in setOf("docx", "docm", "dotx", "dotm") -> docxViewerState.print()
-                                    ext == "doc" -> com.example.utils.FilePrintHelper.printDocx(context, File(entity.path), entity.name)
-                                    ext in setOf("png", "jpg", "jpeg", "webp", "gif") -> com.example.utils.FilePrintHelper.printImage(context, File(entity.path), entity.name)
-                                    else -> {
-                                        val textState = fileState as? MainViewModel.FileContentState.TextSuccess
-                                        printScope.launch {
-                                            val result = if (textState != null && !textState.truncated) Result.success(textState.content)
-                                            else readBoundedPreviewText(File(entity.path), textState?.charsetName ?: "UTF-8")
-                                            result.onSuccess { text ->
-                                                if (ext == "md") com.example.utils.FilePrintHelper.printMarkdown(context, text, entity.name)
-                                                else com.example.utils.FilePrintHelper.printTextOrMarkdown(context, text, entity.name)
-                                            }.onFailure { showPreviewTextOperationError(context, it) }
-                                        }
-                                    }
-                                }
-                            }
-                        },
-                        properties = { screenState.showPropertiesDialog = true },
-                        removeFromHistory = { activeFile?.let { viewModel.deleteRecentFile(it); handleBack() } }
-                    )
-                ),
-                isPdf = fileState is MainViewModel.FileContentState.PdfSuccess,
-                isDocx = fileState is MainViewModel.FileContentState.DocxSuccess,
-                hasOutline = activeFile?.extension?.lowercase() in setOf("md", "markdown", "txt") && !isEditMode,
-                isTextFile = activeFile?.extension?.lowercase() in setOf("txt", "md", "json", "xml", "html", "htm", "js", "ts", "css", "log", "yaml", "yml", "ini", "conf", "sh", "py", "java", "kt", "c", "cpp", "h", "sql", "csv", "tsv"),
-                focusRequester = searchFieldFocusRequester
-            )
-        },
+        topBar = {},
+
         containerColor = previewCanvasColor,
         modifier = modifier.testTag("file_preview_screen")
     ) { innerPadding ->
@@ -197,17 +98,10 @@ internal fun PreviewScreenSurface(
                     } else Modifier
                 )
                 .background(previewCanvasColor)
-                // Always respect the animated scaffold insets: the padding shrinks frame-by-frame
-                // while the bars slide away, so focus mode no longer snaps the content full-bleed.
+                // The header is layered over this full-size reader; its visibility never changes
+                // the reader's measured bounds, so entering focus mode cannot resize the content.
                 .padding(innerPadding)
         ) {
-            PreviewFocusPill(
-                visible = !screenState.isBarsVisible,
-                onBack = handleBack,
-                onExitFocus = { screenState.isBarsVisible = true },
-                modifier = Modifier.align(Alignment.TopStart)
-            )
-
             PreviewContent(
                 state = PreviewContentState(
                     fileState = fileState,
@@ -394,6 +288,114 @@ internal fun PreviewScreenSurface(
                 )
             }
 
+
+            PreviewHeader(
+
+                state = PreviewHeaderState(
+                    visible = screenState.isBarsVisible,
+                    title = fileState.fileOrNull?.name ?: "Preview",
+                    searchOpen = isSearchInViewerOpen,
+                    query = inViewerSearchQuery,
+                    isPdfSearch = fileState is MainViewModel.FileContentState.PdfSuccess,
+                    isLargeTextSearchable = isLargeTextSearchable,
+                    isPdfSearchLoading = screenState.isPdfSearchLoading,
+                    isFullTextLoading = isFullTextLoading,
+                    pdfSearchError = screenState.pdfSearchError,
+                    largeTextSearchError = screenState.largeTextSearchError,
+                    totalMatches = screenState.totalMatchesCount,
+                    searchResultsTruncated = screenState.searchResultsTruncated,
+                    currentMatchIndex = screenState.currentMatchIndex,
+                    pdfPageInfo = screenState.pdfSearchSnapshot.matches.getOrNull(screenState.currentMatchIndex)?.pageNumber?.let { " (p.$it)" }.orEmpty(),
+                    navigableMatchCount = when {
+                        fileState is MainViewModel.FileContentState.PdfSuccess -> screenState.pdfSearchSnapshot.matches.size
+                        isLargeTextSearchable -> screenState.largeTextSearchMatches.size
+                        activeFile?.extension?.lowercase() in setOf("docx", "doc") -> minOf(screenState.totalMatchesCount, 5_000)
+                        activeFile?.extension?.lowercase() in setOf("txt", "md") -> minOf(screenState.totalMatchesCount, 1_000)
+                        else -> screenState.totalMatchesCount
+                    },
+                    isEditMode = isEditMode
+                ),
+                actions = PreviewHeaderActions(
+                    onNavigation = handleBack,
+                    onDiscardEdits = { if (hasUnsavedEdits) screenState.showDiscardEditsDialog = true else viewModel.exitEditMode() },
+                    onQueryChange = { value ->
+                        onSearchQueryChange(value)
+                        screenState.currentMatchIndex = 0
+                        screenState.totalMatchesCount = 0
+                        screenState.searchResultsTruncated = false
+                        screenState.pdfSearchError = null
+                        screenState.largeTextSearchMatches = emptyList()
+                        screenState.largeTextSearchCompletedQuery = ""
+                        screenState.largeTextSearchError = null
+                        if (fileState is MainViewModel.FileContentState.PdfSuccess) {
+                            screenState.isPdfSearchLoading = value.isNotBlank()
+                            screenState.pdfSearchSnapshot = PdfSearchSnapshot()
+                        }
+                    },
+                    onCloseSearch = { closeInViewerSearch() },
+                    onClearSearch = {
+                        onSearchQueryChange("")
+                        screenState.currentMatchIndex = 0
+                        screenState.totalMatchesCount = 0
+                        screenState.searchResultsTruncated = false
+                        screenState.pdfSearchSnapshot = PdfSearchSnapshot()
+                        screenState.isPdfSearchLoading = false
+                        screenState.pdfSearchError = null
+                        screenState.largeTextSearchMatches = emptyList()
+                        screenState.largeTextSearchCompletedQuery = ""
+                        screenState.largeTextSearchError = null
+                    },
+                    onKeyboardSearch = { goToNextMatch() },
+                    onPrevious = { goToPrevMatch() },
+                    onNext = { goToNextMatch() },
+                    menu = PreviewOverflowMenuActions(
+                        share = { if (!isEditMode) activeFile?.let { shareFile(context, File(it.path), if (fileState is MainViewModel.FileContentState.DocxSuccess) "docx" else it.extension) } },
+                        saveChanges = { if (hasUnsavedEdits) screenState.showSaveConfirmDialog = true else viewModel.exitEditMode() },
+                        exportCopy = { screenState.showEditSaveAsDialog = true },
+                        jumpToPage = { screenState.showJumpDialog = true },
+                        openSystemViewer = { activeFile?.let { openPdfInBrowser(context, File(it.path)) } },
+                        openOutline = { screenState.showOutlineBottomSheet = true },
+                        openAppearance = { screenState.showAppearanceBottomSheet = true },
+                        goToLine = { screenState.showJumpToLineDialog = true },
+                        printOrExport = {
+                            activeFile?.let { entity ->
+                                val ext = entity.extension.lowercase()
+                                when {
+                                    ext == "pdf" -> com.example.utils.FilePrintHelper.printPdf(context, File(entity.path), entity.name)
+                                    fileState is MainViewModel.FileContentState.DocxSuccess || fileState is MainViewModel.FileContentState.DocxPreviewLimitExceeded || ext in setOf("docx", "docm", "dotx", "dotm") -> docxViewerState.print()
+                                    ext == "doc" -> com.example.utils.FilePrintHelper.printDocx(context, File(entity.path), entity.name)
+                                    ext in setOf("png", "jpg", "jpeg", "webp", "gif") -> com.example.utils.FilePrintHelper.printImage(context, File(entity.path), entity.name)
+                                    else -> {
+                                        val textState = fileState as? MainViewModel.FileContentState.TextSuccess
+                                        printScope.launch {
+                                            val result = if (textState != null && !textState.truncated) Result.success(textState.content)
+                                            else readBoundedPreviewText(File(entity.path), textState?.charsetName ?: "UTF-8")
+                                            result.onSuccess { text ->
+                                                if (ext == "md") com.example.utils.FilePrintHelper.printMarkdown(context, text, entity.name)
+                                                else com.example.utils.FilePrintHelper.printTextOrMarkdown(context, text, entity.name)
+                                            }.onFailure { showPreviewTextOperationError(context, it) }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        properties = { screenState.showPropertiesDialog = true },
+                        removeFromHistory = { activeFile?.let { viewModel.deleteRecentFile(it); handleBack() } }
+                    )
+                ),
+                isPdf = fileState is MainViewModel.FileContentState.PdfSuccess,
+                isDocx = fileState is MainViewModel.FileContentState.DocxSuccess,
+                hasOutline = activeFile?.extension?.lowercase() in setOf("md", "markdown", "txt") && !isEditMode,
+                isTextFile = activeFile?.extension?.lowercase() in setOf("txt", "md", "json", "xml", "html", "htm", "js", "ts", "css", "log", "yaml", "yml", "ini", "conf", "sh", "py", "java", "kt", "c", "cpp", "h", "sql", "csv", "tsv"),
+                focusRequester = searchFieldFocusRequester,
+                modifier = Modifier.align(Alignment.TopCenter)
+            )
+            PreviewFocusPill(
+                visible = !screenState.isBarsVisible,
+                onBack = handleBack,
+                onExitFocus = { screenState.isBarsVisible = true },
+                modifier = Modifier.align(Alignment.TopStart)
+            )
 
         }
     }
