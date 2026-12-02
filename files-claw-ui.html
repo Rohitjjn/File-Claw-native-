@@ -1,0 +1,652 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="light">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Files Claw — Home</title>
+<style>
+/* ==========================================================================
+   Files Claw · Home screen concept
+   Single-screen redesign. No features, no navigation, no external requests.
+   Design: manila paper + ink + clay, one claw-slash motif, grotesk type.
+========================================================================== */
+:root{
+  --paper:#EDE6D8;
+  --paper-raised:#F6F1E7;
+  --ink:#17150F;
+  --ink-soft:#5C564A;
+  --ink-faint:#8B8474;
+  --clay:#B84A2E;
+  --clay-deep:#96391F;
+  --bone:#F8F5EE;
+  --line:#D8CFBC;
+  --line-soft:#E2D9C6;
+  --desk:#1B1813;
+  --desk-line:#353026;
+  --on-desk:#F3EDE0;
+  --desk-muted:#A79C88;
+  --pdf:#B3402F; --sheet:#2E7D6B; --image:#3B6E9E; --code:#7A5196; --archive:#8A6B3D; --audio:#B0782A;
+  --shadow:0 18px 40px -18px rgba(23,21,15,.45);
+  --r-sm:8px; --r-md:14px; --r-lg:22px;
+}
+html[data-theme="dark"]{
+  --paper:#16130F;
+  --paper-raised:#1E1A14;
+  --ink:#F0E9DB;
+  --ink-soft:#B4A995;
+  --ink-faint:#7E7565;
+  --clay:#D06A48;
+  --clay-deep:#B84A2E;
+  --bone:#F8F5EE;
+  --line:#353026;
+  --line-soft:#28241C;
+  --desk:#0C0A07;
+  --desk-line:#2C271E;
+  --shadow:0 18px 40px -18px rgba(0,0,0,.7);
+}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;padding:0;min-height:100%}
+body{
+  font-family:"Helvetica Neue",Helvetica,"Segoe UI",Roboto,Arial,sans-serif;
+  background:#C9C2B2;
+  color:var(--ink);
+  display:grid;
+  place-items:center;
+  font-size:15px;
+  line-height:1.45;
+  font-variant-numeric:tabular-nums;
+  transition:background .25s ease;
+}
+html[data-theme="dark"] body{background:#080705}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
+button:focus-visible{outline:2px solid var(--clay);outline-offset:3px}
+.icon{width:22px;height:22px;fill:currentColor;display:block;flex:none}
+.icon.sm{width:18px;height:18px}
+.icon.lg{width:28px;height:28px}
+
+/* ------------------------------- phone shell ----------------------------- */
+.phone{
+  position:relative;
+  width:100%;
+  min-height:100dvh;
+  background:var(--paper);
+  overflow:hidden;
+  display:flex;
+  flex-direction:column;
+}
+@media(min-width:520px) and (min-height:780px){
+  .phone{
+    width:412px;
+    min-height:0;
+    height:min(880px,94vh);
+    border-radius:36px;
+    border:8px solid #14120E;
+    box-shadow:0 34px 90px -20px rgba(0,0,0,.55),0 0 0 1px #3A352B;
+  }
+}
+.statusbar{
+  height:28px;
+  flex:none;
+  display:flex;
+  align-items:center;
+  justify-content:space-between;
+  padding:0 18px;
+  font-size:11px;
+  font-weight:700;
+  letter-spacing:.02em;
+  color:var(--ink);
+}
+.statusbar .sicons{display:flex;gap:6px;align-items:center}
+.statusbar .icon{width:13px;height:13px}
+
+/* ------------------------------- app bar --------------------------------- */
+.appbar{
+  flex:none;
+  display:flex;
+  align-items:center;
+  gap:12px;
+  padding:12px 18px 14px;
+  border-bottom:1px solid var(--line);
+}
+.brand{display:flex;align-items:center;gap:10px;min-width:0}
+.clawmark{width:30px;height:30px;color:var(--clay);flex:none}
+.clawmark path{stroke-dasharray:40;stroke-dashoffset:40;animation:draw .7s .1s ease forwards}
+@keyframes draw{to{stroke-dashoffset:0}}
+.wordmark{
+  font-size:19px;
+  font-weight:800;
+  letter-spacing:-.035em;
+  line-height:1;
+}
+.wordmark span{color:var(--clay)}
+.appbar .spacer{flex:1}
+.icon-btn{
+  width:40px;height:40px;
+  display:grid;place-items:center;
+  border-radius:50%;
+  color:var(--ink-soft);
+  transition:background .15s ease,color .15s ease;
+  flex:none;
+}
+.icon-btn:hover{background:var(--line-soft);color:var(--ink)}
+.icon-btn:active{transform:scale(.93)}
+
+/* ------------------------------- scroll body ----------------------------- */
+.body{flex:1;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
+.body::-webkit-scrollbar{display:none}
+.wrap{padding:20px 18px 120px;display:flex;flex-direction:column;gap:26px}
+
+/* greeting */
+.greeting .hello{
+  margin:0;
+  font-size:clamp(30px,8.4vw,38px);
+  line-height:1.04;
+  font-weight:800;
+  letter-spacing:-.045em;
+}
+.greeting .sub{
+  margin:8px 0 0;
+  font-size:15px;
+  color:var(--ink-soft);
+  max-width:34ch;
+}
+
+/* ------------------------------- resume desk ----------------------------- */
+.desk{
+  position:relative;
+  background:var(--desk);
+  border-radius:var(--r-lg);
+  padding:20px;
+  color:var(--on-desk);
+  overflow:hidden;
+  box-shadow:var(--shadow);
+}
+.desk::before{ /* claw slashes cut into the top edge */
+  content:"";
+  position:absolute;
+  top:0;right:26px;
+  width:74px;height:9px;
+  background:repeating-linear-gradient(115deg,
+    var(--clay) 0 7px,
+    transparent 7px 15px);
+  border-radius:0 0 4px 4px;
+  opacity:.95;
+}
+.desk-head{display:flex;align-items:center;gap:10px;margin-bottom:16px}
+.desk-head .label{font-size:13px;font-weight:600;color:var(--desk-muted);letter-spacing:.01em}
+.desk-head .dot{width:6px;height:6px;border-radius:50%;background:var(--clay)}
+.desk-head .time{margin-left:auto;font-size:12px;color:var(--desk-muted)}
+.sheet{
+  position:relative;
+  background:var(--bone);
+  color:#211D16;
+  border-radius:4px 16px 4px 4px;
+  padding:18px 18px 16px;
+  transform:translateY(14px);
+  opacity:0;
+  animation:rise .55s .18s cubic-bezier(.2,.75,.25,1) forwards;
+}
+@keyframes rise{to{transform:none;opacity:1}}
+.sheet::after{ /* folded corner */
+  content:"";
+  position:absolute;
+  top:0;right:0;
+  border-style:solid;
+  border-width:0 26px 26px 0;
+  border-color:transparent var(--desk) transparent transparent;
+  border-radius:0 16px 0 0;
+}
+.sheet .kicker{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:#8A8172}
+.sheet .kicker .file-dot{width:8px;height:8px;border-radius:2px;background:var(--sheet)}
+.sheet h2{
+  margin:10px 0 4px;
+  font-size:23px;
+  line-height:1.15;
+  letter-spacing:-.03em;
+  font-weight:800;
+  overflow-wrap:anywhere;
+}
+.sheet .path{margin:0;font-size:13px;color:#7A7263}
+.sheet .progress{margin-top:16px}
+.sheet .progress .track{height:3px;background:#E3DACA;border-radius:2px;overflow:hidden}
+.sheet .progress .fill{height:100%;width:62%;background:var(--clay);border-radius:2px}
+.sheet .progress .meta{display:flex;justify-content:space-between;margin-top:7px;font-size:12px;color:#7A7263}
+.sheet .resume-row{display:flex;align-items:center;gap:12px;margin-top:16px}
+.btn-resume{
+  display:inline-flex;align-items:center;gap:9px;
+  background:var(--clay);
+  color:#FFF8EE;
+  font-weight:700;
+  font-size:14px;
+  padding:11px 18px;
+  border-radius:999px;
+  transition:background .15s ease,transform .15s ease;
+}
+.btn-resume:hover{background:var(--clay-deep)}
+.btn-resume:active{transform:scale(.96)}
+.btn-resume .icon{width:17px;height:17px}
+.sheet .section-hint{font-size:12px;color:#7A7263;line-height:1.4}
+
+/* ------------------------------- recent ---------------------------------- */
+.section-head{display:flex;align-items:baseline;gap:10px;margin-bottom:12px}
+.section-head h3{
+  margin:0;
+  font-size:18px;
+  font-weight:800;
+  letter-spacing:-.025em;
+}
+.section-head .count{font-size:13px;color:var(--ink-faint)}
+.section-head .spacer{flex:1}
+.view-toggle{display:flex;background:var(--line-soft);border-radius:10px;padding:3px;gap:2px}
+.view-toggle button{
+  width:34px;height:30px;
+  display:grid;place-items:center;
+  border-radius:8px;
+  color:var(--ink-faint);
+  transition:all .15s ease;
+}
+.view-toggle button.active{background:var(--paper-raised);color:var(--clay);box-shadow:0 1px 3px rgba(23,21,15,.12)}
+.view-toggle .icon{width:17px;height:17px}
+
+.recent-list{display:flex;flex-direction:column}
+.recent-list .row-item{
+  display:flex;
+  align-items:center;
+  gap:14px;
+  padding:13px 2px;
+  border-bottom:1px solid var(--line-soft);
+  animation:rowIn .4s both;
+}
+.recent-list .row-item:last-child{border-bottom:0}
+@keyframes rowIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
+.file-mark{
+  width:44px;height:48px;
+  flex:none;
+  border-radius:4px 12px 4px 4px;
+  display:grid;
+  place-items:center;
+  position:relative;
+  color:#fff;
+}
+.file-mark::before{ /* folder tab */
+  content:"";
+  position:absolute;
+  top:-5px;left:0;
+  width:20px;height:7px;
+  border-radius:4px 4px 0 0;
+  background:inherit;
+  filter:brightness(.88);
+}
+.file-mark .icon{width:21px;height:21px}
+.file-mark.pdf{background:var(--pdf)} .file-mark.doc{background:var(--archive)}
+.file-mark.md{background:var(--sheet)} .file-mark.txt{background:#6E675A}
+.file-mark.log{background:#4A463E} .file-mark.code{background:var(--code)}
+.file-mark.image{background:var(--image)} .file-mark.audio{background:var(--audio)}
+.file-mark.zip{background:var(--archive)}
+.row-item .meta{flex:1;min-width:0}
+.row-item .name{
+  font-size:15px;
+  font-weight:700;
+  letter-spacing:-.01em;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+}
+.row-item .sub{margin-top:2px;font-size:12.5px;color:var(--ink-soft);display:flex;gap:6px;align-items:center}
+.row-item .sub .sep{color:var(--ink-faint)}
+.row-item .star{color:var(--ink-faint);width:38px;height:38px}
+.row-item .star.on{color:var(--clay)}
+.row-item .star .icon{width:19px;height:19px}
+
+.recent-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.tile{
+  background:var(--paper-raised);
+  border:1px solid var(--line);
+  border-radius:4px 16px 4px 4px;
+  padding:14px;
+  position:relative;
+  animation:rowIn .4s both;
+  display:flex;
+  flex-direction:column;
+  min-height:148px;
+}
+.tile .top{display:flex;align-items:flex-start;justify-content:space-between}
+.tile .file-mark{width:38px;height:42px}
+.tile .file-mark .icon{width:18px;height:18px}
+.tile .star{width:30px;height:30px;margin:-6px -6px 0 0;color:var(--ink-faint)}
+.tile .star.on{color:var(--clay)}
+.tile .star .icon{width:17px;height:17px}
+.tile .name{
+  margin-top:auto;
+  padding-top:14px;
+  font-size:14px;
+  font-weight:700;
+  letter-spacing:-.01em;
+  line-height:1.3;
+  display:-webkit-box;
+  -webkit-line-clamp:2;
+  -webkit-box-orient:vertical;
+  overflow:hidden;
+}
+.tile .sub{margin-top:4px;font-size:12px;color:var(--ink-soft)}
+
+.empty-note{
+  border:1px dashed var(--line);
+  border-radius:var(--r-md);
+  padding:22px;
+  text-align:center;
+  color:var(--ink-soft);
+  font-size:14px;
+}
+
+/* ------------------------------- storage --------------------------------- */
+.storage{display:flex;flex-direction:column;gap:10px}
+.storage .line{display:flex;align-items:baseline;gap:8px;font-size:13px}
+.storage .line b{font-size:14px;font-weight:800;letter-spacing:-.01em}
+.storage .line .spacer{flex:1}
+.storage .line .muted{color:var(--ink-soft);font-size:12.5px}
+.storage .bar{display:flex;gap:3px;height:8px}
+.storage .bar i{flex:1;border-radius:2px;background:var(--line)}
+.storage .bar i.used{background:var(--clay)}
+.storage .bar i.used.soft{background:color-mix(in srgb,var(--clay) 55%,var(--line))}
+.storage .legend{display:flex;gap:14px;font-size:12px;color:var(--ink-soft);flex-wrap:wrap}
+.storage .legend span{display:flex;align-items:center;gap:6px}
+.storage .legend i{width:8px;height:8px;border-radius:2px;background:var(--clay)}
+.storage .legend i.soft{background:color-mix(in srgb,var(--clay) 55%,var(--line))}
+.storage .legend i.free{background:var(--line)}
+
+/* ------------------------------- dock ------------------------------------ */
+.dock{
+  position:absolute;
+  left:0;right:0;bottom:0;
+  padding:14px 18px calc(16px + env(safe-area-inset-bottom));
+  background:linear-gradient(transparent,var(--paper) 34%);
+  display:flex;
+  gap:10px;
+  align-items:stretch;
+}
+.open-btn{
+  flex:1;
+  display:flex;
+  align-items:center;
+  justify-content:center;
+  gap:10px;
+  background:var(--ink);
+  color:var(--paper);
+  border-radius:var(--r-md);
+  min-height:54px;
+  font-size:16px;
+  font-weight:800;
+  letter-spacing:-.02em;
+  transition:transform .15s ease,background .15s ease;
+}
+html[data-theme="dark"] .open-btn{background:var(--clay);color:#FFF8EE}
+.open-btn:hover{transform:translateY(-1px)}
+.open-btn:active{transform:scale(.98)}
+.open-btn .icon{width:20px;height:20px}
+.browse-btn{
+  width:54px;
+  border-radius:var(--r-md);
+  border:1px solid var(--line);
+  background:var(--paper-raised);
+  display:grid;
+  place-items:center;
+  color:var(--clay);
+  transition:transform .15s ease;
+}
+.browse-btn:active{transform:scale(.95)}
+.browse-btn .icon{width:23px;height:23px}
+
+/* toast */
+.toast{
+  position:absolute;
+  left:50%;bottom:96px;
+  transform:translate(-50%,12px);
+  background:var(--ink);
+  color:var(--paper);
+  padding:10px 18px;
+  border-radius:999px;
+  font-size:13px;
+  font-weight:600;
+  opacity:0;
+  pointer-events:none;
+  transition:.22s ease;
+  white-space:nowrap;
+  z-index:50;
+  max-width:90%;
+}
+.toast.show{opacity:1;transform:translate(-50%,0)}
+
+@media(max-width:380px){
+  .wrap{padding-left:14px;padding-right:14px}
+  .sheet h2{font-size:20px}
+  .sheet .section-hint{display:none}
+}
+@media(prefers-reduced-motion:reduce){
+  *,*::before,*::after{animation:none!important;transition:none!important}
+  .sheet{opacity:1;transform:none}
+  .clawmark path{stroke-dashoffset:0}
+}
+</style>
+</head>
+<body>
+
+<svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
+  <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0-5 1 3h-2l1-3zm0 20-1-3h2l-1 3zM2 12l3-1v2l-3-1zm20 0-3 1v-2l3 1zM4.2 4.2l2.8.8-.7 1.4-2.1-2.2zm15.6 15.6-2.8-.8.7-1.4 2.1 2.2zm0-15.6-2.1 2.2-.7-1.4 2.8-.8zM5.6 19.8l2.1-2.2.7 1.4-2.8.8z"/></symbol>
+  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></symbol>
+  <symbol id="i-grid" viewBox="0 0 24 24"><path d="M3 3v8h8V3H3m6 6H5V5h4v4m-6 4v8h8v-8H3m6 6H5v-4h4v4m4-16v8h8V3h-8m6 6h-4V5h4v4m-6 4v8h8v-8h-8m6 6h-4v-4h4v4z"/></symbol>
+  <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 5h2v2H3V5m4 0h14v2H7V5M3 11h2v2H3v-2m4 0h14v2H7v-2m-4 6h2v2H3v-2m4 0h14v2H7v-2z"/></symbol>
+  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></symbol>
+  <symbol id="i-star-o" viewBox="0 0 24 24"><path d="M22 9.24l-7.19-.62L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21l-1.63-7.03L22 9.24zM12 15.4l-3.76 2.27 1-4.28-3.32-2.88 4.38-.38L12 6.1l1.71 4.04 4.38.38-3.32 2.88 1 4.28L12 15.4z"/></symbol>
+  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></symbol>
+  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></symbol>
+  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 11h11.17l-4.58-4.59L13 5l7 7-7 7-1.41-1.41L16.17 13H5v-2z"/></symbol>
+  <symbol id="i-book" viewBox="0 0 24 24"><path d="M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z"/></symbol>
+  <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 2a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6H6zm7 7V3.5L18.5 9H13z"/></symbol>
+  <symbol id="i-pdf" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13zM8.5 14.5c0 .8-.7 1.5-1.5 1.5H6v2H4.5v-5H7c.8 0 1.5.7 1.5 1.5zm4 1.5c0 1.1-.9 2-2 2h-1v-5h1c1.1 0 2 .9 2 2v1zm5-3h-3v5h1.5v-1.5h1c.8 0 1.5-.7 1.5-1.5v-1c0-.6-.4-1-1-1zM6 14.5h1v.5H6v-.5zm3 0h.5v1H9v-1zm5 0h.5v.5H14v-.5z"/></symbol>
+  <symbol id="i-table" viewBox="0 0 24 24"><path d="M10 10.02h5V21h-5V10.02zM17 21h3a2 2 0 0 0 2-2v-9h-5v11zm3-18H5a2 2 0 0 0-2 2v3h19V5a2 2 0 0 0-2-2zM3 19a2 2 0 0 0 2 2h3V10H3v9z"/></symbol>
+  <symbol id="i-image" viewBox="0 0 24 24"><path d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></symbol>
+  <symbol id="i-code" viewBox="0 0 24 24"><path d="M9.4 16.6 4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0 4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z"/></symbol>
+  <symbol id="i-music" viewBox="0 0 24 24"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></symbol>
+  <symbol id="i-zip" viewBox="0 0 24 24"><path d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-6 2h2v2h-2V8zm-2 2h2v2h-2v-2zm2 2h2v2h-2v-2zm-2 2h2v2h-2v-2zm2 2h2v2h-2v-2z"/></symbol>
+  <symbol id="i-signal" viewBox="0 0 24 24"><path d="M2 22h20V2L2 22z"/></symbol>
+  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M12 21l3.5-4.5a5 5 0 0 0-7 0L12 21zm0-18C7.4 3 3.2 4.8 0 7.6l2 2.5A12.4 12.4 0 0 1 12 7c3.7 0 7.1 1.3 9.7 3.4l2-2.5C20.3 4.8 16.3 3 12 3zm0 6a9 9 0 0 0-6.4 2.6l2 2.5a6.1 6.1 0 0 1 8.8 0l2-2.5A9 9 0 0 0 12 9z"/></symbol>
+  <symbol id="i-battery" viewBox="0 0 24 24"><path d="M16 4h-2V2h-4v2H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm-2 14H10v-2h4v2zm0-4H10v-2h4v2zm0-4H10V8h4v2z"/></symbol>
+</svg>
+
+<div class="phone" id="phone">
+  <div class="statusbar">
+    <span id="clock">9:41</span>
+    <span class="sicons">
+      <svg class="icon"><use href="#i-signal"/></svg>
+      <svg class="icon"><use href="#i-wifi"/></svg>
+      <svg class="icon"><use href="#i-battery"/></svg>
+    </span>
+  </div>
+
+  <header class="appbar">
+    <div class="brand">
+      <svg class="clawmark" viewBox="0 0 32 32" aria-hidden="true">
+        <path d="M5 25 14 7" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" fill="none"/>
+        <path d="M13 27 22 7" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" fill="none"/>
+        <path d="M21 27 28 12" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" fill="none"/>
+      </svg>
+      <div class="wordmark">Files<span>Claw</span></div>
+    </div>
+    <div class="spacer"></div>
+    <button class="icon-btn" id="themeBtn" aria-label="Switch theme" title="Switch theme">
+      <svg class="icon"><use id="themeUse" href="#i-moon"/></svg>
+    </button>
+  </header>
+
+  <main class="body">
+    <div class="wrap">
+
+      <section class="greeting">
+        <h1 class="hello" id="greeting">Good evening.</h1>
+        <p class="sub">Your files are here, exactly as you left them. Nothing leaves this device.</p>
+      </section>
+
+      <section class="desk" aria-label="Continue reading">
+        <div class="desk-head">
+          <span class="dot"></span>
+          <span class="label">Continue where you left off</span>
+          <span class="time">12 min ago</span>
+        </div>
+        <article class="sheet">
+          <div class="kicker"><span class="file-dot"></span>Markdown document</div>
+          <h2>System architecture</h2>
+          <p class="path">Documents / Files Claw</p>
+          <div class="progress">
+            <div class="track"><div class="fill"></div></div>
+            <div class="meta"><span>Section 4 of 7</span><span>62%</span></div>
+          </div>
+          <div class="resume-row">
+            <button class="btn-resume" data-open="system_architecture.md">
+              <svg class="icon"><use href="#i-book"/></svg>Resume
+            </button>
+            <span class="section-hint">Next: Memory budget</span>
+          </div>
+        </article>
+      </section>
+
+      <section>
+        <div class="section-head">
+          <h3>Recent</h3>
+          <span class="count" id="recentCount"></span>
+          <div class="spacer"></div>
+          <div class="view-toggle" role="group" aria-label="Layout">
+            <button id="listBtn" class="active" aria-label="List view" title="List view"><svg class="icon"><use href="#i-list"/></svg></button>
+            <button id="gridBtn" aria-label="Grid view" title="Grid view"><svg class="icon"><use href="#i-grid"/></svg></button>
+          </div>
+        </div>
+        <div id="recent"></div>
+      </section>
+
+      <section class="storage" aria-label="Storage">
+        <div class="line">
+          <b>8.4 GB used</b>
+          <span class="spacer"></span>
+          <span class="muted">64 GB internal storage</span>
+        </div>
+        <div class="bar" id="storageBar" aria-hidden="true"></div>
+        <div class="legend">
+          <span><i></i>Documents</span>
+          <span><i class="soft"></i>Media</span>
+          <span><i class="free"></i>Free</span>
+        </div>
+      </section>
+
+    </div>
+  </main>
+
+  <div class="dock">
+    <button class="browse-btn" data-open="File browser" aria-label="Browse folders" title="Browse folders">
+      <svg class="icon"><use href="#i-folder"/></svg>
+    </button>
+    <button class="open-btn" data-open="File picker">
+      <svg class="icon"><use href="#i-plus"/></svg>Open a file
+    </button>
+  </div>
+
+  <div class="toast" id="toast" role="status"></div>
+</div>
+
+<script>
+/* UI-state only: theme, list/grid, favorites. No navigation, no file access. */
+const FILES = [
+  {id:1, name:"benchmark_report.pdf",      kind:"pdf",   icon:"pdf",   size:"28 KB",  time:"2 min ago",  fav:false},
+  {id:2, name:"executive_summary.docx",    kind:"doc",   icon:"file",  size:"18 KB",  time:"18 min ago", fav:false},
+  {id:3, name:"production_trace.log",      kind:"log",   icon:"file",  size:"184 KB", time:"1 hour ago", fav:false},
+  {id:4, name:"system_architecture.md",    kind:"md",    icon:"book",  size:"9 KB",   time:"3 hours ago",fav:true},
+  {id:5, name:"engineering_handbook.txt",  kind:"txt",   icon:"file",  size:"12 KB",  time:"Yesterday",  fav:false},
+  {id:6, name:"MainViewModel.kt",          kind:"code",  icon:"code",  size:"32 KB",  time:"Yesterday",  fav:false},
+  {id:7, name:"family_photo.jpg",          kind:"image", icon:"image", size:"2.4 MB", time:"2 days ago", fav:true},
+  {id:8, name:"midnight_session.mp3",      kind:"audio", icon:"music", size:"5.2 MB", time:"4 days ago", fav:false}
+];
+const state = {view:"list", theme:"light"};
+const $ = (s,r=document)=>r.querySelector(s);
+const ico = n => `<svg class="icon"><use href="#i-${n}"/></svg>`;
+
+function fileMark(f){
+  return `<span class="file-mark ${f.kind}">${ico(f.icon)}</span>`;
+}
+function starBtn(f){
+  return `<button class="icon-btn star ${f.fav?"on":""}" data-fav="${f.id}" aria-label="${f.fav?"Remove from":"Add to"} favorites" aria-pressed="${f.fav}">${ico(f.fav?"star":"star-o")}</button>`;
+}
+function render(){
+  $("#recentCount").textContent = FILES.length + " files";
+  const box = $("#recent");
+  if(state.view === "grid"){
+    box.className = "recent-grid";
+    box.innerHTML = FILES.map((f,i)=>`
+      <article class="tile" style="animation-delay:${i*35}ms">
+        <div class="top">${fileMark(f)}${starBtn(f)}</div>
+        <div class="name">${f.name}</div>
+        <div class="sub">${f.size} · ${f.time}</div>
+      </article>`).join("");
+  } else {
+    box.className = "recent-list";
+    box.innerHTML = FILES.map((f,i)=>`
+      <article class="row-item" style="animation-delay:${i*35}ms">
+        ${fileMark(f)}
+        <div class="meta">
+          <div class="name">${f.name}</div>
+          <div class="sub"><span>${f.size}</span><span class="sep">·</span><span>${f.time}</span></div>
+        </div>
+        ${starBtn(f)}
+      </article>`).join("");
+  }
+  $("#listBtn").classList.toggle("active", state.view==="list");
+  $("#gridBtn").classList.toggle("active", state.view==="grid");
+}
+function setView(v){ state.view=v; render(); }
+function toggleFav(id){
+  const f = FILES.find(x=>x.id===id);
+  if(!f) return;
+  f.fav = !f.fav;
+  render();
+}
+function applyTheme(){
+  document.documentElement.dataset.theme = state.theme;
+  $("#themeUse").setAttribute("href", state.theme==="dark" ? "#i-sun" : "#i-moon");
+}
+let toastTimer;
+function toast(msg){
+  const t=$("#toast");
+  t.textContent=msg;
+  t.classList.add("show");
+  clearTimeout(toastTimer);
+  toastTimer=setTimeout(()=>t.classList.remove("show"),1700);
+}
+function tick(){
+  const d=new Date(), h=d.getHours();
+  $("#clock").textContent = `${h%12||12}:${String(d.getMinutes()).padStart(2,"0")}`;
+  $("#greeting").textContent = h<12 ? "Good morning." : h<17 ? "Good afternoon." : "Good evening.";
+}
+
+$("#listBtn").addEventListener("click",()=>setView("list"));
+$("#gridBtn").addEventListener("click",()=>setView("grid"));
+$("#themeBtn").addEventListener("click",()=>{
+  state.theme = state.theme==="dark" ? "light" : "dark";
+  applyTheme();
+});
+$("#recent").addEventListener("click",e=>{
+  const star=e.target.closest("[data-fav]");
+  if(star){ toggleFav(+star.dataset.fav); return; }
+  const item=e.target.closest(".row-item,.tile");
+  if(item){ /* concept only: no navigation */ }
+});
+document.querySelectorAll("[data-open]").forEach(b=>
+  b.addEventListener("click",()=>toast(`${b.dataset.open} — home screen concept`)))
+;
+
+/* storage bar: 24 segments, docs 9, media 5, free 10 */
+$("#storageBar").innerHTML = Array.from({length:24},(_,i)=>
+  `<i class="${i<9?"used":i<14?"used soft":""}"></i>`).join("");
+
+tick();
+setInterval(tick,30000);
+applyTheme();
+render();
+</script>
+</body>
+</html>
