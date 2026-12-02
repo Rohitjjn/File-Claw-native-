@@ -13,9 +13,11 @@ import android.print.PrintDocumentInfo
 import android.print.PrintManager
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import com.example.core.format.DocxPrintLayoutPolicy
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import kotlinx.coroutines.launch
 
 /**
  * Native Print and Export helper using Android's PrintManager & PrintDocumentAdapter.
@@ -141,71 +143,212 @@ object FilePrintHelper {
             android.widget.Toast.makeText(context, "Cannot print: File is empty or missing", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
+        DocxPreviewDiagnostics.log(
+            "file_route", "mode" to "print", "fileName" to docxFile.name,
+            "fileSizeBytes" to docxFile.length(), "decision" to "print_webview"
+        )
 
         mainHandler.post {
+            var createdWebView: WebView? = null
             try {
                 val tempWebView = WebView(context)
+                // The print WebView is intentionally detached, but renderer readiness
+                // now checks a real viewport. Give it the device display bounds before
+                // loading so layout/visibility metrics are meaningful in print mode.
+                val displayMetrics = context.resources.displayMetrics
+                val viewportWidthPx = displayMetrics.widthPixels.coerceAtLeast(1)
+                val viewportHeightPx = displayMetrics.heightPixels.coerceAtLeast(1)
+                val widthSpec = android.view.View.MeasureSpec.makeMeasureSpec(
+                    viewportWidthPx, android.view.View.MeasureSpec.EXACTLY
+                )
+                val heightSpec = android.view.View.MeasureSpec.makeMeasureSpec(
+                    viewportHeightPx, android.view.View.MeasureSpec.EXACTLY
+                )
+                tempWebView.measure(widthSpec, heightSpec)
+                tempWebView.layout(0, 0, viewportWidthPx, viewportHeightPx)
+                val createdAtElapsedMs = android.os.SystemClock.elapsedRealtime()
+                createdWebView = tempWebView
                 activeWebViews.add(tempWebView)
+                DocxPreviewDiagnostics.log(
+                    "webview_created", "mode" to "print", "fileName" to docxFile.name,
+                    "fileSizeBytes" to docxFile.length(),
+                    "url" to "https://appassets.androidplatform.net/assets/docx_viewer/index.html?print=1&generation=1",
+                    "widthPx" to tempWebView.width, "heightPx" to tempWebView.height
+                )
 
                 val docxAssetLoader = androidx.webkit.WebViewAssetLoader.Builder()
                     .addPathHandler("/assets/", androidx.webkit.WebViewAssetLoader.AssetsPathHandler(context))
                     .addPathHandler("/docx-src/", object : androidx.webkit.WebViewAssetLoader.PathHandler {
                         override fun handle(path: String): android.webkit.WebResourceResponse? {
-                            if (path != "document.docx" || !docxFile.isFile) return null
+                            if (path != "document.docx") return null
+                            val assetUrl = "https://appassets.androidplatform.net/docx-src/$path"
+                            if (!docxFile.isFile) {
+                                DocxPreviewDiagnostics.log(
+                                    "asset_request", "mode" to "print", "assetRequestUrl" to assetUrl,
+                                    "fileName" to docxFile.name, "responseStatus" to 404,
+                                    "fileSizeBytes" to 0L
+                                )
+                                return null
+                            }
+                            val sizeBytes = docxFile.length()
+                            DocxPreviewDiagnostics.log(
+                                "asset_request", "mode" to "print", "assetRequestUrl" to assetUrl,
+                                "fileName" to docxFile.name, "responseStatus" to 200,
+                                "responseMime" to "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+                                "responseLength" to sizeBytes
+                            )
                             return runCatching {
                                 android.webkit.WebResourceResponse(
                                     "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
                                     null,
                                     200,
                                     "OK",
-                                    mapOf("Content-Length" to docxFile.length().toString()),
-                                    FileInputStream(docxFile)
+                                    mapOf("Content-Length" to sizeBytes.toString()),
+                                    DocxCountingInputStream(FileInputStream(docxFile), docxFile.name, sizeBytes)
+                                )
+                            }.onFailure { error ->
+                                DocxPreviewDiagnostics.log(
+                                    "asset_response_error", "mode" to "print", "fileName" to docxFile.name,
+                                    "errorKind" to error::class.java.simpleName
                                 )
                             }.getOrNull()
                         }
                     })
                     .build()
 
+                tempWebView.setInitialScale(100)
                 tempWebView.settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
                     builtInZoomControls = false
                     displayZoomControls = false
                     setSupportZoom(false)
+                    useWideViewPort = false
+                    loadWithOverviewMode = false
+                    allowFileAccess = false
+                    allowContentAccess = false
                 }
+                DocxPreviewDiagnostics.log(
+                    "webview_settings", "mode" to "print",
+                    "javaScriptEnabled" to tempWebView.settings.javaScriptEnabled,
+                    "domStorageEnabled" to tempWebView.settings.domStorageEnabled,
+                    "useWideViewPort" to tempWebView.settings.useWideViewPort,
+                    "loadWithOverviewMode" to tempWebView.settings.loadWithOverviewMode,
+                    "allowFileAccess" to tempWebView.settings.allowFileAccess,
+                    "allowContentAccess" to tempWebView.settings.allowContentAccess
+                )
 
                 var printSubmitted = false
-                fun triggerPrint() {
-                    if (printSubmitted) return
+                var printPreparing = false
+                var fallbackPageLoaded = false
+                var released = false
+                var cleanupWatchdog: Runnable? = null
+                val fallbackJob = kotlinx.coroutines.SupervisorJob()
+                val fallbackScope = kotlinx.coroutines.CoroutineScope(
+                    fallbackJob + kotlinx.coroutines.Dispatchers.Main.immediate
+                )
+
+                fun cleanupOnMain() {
+                    if (released) return
+                    released = true
+                    cleanupWatchdog?.let(mainHandler::removeCallbacks)
+                    fallbackJob.cancel()
+                    activeWebViews.remove(tempWebView)
+                    tempWebView.stopLoading()
+            tempWebView.removeJavascriptInterface("DocxBridge")
+            tempWebView.destroy()
+                }
+
+                fun cleanup() {
+                    if (android.os.Looper.myLooper() == Looper.getMainLooper()) cleanupOnMain()
+                    else mainHandler.post { cleanupOnMain() }
+                }
+
+                fun scheduleCleanupWatchdog() {
+                    cleanupWatchdog?.let(mainHandler::removeCallbacks)
+                    val watchdog = Runnable { cleanupOnMain() }
+                    cleanupWatchdog = watchdog
+                    // PrintDocumentAdapter.onFinish handles normal completion/cancel. This is
+                    // only a final guard if Android never returns the adapter callback.
+                    mainHandler.postDelayed(watchdog, 10 * 60 * 1000L)
+                }
+
+                fun submitWebViewForPrint() {
+                    if (released || printSubmitted) return
                     printSubmitted = true
-                    val printAdapter = tempWebView.createPrintDocumentAdapter(title)
-                    printManager.print(
-                        title,
-                        printAdapter,
-                        PrintAttributes.Builder()
-                            .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
-                            .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
-                            .build()
-                    )
-                    mainHandler.postDelayed({
-                        activeWebViews.remove(tempWebView)
-                        tempWebView.destroy()
-                    }, 60000)
+                    val delegate = tempWebView.createPrintDocumentAdapter(title)
+                    val adapter = object : PrintDocumentAdapter() {
+                        override fun onStart() = delegate.onStart()
+
+                        override fun onLayout(
+                            oldAttributes: PrintAttributes?,
+                            newAttributes: PrintAttributes?,
+                            cancellationSignal: CancellationSignal?,
+                            callback: LayoutResultCallback?,
+                            extras: Bundle?
+                        ) = delegate.onLayout(oldAttributes, newAttributes, cancellationSignal, callback, extras)
+
+                        override fun onWrite(
+                            pages: Array<out PageRange>?,
+                            destination: ParcelFileDescriptor?,
+                            cancellationSignal: CancellationSignal?,
+                            callback: WriteResultCallback?
+                        ) = delegate.onWrite(pages, destination, cancellationSignal, callback)
+
+                        override fun onFinish() {
+                            try {
+                                delegate.onFinish()
+                            } finally {
+                                cleanup()
+                            }
+                        }
+                    }
+                    try {
+                        printManager.print(
+                            title,
+                            adapter,
+                            PrintAttributes.Builder()
+                                .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
+                                .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+                                .build()
+                        )
+                        if (!released) scheduleCleanupWatchdog()
+                    } catch (error: Exception) {
+                        cleanup()
+                        android.widget.Toast.makeText(
+                            context, "Print failed: ${error.message}", android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
                 }
 
                 fun fallbackTextPrint(reason: String) {
-                    if (printSubmitted) return
+                    if (printSubmitted || released) return
                     printSubmitted = true
-                    try {
-                        val extracted = com.example.core.format.DocxExtractor.extractText(docxFile)
-                        val paragraphsHtml = extracted.paragraphs.joinToString("\n") { p ->
-                            val escaped = escapeHtml(p)
-                            if (p.startsWith("#") || p.length < 50 && !p.endsWith(".")) {
-                                "<h3>$escaped</h3>"
-                            } else {
-                                "<p>$escaped</p>"
+                    fallbackScope.launch {
+                        val extracted = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                            runCatching { com.example.core.format.DocxExtractor.extractText(docxFile) }
+                                .getOrElse {
+                                    com.example.core.format.DocxExtractor.ExtractedDocx(
+                                        docxFile.name, emptyList(), "", 0, 0
+                                    )
+                                }
+                        }
+                        if (released) return@launch
+                        val paragraphsHtml = if (extracted.paragraphs.isEmpty()) {
+                            "<p>No text could be recovered within the DOCX recovery safety limits.</p>"
+                        } else {
+                            extracted.paragraphs.joinToString("\n") { p ->
+                                val escaped = escapeHtml(p)
+                                if (p.startsWith("#") || p.length < 50 && !p.endsWith(".")) {
+                                    "<h3>$escaped</h3>"
+                                } else {
+                                    "<p>$escaped</p>"
+                                }
                             }
                         }
+                        val truncationNotice = if (extracted.truncated) {
+                            "<p><em>Recovered text was truncated at the safety limit.</em></p>"
+                        } else ""
                         val escapedTitle = escapeHtml(title)
                         val html = """
                             <!DOCTYPE html>
@@ -221,6 +364,7 @@ object FilePrintHelper {
                             </head>
                             <body>
                                 <h2>$escapedTitle</h2>
+                                $truncationNotice
                                 $paragraphsHtml
                             </body>
                             </html>
@@ -228,57 +372,140 @@ object FilePrintHelper {
 
                         tempWebView.webViewClient = object : WebViewClient() {
                             override fun onPageFinished(view: WebView?, url: String?) {
-                                val printAdapter = tempWebView.createPrintDocumentAdapter(title)
-                                printManager.print(
-                                    title,
-                                    printAdapter,
-                                    PrintAttributes.Builder()
-                                        .setMediaSize(PrintAttributes.MediaSize.ISO_A4)
-                                        .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
-                                        .build()
-                                )
-                                mainHandler.postDelayed({
-                                    activeWebViews.remove(tempWebView)
-                                    tempWebView.destroy()
-                                }, 60000)
+                                if (fallbackPageLoaded || released) return
+                                fallbackPageLoaded = true
+                                submitWebViewForPrint()
                             }
                         }
                         tempWebView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
-                        android.widget.Toast.makeText(context, "Printed with text recovery ($reason)", android.widget.Toast.LENGTH_SHORT).show()
-                    } catch (e: Exception) {
-                        activeWebViews.remove(tempWebView)
-                        tempWebView.destroy()
-                        android.widget.Toast.makeText(context, "Print failed: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+                        android.widget.Toast.makeText(
+                            context,
+                            "Printed with bounded text recovery ($reason)",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+
+                var printVisualStateRequestId = 0L
+                fun triggerPrint() {
+                    if (printSubmitted || printPreparing || released) return
+                    printPreparing = true
+                    tempWebView.evaluateJavascript("JSON.stringify(DocxViewer.prepareForPrint())") { encoded ->
+                        if (released) return@evaluateJavascript
+                        val prepared = runCatching {
+                            org.json.JSONObject(org.json.JSONTokener(encoded).nextValue().toString())
+                        }.getOrNull()
+                        val scale = prepared?.optDouble("scale", Double.NaN) ?: Double.NaN
+                        val viewportWidth = prepared?.optDouble("viewportWidth", 0.0) ?: 0.0
+                        val rootWidth = prepared?.optDouble("rootWidth", 0.0) ?: 0.0
+                        val pageWidth = prepared?.optDouble("pageWidth", 0.0) ?: 0.0
+                        val valid = prepared != null && prepared.optBoolean("ready") &&
+                            DocxPrintLayoutPolicy.isReadyForPrint(
+                                scale = scale,
+                                viewportWidth = viewportWidth,
+                                rootWidth = rootWidth,
+                                pageWidth = pageWidth,
+                                transform = prepared.optString("transform")
+                            )
+                        DocxPreviewDiagnostics.log(
+                            "print_layout_prepared", "mode" to "print", "scale" to scale,
+                            "viewportWidthCss" to viewportWidth, "rootWidthCss" to rootWidth,
+                            "pageWidthCss" to pageWidth, "transform" to (prepared?.optString("transform") ?: "missing"),
+                            "layoutReady" to valid
+                        )
+                        if (!valid) {
+                            printPreparing = false
+                            fallbackTextPrint("Print layout did not reach full-width 100% scale")
+                            return@evaluateJavascript
+                        }
+                        tempWebView.postVisualStateCallback(
+                            ++printVisualStateRequestId,
+                            object : WebView.VisualStateCallback() {
+                                override fun onComplete(requestId: Long) {
+                                    printPreparing = false
+                                    submitWebViewForPrint()
+                                }
+                            }
+                        )
                     }
                 }
 
                 tempWebView.addJavascriptInterface(object : Any() {
                     @android.webkit.JavascriptInterface
-                    fun onPrintReady() {
-                        mainHandler.post { triggerPrint() }
+                    fun onDocumentVisuallyRendered(payload: String) {
+                        mainHandler.post {
+                            val metrics = runCatching { org.json.JSONObject(payload) }.getOrNull()
+                            val pages = metrics?.optInt("pageCount", 0) ?: 0
+                            val contentHeight = metrics?.optInt("contentHeight", 0) ?: 0
+                            val visiblePages = metrics?.optInt("visiblePageCount", 0) ?: 0
+                            DocxPreviewDiagnostics.log(
+                                "android_document_visually_rendered", "mode" to "print", "pages" to pages,
+                                "contentHeight" to contentHeight, "visiblePages" to visiblePages,
+                                "callbackElapsedMs" to (android.os.SystemClock.elapsedRealtime() - createdAtElapsedMs),
+                                "webViewWidthPx" to tempWebView.width,
+                                "webViewHeightPx" to tempWebView.height,
+                                "documentReady" to (pages > 0 && contentHeight > 0 && visiblePages > 0)
+                            )
+                            if (pages > 0 && contentHeight > 0 && visiblePages > 0) {
+                                triggerPrint()
+                            } else {
+                                fallbackTextPrint("No visible pages")
+                            }
+                        }
                     }
 
                     @android.webkit.JavascriptInterface
-                    fun onDocumentLoaded(totalPages: Int) {
-                        mainHandler.postDelayed({ triggerPrint() }, 300)
+                    fun onFailure(payload: String) {
+                        mainHandler.post {
+                            val error = runCatching { org.json.JSONObject(payload).optString("code", "render failed") }
+                                .getOrDefault("render failed")
+                            DocxPreviewDiagnostics.log("document_error", "mode" to "print", "reason" to error)
+                            fallbackTextPrint(error)
+                        }
                     }
-
-                    @android.webkit.JavascriptInterface
-                    fun onDocumentError(error: String) {
-                        mainHandler.post { fallbackTextPrint(error) }
-                    }
-                }, "Android")
+                }, "DocxBridge")
 
                 tempWebView.webViewClient = object : WebViewClient() {
+                    override fun onPageStarted(view: WebView?, url: String?, favicon: android.graphics.Bitmap?) {
+                        DocxPreviewDiagnostics.log(
+                            "webview_lifecycle", "mode" to "print", "lifecycle" to "page_started",
+                            "url" to (url ?: "")
+                        )
+                    }
+
                     override fun shouldInterceptRequest(
                         view: WebView?,
                         request: android.webkit.WebResourceRequest?
                     ): android.webkit.WebResourceResponse? {
-                        return request?.url?.let { docxAssetLoader.shouldInterceptRequest(it) }
+                        val uri = request?.url ?: return null
+                        if (uri.path?.startsWith("/docx-src/") == true) {
+                            DocxPreviewDiagnostics.log(
+                                "asset_intercept", "mode" to "print", "assetRequestUrl" to uri.toString(),
+                                "lifecycle" to "shouldInterceptRequest"
+                            )
+                        }
+                        val local = uri.scheme == "https" && uri.host == "appassets.androidplatform.net"
+                        val response = if (local) docxAssetLoader.shouldInterceptRequest(uri) else null
+                        return response ?: android.webkit.WebResourceResponse(
+                            "text/plain", "utf-8", 403, "Forbidden", emptyMap(),
+                            java.io.ByteArrayInputStream(ByteArray(0))
+                        )
                     }
 
                     override fun onPageFinished(view: WebView?, url: String?) {
-                        view?.evaluateJavascript("loadDocx(null, false);", null)
+                        DocxPreviewDiagnostics.log(
+                            "webview_lifecycle", "mode" to "print", "lifecycle" to "page_finished",
+                            "url" to (url ?: "")
+                        )
+                        view?.evaluateJavascript("DocxViewer.setTheme(false);", null)
+                    }
+
+                    override fun shouldOverrideUrlLoading(
+                        view: WebView?, request: android.webkit.WebResourceRequest?
+                    ): Boolean {
+                        val uri = request?.url ?: return true
+                        return !(uri.scheme == "https" && uri.host == "appassets.androidplatform.net" &&
+                            (uri.path?.startsWith("/assets/docx_viewer/") == true || uri.path?.startsWith("/docx-src/") == true))
                     }
 
                     override fun onReceivedError(
@@ -286,21 +513,54 @@ object FilePrintHelper {
                         request: android.webkit.WebResourceRequest?,
                         error: android.webkit.WebResourceError?
                     ) {
-                        if (request?.isForMainFrame == true) {
-                            fallbackTextPrint(error?.description?.toString() ?: "Load error")
+                        DocxPreviewDiagnostics.log(
+                            "webview_resource_error", "mode" to "print",
+                            "url" to (request?.url?.toString() ?: ""),
+                            "errorCode" to (error?.errorCode ?: 0),
+                            "isMainFrame" to (request?.isForMainFrame == true)
+                        )
+                        if (request?.isForMainFrame == true) fallbackTextPrint("Editor page load error")
+                    }
+
+                    override fun onReceivedHttpError(
+                        view: WebView?,
+                        request: android.webkit.WebResourceRequest?,
+                        errorResponse: android.webkit.WebResourceResponse?
+                    ) {
+                        DocxPreviewDiagnostics.log(
+                            "webview_http_error", "mode" to "print",
+                            "url" to (request?.url?.toString() ?: ""),
+                            "responseStatus" to (errorResponse?.statusCode ?: 0)
+                        )
+                    }
+                }
+                tempWebView.webChromeClient = object : android.webkit.WebChromeClient() {
+                    override fun onConsoleMessage(message: android.webkit.ConsoleMessage?): Boolean {
+                        val level = message?.messageLevel()
+                        if (level == android.webkit.ConsoleMessage.MessageLevel.ERROR) {
+                            val source = message?.sourceId()?.substringAfterLast('/')?.take(100).orEmpty()
+                            android.util.Log.e(
+                                DocxPreviewDiagnostics.TAG,
+                                "mode=print javascript_console_error source=$source line=${message?.lineNumber()}"
+                            )
                         }
+                        return true
                     }
                 }
 
-                // Safety timeout: if formatted layout takes more than 12 seconds, fall back
                 mainHandler.postDelayed({
-                    if (!printSubmitted) {
-                        fallbackTextPrint("Format timeout")
-                    }
+                    if (!printSubmitted) fallbackTextPrint("Format timeout")
                 }, 12000)
-
-                tempWebView.loadUrl("https://appassets.androidplatform.net/assets/editor/docx_editor.html?print=1")
+                tempWebView.loadUrl(
+                    "https://appassets.androidplatform.net/assets/docx_viewer/index.html?print=1&generation=1&file=" +
+                        android.net.Uri.encode("https://appassets.androidplatform.net/docx-src/document.docx")
+                )
             } catch (e: Exception) {
+                createdWebView?.let { webView ->
+                    activeWebViews.remove(webView)
+                    runCatching { webView.stopLoading() }
+                    runCatching { webView.destroy() }
+                }
                 android.widget.Toast.makeText(context, "Print initialization error: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
             }
         }

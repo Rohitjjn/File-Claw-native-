@@ -373,6 +373,25 @@ internal fun escapeHtml(value: String): String = value
     .replace("\"", "&quot;")
     .replace("'", "&#39;")
 
+/** Opens a read-only copy with an installed external viewer using a scoped content URI. */
+internal fun openDocxExternally(context: Context, file: File) {
+    if (!file.isFile || !file.canRead()) {
+        android.widget.Toast.makeText(context, "DOCX file is unavailable or cannot be read", android.widget.Toast.LENGTH_LONG).show()
+        return
+    }
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val intent = Intent(Intent.ACTION_VIEW).apply {
+        setDataAndType(uri, "application/vnd.openxmlformats-officedocument.wordprocessingml.document")
+        addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        clipData = android.content.ClipData.newUri(context.contentResolver, file.name, uri)
+    }
+    try {
+        context.startActivity(Intent.createChooser(intent, "Open DOCX with"))
+    } catch (_: android.content.ActivityNotFoundException) {
+        android.widget.Toast.makeText(context, "No compatible document viewer is installed", android.widget.Toast.LENGTH_LONG).show()
+    }
+}
+
 /** Opens a PDF with an installed external viewer using a scoped content URI. */
 internal fun openPdfInBrowser(context: Context, file: File) {
     if (!file.isFile || !file.canRead()) {
@@ -481,40 +500,4 @@ object InViewerSearchNavigation {
         val safeCurrent = if (current in 0 until count) current else 0
         return (safeCurrent - 1 + count) % count
     }
-}
-
-
-
-/**
- * Loop 14: decision policy for the DOCX text-recovery state. A plain-text view of
- * a DOCX is ONLY ever a labeled recovery/error surface after the formatted
- * renderer (docx-preview in the WebView) genuinely failed — it must never
- * masquerade as a normal preview. Keeping the decision pure makes the routing
- * testable without a device or a WebView.
- */
-object DocxTextRecovery {
-
-    /** Max characters of a renderer failure reason shown to the user (no document content, ever). */
-    const val MAX_REASON_CHARS = 180
-
-    /**
-     * True when the recovered text is worth showing under the recovery banner.
-     * A DOCX whose extraction yields zero paragraphs has nothing to recover:
-     * the state stays an honest "nothing could be recovered" error surface.
-     */
-    fun shouldShowRecoveredText(paragraphCount: Int): Boolean = paragraphCount > 0
-
-    /** Banner headline — must read as a failure, not as a feature. */
-    fun bannerHeadline(): String = "Formatted preview failed — showing recovered text"
-
-    /** Failure reason clamped for one-line display; null-safe and content-free. */
-    fun displayReason(rawReason: String?): String? {
-        val trimmed = rawReason?.trim().orEmpty()
-        if (trimmed.isEmpty()) return null
-        return trimmed.take(MAX_REASON_CHARS)
-    }
-
-    /** Recovery stats line; empty when there is nothing recovered to count. */
-    fun statsLabel(wordCount: Int, paragraphCount: Int): String? =
-        if (paragraphCount > 0) "$wordCount words • $paragraphCount paragraphs recovered" else null
 }

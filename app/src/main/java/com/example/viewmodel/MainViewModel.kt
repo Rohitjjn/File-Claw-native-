@@ -308,7 +308,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Current open file states
     sealed class FileContentState {
         object Idle : FileContentState()
-        object Loading : FileContentState()
+        data class Loading(val file: RecentFileEntity? = null) : FileContentState()
 
         /**
          * [truncated] and [readOnlyReason] are flags, never text inside [content]: the editor refuses to
@@ -341,7 +341,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         data class ImageSuccess(val file: RecentFileEntity) : FileContentState()
         data class SvgSuccess(val file: RecentFileEntity) : FileContentState()
         data class PdfSuccess(val file: RecentFileEntity) : FileContentState()
-        data class DocxSuccess(val base64Data: String, val file: RecentFileEntity) : FileContentState()
+        data class DocxSuccess(val file: RecentFileEntity) : FileContentState()
+        data class DocxPreviewLimitExceeded(val file: RecentFileEntity, val maxBytes: Long) : FileContentState()
         data class PptxSuccess(val base64Data: String, val file: RecentFileEntity) : FileContentState()
         data class MediaSuccess(val file: RecentFileEntity, val isAudio: Boolean) : FileContentState()
         data class SqliteSuccess(val file: RecentFileEntity) : FileContentState()
@@ -360,6 +361,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         /** The file this state is showing, whichever viewer it belongs to. */
         val fileOrNull: RecentFileEntity?
             get() = when (this) {
+                is Loading -> file
                 is TextSuccess -> file
                 is CsvSuccess -> file
                 is ZipSuccess -> file
@@ -368,6 +370,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 is SvgSuccess -> file
                 is PdfSuccess -> file
                 is DocxSuccess -> file
+                is DocxPreviewLimitExceeded -> file
                 is PptxSuccess -> file
                 is MediaSuccess -> file
                 is SqliteSuccess -> file
@@ -518,11 +521,14 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openFile(fileEntity: RecentFileEntity, archivePassword: String = "") {
-        _currentFileState.value = FileContentState.Loading
+        val loading = FileContentState.Loading(fileEntity)
+        _currentFileState.value = loading
         _loadingFilePath.value = fileEntity.path
 
-        viewModelScope.launch {
-            _navigationEvent.send(NavigationEvent.NavigateToPreview(FileContentState.Loading))
+        // Emit from the caller before scheduling persistence/detection so opening the
+        // destination never waits for recent-file database work.
+        viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            _navigationEvent.send(NavigationEvent.NavigateToPreview(loading))
         }
 
         viewModelScope.launch(Dispatchers.IO) {
@@ -550,8 +556,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
-                // Content-first routing: magic bytes decide, the extension is only a hint.
-                val detection = FormatDetector.detect(file, file.name)
+                // Preserve MIME from a content:// import when available. DOCX extension/MIME
+                // routing is handled by FormatDetector so damaged packages reach the DOCX
+                // validator/recovery UI rather than being misclassified as editable text.
+                val sourceMime = fileEntity.sourceUri?.let { source ->
+                    runCatching {
+                        getApplication<android.app.Application>().contentResolver.getType(android.net.Uri.parse(source))
+                    }.getOrNull()
+                }
+                val detection = FormatDetector.detect(file, file.name, sourceMime)
                 _currentFileState.value = buildContentState(file, finalEntity, detection, archivePassword, settingsState.value.defaultEncoding)
             } catch (e: OutOfMemoryError) {
                 _currentFileState.value = FileContentState.Error("This file is too large to open in memory on this device.")
@@ -574,7 +587,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val spec = detection.spec
         val ext = FormatRegistry.extensionOf(file.name).ifEmpty { entity.extension.lowercase() }
         return when (spec.kind) {
-            FileKind.DOCX -> webDocument(file, entity, password) { FileContentState.DocxSuccess(it, entity) }
+            FileKind.DOCX -> {
+                val sizeBytes = file.length()
+                val route = com.example.core.format.DocxPreviewPolicy.route(sizeBytes)
+                val decision = when (route) {
+                    com.example.core.format.DocxPreviewPolicy.Route.FormattedPreview -> "formatted_preview"
+                    is com.example.core.format.DocxPreviewPolicy.Route.LimitExceeded -> "preview_limit_exceeded"
+                }
+                com.example.utils.DocxPreviewDiagnostics.log(
+                    "file_route",
+                    "fileName" to file.name,
+                    "fileSizeBytes" to sizeBytes,
+                    "decision" to decision
+                )
+                when (route) {
+                    com.example.core.format.DocxPreviewPolicy.Route.FormattedPreview -> FileContentState.DocxSuccess(entity)
+                    is com.example.core.format.DocxPreviewPolicy.Route.LimitExceeded ->
+                        FileContentState.DocxPreviewLimitExceeded(entity, route.maxBytes)
+                }
+            }
             FileKind.PPTX -> webDocument(file, entity, password) { FileContentState.PptxSuccess(it, entity) }
             FileKind.PDF -> FileContentState.PdfSuccess(entity)
             FileKind.DELIMITED -> {
@@ -682,7 +713,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** DOCX/PPTX are rendered by a WebView from a base64 blob, so very large ones fall back to the archive tree. */
+    /** PPTX keeps its existing base64 WebView transport and size fallback; DOCX uses a local file stream. */
     private fun webDocument(
         file: File,
         entity: RecentFileEntity,
@@ -700,7 +731,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openZipEntry(parentZipEntity: RecentFileEntity, node: FileManager.ZipNode, password: String = "") {
-        _currentFileState.value = FileContentState.Loading
+        _currentFileState.value = FileContentState.Loading(parentZipEntity)
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val context = getApplication<Application>()
@@ -748,7 +779,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openParentZip(parentPath: String) {
-        _currentFileState.value = FileContentState.Loading
+        _currentFileState.value = FileContentState.Loading()
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val parentEntity = repository.getRecentFileByPath(parentPath)
@@ -1274,7 +1305,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun importAndOpenFile(file: File) {
-        _currentFileState.value = FileContentState.Loading
+        _currentFileState.value = FileContentState.Loading(
+            RecentFileEntity(
+                path = file.absolutePath,
+                name = file.name,
+                size = file.length(),
+                extension = file.extension.lowercase(),
+                lastOpened = System.currentTimeMillis()
+            )
+        )
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val extension = file.name.substringAfterLast('.', "").lowercase()
@@ -1309,7 +1348,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         const val INDEX_MAX_DEPTH = 8
         const val INDEX_MAX_FILES = 60_000
 
-        /** DOCX/PPTX go to a WebView as base64 (about 2.7x memory), so cap what we hand over. */
+        /** Existing PPTX base64 transport cap. DOCX has its own explicit preview policy. */
         const val MAX_WEB_DOCUMENT_BYTES = 25L * 1024 * 1024
     }
 }

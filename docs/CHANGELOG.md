@@ -1,8 +1,69 @@
 # Changelog
 
+## [Unreleased] 2026-11-21 — DOCX motion, print readiness and focus chrome
+
+- Double-tap zoom now animates the WebView render node around the tap pivot on Android's frame clock, then commits the final Chromium scale once; the focal anchor continues to be corrected while the transition runs. Emulator/device profiling is still required before claiming sustained 60 fps.
+- Print preflight validates unit scale, positive viewport/root/page geometry and absence of transforms without requiring a phone-width detached WebView to match printable paper width.
+- Preview header, action tray and focus pill now overlay the reader viewport and share a synchronized 280 ms `FastOutSlowInEasing` transition, preventing focus mode from resizing the document while chrome moves.
+- Regression coverage updated for zoom anchor/frame behavior, paper-vs-phone dimensions and synchronized focus chrome.
+
+## [Unreleased] 2026-11-21 — DOCX instrumentation warning cleanup (native pinch floor still open)
+
+- Kept JavaScript bridge callback signatures and added narrowly scoped unused-parameter annotations only where the payload is intentionally ignored; retained payload use in failure callbacks.
+- Removed deprecated `WebView.scale` getter reads from DOCX gesture/test/host paths. Hit testing and instrumentation use `visualViewport.scale`; the initial zoom baseline comes from renderer fit metrics, and later zoom reporting uses `onScaleChanged`.
+- Restored the previously accepted full-width document transform and ordinary anchor-space CSS after the rejected intrinsic-width / `!important` experiments. The Android native pinch-out floor assertion and pinch injection remain unchanged.
+- **PASS (local):** Node DOCX tests 30/30; four DOCX viewer JS syntax checks; `git diff --check`. **NOT RUN:** Android Gradle compile/instrumentation because Java/JDK, Android SDK and `adb` are absent. The supplied native pinch-out failure at 1.0 remains open; no emulator pass, APK, or fix claim is made.
+
+## [Unreleased] 2026-11-21 — DOCX single-render and idle stability remediation (not yet verified)
+
+- Added per-generation load de-duplication and serialized DOCX render execution; clear the renderer root before a render and reject output unless exactly one `.docx-wrapper` is present. Keep one Compose `AndroidView` WebView and disable overview mode.
+- Use the fixed device-width viewport with initial 1× and 0.5×–5× native bounds. Compute page fit once after each render and remove automatic resize/refit or delayed scale-reset paths. Preserve the existing native gestures, focus tap, external links, loading surface and action tray.
+- Added Node source-contract regression coverage and an Android two-second idle stability assertion for wrapper count, visual viewport scale, fitted page zoom and page bounds. **Local checks PASS:** Node DOCX suite 30/30, four relevant JavaScript syntax checks, and `git diff --check`. Exact-SHA run [45939434544](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/45939434544) on `472ccc5a4081266e92286ded25af0664b6f39771` passed the JVM/build/static stages but failed two Android emulator fit-width assertions: fit used the wide layout viewport instead of the visual viewport. Follow-up [45941208678](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/45941208678) still failed the two fit assertions; diagnostics showed page-level CSS zoom values were set but reported page bounds remained unscaled. The uncommitted follow-up applies a translated CSS scale transform once to the document root, compensates vertical flow height, and awaits exact-SHA CI. Run [45943107062](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/45943107062) passed page-fit geometry but still failed native pinch-out at 1.0. Run [45943967767](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/45943967767) failed double-tap anchor preservation with intrinsic root width; run [45944697847](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/45944697847) showed `!important` anchor overrides did not fix it. Both experiments were rejected and the prior full-width root transform restored. Its fit/double-tap assertions passed in 45943107062, but its pinch floor still failed at 1.0. Exact-SHA run [45945527902](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/45945527902) on `41f62fe7781815bf98d54e2af3faeb4dd40d4c61` repeated that single native pinch-floor failure; other build/static checks passed. Workflow remains red; no APK is verified or shareable. Do not claim this fixes the owner-reported symptom or distribute an APK until exact-SHA CI is green and the artifact is verified.
+
+## [Unreleased] 2026-11-21 — DOCX initial fit-width follow-up (owner device unverified)
+
+- Owner screenshots show the DOCX first page clipped at the right edge versus the requested centered fit-width view. An earlier implementation explicitly called `setInitialScale(100)`; fit geometry passed at 412×915, but the native 50% pinch floor remained stuck at 1.0. Removing that override did not resolve the floor. The light reader surface now uses a `#f0f0f0` canvas and `#ffffff` page cards; dark colors are unchanged.
+- Added an Android WebView regression for 360×800 and 412×915 that asserts 100% visual viewport scale, page edges within viewport, balanced margins, expected colors, and no horizontal overflow. It passed in exact-SHA Actions run [45569454759](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/45569454759) on `51771c391868af5ab68a94f5a5e5d535fbb5435b`. Local Node suite 25/25, viewer JS syntax checks, and `git diff --check` pass. Android Gradle cannot be run in this sandbox because Java/JDK is unavailable.
+- Run [45569454759](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/45569454759) passed build/JVM/lint/Detekt and 8/9 Android tests, but failed the native 50% pinch floor (observed `1.0` after `[2.6041675, 1.3563371, 1.0, 1.0, 1.0, 1.0]`). The separate Unicode/table/search failure from [45561957804](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/45561957804) did not recur. A temporary `zoom-anchor-space` preparation on native pinch start was tested in run [45571275778](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/45571275778), but it did not change the 1.0 pinch floor and has been removed. The root cause remains open. The full workflow remains red; there is no verified green-run APK artifact. Physical-device/owner-file confirmation remains pending.
+
+## [Unreleased] 2026-11-21 — DOCX rebuild verification checkpoint
+
+- Added the stand-alone `ui/preview/docx/` preview path and locally bundled renderer, safe stream/cache, visual-ready callback, search/navigation, info, retry/recovery, and print integration. Retained the existing PrintManager path and shared PPTX JSZip asset; other viewer routes remain present in split source files.
+- Added JVM/Android checks and a push-triggered GitHub Actions workflow that builds an APK, runs WebView fixtures, captures emulator screenshots, and uploads the APK/reports.
+- **Local verified checks:** Node regression tests **8/8 PASS**; JavaScript syntax checks and `git diff --check` PASS. First exact-SHA Actions run [`45185818904`](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/45185818904) found a missing `DocxPreviewPolicy` import in `DocxDocumentLoaderTest`; fixed in `a0578d1`. Follow-up run [`45186902054`](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/45186902054) passed JVM tests, lint, Detekt, Kotlin compilation, and APK assembly, then failed one emulator WebView test with an instrumentation process crash. GitHub logs/artifact download returned EOF, so the exact failure is unknown. After refining the list assertion, run [`45188692025`](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/45188692025) passed all configured checks on `0b69ddb211f7d9135d13ae74e6d27d9f4f75b856`, including API 34 emulator instrumentation (5/5 tests). Debug APK/test-report artifact `docx-rehabilitation-0b69ddb211f7d9135d13ae74e6d27d9f4f75b856` is 35,893,673 bytes (ID `14823959777`); physical-device behavior remains unverified.
+
 Format: [Keep a Changelog](https://keepachangelog.com). Numbers marked **(measured)** were produced by a real
-run in the build sandbox; **(not verified)** means the change could not be compiled or run there (no Android SDK,
-no Maven access). See `TODO.md` → KNOWN ISSUES.
+run in the build sandbox; **(not verified)** means the change could not be compiled or run there. See `PROJECT_STATUS.md` and `ISSUE_REGISTER.md` for the current checkout baseline.
+
+## [Unreleased] 2026-11-21 — DOCX preview subsystem rebuild
+
+### Added / changed
+- Added an offline DOCX viewer bundle under `app/src/main/assets/docx_viewer/`, pinned to `docx-preview` 0.4.1 (Apache-2.0) and JSZip 3.10.2 (MIT or GPL-3.0-or-later); included full license texts and updated the notices.
+- Replaced the legacy DOCX-only WebView composable with a `ui.preview.docx` subsystem: immutable lifecycle reducer, isolated WebView host and JSON-only generation-scoped bridge, fit-width/user zoom controller, pinch/double-tap handling, bounded cross-node Unicode search/navigation, and labeled `DocxExtractor` recovery. `FilePreviewScreen` now routes DOCX into the new surface.
+- Updated the DOCX print WebView to use the same local bundle and document stream; retained its PrintManager adapter and bounded text-print fallback. PDF/PPTX/other format viewer sources were not changed.
+- Replaced legacy DOCX instrumentation fixture code with viewer/print WebView integration and rendered-pixel visibility coverage. Added JVM policy tests and moved Node search tests to the new asset path.
+- Removed legacy DOCX HTML/search/library copies and the old DOCX screen/instrumentation source; retained `editor/jszip.min.js` because the separate PPTX preview uses it.
+
+### Verification (this working tree)
+- **PASS (measured):** `node --test tools/docx-tests/docx-search.test.cjs` — 5/5 tests. `node --check` passed for the new viewer, search helper, docx-preview bundle and JSZip bundle. `git diff --check` passed.
+- **CI run 45006492661 on `420e6e85c64e4b8d79093a5b2f41dea498d75ccf`: PASS.** The combined Gradle step passed `:app:testDebugUnitTest`, `:app:lintDebug`, `:app:detekt`, `:app:compileDebugKotlin`, and `:app:assembleDebug`; Android emulator `:app:connectedDebugAndroidTest` passed; Node suite and bundle syntax checks passed. It is the run after fixing the previous run’s print test assertion (which expected an unnecessary extra callback).
+- **Artifact:** Actions lists uploaded artifact `docx-rehabilitation-420e6e85c64e4b8d79093a5b2f41dea498d75ccf`, 35,838,246 bytes (artifact record ID 14748053813). The workflow succeeded including `assembleDebug` and artifact upload. The sandbox download attempt failed with `EOF` from GitHub’s artifact blob host, so the APK filename/content could not be independently listed here.
+- **Local Gradle:** NOT RUN; sandbox has no `java`, `JAVA_HOME`, or Android SDK. **Physical device:** NOT VERIFIED; the reported blank-preview root cause remains unconfirmed.
+
+## [Unreleased] 2026-11-21 — Engineering reset, audit baseline and DOCX handoff
+
+### Added
+- Root `AGENTS.md` with verified Karpathy-inspired project principles and the long-term inspect/reproduce/test/approve policy. The upstream skill was inspected but not installed: Arena Agent Mode exposes no verified native installation mechanism in this session.
+- `docs/PROJECT_STATUS.md`, `docs/ISSUE_REGISTER.md`, `docs/DEVELOPMENT_WORKFLOW.md`, `docs/TESTING_STRATEGY.md`, and `docs/FILE_FORMAT_REHABILITATION.md` for current evidence, findings and phase boundaries.
+
+### Changed
+- Updated existing agent, architecture, format, security, backlog, roadmap, prompt-index and build documentation to distinguish historical claims from current source evidence and test results.
+- Documented DOCX as the next investigation target. No DOCX implementation, UI, dependency, database, or release configuration was changed.
+
+### Verification
+- **PASS (static only):** three inline JavaScript blocks extracted from `docx_editor.html` passed `node --check`; `AndroidManifest.xml` parsed with Python XML parser.
+- **NOT RUN:** Gradle unit tests, JaCoCo, lint, detekt, Kotlin/Android compilation, APK/AAB, emulator/device, print/export and performance checks. Java/Kotlin/Android SDK unavailable. Direct Gradle wrapper invocation also failed because its tracked mode is non-executable; using `bash ./gradlew testDebugUnitTest --no-daemon` reached the wrapper and stopped because no Java executable exists.
+- **Inventory only:** 32 Kotlin test files and 222 `@Test` annotations. No current pass count or coverage percentage is claimed.
 
 ## [Unreleased] Loop 15 (v4) — DOCX Pinch/Print, Sensor Orientation, Large File Streaming & Claude Settings
 
@@ -264,3 +325,16 @@ hard-coded 500 ms splash wait (now 150 ms) and moving cache-directory I/O off th
 - Docs reorganised into `docs/`; stale pre-1.1.0 docs moved to `docs/legacy/`.
 
 ## [1.0.x]: see `docs/legacy/changelogs.md`
+
+## [Unreleased] 2026-11-23 — DOCX instrumentation CI repair
+
+- Fixed the DOCX recovery instrumentation test's unsupported Compose test assertion; retained checks that recovered text stays hidden until requested and appears after the action.
+- Improved CI diagnostics so Android-test Kotlin compilation failures are shown in the workflow summary and annotations.
+- **CI PASS:** run [45164606478](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/45164606478) passed unit tests, lint, Detekt, app/instrumentation compilation, debug APK assembly, emulator DOCX tests, and JS checks. Debug APK is in artifact `docx-rehabilitation-0a66dacae512fae600f13609366250afed25a963` (35,890,591 bytes). Physical-device testing remains pending.
+
+## [Unreleased] 2026-11-21 — DOCX print, zoom, and overflow follow-up
+
+- Route DOCX Print/Save as PDF through a separate unscaled print WebView; validate prepared scale/full-width layout and preserve A4 with 12 mm margins.
+- Animate double-tap zoom over 260 ms with cubic-bezier easing and continuous focal correction; preserve Focus Mode and hyperlink behavior.
+- Keep the DOCX overflow menu white and compact with exactly five actions; add sizing/action source and instrumentation coverage.
+- Local verification: DOCX Node suite 33/33, viewer JavaScript syntax checks, and `git diff --check` passed. First Actions run [46133847067](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/46133847067) failed at Kotlin compilation (`Role.MenuItem` unavailable; local fallback declaration referenced before use); both compile errors were corrected. Follow-up runs [46134270070](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/46134270070) and [46135007327](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/46135007327) passed app JVM/lint/Detekt/Kotlin/APK/JS stages but failed Android-test Kotlin compilation on Compose finder APIs / a missing extension import; assertions now use the supported collection APIs and include the required import. Run [46135698891](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/46135698891) reached emulator tests but the frame-count assertion observed one frame because CI disables Android animator scale. A direct test-process duration-scale API failed compilation as unavailable in this SDK ([46137311524](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/46137311524)); the emulator action defaults animation disabling to true, so the DOCX workflow explicitly sets `disable-animations: false`, but run [46138717099](https://github.com/Rohitjjn/File-Claw-native-/actions/runs/46138717099) observed two frames with animator scale 1.0 and 993 ms elapsed. Added WebView RAF stop-duration telemetry to the existing animator/timing diagnostics; follow-up CI and PrintManager/device checks remain pending. No APK is verified.

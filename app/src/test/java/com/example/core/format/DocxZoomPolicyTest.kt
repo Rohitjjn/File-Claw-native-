@@ -13,41 +13,49 @@ class DocxZoomPolicyTest {
     }
 
     @Test
-    fun `coerce clamps to 50-500 percent`() {
+    fun `coerce clamps to 50-1000 percent`() {
         assertEquals(0.50f, DocxZoomPolicy.coerce(0.1f))
-        assertEquals(5.0f, DocxZoomPolicy.coerce(9f))
+        assertEquals(10.0f, DocxZoomPolicy.coerce(12f))
         assertEquals(1.00f, DocxZoomPolicy.coerce(1.00f))
     }
 
     @Test
-    fun `pinch multiplies and clamps`() {
-        assertEquals(2.00f, DocxZoomPolicy.applyPinch(1.00f, 2.0f))
-        assertEquals(0.50f, DocxZoomPolicy.applyPinch(1.00f, 0.2f))
-        assertEquals(5.0f, DocxZoomPolicy.applyPinch(4.9f, 1.5f))
-        // Degenerate deltas leave the value untouched (but coerced).
-        assertEquals(1.00f, DocxZoomPolicy.applyPinch(1.00f, Float.NaN))
-        assertEquals(0.50f, DocxZoomPolicy.applyPinch(0.10f, 0f))
+    fun `WebView scale converts density baseline into user zoom`() {
+        assertEquals(1f, DocxZoomPolicy.fromWebViewScale(2.625f, 2.625f), 0.001f)
+        assertEquals(5f, DocxZoomPolicy.fromWebViewScale(13.125f, 2.625f), 0.001f)
+        assertEquals(0.5f, DocxZoomPolicy.fromWebViewScale(1.3125f, 2.625f), 0.001f)
+        assertEquals(1f, DocxZoomPolicy.fromWebViewScale(2f, 0f), 0.001f)
     }
 
     @Test
-    fun `pinch rounds away float drift`() {
-        val zoomed = DocxZoomPolicy.applyPinch(1.00f, 1.3333f)
-        assertEquals(1.333f, zoomed)
+    fun `WebView scale normalizes to the measured fit-width baseline`() {
+        assertEquals(1f, DocxZoomPolicy.fromWebViewScale(1.11f, 2.625f, 0.423f), 0.01f)
+        assertEquals(2f, DocxZoomPolicy.fromWebViewScale(2.22f, 2.625f, 0.423f), 0.02f)
+        assertEquals(0.5f, DocxZoomPolicy.fromWebViewScale(0.555f, 2.625f, 0.423f), 0.01f)
+        assertEquals(1f, DocxZoomPolicy.fromWebViewScale(2.625f, 2.625f, 0f), 0.001f)
     }
 
     @Test
-    fun `double tap toggles between fit and zoomed reading`() {
-        assertEquals(DocxZoomPolicy.ZOOMED_READING, DocxZoomPolicy.toggleDoubleTap(1.00f))
-        assertEquals(DocxZoomPolicy.DEFAULT_ZOOM, DocxZoomPolicy.toggleDoubleTap(2.00f))
-        assertEquals(DocxZoomPolicy.ZOOMED_READING, DocxZoomPolicy.toggleDoubleTap(0.50f))
-        assertEquals(DocxZoomPolicy.DEFAULT_ZOOM, DocxZoomPolicy.toggleDoubleTap(3.00f))
+    fun `double tap toggles between fit-width and 400 percent steps`() {
+        assertEquals(4f, DocxZoomPolicy.doubleTapTarget(1f))
+        assertEquals(1f, DocxZoomPolicy.doubleTapTarget(1.5f))
+        assertEquals(1f, DocxZoomPolicy.doubleTapTarget(2f))
+        assertEquals(1f, DocxZoomPolicy.doubleTapTarget(5f))
+        assertEquals(4f, DocxZoomPolicy.doubleTapTarget(0.5f))
+    }
+
+    @Test
+    fun `double tap switches at the stable reading zoom threshold`() {
+        assertEquals(4f, DocxZoomPolicy.doubleTapTarget(1.49f))
+        assertEquals(1f, DocxZoomPolicy.doubleTapTarget(1.5f))
+        assertEquals(4f, DocxZoomPolicy.doubleTapTarget(Float.NaN))
     }
 
     @Test
     fun `percent conversions round trip`() {
         assertEquals(1.00f, DocxZoomPolicy.fromPercent(100))
         assertEquals(125, DocxZoomPolicy.toPercent(1.25f))
-        assertEquals(500, DocxZoomPolicy.toPercent(9f))
+        assertEquals(1000, DocxZoomPolicy.toPercent(12f))
         assertTrue(DocxZoomPolicy.toPercent(DocxZoomPolicy.fromPercent(137)) == 137)
     }
 }
