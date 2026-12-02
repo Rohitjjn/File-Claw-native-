@@ -22,6 +22,10 @@ test('DOCX print uses an isolated unscaled renderer instead of the fitted previe
   assert.match(policy, /PrintManager lays the isolated renderer out for the selected paper size/);
   assert.doesNotMatch(policy, /WIDTH_TOLERANCE/);
   assert.match(helper, /createPrintDocumentAdapter\(title\)/);
+  assert.match(helper, /findActivity\(\)/);
+  assert.match(helper, /android\.R\.id\.content/);
+  assert.match(helper, /useWideViewPort\s*=\s*true/);
+  assert.doesNotMatch(helper, /setInitialScale\(100\)/);
   assert.match(viewer, /prepareForPrint\(\)/);
   assert.match(instrumentation, /printPreparationResetsPreviewFitAndUsesFullPageWidth/);
   assert.match(instrumentation, /printPreparedWidth/);

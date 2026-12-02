@@ -2,9 +2,12 @@ package com.example.ui.preview.docx
 
 import android.webkit.WebView
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -28,6 +31,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -59,6 +63,8 @@ fun DocxPreviewScreen(
     modifier: Modifier = Modifier,
     onPageChanged: (Int, Int) -> Unit = { _, _ -> },
     scrollToPage: Int? = null,
+    pageJumpToken: Int = 0,
+    topContentOffsetPx: Float = 0f,
     onScrollProgressHandled: () -> Unit = {},
     searchQuery: String = "",
     searchTriggerNext: Int = 0,
@@ -116,137 +122,152 @@ fun DocxPreviewScreen(
     val edge = if (isNightMode) ClaudeDarkBorder else ClaudeSandBorder
 
     Box(modifier.fillMaxSize().background(paper)) {
-        if (extracted != null) {
-            val document = extracted!!
-            Column(Modifier.fillMaxSize()) {
-                Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.padding(12.dp)) {
-                    Column(Modifier.padding(12.dp)) {
-                        Text("Formatted preview unavailable — showing bounded text recovery.", fontSize = 13.sp)
-                        Text("Reason: ${previewState.detailCode ?: "render failed"}", fontSize = 11.sp)
-                        if (document.truncated) Text("Recovered text was truncated at the safety limit.", fontSize = 11.sp)
+        Box(modifier = Modifier.fillMaxSize().graphicsLayer { translationY = topContentOffsetPx }) {
+            if (extracted != null) {
+                val document = extracted!!
+                val tapInteraction = remember { MutableInteractionSource() }
+                Column(
+                    Modifier
+                        .fillMaxSize()
+                        .clickable(interactionSource = tapInteraction, indication = null) { onSingleTap() }
+                ) {
+                    Surface(color = MaterialTheme.colorScheme.errorContainer, modifier = Modifier.padding(12.dp)) {
+                        Column(Modifier.padding(12.dp)) {
+                            Text("Formatted preview unavailable — showing bounded text recovery.", fontSize = 13.sp)
+                            Text("Reason: ${previewState.detailCode ?: "render failed"}", fontSize = 11.sp)
+                            if (document.truncated) Text("Recovered text was truncated at the safety limit.", fontSize = 11.sp)
+                            TextButton(onClick = { reload++ }) { Text("Retry formatted view") }
+                        }
+                    }
+                    if (document.paragraphs.isEmpty()) {
+                        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                            Text("No text content could be recovered from this DOCX file.")
+                        }
+                    } else {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = 120.dp)
+                        ) {
+                            items(document.paragraphs) { paragraph ->
+                                Text(paragraph, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
+                            }
+                        }
+                    }
+                }
+            } else {
+                if (preparedDocument != null && previewState.stage != DocxPreviewStage.FAILED) {
+                    DocxWebViewHost(
+                        file = preparedDocument.file,
+                        generation = previewState.generation,
+                        dark = isNightMode,
+                        paper = paper.toCssHex(),
+                        pagePaper = pagePaper.toCssHex(),
+                        ink = ink.toCssHex(),
+                        edge = edge.toCssHex(),
+                        searchQuery = searchQuery,
+                        next = searchTriggerNext,
+                        previous = searchTriggerPrev,
+                        scrollToPage = scrollToPage,
+                        pageJumpToken = pageJumpToken,
+                        onVisualRender = { generation, pages, height, width, visiblePages ->
+                            if (viewModel.onDocumentVisuallyRendered(generation, pages, height, width, visiblePages)) {
+                                viewerState.setReady(pages)
+                                viewerState.setPage(1, pages)
+                                onPageChanged(1, pages)
+                                onDocumentReady()
+                                onRendererFallback(false)
+                            }
+                        },
+                        onPageChanged = { page, pages ->
+                            viewerState.setPage(page, pages)
+                            onPageChanged(page, pages)
+                        },
+                        onProgress = viewModel::reportProgress,
+                        onFailure = { generation, code ->
+                            if (viewModel.fail(generation, code)) viewerState.reportError(code)
+                        },
+                        onSearch = { total, current, truncated ->
+                            viewerState.setSearchResults(total, current)
+                            onSearchResultCount(total, current, truncated)
+                        },
+                        onZoom = viewerState::updateZoom,
+                        onTap = onSingleTap,
+                        onCreated = onWebViewCreated,
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+
+                if (previewState.stage == DocxPreviewStage.FAILED) {
+                    val failedTapInteraction = remember { MutableInteractionSource() }
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clickable(interactionSource = failedTapInteraction, indication = null) { onSingleTap() }
+                            .padding(24.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
+                    ) {
+                        Text("Formatted DOCX preview unavailable", style = MaterialTheme.typography.titleMedium)
+                        Text(
+                            text = failureMessage(previewState),
+                            modifier = Modifier.padding(top = 8.dp),
+                            style = MaterialTheme.typography.bodyMedium
+                        )
+                        TextButton(
+                            onClick = {
+                                if (recoveringText) return@TextButton
+                                recoveringText = true
+                                val failedGeneration = previewState.generation
+                                scope.launch {
+                                    val recovery = withContext(Dispatchers.IO) {
+                                        runCatching { DocxExtractor.extractText(File(fileEntity.path)) }
+                                            .getOrElse { DocxExtractor.ExtractedDocx(fileEntity.name, emptyList(), "", 0, 0) }
+                                    }
+                                    if (viewModel.state.generation == failedGeneration &&
+                                        viewModel.state.stage == DocxPreviewStage.FAILED
+                                    ) {
+                                        extracted = recovery
+                                        onRendererFallback(true)
+                                    }
+                                    recoveringText = false
+                                }
+                            },
+                            enabled = !recoveringText
+                        ) {
+                            Text(if (recoveringText) "Recovering text…" else "Show recovered text")
+                        }
                         TextButton(onClick = { reload++ }) { Text("Retry formatted view") }
                     }
                 }
-                if (document.paragraphs.isEmpty()) {
-                    Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                        Text("No text content could be recovered from this DOCX file.")
-                    }
-                } else {
-                    LazyColumn(Modifier.fillMaxSize()) {
-                        items(document.paragraphs) { paragraph ->
-                            Text(paragraph, modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
-                        }
-                    }
-                }
-            }
-        } else {
-            if (preparedDocument != null && previewState.stage != DocxPreviewStage.FAILED) {
-                DocxWebViewHost(
-                    file = preparedDocument.file,
-                    generation = previewState.generation,
-                    dark = isNightMode,
-                    paper = paper.toCssHex(),
-                    pagePaper = pagePaper.toCssHex(),
-                    ink = ink.toCssHex(),
-                    edge = edge.toCssHex(),
-                    searchQuery = searchQuery,
-                    next = searchTriggerNext,
-                    previous = searchTriggerPrev,
-                    scrollToPage = scrollToPage,
-                    onVisualRender = { generation, pages, height, width, visiblePages ->
-                        if (viewModel.onDocumentVisuallyRendered(generation, pages, height, width, visiblePages)) {
-                            viewerState.setReady(pages)
-                            viewerState.setPage(1, pages)
-                            onPageChanged(1, pages)
-                            onDocumentReady()
-                            onRendererFallback(false)
-                        }
-                    },
-                    onPageChanged = { page, pages ->
-                        viewerState.setPage(page, pages)
-                        onPageChanged(page, pages)
-                    },
-                    onProgress = viewModel::reportProgress,
-                    onFailure = { generation, code ->
-                        if (viewModel.fail(generation, code)) viewerState.reportError(code)
-                    },
-                    onSearch = { total, current, truncated ->
-                        viewerState.setSearchResults(total, current)
-                        onSearchResultCount(total, current, truncated)
-                    },
-                    onZoom = viewerState::updateZoom,
-                    onTap = onSingleTap,
-                    onCreated = onWebViewCreated,
-                    modifier = Modifier.fillMaxSize()
-                )
-            }
 
-            if (previewState.stage == DocxPreviewStage.FAILED) {
-                Column(
-                    modifier = Modifier.fillMaxSize().padding(24.dp),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
+                if (previewState.stage == DocxPreviewStage.READY && previewState.largeFileWarning &&
+                    !dismissLargeFileBanner
                 ) {
-                    Text("Formatted DOCX preview unavailable", style = MaterialTheme.typography.titleMedium)
-                    Text(
-                        text = failureMessage(previewState),
-                        modifier = Modifier.padding(top = 8.dp),
-                        style = MaterialTheme.typography.bodyMedium
-                    )
-                    TextButton(
-                        onClick = {
-                            if (recoveringText) return@TextButton
-                            recoveringText = true
-                            val failedGeneration = previewState.generation
-                            scope.launch {
-                                val recovery = withContext(Dispatchers.IO) {
-                                    runCatching { DocxExtractor.extractText(File(fileEntity.path)) }
-                                        .getOrElse { DocxExtractor.ExtractedDocx(fileEntity.name, emptyList(), "", 0, 0) }
-                                }
-                                if (viewModel.state.generation == failedGeneration &&
-                                    viewModel.state.stage == DocxPreviewStage.FAILED
-                                ) {
-                                    extracted = recovery
-                                    onRendererFallback(true)
-                                }
-                                recoveringText = false
-                            }
-                        },
-                        enabled = !recoveringText
+                    Surface(
+                        modifier = Modifier.align(Alignment.TopCenter).padding(8.dp),
+                        shape = MaterialTheme.shapes.medium,
+                        color = MaterialTheme.colorScheme.tertiaryContainer,
+                        shadowElevation = 3.dp
                     ) {
-                        Text(if (recoveringText) "Recovering text…" else "Show recovered text")
-                    }
-                    TextButton(onClick = { reload++ }) { Text("Retry formatted view") }
-                }
-            }
-
-            if (viewModel.isLoading) {
-                DocxLoadingOverlay()
-            }
-
-            if (previewState.stage == DocxPreviewStage.READY && previewState.largeFileWarning &&
-                !dismissLargeFileBanner
-            ) {
-                Surface(
-                    modifier = Modifier.align(Alignment.TopCenter).padding(8.dp),
-                    shape = MaterialTheme.shapes.medium,
-                    color = MaterialTheme.colorScheme.tertiaryContainer,
-                    shadowElevation = 3.dp
-                ) {
-                    Row(
-                        modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Large DOCX: rendering may take longer.", modifier = Modifier.weight(1f), fontSize = 12.sp)
-                        TextButton(onClick = { dismissLargeFileBanner = true }) { Text("Dismiss") }
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Large DOCX: rendering may take longer.", modifier = Modifier.weight(1f), fontSize = 12.sp)
+                            TextButton(onClick = { dismissLargeFileBanner = true }) { Text("Dismiss") }
+                        }
                     }
                 }
             }
         }
+
+        if (viewModel.isLoading) {
+            DocxLoadingOverlay()
+        }
     }
 
     LaunchedEffect(searchQuery) { viewerState.setSearch(searchQuery) }
-    LaunchedEffect(scrollToPage, previewState.stage) {
+    LaunchedEffect(scrollToPage, pageJumpToken, previewState.stage) {
         if (scrollToPage != null && previewState.stage == DocxPreviewStage.READY) onScrollProgressHandled()
     }
 }

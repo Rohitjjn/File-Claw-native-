@@ -5,6 +5,7 @@ import android.os.Build
 import android.view.WindowManager
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.remember
 import androidx.core.view.WindowCompat
@@ -30,6 +31,15 @@ fun PreviewWindowEffects(activity: Activity?, extension: String?, isDarkTheme: B
     SideEffect {
         val window = activity?.window ?: return@SideEffect
         WindowCompat.setDecorFitsSystemWindows(window, false)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+            window.attributes.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+        ) {
+            window.attributes = window.attributes.apply {
+                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            }
+        }
+        window.statusBarColor = android.graphics.Color.TRANSPARENT
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
         insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         val normalizedExtension = extension?.lowercase()
@@ -43,19 +53,13 @@ fun PreviewWindowEffects(activity: Activity?, extension: String?, isDarkTheme: B
         window.decorView.setBackgroundColor(canvasColor)
         insetsController.isAppearanceLightStatusBars = !isDarkCanvas
         insetsController.isAppearanceLightNavigationBars = !isDarkCanvas
+    }
+    LaunchedEffect(activity, barsVisible) {
+        val window = activity?.window ?: return@LaunchedEffect
+        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
         if (!barsVisible) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                window.attributes = window.attributes.apply {
-                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-                }
-            }
-            window.statusBarColor = android.graphics.Color.TRANSPARENT
-            window.navigationBarColor = android.graphics.Color.TRANSPARENT
             insetsController.hide(WindowInsetsCompat.Type.systemBars())
         } else {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && originalCutoutMode != null) {
-                window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = originalCutoutMode }
-            }
             insetsController.show(WindowInsetsCompat.Type.systemBars())
         }
     }

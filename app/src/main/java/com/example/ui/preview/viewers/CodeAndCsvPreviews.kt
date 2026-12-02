@@ -371,9 +371,11 @@ fun CsvPreview(
     editable: Boolean,
     notice: String?,
     onDiscardAndExit: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSingleTap: () -> Unit = {}
 ) {
     val isNightMode = androidx.compose.foundation.isSystemInDarkTheme()
+    val latestOnSingleTap = rememberUpdatedState(onSingleTap)
 
     // Edits are held here and written only when the user taps Save. The old code overwrote the file on
     // every keystroke, which for .xlsx also flattened the workbook to one sheet of plain values.
@@ -472,6 +474,9 @@ fun CsvPreview(
             modifier = Modifier.fillMaxSize(),
             factory = { ctx ->
                 android.webkit.WebView(ctx).apply {
+                    if (!editable) {
+                        installSingleTapToggle(onSingleTap = { latestOnSingleTap.value() })
+                    }
                     settings.apply {
                         javaScriptEnabled = true
                         // The page and scripts come from file:///android_asset/, which is always readable.

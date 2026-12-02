@@ -13,7 +13,6 @@ import com.example.ui.preview.chrome.PreviewDialogHost
 import com.example.ui.preview.chrome.PreviewDialogState
 import com.example.ui.preview.chrome.PreviewDialogActions
 import com.example.ui.preview.chrome.PreviewWindowEffects
-import com.example.ui.preview.chrome.PreviewFocusPill
 import com.example.ui.preview.chrome.rememberPreviewScreenState
 import com.example.ui.preview.viewers.PreviewScreenSurface
 import com.example.ui.preview.viewers.*

@@ -30,10 +30,15 @@ import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.*
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -65,6 +70,12 @@ fun PreviewFloatingTray(
     onAction: (PreviewTrayAction) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val density = LocalDensity.current
+    val navBottomPx = WindowInsets.navigationBars.getBottom(density)
+    var latchedNavBottomPx by remember { mutableIntStateOf(navBottomPx) }
+    if (navBottomPx > 0) latchedNavBottomPx = navBottomPx
+    val navBottomDp = with(density) { latchedNavBottomPx.toDp() }
+
     AnimatedVisibility(
         visible = visible,
         enter = slideInVertically(tween(280, easing = FastOutSlowInEasing)) { it } + fadeIn(tween(280, easing = FastOutSlowInEasing)),
@@ -74,7 +85,7 @@ fun PreviewFloatingTray(
         Box(
             modifier = Modifier.fillMaxWidth().then(
                 if (liftForIme) Modifier.windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom))
-                else Modifier.navigationBarsPadding()
+                else Modifier.padding(bottom = navBottomDp)
             ).padding(bottom = 12.dp),
             contentAlignment = Alignment.Center
         ) {

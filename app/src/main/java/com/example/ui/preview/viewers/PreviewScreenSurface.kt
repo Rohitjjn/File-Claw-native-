@@ -1,6 +1,9 @@
 package com.example.ui.preview.viewers
 
 import android.content.Context
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
@@ -10,8 +13,10 @@ import androidx.compose.ui.*
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
+import kotlin.math.roundToInt
 import com.example.data.RecentFileEntity
 import com.example.data.SettingEntity
 import com.example.ui.component.DocumentOutlineParser
@@ -32,7 +37,6 @@ import com.example.ui.component.ViewerAppearancePrefs
 import com.example.ui.preview.viewers.PdfSearchSnapshot
 import com.example.ui.screens.InViewerSearchNavigation
 import com.example.ui.preview.viewers.PreviewLargeTextSearchEffects
-import com.example.ui.preview.chrome.PreviewFocusPill
 import com.example.ui.preview.viewers.PreviewContent
 import com.example.ui.preview.viewers.PreviewContentState
 import com.example.ui.preview.viewers.PreviewContentActions
@@ -86,20 +90,38 @@ internal fun PreviewScreenSurface(
         containerColor = previewCanvasColor,
         modifier = modifier.testTag("file_preview_screen")
     ) { innerPadding ->
-        val usesReaderGestures = activeFile?.extension?.lowercase() in setOf("pdf", "doc", "docx", "txt", "md")
+        val isDocxSurface = fileState is MainViewModel.FileContentState.DocxSuccess
+        val density = LocalDensity.current
+        val currentStatusTopPx = WindowInsets.statusBars.getTop(density)
+        var latchedStatusTopPx by remember { mutableIntStateOf(currentStatusTopPx) }
+        if (currentStatusTopPx > 0) latchedStatusTopPx = currentStatusTopPx
+        val defaultHeaderHeightPx = latchedStatusTopPx + with(density) { 65.dp.roundToPx() }
+        var measuredHeaderHeightPx by remember { mutableIntStateOf(0) }
+        val effectiveHeaderHeightPx = if (measuredHeaderHeightPx > 0) measuredHeaderHeightPx else defaultHeaderHeightPx
+        val focusChromeProgress by animateFloatAsState(
+            targetValue = if (screenState.isBarsVisible) 1f else 0f,
+            animationSpec = tween(280, easing = FastOutSlowInEasing),
+            label = "preview_focus_chrome"
+        )
+        val animatedHeaderOffsetPx = effectiveHeaderHeightPx * focusChromeProgress
+        val contentTopPaddingDp = if (!isDocxSurface) with(density) { animatedHeaderOffsetPx.roundToInt().toDp() } else 0.dp
+        val usesReaderGestures = (activeFile?.extension?.lowercase() in setOf("pdf", "docx", "txt", "md", "png", "jpg", "jpeg", "webp", "gif", "bmp")) ||
+            fileState is MainViewModel.FileContentState.PdfSuccess ||
+            fileState is MainViewModel.FileContentState.DocxSuccess ||
+            fileState is MainViewModel.FileContentState.ImageSuccess
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
                     if (!usesReaderGestures) {
-                        Modifier.pointerInput(activeFile?.path) {
-                            detectTapGestures(onDoubleTap = { screenState.isBarsVisible = !screenState.isBarsVisible })
-                        }
+                        if (!isEditMode) {
+                            Modifier.pointerInput(activeFile?.path) {
+                                detectTapGestures(onTap = { screenState.isBarsVisible = !screenState.isBarsVisible })
+                            }
+                        } else Modifier
                     } else Modifier
                 )
                 .background(previewCanvasColor)
-                // The header is layered over this full-size reader; its visibility never changes
-                // the reader's measured bounds, so entering focus mode cannot resize the content.
                 .padding(innerPadding)
         ) {
             PreviewContent(
@@ -130,7 +152,8 @@ internal fun PreviewScreenSurface(
                     pageJumpToken = screenState.pageJumpToken,
                     currentPdfPage = screenState.currentPdfPage,
                     totalPdfPages = screenState.totalPdfPages,
-                    docxViewerState = docxViewerState
+                    docxViewerState = docxViewerState,
+                    docxTopOffsetPx = animatedHeaderOffsetPx
                 ),
                 actions = PreviewContentActions(
                     onBack = handleBack,
@@ -183,7 +206,7 @@ internal fun PreviewScreenSurface(
                     onDocxRendererFallback = { fallback -> screenState.isDocxRenderFallback = fallback },
                     closePresentation = { viewModel.closeCurrentFile() }
                 ),
-                modifier = Modifier.fillMaxSize()
+                modifier = Modifier.fillMaxSize().padding(top = contentTopPaddingDp)
             )
 
             val isPdf = fileState is MainViewModel.FileContentState.PdfSuccess
@@ -388,13 +411,8 @@ internal fun PreviewScreenSurface(
                 hasOutline = activeFile?.extension?.lowercase() in setOf("md", "markdown", "txt") && !isEditMode,
                 isTextFile = activeFile?.extension?.lowercase() in setOf("txt", "md", "json", "xml", "html", "htm", "js", "ts", "css", "log", "yaml", "yml", "ini", "conf", "sh", "py", "java", "kt", "c", "cpp", "h", "sql", "csv", "tsv"),
                 focusRequester = searchFieldFocusRequester,
-                modifier = Modifier.align(Alignment.TopCenter)
-            )
-            PreviewFocusPill(
-                visible = !screenState.isBarsVisible,
-                onBack = handleBack,
-                onExitFocus = { screenState.isBarsVisible = true },
-                modifier = Modifier.align(Alignment.TopStart)
+                modifier = Modifier.align(Alignment.TopCenter),
+                onExpandedHeightPx = { measuredHeaderHeightPx = it }
             )
 
         }

@@ -107,6 +107,10 @@ test('DOCX pinch and pan are delegated to native Chromium WebView zoom', () => {
   assert.match(instrumentation, /fitReflowsAfterContainerResizeAndPreservesScrollRatio/);
   assert.match(gestures, /window\.__docxDoubleTapZoomActive=true/);
   assert.match(gestures, /window\.__docxDoubleTapZoomActive=false/);
+  assert.match(gestures, /PixelCopy\.request/);
+  assert.doesNotMatch(gestures, /webView\.draw\(/);
+  assert.doesNotMatch(gestures, /LAYER_TYPE_HARDWARE/);
+  assert.match(gestures, /zoomOutPivot\(/);
   assert.match(viewportFit, /function calculate\(viewportWidth, pageWidth, visualMargin = 12\)/);
   assert.match(html, /name="viewport" content="width=device-width, initial-scale=1\.0, minimum-scale=0\.5, maximum-scale=10\.0, user-scalable=yes"/);
   assert.match(html, /min-width:\s*0/);

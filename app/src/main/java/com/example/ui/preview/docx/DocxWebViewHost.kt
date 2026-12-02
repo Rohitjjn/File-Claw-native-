@@ -1,6 +1,7 @@
 package com.example.ui.preview.docx
 
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -32,6 +33,7 @@ internal fun DocxWebViewHost(
     next: Int,
     previous: Int,
     scrollToPage: Int?,
+    pageJumpToken: Int = 0,
     onVisualRender: (Long, Int, Int, Int, Int) -> Unit,
     onPageChanged: (Int, Int) -> Unit,
     onProgress: (Long, Long, Long) -> Unit,
@@ -45,6 +47,8 @@ internal fun DocxWebViewHost(
     var searchCursor by remember(generation) { mutableStateOf(DocxSearchController.Cursor()) }
     var viewerReady by remember(generation) { mutableStateOf(false) }
     var lastPage by remember(generation) { mutableStateOf<Int?>(null) }
+    var lastJumpToken by remember(generation) { mutableIntStateOf(-1) }
+    var lastThemeKey by remember(generation) { mutableStateOf<String?>(null) }
     val alive = remember(generation) { java.util.concurrent.atomic.AtomicBoolean(true) }
     AndroidView(
         modifier = modifier.fillMaxSize().clipToBounds(),
@@ -141,6 +145,7 @@ internal fun DocxWebViewHost(
                     },
                     onPageFinished = { page ->
                         if (alive.get() && page === web) {
+                            lastThemeKey = "$dark|$paper|$pagePaper|$ink|$edge"
                             page.evaluateJavascript(
                                 "DocxViewer.setTheme($dark,${org.json.JSONObject.quote(paper)},${org.json.JSONObject.quote(pagePaper)},${org.json.JSONObject.quote(ink)},${org.json.JSONObject.quote(edge)});", null
                             )
@@ -167,11 +172,19 @@ internal fun DocxWebViewHost(
             if (web.progress >= 100 && viewerReady) {
                 val plan = DocxSearchController.plan(searchCursor, searchQuery, next, previous)
                 searchCursor = plan.cursor
+                val themeKey = "$dark|$paper|$pagePaper|$ink|$edge"
+                val shouldApplyTheme = themeKey != lastThemeKey
+                if (shouldApplyTheme) lastThemeKey = themeKey
+                val shouldGoToPage = scrollToPage != null &&
+                    (pageJumpToken != lastJumpToken || (pageJumpToken == 0 && scrollToPage != lastPage))
                 val actions = buildString {
-                    append("DocxViewer.setTheme($dark,${org.json.JSONObject.quote(paper)},${org.json.JSONObject.quote(pagePaper)},${org.json.JSONObject.quote(ink)},${org.json.JSONObject.quote(edge)});")
-                    if (scrollToPage != null && scrollToPage != lastPage) {
+                    if (shouldApplyTheme) {
+                        append("DocxViewer.setTheme($dark,${org.json.JSONObject.quote(paper)},${org.json.JSONObject.quote(pagePaper)},${org.json.JSONObject.quote(ink)},${org.json.JSONObject.quote(edge)});")
+                    }
+                    if (shouldGoToPage) {
                         append("DocxViewer.goToPage($scrollToPage);")
                         lastPage = scrollToPage
+                        lastJumpToken = pageJumpToken
                     }
                     plan.commands.forEach { command ->
                         when (command) {

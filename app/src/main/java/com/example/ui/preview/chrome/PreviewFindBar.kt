@@ -61,13 +61,13 @@ internal fun ViewerFindBarHeader(
     onNext: () -> Unit
 ) {
     val glass = com.example.ui.theme.LocalGlass.current
-    Surface(color = glass.fillStrong, modifier = Modifier.fillMaxWidth()) {
+    Surface(color = MaterialTheme.colorScheme.surface, modifier = Modifier.fillMaxWidth()) {
         Column {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.padding(horizontal = 4.dp, vertical = 4.dp).height(48.dp)
+                modifier = Modifier.fillMaxWidth().height(64.dp).padding(horizontal = 4.dp)
             ) {
-                IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
+                IconButton(onClick = onClose, modifier = Modifier.size(48.dp)) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, "Close search", modifier = Modifier.size(20.dp))
                 }
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {

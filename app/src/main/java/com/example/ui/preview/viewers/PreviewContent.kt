@@ -52,6 +52,7 @@ data class PreviewContentState(
     val currentPdfPage: Int,
     val totalPdfPages: Int,
     val docxViewerState: DocxViewerState,
+    val docxTopOffsetPx: Float = 0f,
 )
 
 /** Explicit effects requested by a route; the renderer never reaches into the coordinator. */
@@ -271,6 +272,7 @@ fun PreviewContent(state: PreviewContentState, actions: PreviewContentActions, m
                                 notice = routedState.readOnlyReason
                                     ?: if (routedState.truncated) "Large file: showing the first ${routedState.rows.size} rows. Read-only, so nothing is lost on save." else null,
                                 onDiscardAndExit = actions.onBack,
+                                onSingleTap = actions.toggleBars,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -323,6 +325,8 @@ fun PreviewContent(state: PreviewContentState, actions: PreviewContentActions, m
                                 modifier = Modifier.fillMaxSize(),
                                 onPageChanged = actions.onPdfPageChanged,
                                 scrollToPage = state.scrollToPage,
+                                pageJumpToken = state.pageJumpToken,
+                                topContentOffsetPx = state.docxTopOffsetPx,
                                 onScrollProgressHandled = actions.onPdfScrollHandled,
                                 searchQuery = state.inViewerSearchQuery,
                                 searchTriggerNext = state.searchTriggerNext,
@@ -340,6 +344,7 @@ fun PreviewContent(state: PreviewContentState, actions: PreviewContentActions, m
                                 fileEntity = routedState.file,
                                 isNightMode = state.isDarkTheme,
                                 onClose = actions.closePresentation,
+                                onSingleTap = actions.toggleBars,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }
@@ -368,11 +373,11 @@ fun PreviewContent(state: PreviewContentState, actions: PreviewContentActions, m
                                 )
                             }
                         }
-                        is MainViewModel.FileContentState.SvgSuccess -> SvgViewer(routedState.file, Modifier.fillMaxSize())
+                        is MainViewModel.FileContentState.SvgSuccess -> SvgViewer(routedState.file, Modifier.fillMaxSize(), onSingleTap = actions.toggleBars)
                         is MainViewModel.FileContentState.SqliteSuccess -> SqliteViewer(routedState.file, Modifier.fillMaxSize())
                         is MainViewModel.FileContentState.FontSuccess -> FontViewer(routedState.file, Modifier.fillMaxSize())
-                        is MainViewModel.FileContentState.Model3dSuccess -> Model3dViewer(routedState.mesh, routedState.label, Modifier.fillMaxSize())
-                        is MainViewModel.FileContentState.HtmlSuccess -> HtmlStringViewer(routedState.html, Modifier.fillMaxSize())
+                        is MainViewModel.FileContentState.Model3dSuccess -> Model3dViewer(routedState.mesh, routedState.label, Modifier.fillMaxSize(), onSingleTap = actions.toggleBars)
+                        is MainViewModel.FileContentState.HtmlSuccess -> HtmlStringViewer(routedState.html, Modifier.fillMaxSize(), onSingleTap = actions.toggleBars)
                         else -> {
                             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                 Text("No file selected", color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f))

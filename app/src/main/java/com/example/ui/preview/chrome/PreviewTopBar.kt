@@ -7,23 +7,32 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.RowScope
-import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.unit.dp
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
 import com.example.ui.component.ClaudeAppBar
 
 /** Render-only header state and explicit actions shared by the filename and find modes. */
@@ -67,58 +76,82 @@ fun PreviewHeader(
     hasOutline: Boolean,
     isTextFile: Boolean,
     focusRequester: FocusRequester,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onExpandedHeightPx: (Int) -> Unit = {}
 ) {
+    val density = LocalDensity.current
+    val currentStatusTopPx = WindowInsets.statusBars.getTop(density)
+    var latchedStatusTopPx by remember { mutableIntStateOf(currentStatusTopPx) }
+    if (currentStatusTopPx > 0) latchedStatusTopPx = currentStatusTopPx
+    val statusTopDp = with(density) { latchedStatusTopPx.toDp() }
+    val opaqueHeaderColor = MaterialTheme.colorScheme.surface
+
     AnimatedVisibility(
         visible = state.visible,
         enter = slideInVertically(tween(280, easing = FastOutSlowInEasing)) { -it } + fadeIn(tween(280, easing = FastOutSlowInEasing)),
         exit = slideOutVertically(tween(280, easing = FastOutSlowInEasing)) { -it } + fadeOut(tween(280, easing = FastOutSlowInEasing)),
-        modifier = modifier.statusBarsPadding()
+        modifier = modifier
     ) {
-        if (state.searchOpen) {
-            ViewerFindBarHeader(
-                query = state.query,
-                onQueryChange = actions.onQueryChange,
-                onClose = actions.onCloseSearch,
-                onClear = actions.onClearSearch,
-                onKeyboardSearch = actions.onKeyboardSearch,
-                focusRequester = focusRequester,
-                isPdfSearch = state.isPdfSearch,
-                isLargeTextSearchable = state.isLargeTextSearchable,
-                isPdfSearchLoading = state.isPdfSearchLoading,
-                isFullTextLoading = state.isFullTextLoading,
-                pdfSearchError = state.pdfSearchError,
-                largeTextSearchError = state.largeTextSearchError,
-                totalMatchesCount = state.totalMatches,
-                searchResultsTruncated = state.searchResultsTruncated,
-                currentMatchIndex = state.currentMatchIndex,
-                pdfPageInfo = state.pdfPageInfo,
-                navigableMatchCount = state.navigableMatchCount,
-                onPrevious = actions.onPrevious,
-                onNext = actions.onNext
-            )
-        } else {
-            var expanded by remember { mutableStateOf(false) }
-            ClaudeAppBar(
-                title = state.title,
-                onNavIconClick = if (state.isEditMode) actions.onDiscardEdits else actions.onNavigation,
-                navIcon = if (state.isEditMode) Icons.Default.Close else Icons.AutoMirrored.Filled.ArrowBack,
-                actions = {
-                    IconButton(onClick = { expanded = true }) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "More Options")
-                    }
-                    PreviewOverflowMenu(
-                        expanded = expanded,
-                        onDismissRequest = { expanded = false },
-                        isPdf = isPdf,
-                        isDocx = isDocx,
-                        isEditMode = state.isEditMode,
-                        hasOutline = hasOutline,
-                        isTextFile = isTextFile,
-                        actions = actions.menu
+        Surface(
+            color = opaqueHeaderColor,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("preview_header")
+                .onSizeChanged { if (it.height > 0) onExpandedHeightPx(it.height) }
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = statusTopDp)
+            ) {
+                if (state.searchOpen) {
+                    ViewerFindBarHeader(
+                        query = state.query,
+                        onQueryChange = actions.onQueryChange,
+                        onClose = actions.onCloseSearch,
+                        onClear = actions.onClearSearch,
+                        onKeyboardSearch = actions.onKeyboardSearch,
+                        focusRequester = focusRequester,
+                        isPdfSearch = state.isPdfSearch,
+                        isLargeTextSearchable = state.isLargeTextSearchable,
+                        isPdfSearchLoading = state.isPdfSearchLoading,
+                        isFullTextLoading = state.isFullTextLoading,
+                        pdfSearchError = state.pdfSearchError,
+                        largeTextSearchError = state.largeTextSearchError,
+                        totalMatchesCount = state.totalMatches,
+                        searchResultsTruncated = state.searchResultsTruncated,
+                        currentMatchIndex = state.currentMatchIndex,
+                        pdfPageInfo = state.pdfPageInfo,
+                        navigableMatchCount = state.navigableMatchCount,
+                        onPrevious = actions.onPrevious,
+                        onNext = actions.onNext
+                    )
+                } else {
+                    var expanded by remember { mutableStateOf(false) }
+                    ClaudeAppBar(
+                        title = state.title,
+                        onNavIconClick = if (state.isEditMode) actions.onDiscardEdits else actions.onNavigation,
+                        navIcon = if (state.isEditMode) Icons.Default.Close else Icons.AutoMirrored.Filled.ArrowBack,
+                        surfaceColor = opaqueHeaderColor,
+                        windowInsets = WindowInsets(0, 0, 0, 0),
+                        actions = {
+                            IconButton(onClick = { expanded = true }) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "More Options")
+                            }
+                            PreviewOverflowMenu(
+                                expanded = expanded,
+                                onDismissRequest = { expanded = false },
+                                isPdf = isPdf,
+                                isDocx = isDocx,
+                                isEditMode = state.isEditMode,
+                                hasOutline = hasOutline,
+                                isTextFile = isTextFile,
+                                actions = actions.menu
+                            )
+                        }
                     )
                 }
-            )
+            }
         }
     }
 }

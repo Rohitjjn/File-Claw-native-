@@ -169,6 +169,8 @@ fun WebViewPreview(
     val isDark = MaterialTheme.colorScheme.background == com.example.ui.theme.ClaudeOnyx
     val bgColor = if (isDark) com.example.ui.theme.ClaudeOnyx else Color.White
 
+    val latestOnSingleTap = rememberUpdatedState(onSingleTap)
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -200,11 +202,13 @@ fun WebViewPreview(
                             @android.webkit.JavascriptInterface
                             fun performSingleTap() {
                                 mainHandler.post {
-                                    onSingleTap()
+                                    latestOnSingleTap.value()
                                 }
                             }
                         }, "Android")
                     }
+
+                    installSingleTapToggle(onSingleTap = { latestOnSingleTap.value() })
 
                     setBackgroundColor(if (isDark) 0xFF181715.toInt() else 0xFFFAF9F5.toInt())
                     webViewClient = object : android.webkit.WebViewClient() {
@@ -273,16 +277,59 @@ private fun loadLocalFileOnce(webView: android.webkit.WebView, path: String, all
     }
 }
 
+internal fun android.webkit.WebView.installSingleTapToggle(
+    isActive: () -> Boolean = { true },
+    onSingleTap: () -> Unit
+) {
+    val tapSlop = android.view.ViewConfiguration.get(context).scaledTouchSlop
+    var downX = 0f
+    var downY = 0f
+    val detector = android.view.GestureDetector(
+        context,
+        object : android.view.GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(e: android.view.MotionEvent): Boolean {
+                downX = e.x
+                downY = e.y
+                return true
+            }
+
+            override fun onSingleTapConfirmed(e: android.view.MotionEvent): Boolean {
+                if (!isActive()) return false
+                val dx = e.x - downX
+                val dy = e.y - downY
+                if (dx * dx + dy * dy > tapSlop * tapSlop) return false
+                val hitType = hitTestResult.type
+                val isInteractiveHit = hitType == android.webkit.WebView.HitTestResult.SRC_ANCHOR_TYPE ||
+                    hitType == android.webkit.WebView.HitTestResult.SRC_IMAGE_ANCHOR_TYPE ||
+                    hitType == android.webkit.WebView.HitTestResult.EDIT_TEXT_TYPE ||
+                    hitType == android.webkit.WebView.HitTestResult.EMAIL_TYPE ||
+                    hitType == android.webkit.WebView.HitTestResult.PHONE_TYPE ||
+                    hitType == android.webkit.WebView.HitTestResult.GEO_TYPE
+                if (!isInteractiveHit) {
+                    onSingleTap()
+                }
+                return false
+            }
+        }
+    )
+    setOnTouchListener { _, event ->
+        detector.onTouchEvent(event)
+        false
+    }
+}
+
 @Composable
 fun PptxPreviewWebView(
     base64Pptx: String,
     fileEntity: RecentFileEntity,
     isNightMode: Boolean,
     onClose: () -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSingleTap: () -> Unit = {}
 ) {
     var isWebViewLoading by remember(base64Pptx) { mutableStateOf(true) }
     var webViewRef by remember { mutableStateOf<android.webkit.WebView?>(null) }
+    val latestOnSingleTap = rememberUpdatedState(onSingleTap)
 
     val context = androidx.compose.ui.platform.LocalContext.current
 
@@ -291,6 +338,7 @@ fun PptxPreviewWebView(
             factory = { ctx ->
                 android.webkit.WebView(ctx).apply {
                     webViewRef = this
+                    installSingleTapToggle(onSingleTap = { latestOnSingleTap.value() })
                     settings.apply {
                         javaScriptEnabled = true
                         domStorageEnabled = true

@@ -44,11 +44,13 @@ fun ClaudeAppBar(
     onNavIconClick: (() -> Unit)? = null,
     navIcon: ImageVector? = Icons.Default.Menu,
     actions: @Composable RowScope.() -> Unit = {},
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    surfaceColor: Color? = null,
+    windowInsets: WindowInsets = WindowInsets.statusBars
 ) {
     val glass = com.example.ui.theme.LocalGlass.current
     Surface(
-        color = glass.fillStrong,
+        color = surfaceColor ?: glass.fillStrong,
         modifier = modifier
             .testTag("claude_app_bar")
             .fillMaxWidth()
@@ -82,7 +84,7 @@ fun ClaudeAppBar(
                     navigationIconContentColor = MaterialTheme.colorScheme.onSurface,
                     actionIconContentColor = MaterialTheme.colorScheme.onSurface
                 ),
-                windowInsets = WindowInsets.statusBars
+                windowInsets = windowInsets
             )
             androidx.compose.material3.HorizontalDivider(color = glass.strokeEnd)
         }

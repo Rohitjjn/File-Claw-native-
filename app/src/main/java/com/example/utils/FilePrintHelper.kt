@@ -30,6 +30,12 @@ object FilePrintHelper {
     private val activeWebViews = mutableSetOf<WebView>()
     private val mainHandler = Handler(Looper.getMainLooper())
 
+    private tailrec fun Context.findActivity(): android.app.Activity? = when (this) {
+        is android.app.Activity -> this
+        is android.content.ContextWrapper -> baseContext.findActivity()
+        else -> null
+    }
+
     private fun escapeHtml(text: String): String = text
         .replace("&", "&amp;")
         .replace("<", "&lt;")
@@ -42,13 +48,14 @@ object FilePrintHelper {
         pdfFile: File,
         jobName: String = "FileClaw_Document"
     ) {
-        val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+        val uiContext: Context = context.findActivity() ?: context
+        val printManager = uiContext.getSystemService(Context.PRINT_SERVICE) as? PrintManager
         if (printManager == null) {
-            android.widget.Toast.makeText(context, "Print service is not available on this device", android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(uiContext, "Print service is not available on this device", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
         if (!pdfFile.exists() || pdfFile.length() == 0L) {
-            android.widget.Toast.makeText(context, "Cannot print: PDF file is empty or missing", android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(uiContext, "Cannot print: PDF file is empty or missing", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
 
@@ -105,7 +112,7 @@ object FilePrintHelper {
                         .build()
                 )
             } catch (e: Exception) {
-                android.widget.Toast.makeText(context, "Print failed: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(uiContext, "Print failed: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -115,7 +122,8 @@ object FilePrintHelper {
         webView: WebView,
         jobName: String = "FileClaw_Document"
     ) {
-        val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
+        val uiContext: Context = context.findActivity() ?: context
+        val printManager = uiContext.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
         mainHandler.post {
             val printAdapter = webView.createPrintDocumentAdapter(jobName)
             printManager.print(
@@ -134,13 +142,15 @@ object FilePrintHelper {
         docxFile: File,
         title: String
     ) {
-        val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+        val hostActivity = context.findActivity()
+        val uiContext: Context = hostActivity ?: context
+        val printManager = uiContext.getSystemService(Context.PRINT_SERVICE) as? PrintManager
         if (printManager == null) {
-            android.widget.Toast.makeText(context, "Print service is not available on this device", android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(uiContext, "Print service is not available on this device", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
         if (!docxFile.exists() || docxFile.length() == 0L) {
-            android.widget.Toast.makeText(context, "Cannot print: File is empty or missing", android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(uiContext, "Cannot print: File is empty or missing", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
         DocxPreviewDiagnostics.log(
@@ -151,13 +161,26 @@ object FilePrintHelper {
         mainHandler.post {
             var createdWebView: WebView? = null
             try {
-                val tempWebView = WebView(context)
-                // The print WebView is intentionally detached, but renderer readiness
-                // now checks a real viewport. Give it the device display bounds before
-                // loading so layout/visibility metrics are meaningful in print mode.
-                val displayMetrics = context.resources.displayMetrics
-                val viewportWidthPx = displayMetrics.widthPixels.coerceAtLeast(1)
-                val viewportHeightPx = displayMetrics.heightPixels.coerceAtLeast(1)
+                val tempWebView = WebView(uiContext)
+                // Attach the print WebView invisibly to the Activity content root so Chromium
+                // ticks requestAnimationFrame and commits visual states instead of throttling a
+                // detached WebView.
+                val contentRoot = hostActivity?.findViewById<android.view.ViewGroup>(android.R.id.content)
+                val displayMetrics = uiContext.resources.displayMetrics
+                val viewportWidthPx = (contentRoot?.width?.takeIf { it > 0 } ?: displayMetrics.widthPixels).coerceAtLeast(1)
+                val viewportHeightPx = (contentRoot?.height?.takeIf { it > 0 } ?: displayMetrics.heightPixels).coerceAtLeast(1)
+                if (contentRoot != null) {
+                    tempWebView.alpha = 0f
+                    tempWebView.isFocusable = false
+                    tempWebView.isFocusableInTouchMode = false
+                    tempWebView.isClickable = false
+                    tempWebView.importantForAccessibility = android.view.View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
+                    contentRoot.addView(
+                        tempWebView,
+                        0,
+                        android.widget.FrameLayout.LayoutParams(viewportWidthPx, viewportHeightPx)
+                    )
+                }
                 val widthSpec = android.view.View.MeasureSpec.makeMeasureSpec(
                     viewportWidthPx, android.view.View.MeasureSpec.EXACTLY
                 )
@@ -177,7 +200,7 @@ object FilePrintHelper {
                 )
 
                 val docxAssetLoader = androidx.webkit.WebViewAssetLoader.Builder()
-                    .addPathHandler("/assets/", androidx.webkit.WebViewAssetLoader.AssetsPathHandler(context))
+                    .addPathHandler("/assets/", androidx.webkit.WebViewAssetLoader.AssetsPathHandler(uiContext))
                     .addPathHandler("/docx-src/", object : androidx.webkit.WebViewAssetLoader.PathHandler {
                         override fun handle(path: String): android.webkit.WebResourceResponse? {
                             if (path != "document.docx") return null
@@ -216,14 +239,16 @@ object FilePrintHelper {
                     })
                     .build()
 
-                tempWebView.setInitialScale(100)
+                // Match the preview's wide viewport settings without locking a fixed pixel scale,
+                // which would shrink CSS visualViewport.scale to 1/density on high-DPI displays
+                // and fail DocxPrintLayoutPolicy.isReadyForPrint().
                 tempWebView.settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
                     builtInZoomControls = false
                     displayZoomControls = false
                     setSupportZoom(false)
-                    useWideViewPort = false
+                    useWideViewPort = true
                     loadWithOverviewMode = false
                     allowFileAccess = false
                     allowContentAccess = false
@@ -243,6 +268,8 @@ object FilePrintHelper {
                 var fallbackPageLoaded = false
                 var released = false
                 var cleanupWatchdog: Runnable? = null
+                var timeoutRunnable: Runnable? = null
+                var visualStateTimeoutRunnable: Runnable? = null
                 val fallbackJob = kotlinx.coroutines.SupervisorJob()
                 val fallbackScope = kotlinx.coroutines.CoroutineScope(
                     fallbackJob + kotlinx.coroutines.Dispatchers.Main.immediate
@@ -251,12 +278,15 @@ object FilePrintHelper {
                 fun cleanupOnMain() {
                     if (released) return
                     released = true
+                    timeoutRunnable?.let(mainHandler::removeCallbacks)
+                    visualStateTimeoutRunnable?.let(mainHandler::removeCallbacks)
                     cleanupWatchdog?.let(mainHandler::removeCallbacks)
                     fallbackJob.cancel()
                     activeWebViews.remove(tempWebView)
                     tempWebView.stopLoading()
-            tempWebView.removeJavascriptInterface("DocxBridge")
-            tempWebView.destroy()
+                    tempWebView.removeJavascriptInterface("DocxBridge")
+                    (tempWebView.parent as? android.view.ViewGroup)?.removeView(tempWebView)
+                    tempWebView.destroy()
                 }
 
                 fun cleanup() {
@@ -276,6 +306,8 @@ object FilePrintHelper {
                 fun submitWebViewForPrint() {
                     if (released || printSubmitted) return
                     printSubmitted = true
+                    timeoutRunnable?.let(mainHandler::removeCallbacks)
+                    visualStateTimeoutRunnable?.let(mainHandler::removeCallbacks)
                     val delegate = tempWebView.createPrintDocumentAdapter(title)
                     val adapter = object : PrintDocumentAdapter() {
                         override fun onStart() = delegate.onStart()
@@ -314,10 +346,13 @@ object FilePrintHelper {
                         )
                         if (!released) scheduleCleanupWatchdog()
                     } catch (error: Exception) {
+                        val shouldToast = !released
                         cleanup()
-                        android.widget.Toast.makeText(
-                            context, "Print failed: ${error.message}", android.widget.Toast.LENGTH_SHORT
-                        ).show()
+                        if (shouldToast) {
+                            android.widget.Toast.makeText(
+                                uiContext, "Print failed: ${error.message}", android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     }
                 }
 
@@ -378,11 +413,13 @@ object FilePrintHelper {
                             }
                         }
                         tempWebView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
-                        android.widget.Toast.makeText(
-                            context,
-                            "Printed with bounded text recovery ($reason)",
-                            android.widget.Toast.LENGTH_SHORT
-                        ).show()
+                        if (!released) {
+                            android.widget.Toast.makeText(
+                                uiContext,
+                                "Printed with bounded text recovery ($reason)",
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
                     }
                 }
 
@@ -391,7 +428,7 @@ object FilePrintHelper {
                     if (printSubmitted || printPreparing || released) return
                     printPreparing = true
                     tempWebView.evaluateJavascript("JSON.stringify(DocxViewer.prepareForPrint())") { encoded ->
-                        if (released) return@evaluateJavascript
+                        if (released || printSubmitted) return@evaluateJavascript
                         val prepared = runCatching {
                             org.json.JSONObject(org.json.JSONTokener(encoded).nextValue().toString())
                         }.getOrNull()
@@ -418,12 +455,21 @@ object FilePrintHelper {
                             fallbackTextPrint("Print layout did not reach full-width 100% scale")
                             return@evaluateJavascript
                         }
+                        val visualCommitted = java.util.concurrent.atomic.AtomicBoolean(false)
+                        fun completeVisualPrint() {
+                            if (!visualCommitted.compareAndSet(false, true)) return
+                            visualStateTimeoutRunnable?.let(mainHandler::removeCallbacks)
+                            printPreparing = false
+                            submitWebViewForPrint()
+                        }
+                        val fallbackVisual = Runnable { completeVisualPrint() }
+                        visualStateTimeoutRunnable = fallbackVisual
+                        mainHandler.postDelayed(fallbackVisual, 700L)
                         tempWebView.postVisualStateCallback(
                             ++printVisualStateRequestId,
                             object : WebView.VisualStateCallback() {
                                 override fun onComplete(requestId: Long) {
-                                    printPreparing = false
-                                    submitWebViewForPrint()
+                                    completeVisualPrint()
                                 }
                             }
                         )
@@ -497,7 +543,10 @@ object FilePrintHelper {
                             "webview_lifecycle", "mode" to "print", "lifecycle" to "page_finished",
                             "url" to (url ?: "")
                         )
-                        view?.evaluateJavascript("DocxViewer.setTheme(false);", null)
+                        view?.evaluateJavascript(
+                            "DocxViewer.setTheme(false, '#ffffff', '#ffffff', '#141413', '#e6dfd8');",
+                            null
+                        )
                     }
 
                     override fun shouldOverrideUrlLoading(
@@ -548,9 +597,11 @@ object FilePrintHelper {
                     }
                 }
 
-                mainHandler.postDelayed({
-                    if (!printSubmitted) fallbackTextPrint("Format timeout")
-                }, 12000)
+                val formatTimeout = Runnable {
+                    if (!printSubmitted && !released) fallbackTextPrint("Format timeout")
+                }
+                timeoutRunnable = formatTimeout
+                mainHandler.postDelayed(formatTimeout, 12000)
                 tempWebView.loadUrl(
                     "https://appassets.androidplatform.net/assets/docx_viewer/index.html?print=1&generation=1&file=" +
                         android.net.Uri.encode("https://appassets.androidplatform.net/docx-src/document.docx")
@@ -559,9 +610,10 @@ object FilePrintHelper {
                 createdWebView?.let { webView ->
                     activeWebViews.remove(webView)
                     runCatching { webView.stopLoading() }
+                    runCatching { (webView.parent as? android.view.ViewGroup)?.removeView(webView) }
                     runCatching { webView.destroy() }
                 }
-                android.widget.Toast.makeText(context, "Print initialization error: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+                android.widget.Toast.makeText(uiContext, "Print initialization error: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
             }
         }
     }
@@ -571,9 +623,10 @@ object FilePrintHelper {
         markdownContent: String,
         title: String
     ) {
-        val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+        val uiContext: Context = context.findActivity() ?: context
+        val printManager = uiContext.getSystemService(Context.PRINT_SERVICE) as? PrintManager
         if (printManager == null) {
-            android.widget.Toast.makeText(context, "Print service is not available on this device", android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(uiContext, "Print service is not available on this device", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
         mainHandler.post {
@@ -616,7 +669,7 @@ object FilePrintHelper {
                     </html>
                 """.trimIndent()
 
-                val tempWebView = WebView(context)
+                val tempWebView = WebView(uiContext)
                 activeWebViews.add(tempWebView)
                 tempWebView.webViewClient = object : WebViewClient() {
                     override fun onPageFinished(view: WebView?, url: String?) {
@@ -638,7 +691,7 @@ object FilePrintHelper {
                 tempWebView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
             } catch (e: Exception) {
                 // Fallback to text
-                printTextOrMarkdown(context, markdownContent, title)
+                printTextOrMarkdown(uiContext, markdownContent, title)
             }
         }
     }
@@ -648,13 +701,14 @@ object FilePrintHelper {
         content: String,
         title: String
     ) {
-        val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+        val uiContext: Context = context.findActivity() ?: context
+        val printManager = uiContext.getSystemService(Context.PRINT_SERVICE) as? PrintManager
         if (printManager == null) {
-            android.widget.Toast.makeText(context, "Print service is not available on this device", android.widget.Toast.LENGTH_SHORT).show()
+            android.widget.Toast.makeText(uiContext, "Print service is not available on this device", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
         mainHandler.post {
-            val tempWebView = WebView(context)
+            val tempWebView = WebView(uiContext)
             activeWebViews.add(tempWebView)
 
             val escaped = escapeHtml(content)
@@ -729,9 +783,10 @@ object FilePrintHelper {
         imageFile: File,
         title: String
     ) {
-        val printManager = context.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
+        val uiContext: Context = context.findActivity() ?: context
+        val printManager = uiContext.getSystemService(Context.PRINT_SERVICE) as? PrintManager ?: return
         mainHandler.post {
-            val tempWebView = WebView(context)
+            val tempWebView = WebView(uiContext)
             activeWebViews.add(tempWebView)
             val imageUri = android.net.Uri.fromFile(imageFile).toString()
             val html = """

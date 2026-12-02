@@ -312,8 +312,10 @@
                 const y = tapY / (density * viewport.scale) + viewport.offsetTop - (documentRect.top - scrollerRect.top);
                 const dx = anchorX - x;
                 const dy = anchorY - y;
-                els.scroller.scrollLeft += dx;
-                els.scroller.scrollTop += dy;
+                if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
+                    els.scroller.scrollLeft += dx;
+                    els.scroller.scrollTop += dy;
+                }
                 window.__docxAnchorCorrection = {
                     x, y, dx, dy, scrollLeft: els.scroller.scrollLeft, scrollTop: els.scroller.scrollTop,
                     maxScrollTop: els.scroller.scrollHeight - els.scroller.clientHeight, scale: viewport.scale

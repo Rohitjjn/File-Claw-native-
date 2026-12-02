@@ -9,6 +9,7 @@ import android.widget.TextView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -269,7 +271,12 @@ fun FontViewer(fileEntity: RecentFileEntity, modifier: Modifier = Modifier) {
 // ---------------------------------------------------------------------------------------------
 
 @Composable
-fun Model3dViewer(mesh: Mesh, label: String, modifier: Modifier = Modifier) {
+fun Model3dViewer(
+    mesh: Mesh,
+    label: String,
+    modifier: Modifier = Modifier,
+    onSingleTap: () -> Unit = {}
+) {
     var rotX by remember { mutableStateOf(-0.5f) }
     var rotY by remember { mutableStateOf(0.6f) }
     var zoom by remember { mutableStateOf(1f) }
@@ -277,10 +284,14 @@ fun Model3dViewer(mesh: Mesh, label: String, modifier: Modifier = Modifier) {
     val wire = MaterialTheme.colorScheme.primary
     val maxDrawn = 25_000
     val stride = remember(mesh) { max(1, mesh.triangleCount / maxDrawn) }
+    val latestOnSingleTap = rememberUpdatedState(onSingleTap)
 
     Box(
         modifier = modifier
             .fillMaxSize()
+            .pointerInput(Unit) {
+                detectTapGestures(onTap = { latestOnSingleTap.value() })
+            }
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, z, _ ->
                     rotY += pan.x * 0.01f
@@ -357,13 +368,18 @@ private fun hardenedWebView(ctx: android.content.Context): WebView = WebView(ctx
 }
 
 @Composable
-fun SvgViewer(fileEntity: RecentFileEntity, modifier: Modifier = Modifier) {
+fun SvgViewer(
+    fileEntity: RecentFileEntity,
+    modifier: Modifier = Modifier,
+    onSingleTap: () -> Unit = {}
+) {
     val maxBytes = 5L * 1024 * 1024
     val file = File(fileEntity.path)
     if (file.length() > maxBytes) {
         NoticeBanner("This SVG is larger than ${humanSize(maxBytes)} and was not rendered.", modifier)
         return
     }
+    val latestOnSingleTap = rememberUpdatedState(onSingleTap)
     val isDark = MaterialTheme.colorScheme.background.let { it.red + it.green + it.blue < 1.5f }
     val page = remember(fileEntity.path, isDark) {
         // An <img> never runs scripts embedded in the SVG, unlike inlining the markup.
@@ -374,13 +390,22 @@ fun SvgViewer(fileEntity: RecentFileEntity, modifier: Modifier = Modifier) {
     }
     AndroidView(
         modifier = modifier.fillMaxSize(),
-        factory = { ctx -> hardenedWebView(ctx) },
+        factory = { ctx ->
+            hardenedWebView(ctx).apply {
+                installSingleTapToggle(onSingleTap = { latestOnSingleTap.value() })
+            }
+        },
         update = { it.loadDataWithBaseURL(null, page, "text/html", "UTF-8", null) }
     )
 }
 
 @Composable
-fun HtmlStringViewer(html: String, modifier: Modifier = Modifier) {
+fun HtmlStringViewer(
+    html: String,
+    modifier: Modifier = Modifier,
+    onSingleTap: () -> Unit = {}
+) {
+    val latestOnSingleTap = rememberUpdatedState(onSingleTap)
     val isDark = MaterialTheme.colorScheme.background.let { it.red + it.green + it.blue < 1.5f }
     val page = remember(html, isDark) {
         val bg = if (isDark) "#181715" else "#faf9f5"
@@ -392,7 +417,11 @@ fun HtmlStringViewer(html: String, modifier: Modifier = Modifier) {
     }
     AndroidView(
         modifier = modifier.fillMaxSize(),
-        factory = { ctx -> hardenedWebView(ctx) },
+        factory = { ctx ->
+            hardenedWebView(ctx).apply {
+                installSingleTapToggle(onSingleTap = { latestOnSingleTap.value() })
+            }
+        },
         update = { it.loadDataWithBaseURL(null, page, "text/html", "UTF-8", null) }
     )
 }

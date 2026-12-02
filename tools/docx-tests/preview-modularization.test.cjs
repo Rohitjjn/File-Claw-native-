@@ -26,7 +26,6 @@ const chromeFiles = [
   'PreviewFloatingTray.kt',
   'PreviewDialogs.kt',
   'PreviewWindowEffects.kt',
-  'PreviewFocusPill.kt',
   'PreviewScreenState.kt'
 ];
 
@@ -60,7 +59,8 @@ test('shared preview chrome is extracted and composed through explicit component
   assert.match(surface(), /PreviewFloatingTray\(/);
   assert.match(surface(), /PreviewContent\(/);
   assert.match(surface(), /PreviewDialogHost\(/);
-  assert.match(surface(), /PreviewFocusPill\(/);
+  assert.doesNotMatch(surface(), /PreviewFocusPill\(/);
+  assert.equal(fs.existsSync(path.join(java, 'preview/chrome/PreviewFocusPill.kt')), false);
   assert.match(source(), /rememberPreviewScreenState\(/);
   assert.match(source(), /PreviewLargeTextSearchEffects\(/);
   assert.ok(fs.existsSync(path.join(java, 'preview/operations/PreviewTextOperations.kt')));
