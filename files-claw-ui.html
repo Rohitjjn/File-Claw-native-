@@ -3,650 +3,1776 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Files Claw — Home</title>
+<title>Files Claw — Native UI</title>
 <style>
 /* ==========================================================================
-   Files Claw · Home screen concept
-   Single-screen redesign. No features, no navigation, no external requests.
-   Design: manila paper + ink + clay, one claw-slash motif, grotesk type.
+   Files Claw · single-file native UI port
+   Tokens transcribed from ui/theme/Color.kt, Glass.kt, Type.kt, Theme.kt
+   UI + mock data only. No features, no network, no storage.
 ========================================================================== */
 :root{
-  --paper:#EDE6D8;
-  --paper-raised:#F6F1E7;
-  --ink:#17150F;
-  --ink-soft:#5C564A;
-  --ink-faint:#8B8474;
-  --clay:#B84A2E;
-  --clay-deep:#96391F;
-  --bone:#F8F5EE;
-  --line:#D8CFBC;
-  --line-soft:#E2D9C6;
-  --desk:#1B1813;
-  --desk-line:#353026;
-  --on-desk:#F3EDE0;
-  --desk-muted:#A79C88;
-  --pdf:#B3402F; --sheet:#2E7D6B; --image:#3B6E9E; --code:#7A5196; --archive:#8A6B3D; --audio:#B0782A;
-  --shadow:0 18px 40px -18px rgba(23,21,15,.45);
-  --r-sm:8px; --r-md:14px; --r-lg:22px;
+  --bg:#FAF9F5; --surface:#FAF9F5; --text:#141413; --muted:#6C6A64;
+  --primary:#CC785C; --primary-active:#A9583E; --outline:#E6DFD8;
+  --surface-variant:#EFE9DE; --on-primary:#FFFFFF; --error:#BA1A1A;
+  --glass-fill:rgba(255,255,255,.62); --glass-strong:rgba(255,255,255,.82);
+  --glass-stroke:rgba(255,255,255,.95); --glass-stroke-end:rgba(204,120,92,.20);
+  --sheen:rgba(255,255,255,.55);
+  --glow-a:rgba(204,120,92,.22); --glow-b:rgba(232,165,90,.18); --glow-c:rgba(185,166,217,.16);
+  --amber:#E5A93C; --amber-dark:#D49228; --code-bg:#181715; --code-inner:#1F1E1B;
+  --shadow:0 10px 30px rgba(20,20,19,.16); --status-h:26px; --appbar-h:64px;
 }
 html[data-theme="dark"]{
-  --paper:#16130F;
-  --paper-raised:#1E1A14;
-  --ink:#F0E9DB;
-  --ink-soft:#B4A995;
-  --ink-faint:#7E7565;
-  --clay:#D06A48;
-  --clay-deep:#B84A2E;
-  --bone:#F8F5EE;
-  --line:#353026;
-  --line-soft:#28241C;
-  --desk:#0C0A07;
-  --desk-line:#2C271E;
-  --shadow:0 18px 40px -18px rgba(0,0,0,.7);
+  --bg:#181715; --surface:#252320; --text:#FAF9F5; --muted:#A09D96;
+  --primary:#CC785C; --primary-active:#E8A55A; --outline:#2D2C2A;
+  --surface-variant:#1F1E1B; --on-primary:#FFFFFF; --error:#FFB4AB;
+  --glass-fill:rgba(43,41,38,.58); --glass-strong:rgba(50,48,44,.82);
+  --glass-stroke:rgba(255,255,255,.18); --glass-stroke-end:rgba(255,255,255,.04);
+  --sheen:rgba(255,255,255,.07);
+  --glow-a:rgba(204,120,92,.28); --glow-b:rgba(232,165,90,.14); --glow-c:rgba(107,127,215,.14);
+  --shadow:0 12px 34px rgba(0,0,0,.5);
 }
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
-html,body{margin:0;padding:0;min-height:100%}
+html,body{margin:0;padding:0;height:100%;overscroll-behavior:none}
 body{
-  font-family:"Helvetica Neue",Helvetica,"Segoe UI",Roboto,Arial,sans-serif;
-  background:#C9C2B2;
-  color:var(--ink);
-  display:grid;
-  place-items:center;
-  font-size:15px;
-  line-height:1.45;
-  font-variant-numeric:tabular-nums;
-  transition:background .25s ease;
+  font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+  background:#D8D4CC;color:var(--text);display:grid;place-items:center;font-size:14px;line-height:1.35;
 }
-html[data-theme="dark"] body{background:#080705}
+html[data-theme="dark"] body{background:#0A0908}
 button{font:inherit;color:inherit;border:0;background:none;cursor:pointer}
-button:focus-visible{outline:2px solid var(--clay);outline-offset:3px}
-.icon{width:22px;height:22px;fill:currentColor;display:block;flex:none}
-.icon.sm{width:18px;height:18px}
-.icon.lg{width:28px;height:28px}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--primary);outline-offset:2px}
+input,textarea{font:inherit;color:inherit}
+.icon{width:22px;height:22px;fill:currentColor;flex:none;display:inline-block;vertical-align:middle}
+.icon.sm{width:18px;height:18px}.icon.lg{width:28px;height:28px}.icon.xl{width:42px;height:42px}
+.serif{font-family:Georgia,"Times New Roman",serif;font-weight:400;letter-spacing:-.02em}
 
-/* ------------------------------- phone shell ----------------------------- */
-.phone{
-  position:relative;
-  width:100%;
-  min-height:100dvh;
-  background:var(--paper);
-  overflow:hidden;
-  display:flex;
-  flex-direction:column;
+/* ------------------------------- device shell ------------------------------ */
+.phone{position:relative;width:100vw;height:100dvh;background:var(--bg);overflow:hidden;isolation:isolate}
+@media(min-width:520px) and (min-height:760px){
+  .phone{width:420px;height:min(880px,94vh);border:9px solid #191816;border-radius:42px;
+    box-shadow:0 30px 80px rgba(20,20,19,.35),0 0 0 2px #3A3833}
 }
-@media(min-width:520px) and (min-height:780px){
-  .phone{
-    width:412px;
-    min-height:0;
-    height:min(880px,94vh);
-    border-radius:36px;
-    border:8px solid #14120E;
-    box-shadow:0 34px 90px -20px rgba(0,0,0,.55),0 0 0 1px #3A352B;
-  }
-}
-.statusbar{
-  height:28px;
-  flex:none;
-  display:flex;
-  align-items:center;
-  justify-content:space-between;
-  padding:0 18px;
-  font-size:11px;
-  font-weight:700;
-  letter-spacing:.02em;
-  color:var(--ink);
-}
-.statusbar .sicons{display:flex;gap:6px;align-items:center}
-.statusbar .icon{width:13px;height:13px}
+.statusbar{height:var(--status-h);display:flex;align-items:center;justify-content:space-between;
+  padding:0 14px 0 18px;font-size:11px;font-weight:700;background:var(--surface);
+  position:relative;z-index:60;flex:none}
+.statusbar .sicons{display:flex;gap:5px;align-items:center;opacity:.85}
+.statusbar .sicons svg{width:13px;height:13px;fill:currentColor}
+#viewport{position:absolute;inset:var(--status-h) 0 0;overflow:hidden;background:var(--bg)}
+.screen{position:absolute;inset:0;display:flex;flex-direction:column;background:var(--bg);
+  animation:screenIn .16s ease-out}
+@keyframes screenIn{from{opacity:.35;transform:scale(.985)}to{opacity:1;transform:scale(1)}}
+.scroll{flex:1;overflow-y:auto;overflow-x:hidden;scrollbar-width:none;overscroll-behavior:contain}
+.scroll::-webkit-scrollbar{display:none}
 
-/* ------------------------------- app bar --------------------------------- */
-.appbar{
-  flex:none;
-  display:flex;
-  align-items:center;
-  gap:12px;
-  padding:12px 18px 14px;
-  border-bottom:1px solid var(--line);
-}
-.brand{display:flex;align-items:center;gap:10px;min-width:0}
-.clawmark{width:30px;height:30px;color:var(--clay);flex:none}
-.clawmark path{stroke-dasharray:40;stroke-dashoffset:40;animation:draw .7s .1s ease forwards}
-@keyframes draw{to{stroke-dashoffset:0}}
-.wordmark{
-  font-size:19px;
-  font-weight:800;
-  letter-spacing:-.035em;
-  line-height:1;
-}
-.wordmark span{color:var(--clay)}
-.appbar .spacer{flex:1}
-.icon-btn{
-  width:40px;height:40px;
-  display:grid;place-items:center;
-  border-radius:50%;
-  color:var(--ink-soft);
-  transition:background .15s ease,color .15s ease;
-  flex:none;
-}
-.icon-btn:hover{background:var(--line-soft);color:var(--ink)}
-.icon-btn:active{transform:scale(.93)}
+/* ------------------------------- app bar / chrome -------------------------- */
+.appbar{min-height:var(--appbar-h);display:flex;align-items:center;gap:2px;padding:0 4px;
+  background:var(--glass-strong);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+  border-bottom:1px solid var(--glass-stroke-end);position:relative;z-index:20;flex:none}
+.appbar.solid{background:var(--surface);backdrop-filter:none;-webkit-backdrop-filter:none}
+.appbar .title{flex:1;font-size:20px;font-weight:700;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;padding:0 4px;letter-spacing:-.2px;line-height:1.25}
+.find-field{flex:1;min-width:0;display:flex;align-items:center;height:40px;padding:0 4px 0 10px;border-radius:20px;
+  background:color-mix(in srgb,var(--surface-variant) 55%,transparent);border:1px solid color-mix(in srgb,var(--outline) 60%,transparent)}
+.find-field input{flex:1;min-width:0;border:0;outline:0;background:transparent;font-size:14px;color:var(--text)}
+.match-badge{border-radius:10px;padding:5px 8px;font-size:11px;font-weight:800;white-space:nowrap;
+  background:color-mix(in srgb,var(--surface-variant) 65%,transparent);color:var(--muted)}
+.match-badge.hit{background:rgba(204,120,92,.16);color:var(--primary)}
+.syntax-glass{--code-bg:#1E1E1E;--code-inner:#1E1E1E;--doc-code-fg:#D4D4D4}
+.syntax-nord{--code-bg:#2E3440;--code-inner:#2E3440;--doc-code-fg:#D8DEE9}
+.syntax-parchment{--code-bg:#FBF0D9;--code-inner:#FBF0D9;--doc-code-fg:#433422}
+.icon-btn{width:42px;height:42px;border-radius:50%;display:inline-grid;place-items:center;
+  color:var(--text);flex:none;transition:background .15s,transform .1s}
+.icon-btn:active{background:rgba(128,128,128,.18);transform:scale(.92)}
+.icon-btn.primary{color:var(--primary)}
+.icon-btn:disabled{opacity:.3}
+.hairline{height:1px;background:var(--outline);border:0;margin:0;flex:none}
 
-/* ------------------------------- scroll body ----------------------------- */
-.body{flex:1;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:none}
-.body::-webkit-scrollbar{display:none}
-.wrap{padding:20px 18px 120px;display:flex;flex-direction:column;gap:26px}
+/* ------------------------------- primitives -------------------------------- */
+.glass-backdrop{position:absolute;inset:0;background:var(--bg);overflow:hidden}
+.glass-backdrop::before{content:"";position:absolute;inset:0;pointer-events:none;background:
+  radial-gradient(circle at 5% 4%,var(--glow-a),transparent 62%),
+  radial-gradient(circle at 98% 40%,var(--glow-b),transparent 58%),
+  radial-gradient(circle at 30% 102%,var(--glow-c),transparent 62%)}
+.card{position:relative;border-radius:16px;padding:16px;overflow:hidden;
+  background:linear-gradient(180deg,var(--sheen),transparent 46%),var(--glass-fill);
+  border:1px solid var(--glass-stroke);box-shadow:inset 0 0 0 1px var(--glass-stroke-end)}
+.card.clickable{cursor:pointer;transition:transform .12s}
+.card.clickable:active{transform:scale(.985)}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;min-height:42px;
+  padding:10px 20px;border-radius:8px;background:var(--primary);color:var(--on-primary);
+  font-weight:600;font-size:14px;box-shadow:0 1px 2px rgba(20,20,19,.08);transition:filter .15s,transform .1s}
+.btn:active{filter:brightness(.92);transform:scale(.98)}
+.btn.tonal{background:var(--surface-variant);color:var(--primary);box-shadow:none}
+.btn.text{background:transparent;color:var(--primary);min-height:36px;padding:6px 12px;box-shadow:none}
+.btn.outline{background:transparent;border:1px solid var(--outline);color:var(--primary);box-shadow:none}
+.btn.danger{background:var(--error);color:#fff}
+.btn.small{min-height:32px;padding:6px 14px;font-size:12px;border-radius:10px}
+.chip{display:inline-flex;align-items:center;gap:6px;min-height:32px;padding:6px 12px;
+  border-radius:16px;background:var(--surface-variant);border:1px solid transparent;
+  font-size:12px;font-weight:500;color:var(--text)}
+.chip.selected{background:rgba(204,120,92,.15);color:var(--primary);border-color:rgba(204,120,92,.3)}
+.chip.fav.selected{background:rgba(229,169,60,.18);color:var(--amber-dark);border-color:rgba(229,169,60,.3)}
+.input-chip{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 12px;
+  border-radius:8px;background:var(--surface);border:1px solid var(--outline);font-size:11px;
+  font-weight:700;white-space:nowrap;color:var(--text)}
+.input-chip:disabled{opacity:.35}
+.input-chip .icon{width:13px;height:13px}
+.checkbox{width:20px;height:20px;border-radius:3px;border:2px solid color-mix(in srgb,var(--text) 45%,transparent);
+  display:grid;place-items:center;flex:none;color:#fff}
+.checkbox.on{background:var(--primary);border-color:var(--primary)}
+.checkbox .icon{width:15px;height:15px}
+.badge{display:inline-block;padding:2px 6px;border-radius:6px;font-size:10px;font-weight:800;
+  letter-spacing:.3px;line-height:1.4}
+.file-icon{width:42px;height:42px;border-radius:8px;display:grid;place-items:center;flex:none;
+  background:#FBECE5;color:#CC785C;border:1px solid rgba(204,120,92,.2)}
+html[data-theme="dark"] .file-icon{background:#3B2520}
+.file-icon .icon{width:55%;height:55%}
+.file-icon.teal{background:#E6F5F2;color:#5DB8A6;border-color:rgba(93,184,166,.2)}
+html[data-theme="dark"] .file-icon.teal{background:#1F2E2B}
+.row{display:flex;align-items:center}.grow{flex:1;min-width:0}
+.ellipsis{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.muted{color:var(--muted)}.tiny{font-size:11px}.small{font-size:12px}.body{font-size:14px}
+.bold{font-weight:700}.semibold{font-weight:600}.center{text-align:center}
+.section-title{font-size:11px;font-weight:800;letter-spacing:.8px;color:var(--muted);
+  padding:0 4px;margin:0 0 -8px}
+.empty{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:32px;height:100%}
+.switch{width:46px;height:28px;border-radius:16px;background:transparent;position:relative;
+  border:2px solid var(--outline);transition:.18s;flex:none;cursor:pointer}
+.switch::after{content:"";position:absolute;width:18px;height:18px;border-radius:50%;
+  background:var(--outline);top:3px;left:4px;transition:.18s}
+.switch.on{background:var(--primary);border-color:var(--primary)}
+.switch.on::after{background:#fff;left:22px}
+.segmented{display:flex;gap:4px;padding:4px;border-radius:12px;
+  background:color-mix(in srgb,var(--surface-variant) 60%,transparent)}
+.segment{flex:1;height:38px;border-radius:9px;display:flex;align-items:center;justify-content:center;
+  gap:6px;font-size:13px;font-weight:500;color:var(--muted);transition:.15s}
+.segment.selected{background:var(--surface);color:var(--text);font-weight:700;
+  box-shadow:0 1px 3px rgba(0,0,0,.14)}
+.segment.selected .icon{color:var(--primary)}
+.fab{position:absolute;left:50%;transform:translateX(-50%);bottom:28px;z-index:15;
+  box-shadow:0 8px 22px rgba(20,20,19,.22)}
+.toast{position:absolute;left:50%;bottom:34px;transform:translateX(-50%) translateY(20px);
+  background:#2B2926;color:#FAF9F5;padding:10px 18px;border-radius:8px;font-size:13px;
+  opacity:0;pointer-events:none;transition:.22s;z-index:300;white-space:nowrap;max-width:92%;
+  overflow:hidden;text-overflow:ellipsis}
+.toast.show{opacity:1;transform:translateX(-50%) translateY(0)}
 
-/* greeting */
-.greeting .hello{
-  margin:0;
-  font-size:clamp(30px,8.4vw,38px);
-  line-height:1.04;
-  font-weight:800;
-  letter-spacing:-.045em;
-}
-.greeting .sub{
-  margin:8px 0 0;
-  font-size:15px;
-  color:var(--ink-soft);
-  max-width:34ch;
-}
+/* ------------------------------- home -------------------------------------- */
+.greeting{font-size:28px;font-weight:800;letter-spacing:-.4px;margin:0}
+.recent-head{display:flex;align-items:center;justify-content:space-between;margin-top:8px}
+.recent-head .label{display:flex;align-items:center;gap:8px;font-size:14px;font-weight:800;
+  color:color-mix(in srgb,var(--text) 72%,transparent)}
+.recent-head .label .icon{color:var(--primary);width:18px;height:18px}
+.link{color:var(--primary);font-weight:800;font-size:14px;padding:4px 6px;cursor:pointer}
+.file-card{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.file-card .meta{font-size:12px;color:var(--muted);margin-top:3px}
+.file-card .name{font-size:16px;font-weight:700}
+.file-card .actions{display:flex;align-items:center;flex:none}
+.star{color:color-mix(in srgb,var(--text) 35%,transparent);width:36px;height:36px}
+.star.on{color:var(--amber)}
+.chev{color:color-mix(in srgb,var(--text) 30%,transparent)}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.grid-card .top{display:flex;justify-content:space-between;align-items:center}
+.grid-card .big-icon{display:grid;place-items:center;margin:10px 0}
+.grid-card .name{font-size:14px;font-weight:700;margin-top:2px}
+.empty-art{width:126px;height:126px;border-radius:28px;background:#FBECE5;display:grid;
+  place-items:center;color:#D97757;margin-bottom:24px}
+html[data-theme="dark"] .empty-art{background:#261D1A}
+.empty-art .icon{width:56px;height:56px}
 
-/* ------------------------------- resume desk ----------------------------- */
-.desk{
-  position:relative;
-  background:var(--desk);
-  border-radius:var(--r-lg);
-  padding:20px;
-  color:var(--on-desk);
-  overflow:hidden;
-  box-shadow:var(--shadow);
-}
-.desk::before{ /* claw slashes cut into the top edge */
-  content:"";
-  position:absolute;
-  top:0;right:26px;
-  width:74px;height:9px;
-  background:repeating-linear-gradient(115deg,
-    var(--clay) 0 7px,
-    transparent 7px 15px);
-  border-radius:0 0 4px 4px;
-  opacity:.95;
-}
-.desk-head{display:flex;align-items:center;gap:10px;margin-bottom:16px}
-.desk-head .label{font-size:13px;font-weight:600;color:var(--desk-muted);letter-spacing:.01em}
-.desk-head .dot{width:6px;height:6px;border-radius:50%;background:var(--clay)}
-.desk-head .time{margin-left:auto;font-size:12px;color:var(--desk-muted)}
-.sheet{
-  position:relative;
-  background:var(--bone);
-  color:#211D16;
-  border-radius:4px 16px 4px 4px;
-  padding:18px 18px 16px;
-  transform:translateY(14px);
-  opacity:0;
-  animation:rise .55s .18s cubic-bezier(.2,.75,.25,1) forwards;
-}
-@keyframes rise{to{transform:none;opacity:1}}
-.sheet::after{ /* folded corner */
-  content:"";
-  position:absolute;
-  top:0;right:0;
-  border-style:solid;
-  border-width:0 26px 26px 0;
-  border-color:transparent var(--desk) transparent transparent;
-  border-radius:0 16px 0 0;
-}
-.sheet .kicker{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:700;color:#8A8172}
-.sheet .kicker .file-dot{width:8px;height:8px;border-radius:2px;background:var(--sheet)}
-.sheet h2{
-  margin:10px 0 4px;
-  font-size:23px;
-  line-height:1.15;
-  letter-spacing:-.03em;
-  font-weight:800;
-  overflow-wrap:anywhere;
-}
-.sheet .path{margin:0;font-size:13px;color:#7A7263}
-.sheet .progress{margin-top:16px}
-.sheet .progress .track{height:3px;background:#E3DACA;border-radius:2px;overflow:hidden}
-.sheet .progress .fill{height:100%;width:62%;background:var(--clay);border-radius:2px}
-.sheet .progress .meta{display:flex;justify-content:space-between;margin-top:7px;font-size:12px;color:#7A7263}
-.sheet .resume-row{display:flex;align-items:center;gap:12px;margin-top:16px}
-.btn-resume{
-  display:inline-flex;align-items:center;gap:9px;
-  background:var(--clay);
-  color:#FFF8EE;
-  font-weight:700;
-  font-size:14px;
-  padding:11px 18px;
-  border-radius:999px;
-  transition:background .15s ease,transform .15s ease;
-}
-.btn-resume:hover{background:var(--clay-deep)}
-.btn-resume:active{transform:scale(.96)}
-.btn-resume .icon{width:17px;height:17px}
-.sheet .section-hint{font-size:12px;color:#7A7263;line-height:1.4}
+/* ------------------------------- drawer ------------------------------------ */
+.scrim{position:absolute;inset:0;background:rgba(0,0,0,.4);z-index:80;opacity:0;
+  pointer-events:none;transition:opacity .2s}
+.scrim.open{opacity:1;pointer-events:auto}
+.drawer{position:absolute;top:0;bottom:0;left:0;width:310px;max-width:88%;z-index:90;
+  background:var(--surface);transform:translateX(-105%);transition:transform .24s ease;
+  display:flex;flex-direction:column;padding:16px;box-shadow:8px 0 30px rgba(0,0,0,.14)}
+.drawer.open{transform:none}
+.drawer .dhead{display:flex;align-items:center;justify-content:space-between}
+.drawer .brand{display:flex;align-items:center;gap:12px}
+.drawer .logo{width:45px;height:45px;border-radius:12px;background:var(--primary);
+  display:grid;place-items:center;color:#fff}
+.drawer .logo .icon{width:24px;height:24px}
+.tabs{display:flex;border-bottom:1px solid var(--outline);margin:0 -4px}
+.tab{flex:1;padding:12px 4px;font-size:11px;font-weight:800;letter-spacing:1px;
+  color:var(--muted);border-bottom:2px solid transparent;text-align:center}
+.tab.active{color:var(--primary);border-bottom-color:var(--primary)}
+.drawer-item{display:flex;align-items:center;gap:12px;padding:8px;border-radius:8px;cursor:pointer}
+.drawer-item:active{background:var(--surface-variant)}
+.drawer-item .file-icon{width:32px;height:32px}
+.drawer-item .name{font-size:14px;font-weight:600}
+.drawer-item .time{font-size:11px;color:var(--muted)}
+.tree-row{display:flex;align-items:center;gap:4px;padding:8px 12px 8px 8px;font-size:14px;
+  cursor:pointer;border-radius:6px}
+.tree-row:active{background:var(--surface-variant)}
+.tree-row .icon{width:20px;height:20px;color:var(--primary)}
+.tree-row .size{font-size:11px;color:var(--muted)}
+.tree-actionbar{position:absolute;left:16px;right:16px;bottom:16px;z-index:95;padding:12px 16px;box-shadow:var(--shadow)}
+.tree-action{display:flex;flex-direction:column;align-items:center;gap:3px;color:var(--primary);font-size:12px;font-weight:600;min-width:58px}
+.tree-action .icon{width:22px;height:22px}.tree-action.danger{color:var(--error)}
 
-/* ------------------------------- recent ---------------------------------- */
-.section-head{display:flex;align-items:baseline;gap:10px;margin-bottom:12px}
-.section-head h3{
-  margin:0;
-  font-size:18px;
-  font-weight:800;
-  letter-spacing:-.025em;
-}
-.section-head .count{font-size:13px;color:var(--ink-faint)}
-.section-head .spacer{flex:1}
-.view-toggle{display:flex;background:var(--line-soft);border-radius:10px;padding:3px;gap:2px}
-.view-toggle button{
-  width:34px;height:30px;
-  display:grid;place-items:center;
-  border-radius:8px;
-  color:var(--ink-faint);
-  transition:all .15s ease;
-}
-.view-toggle button.active{background:var(--paper-raised);color:var(--clay);box-shadow:0 1px 3px rgba(23,21,15,.12)}
-.view-toggle .icon{width:17px;height:17px}
+/* ------------------------------- search ------------------------------------ */
+.searchbar{display:flex;align-items:center;gap:8px;height:44px;padding:0 12px;
+  border-radius:22px;background:color-mix(in srgb,var(--surface-variant) 60%,transparent);
+  border:1px solid color-mix(in srgb,var(--outline) 55%,transparent)}
+.searchbar input{flex:1;min-width:0;border:0;outline:0;background:transparent;font-size:14px;color:var(--text)}
+.searchbar input::placeholder{color:color-mix(in srgb,var(--text) 45%,transparent)}
+.searchbar .icon{width:18px;height:18px;color:var(--primary)}
+.result{display:flex;align-items:center;gap:12px;padding:10px 12px;border-radius:16px;
+  background:color-mix(in srgb,var(--surface-variant) 45%,transparent);
+  border:1px solid color-mix(in srgb,var(--outline) 35%,transparent);cursor:pointer}
+.result .file-icon{width:28px;height:28px;border-radius:6px}
+.result .name{font-size:13px;font-weight:500}
+.result .sub{font-size:11px;color:var(--muted);margin-top:2px}
+.section-label{font-size:11px;font-weight:800;letter-spacing:.4px;color:var(--primary);
+  padding:0 4px;display:flex;align-items:center;justify-content:space-between}
+.section-label.amber{color:#E8A55A}
 
-.recent-list{display:flex;flex-direction:column}
-.recent-list .row-item{
-  display:flex;
-  align-items:center;
-  gap:14px;
-  padding:13px 2px;
-  border-bottom:1px solid var(--line-soft);
-  animation:rowIn .4s both;
-}
-.recent-list .row-item:last-child{border-bottom:0}
-@keyframes rowIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:none}}
-.file-mark{
-  width:44px;height:48px;
-  flex:none;
-  border-radius:4px 12px 4px 4px;
-  display:grid;
-  place-items:center;
-  position:relative;
-  color:#fff;
-}
-.file-mark::before{ /* folder tab */
-  content:"";
-  position:absolute;
-  top:-5px;left:0;
-  width:20px;height:7px;
-  border-radius:4px 4px 0 0;
-  background:inherit;
-  filter:brightness(.88);
-}
-.file-mark .icon{width:21px;height:21px}
-.file-mark.pdf{background:var(--pdf)} .file-mark.doc{background:var(--archive)}
-.file-mark.md{background:var(--sheet)} .file-mark.txt{background:#6E675A}
-.file-mark.log{background:#4A463E} .file-mark.code{background:var(--code)}
-.file-mark.image{background:var(--image)} .file-mark.audio{background:var(--audio)}
-.file-mark.zip{background:var(--archive)}
-.row-item .meta{flex:1;min-width:0}
-.row-item .name{
-  font-size:15px;
-  font-weight:700;
-  letter-spacing:-.01em;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
-}
-.row-item .sub{margin-top:2px;font-size:12.5px;color:var(--ink-soft);display:flex;gap:6px;align-items:center}
-.row-item .sub .sep{color:var(--ink-faint)}
-.row-item .star{color:var(--ink-faint);width:38px;height:38px}
-.row-item .star.on{color:var(--clay)}
-.row-item .star .icon{width:19px;height:19px}
+/* ------------------------------- preview ----------------------------------- */
+.preview-body{position:relative;flex:1;overflow:hidden;background:var(--bg);display:flex;flex-direction:column}
+.preview-header{position:absolute;top:0;left:0;right:0;z-index:25;transition:transform .28s ease,opacity .28s ease}
+.preview-header.bars-hidden{transform:translateY(-110%);opacity:0;pointer-events:none}
+#previewContent>.doc,#previewContent>.code-view,#previewContent>.sheet-table,#previewContent>.hex{height:100%}
+.doc.syntax-glass,.doc.syntax-nord{background:var(--code-bg);color:var(--doc-code-fg)}
+.doc.syntax-parchment{background:#FBF0D9;color:#433422}
+.code-view pre{color:var(--doc-code-fg,var(--text))}
+.codeblock pre{color:var(--doc-code-fg,#FAF9F5)}
+.tray-wrap{position:absolute;left:0;right:0;bottom:0;display:flex;justify-content:center;
+  padding:0 16px 18px;z-index:30;pointer-events:none;transition:transform .25s,opacity .25s}
+.tray{pointer-events:auto;display:flex;align-items:center;gap:2px;padding:6px 8px;
+  border-radius:32px;background:rgba(255,255,255,.96);border:1px solid rgba(0,0,0,.12);
+  box-shadow:0 8px 24px rgba(0,0,0,.18);color:#000;max-width:100%;overflow-x:auto;scrollbar-width:none}
+.tray::-webkit-scrollbar{display:none}
+.tray .icon-btn{width:36px;height:36px;color:#000}
+.tray .icon{width:18px;height:18px}
+.tray .icon-btn.selected{color:var(--primary)}
+.page-pill{display:flex;align-items:center;gap:6px;background:#fff;border-radius:18px;
+  padding:7px 10px;font-size:12px;white-space:nowrap;border:1px solid rgba(0,0,0,.06);color:#000}
+.page-pill .icon{width:16px;height:16px}
+.save-pill{display:flex;align-items:center;gap:4px;background:var(--primary);color:#fff;
+  border-radius:18px;padding:7px 12px;font-size:12px;white-space:nowrap}
+.save-pill .icon{width:14px;height:14px}
+.notice{padding:8px 16px;background:color-mix(in srgb,var(--primary) 12%,var(--surface));
+  font-size:12px;color:var(--text);border-bottom:1px solid var(--outline)}
+.doc{padding:20px 22px 110px;font-size:16px;line-height:1.55;color:var(--text);height:100%;overflow-y:auto}
+.doc h1{font-size:28px;line-height:1.2;margin:8px 0 16px;padding-bottom:8px;
+  border-bottom:2px solid var(--outline);font-weight:800}
+.doc h2{font-size:22px;margin:24px 0 12px;font-weight:800}
+.doc h3{font-size:18px;margin:20px 0 10px;font-weight:700}
+.doc p{margin:0 0 16px;color:color-mix(in srgb,var(--text) 84%,transparent)}
+.doc a{color:var(--primary);text-decoration:none}
+.doc code{font-family:ui-monospace,Consolas,monospace;background:var(--surface-variant);
+  color:var(--primary);padding:2px 6px;border-radius:4px;font-size:14px}
+.doc blockquote{margin:0 0 16px;padding:12px 20px;border-left:4px solid var(--primary);
+  background:color-mix(in srgb,var(--surface-variant) 60%,transparent);border-radius:0 8px 8px 0}
+.doc table{border-collapse:collapse;width:100%;margin-bottom:16px;font-size:13px}
+.doc th,.doc td{border:1px solid var(--outline);padding:10px;text-align:left}
+.doc th{background:var(--surface-variant)}
+.codeblock{border-radius:12px;overflow:hidden;border:1px solid var(--outline);margin-bottom:16px}
+.codeblock .ch{display:flex;justify-content:space-between;align-items:center;padding:8px 16px;
+  background:#252320;color:#8E8B82;font-size:12px;font-family:ui-monospace,monospace}
+.codeblock .ch button{color:#8E8B82;border:1px solid #8E8B82;border-radius:6px;padding:3px 10px;font-size:12px}
+.codeblock pre{margin:0;padding:16px;background:var(--code-inner);color:#FAF9F5;
+  font:14px/1.6 ui-monospace,Consolas,monospace;overflow-x:auto;white-space:pre}
+.pdf-canvas{height:100%;overflow-y:auto;background:#E9E7E2;padding:16px 18px 110px;position:relative}
+html[data-theme="dark"] .pdf-canvas{background:#100F0E}
+.pdf-page{background:#fff;color:#222;border-radius:8px;padding:28px 26px;margin-bottom:16px;
+  box-shadow:0 2px 10px rgba(0,0,0,.13);min-height:480px;position:relative}
+.pdf-page h2{color:#CC785C;font-size:21px;margin:0 0 6px}
+.pdf-page h3{font-size:15px;margin:20px 0 8px;color:#222}
+.pdf-page p{font-size:11.5px;line-height:1.65;color:#3C3A37;margin:0 0 10px}
+.pdf-page .rule{height:1px;background:#DAD6CC;margin:14px 0}
+.pdf-page .metric{background:#F5F3ED;border:1px solid #DAD6CC;border-radius:6px;padding:10px;margin:8px 0;font-size:11px}
+.scrubber{position:absolute;right:0;top:16px;bottom:90px;width:28px;pointer-events:none}
+.scrubber .rail{position:absolute;right:0;top:0;bottom:0;width:2px;background:rgba(0,0,0,.08)}
+.scrubber .thumb{position:absolute;right:0;width:28px;height:52px;border-radius:16px 0 0 16px;
+  background:color-mix(in srgb,var(--surface-variant) 92%,transparent);
+  border:1px solid color-mix(in srgb,var(--outline) 70%,transparent);
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
+  box-shadow:0 2px 5px rgba(0,0,0,.15)}
+.scrubber .thumb i{display:block;width:10px;height:2px;border-radius:1px;background:var(--muted)}
+.docx-canvas{height:100%;overflow-y:auto;background:#fff;padding:0 0 110px}
+.docx-page{max-width:100%;padding:36px 30px;color:#222;font-family:Georgia,serif;font-size:15px;line-height:1.7}
+.docx-page h1{font-size:26px;color:#141413;margin:0 0 6px;font-family:-apple-system,sans-serif}
+.docx-page .subtitle{color:#CC785C;font-size:13px;font-family:-apple-system,sans-serif;
+  letter-spacing:.5px;text-transform:uppercase;margin-bottom:24px}
+.docx-page h2{font-size:19px;margin:26px 0 10px;font-family:-apple-system,sans-serif}
+.docx-page p{margin:0 0 14px;color:#3D3D3A}
+.docx-page .callout{background:#FAF9F5;border-left:4px solid #CC785C;padding:14px 18px;
+  margin:18px 0;font-family:-apple-system,sans-serif;font-size:13px}
+.image-canvas{height:100%;background:#111;display:grid;place-items:center;position:relative;overflow:hidden}
+.image-canvas svg.scene{width:100%;height:100%;object-fit:cover}
+.image-count{position:absolute;top:14px;right:14px;background:rgba(0,0,0,.55);color:#fff;
+  border-radius:14px;padding:4px 10px;font-size:12px}
+.audio{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;padding:24px}
+.audio .note{color:var(--primary);width:100px;height:100px}
+.audio h2{font-size:18px;margin:24px 0 16px;text-align:center}
+.slider{width:100%;height:4px;border-radius:2px;background:var(--outline);position:relative;margin:10px 0}
+.slider .fill{position:absolute;left:0;top:0;bottom:0;width:35%;background:var(--primary);border-radius:2px}
+.slider .knob{position:absolute;left:35%;top:50%;transform:translate(-50%,-50%);width:14px;height:14px;
+  border-radius:50%;background:var(--primary)}
+.play-fab{width:56px;height:56px;border-radius:16px;background:var(--primary);color:#fff;
+  display:grid;place-items:center;margin-top:18px;box-shadow:0 6px 16px rgba(204,120,92,.35)}
+.video-wrap{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  padding:16px;background:#000}
+.video-title{color:#fff;font-size:16px;font-weight:700;margin-bottom:16px;text-align:center}
+.video{width:100%;height:260px;background:linear-gradient(145deg,#1C1B19,#332A24);border-radius:8px;
+  display:grid;place-items:center;position:relative}
+.video .bigplay{width:64px;height:64px;border-radius:50%;background:rgba(204,120,92,.9);
+  display:grid;place-items:center;color:#fff}
+.video .controls{position:absolute;left:0;right:0;bottom:0;padding:10px 12px;
+  background:linear-gradient(transparent,rgba(0,0,0,.75));color:#fff;font-size:11px}
+.hex{height:100%;display:flex;flex-direction:column;background:#1E1E1E}
+.hex-head{display:flex;align-items:center;padding:12px 16px;color:#D4D4D4;font-size:12px;border-bottom:1px solid #333}
+.hex-body{flex:1;overflow:auto;padding:8px;font:11px/1.7 ui-monospace,Consolas,monospace}
+.hex-row{display:flex;justify-content:space-between;gap:8px;white-space:pre}
+.hex-row .h{color:#D4D4D4}.hex-row .a{color:#9CDCFE}
+.code-view{height:100%;display:flex;flex-direction:column;background:var(--surface)}
+.code-view .cv-head{display:flex;align-items:center;gap:8px;padding:8px 16px;
+  border-bottom:1px solid var(--outline);font-size:12px;color:var(--muted)}
+.code-view pre{flex:1;margin:0;padding:16px;overflow:auto;font:13px/1.65 ui-monospace,Consolas,monospace;
+  background:var(--surface);color:var(--text);white-space:pre}
+.code-view .ln{display:inline-block;width:3em;margin-right:1em;text-align:right;color:#888;user-select:none}
+.sheet-table{height:100%;display:flex;flex-direction:column;background:var(--surface)}
+.sheet-table .st-head{display:flex;align-items:center;gap:8px;padding:8px 16px;
+  border-bottom:1px solid var(--outline);font-size:12px;color:var(--muted)}
+.grid-scroll{flex:1;overflow:auto;padding-bottom:100px}
+.sheet{border-collapse:collapse;font-size:12px;min-width:100%}
+.sheet th{position:sticky;top:0;background:var(--surface-variant);color:var(--muted);
+  font-weight:600;min-width:92px;height:30px;border:1px solid var(--outline);z-index:2}
+.sheet td{border:1px solid var(--outline);padding:6px 9px;height:32px;min-width:92px;white-space:nowrap;color:var(--text)}
+.sheet .rownum{position:sticky;left:0;background:var(--surface-variant);color:var(--muted);
+  min-width:38px;width:38px;text-align:center;z-index:1}
+.sheet tr td:first-child{position:sticky;left:0;background:var(--surface-variant);z-index:1}
+.zip-head{display:flex;align-items:center;padding:12px 16px;border-bottom:1px solid var(--outline);
+  font-size:12px;color:var(--muted)}
+.zip-body{flex:1;overflow-y:auto;padding:16px 16px 110px}
+.zip-node{display:flex;align-items:center;gap:6px;padding:7px 0;font-size:14px;cursor:pointer}
+.zip-node .icon{width:18px;height:18px;color:var(--primary)}
+.zip-node .zsize{margin-left:auto;font-size:11px;color:var(--muted)}
+.loading-center{height:100%;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px}
+.spinner{width:48px;height:48px;border-radius:50%;border:4px solid var(--surface-variant);
+  border-top-color:var(--primary);animation:spin .9s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.skeleton{border-radius:10px;background:var(--surface-variant);animation:pulse 1s ease-in-out infinite alternate}
+@keyframes pulse{from{opacity:.45}to{opacity:.9}}
 
-.recent-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.tile{
-  background:var(--paper-raised);
-  border:1px solid var(--line);
-  border-radius:4px 16px 4px 4px;
-  padding:14px;
-  position:relative;
-  animation:rowIn .4s both;
-  display:flex;
-  flex-direction:column;
-  min-height:148px;
-}
-.tile .top{display:flex;align-items:flex-start;justify-content:space-between}
-.tile .file-mark{width:38px;height:42px}
-.tile .file-mark .icon{width:18px;height:18px}
-.tile .star{width:30px;height:30px;margin:-6px -6px 0 0;color:var(--ink-faint)}
-.tile .star.on{color:var(--clay)}
-.tile .star .icon{width:17px;height:17px}
-.tile .name{
-  margin-top:auto;
-  padding-top:14px;
-  font-size:14px;
-  font-weight:700;
-  letter-spacing:-.01em;
-  line-height:1.3;
-  display:-webkit-box;
-  -webkit-line-clamp:2;
-  -webkit-box-orient:vertical;
-  overflow:hidden;
-}
-.tile .sub{margin-top:4px;font-size:12px;color:var(--ink-soft)}
+/* ------------------------------- editor ------------------------------------ */
+.editor-tools{display:flex;gap:8px;overflow-x:auto;padding:6px 8px;scrollbar-width:none;
+  background:color-mix(in srgb,var(--surface-variant) 90%,transparent);
+  border-bottom:1px solid var(--outline);flex:none}
+.editor-tools::-webkit-scrollbar{display:none}
+.editor-main{flex:1;display:flex;min-height:0;background:var(--surface)}
+.gutter{padding:16px 8px;background:color-mix(in srgb,var(--bg) 70%,transparent);
+  color:color-mix(in srgb,var(--text) 30%,transparent);font:15px/20px ui-monospace,monospace;
+  text-align:right;overflow:hidden;white-space:pre;border-right:1px solid var(--outline);
+  user-select:none;min-width:42px}
+.editor-text{flex:1;border:0;outline:0;resize:none;background:var(--surface);color:var(--text);
+  padding:16px;font:15px/20px ui-monospace,Consolas,monospace;white-space:pre;overflow:auto}
+.editor-footer{display:flex;align-items:center;justify-content:space-between;padding:10px 16px;
+  background:color-mix(in srgb,var(--surface-variant) 45%,transparent);
+  border-top:1px solid var(--outline);font-size:12px;flex:none}
 
-.empty-note{
-  border:1px dashed var(--line);
-  border-radius:var(--r-md);
-  padding:22px;
-  text-align:center;
-  color:var(--ink-soft);
-  font-size:14px;
-}
+/* ------------------------------- settings ---------------------------------- */
+.settings{padding:12px 16px 40px;display:flex;flex-direction:column;gap:20px}
+.setting-card{display:flex;flex-direction:column;gap:16px}
+.setting-row{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:10px 0}
+.setting-row .t{font-size:14px;font-weight:600}
+.setting-row .d{font-size:11px;color:var(--muted);margin-top:2px}
+.setting-action{display:flex;align-items:center;gap:16px;padding:12px 0;cursor:pointer}
+.setting-action .icon{width:20px;height:20px}
+.setting-action .chev{margin-left:auto;width:18px;height:18px}
+.storage-icon{width:36px;height:36px;border-radius:8px;background:rgba(204,120,92,.12);
+  display:grid;place-items:center;color:var(--primary);flex:none}
+.storage-icon .icon{width:18px;height:18px}
+.about-icon{width:44px;height:44px;border-radius:10px;background:rgba(204,120,92,.12);
+  display:grid;place-items:center;color:var(--primary);flex:none}
+.about-icon .icon{width:22px;height:22px}
+.mini-options{display:flex;gap:6px}
+.mini{flex:1;height:32px;border-radius:8px;display:grid;place-items:center;font-size:12px;
+  background:color-mix(in srgb,var(--surface-variant) 55%,transparent);color:var(--muted);
+  border:1px solid transparent;cursor:pointer;white-space:nowrap;padding:0 4px}
+.mini.selected{background:rgba(204,120,92,.15);color:var(--primary);font-weight:800;
+  border-color:rgba(204,120,92,.6)}
 
-/* ------------------------------- storage --------------------------------- */
-.storage{display:flex;flex-direction:column;gap:10px}
-.storage .line{display:flex;align-items:baseline;gap:8px;font-size:13px}
-.storage .line b{font-size:14px;font-weight:800;letter-spacing:-.01em}
-.storage .line .spacer{flex:1}
-.storage .line .muted{color:var(--ink-soft);font-size:12.5px}
-.storage .bar{display:flex;gap:3px;height:8px}
-.storage .bar i{flex:1;border-radius:2px;background:var(--line)}
-.storage .bar i.used{background:var(--clay)}
-.storage .bar i.used.soft{background:color-mix(in srgb,var(--clay) 55%,var(--line))}
-.storage .legend{display:flex;gap:14px;font-size:12px;color:var(--ink-soft);flex-wrap:wrap}
-.storage .legend span{display:flex;align-items:center;gap:6px}
-.storage .legend i{width:8px;height:8px;border-radius:2px;background:var(--clay)}
-.storage .legend i.soft{background:color-mix(in srgb,var(--clay) 55%,var(--line))}
-.storage .legend i.free{background:var(--line)}
-
-/* ------------------------------- dock ------------------------------------ */
-.dock{
-  position:absolute;
-  left:0;right:0;bottom:0;
-  padding:14px 18px calc(16px + env(safe-area-inset-bottom));
-  background:linear-gradient(transparent,var(--paper) 34%);
-  display:flex;
-  gap:10px;
-  align-items:stretch;
-}
-.open-btn{
-  flex:1;
-  display:flex;
-  align-items:center;
-  justify-content:center;
-  gap:10px;
-  background:var(--ink);
-  color:var(--paper);
-  border-radius:var(--r-md);
-  min-height:54px;
-  font-size:16px;
-  font-weight:800;
-  letter-spacing:-.02em;
-  transition:transform .15s ease,background .15s ease;
-}
-html[data-theme="dark"] .open-btn{background:var(--clay);color:#FFF8EE}
-.open-btn:hover{transform:translateY(-1px)}
-.open-btn:active{transform:scale(.98)}
-.open-btn .icon{width:20px;height:20px}
-.browse-btn{
-  width:54px;
-  border-radius:var(--r-md);
-  border:1px solid var(--line);
-  background:var(--paper-raised);
-  display:grid;
-  place-items:center;
-  color:var(--clay);
-  transition:transform .15s ease;
-}
-.browse-btn:active{transform:scale(.95)}
-.browse-btn .icon{width:23px;height:23px}
-
-/* toast */
-.toast{
-  position:absolute;
-  left:50%;bottom:96px;
-  transform:translate(-50%,12px);
-  background:var(--ink);
-  color:var(--paper);
-  padding:10px 18px;
-  border-radius:999px;
-  font-size:13px;
-  font-weight:600;
-  opacity:0;
-  pointer-events:none;
-  transition:.22s ease;
-  white-space:nowrap;
-  z-index:50;
-  max-width:90%;
-}
-.toast.show{opacity:1;transform:translate(-50%,0)}
-
-@media(max-width:380px){
-  .wrap{padding-left:14px;padding-right:14px}
-  .sheet h2{font-size:20px}
-  .sheet .section-hint{display:none}
-}
-@media(prefers-reduced-motion:reduce){
-  *,*::before,*::after{animation:none!important;transition:none!important}
-  .sheet{opacity:1;transform:none}
-  .clawmark path{stroke-dashoffset:0}
-}
+/* ------------------------------- overlays ---------------------------------- */
+.sheet-wrap{position:absolute;inset:0;z-index:100;display:flex;flex-direction:column;
+  justify-content:flex-end;pointer-events:none}
+.sheet-wrap .scrim{position:absolute;inset:0;z-index:0}
+.sheet-wrap.open{pointer-events:auto}
+.bottom-sheet{position:relative;z-index:2;background:color-mix(in srgb,var(--surface) 96%,transparent);
+  border-radius:24px 24px 0 0;max-height:88%;overflow-y:auto;padding:0 20px 28px;
+  transform:translateY(105%);transition:transform .26s ease;box-shadow:0 -12px 40px rgba(0,0,0,.18)}
+.sheet-wrap.open .bottom-sheet{transform:none}
+.grabber{width:36px;height:4px;border-radius:2px;background:color-mix(in srgb,var(--text) 30%,transparent);
+  margin:10px auto 14px}
+.sheet-head{display:flex;align-items:center;justify-content:space-between;gap:10px}
+.sheet-head .ht{display:flex;align-items:center;gap:10px;min-width:0}
+.sheet-head h2{font-size:18px;margin:0;font-weight:800}
+.sheet-head .sub{font-size:12px;color:var(--muted);margin-top:2px}
+.sheet-section{font-size:11px;font-weight:800;letter-spacing:1px;color:var(--primary);margin:20px 0 10px}
+.theme-option{display:flex;align-items:center;justify-content:space-between;gap:10px;
+  padding:10px 14px;border-radius:12px;border:1px solid var(--outline);margin-bottom:8px;
+  background:color-mix(in srgb,var(--surface-variant) 35%,transparent);cursor:pointer}
+.theme-option.selected{border-color:var(--primary);background:rgba(204,120,92,.12)}
+.theme-swatch{width:28px;height:28px;border-radius:8px;display:grid;place-items:center;
+  font-size:11px;font-weight:800;border:1px solid rgba(255,255,255,.25);flex:none}
+.radio{width:18px;height:18px;border-radius:50%;border:2px solid var(--muted);flex:none;
+  display:grid;place-items:center}
+.radio.on{border-color:var(--primary)}
+.radio.on::after{content:"";width:9px;height:9px;border-radius:50%;background:var(--primary)}
+.font-stepper{display:flex;align-items:center;gap:8px}
+.font-stepper .val{width:60px;height:36px;border-radius:8px;display:grid;place-items:center;
+  background:var(--surface-variant);border:1px solid var(--outline);font-size:13px;font-weight:800}
+.step-btn{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;
+  background:var(--surface-variant);color:var(--text)}
+.zoom-box{border:1px solid var(--outline);border-radius:12px;padding:12px 14px;
+  background:color-mix(in srgb,var(--surface-variant) 35%,transparent)}
+.zoom-presets{display:flex;gap:8px;margin-top:12px;flex-wrap:wrap}
+.zoom-presets .mini{flex:none;padding:0 8px;height:28px;font-size:11px}
+.live-preview{border-radius:12px;padding:14px;margin-top:18px;border:1px solid var(--outline);
+  font-family:ui-monospace,Consolas,monospace}
+.outline-item{display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:8px;
+  border:1px solid var(--outline);margin-bottom:6px;cursor:pointer;font-size:13px;
+  background:color-mix(in srgb,var(--surface-variant) 30%,transparent)}
+.outline-item .hbadge{font-size:10px;font-weight:800;padding:2px 5px;border-radius:4px;
+  background:rgba(204,120,92,.2);color:var(--primary)}
+.outline-item .ln{margin-left:auto;font-size:11px;color:var(--muted)}
+.prop-grid{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.prop-chip{border:1px solid var(--outline);border-radius:12px;padding:12px;
+  background:color-mix(in srgb,var(--surface-variant) 45%,transparent);display:flex;gap:10px;
+  align-items:center;min-width:0}
+.prop-chip .icon{color:var(--primary);width:18px;height:18px}
+.prop-chip .l{font-size:11px;color:var(--muted)}
+.prop-chip .v{font-size:13px;font-weight:600;white-space:nowrap;overflow:hidden;
+  text-overflow:ellipsis;max-width:120px}
+.meta-box{display:flex;align-items:center;gap:10px;padding:10px 12px;border-radius:12px;
+  border:1px solid var(--outline);background:color-mix(in srgb,var(--surface-variant) 35%,transparent);
+  margin-bottom:10px}
+.meta-box .icon{color:var(--primary);width:18px;height:18px}
+.meta-box .t{font-size:11px;color:var(--muted)}
+.meta-box .c{font-size:12px;word-break:break-all}
+.meta-box .c.mono{font-family:ui-monospace,monospace;font-size:11px}
+.dialog-wrap{position:absolute;inset:0;z-index:150;display:grid;place-items:center;
+  padding:24px;pointer-events:none}
+.dialog-wrap .scrim{position:absolute;inset:0}
+.dialog-wrap.open{pointer-events:auto}
+.dialog{position:relative;z-index:2;width:100%;max-width:340px;background:var(--surface);
+  border-radius:20px;padding:22px;transform:scale(.92);opacity:0;transition:.18s;
+  box-shadow:var(--shadow);border:1px solid var(--outline);max-height:85%;overflow-y:auto}
+.dialog-wrap.open .dialog{transform:none;opacity:1}
+.dialog h3{margin:0 0 10px;font-size:19px;font-weight:800}
+.dialog p{margin:0 0 14px;font-size:14px;color:var(--muted);line-height:1.5}
+.dialog .dactions{display:flex;justify-content:flex-end;gap:6px;margin-top:18px;flex-wrap:wrap}
+.dialog .field{width:100%;height:46px;border:1px solid var(--outline);border-radius:8px;
+  padding:0 12px;background:transparent;outline:none;margin-top:6px;color:var(--text)}
+.dialog .field:focus{border-color:var(--primary)}
+.menu-pop{position:absolute;z-index:120;top:calc(var(--appbar-h) + 2px);right:8px;width:215px;
+  background:#fff;color:#000;border-radius:16px;box-shadow:0 10px 34px rgba(0,0,0,.25);
+  padding:6px 0;transform-origin:top right;animation:menuIn .13s ease-out;max-height:480px;overflow-y:auto}
+@keyframes menuIn{from{opacity:0;transform:scale(.94)}to{opacity:1;transform:none}}
+.menu-item{display:flex;align-items:center;gap:12px;height:42px;padding:0 12px;font-size:13.5px;
+  cursor:pointer;white-space:nowrap}
+.menu-item:active{background:#F0F0F0}
+.menu-item .icon{width:18px;height:18px}
+.menu-item.emph{font-weight:700}
+.history-item{display:flex;align-items:center;gap:10px;padding:8px 10px;border-radius:10px;
+  border:1px solid var(--outline);margin-bottom:6px;cursor:pointer;
+  background:color-mix(in srgb,var(--surface-variant) 45%,transparent)}
+.hidden{display:none!important}
+.fade-in{animation:fadeIn .25s ease}
+@keyframes fadeIn{from{opacity:0}to{opacity:1}}
+.slide-up{animation:slideUp .25s ease}
+@keyframes slideUp{from{transform:translateY(20px);opacity:0}to{transform:none;opacity:1}}
+@media(prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 </style>
 </head>
 <body>
 
 <svg xmlns="http://www.w3.org/2000/svg" style="display:none" aria-hidden="true">
-  <symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0-5 1 3h-2l1-3zm0 20-1-3h2l-1 3zM2 12l3-1v2l-3-1zm20 0-3 1v-2l3 1zM4.2 4.2l2.8.8-.7 1.4-2.1-2.2zm15.6 15.6-2.8-.8.7-1.4 2.1 2.2zm0-15.6-2.1 2.2-.7-1.4 2.8-.8zM5.6 19.8l2.1-2.2.7 1.4-2.8.8z"/></symbol>
-  <symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></symbol>
-  <symbol id="i-grid" viewBox="0 0 24 24"><path d="M3 3v8h8V3H3m6 6H5V5h4v4m-6 4v8h8v-8H3m6 6H5v-4h4v4m4-16v8h8V3h-8m6 6h-4V5h4v4m-6 4v8h8v-8h-8m6 6h-4v-4h4v4z"/></symbol>
-  <symbol id="i-list" viewBox="0 0 24 24"><path d="M3 5h2v2H3V5m4 0h14v2H7V5M3 11h2v2H3v-2m4 0h14v2H7v-2m-4 6h2v2H3v-2m4 0h14v2H7v-2z"/></symbol>
-  <symbol id="i-star" viewBox="0 0 24 24"><path d="M12 17.27 18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></symbol>
-  <symbol id="i-star-o" viewBox="0 0 24 24"><path d="M22 9.24l-7.19-.62L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21l-1.63-7.03L22 9.24zM12 15.4l-3.76 2.27 1-4.28-3.32-2.88 4.38-.38L12 6.1l1.71 4.04 4.38.38-3.32 2.88 1 4.28L12 15.4z"/></symbol>
-  <symbol id="i-folder" viewBox="0 0 24 24"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></symbol>
-  <symbol id="i-plus" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></symbol>
-  <symbol id="i-arrow" viewBox="0 0 24 24"><path d="M5 11h11.17l-4.58-4.59L13 5l7 7-7 7-1.41-1.41L16.17 13H5v-2z"/></symbol>
-  <symbol id="i-book" viewBox="0 0 24 24"><path d="M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z"/></symbol>
-  <symbol id="i-file" viewBox="0 0 24 24"><path d="M6 2a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6H6zm7 7V3.5L18.5 9H13z"/></symbol>
-  <symbol id="i-pdf" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13zM8.5 14.5c0 .8-.7 1.5-1.5 1.5H6v2H4.5v-5H7c.8 0 1.5.7 1.5 1.5zm4 1.5c0 1.1-.9 2-2 2h-1v-5h1c1.1 0 2 .9 2 2v1zm5-3h-3v5h1.5v-1.5h1c.8 0 1.5-.7 1.5-1.5v-1c0-.6-.4-1-1-1zM6 14.5h1v.5H6v-.5zm3 0h.5v1H9v-1zm5 0h.5v.5H14v-.5z"/></symbol>
-  <symbol id="i-table" viewBox="0 0 24 24"><path d="M10 10.02h5V21h-5V10.02zM17 21h3a2 2 0 0 0 2-2v-9h-5v11zm3-18H5a2 2 0 0 0-2 2v3h19V5a2 2 0 0 0-2-2zM3 19a2 2 0 0 0 2 2h3V10H3v9z"/></symbol>
-  <symbol id="i-image" viewBox="0 0 24 24"><path d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></symbol>
-  <symbol id="i-code" viewBox="0 0 24 24"><path d="M9.4 16.6 4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0 4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z"/></symbol>
-  <symbol id="i-music" viewBox="0 0 24 24"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></symbol>
-  <symbol id="i-zip" viewBox="0 0 24 24"><path d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-6 2h2v2h-2V8zm-2 2h2v2h-2v-2zm2 2h2v2h-2v-2zm-2 2h2v2h-2v-2zm2 2h2v2h-2v-2z"/></symbol>
-  <symbol id="i-signal" viewBox="0 0 24 24"><path d="M2 22h20V2L2 22z"/></symbol>
-  <symbol id="i-wifi" viewBox="0 0 24 24"><path d="M12 21l3.5-4.5a5 5 0 0 0-7 0L12 21zm0-18C7.4 3 3.2 4.8 0 7.6l2 2.5A12.4 12.4 0 0 1 12 7c3.7 0 7.1 1.3 9.7 3.4l2-2.5C20.3 4.8 16.3 3 12 3zm0 6a9 9 0 0 0-6.4 2.6l2 2.5a6.1 6.1 0 0 1 8.8 0l2-2.5A9 9 0 0 0 12 9z"/></symbol>
-  <symbol id="i-battery" viewBox="0 0 24 24"><path d="M16 4h-2V2h-4v2H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm-2 14H10v-2h4v2zm0-4H10v-2h4v2zm0-4H10V8h4v2z"/></symbol>
+<symbol id="i-menu" viewBox="0 0 24 24"><path d="M3 6h18v2H3V6m0 5h18v2H3v-2m0 5h18v2H3v-2z"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><path d="M15.5 14h-.79l-.28-.27a6.5 6.5 0 1 0-.7.7l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0A4.5 4.5 0 1 1 14 9.5 4.5 4.5 0 0 1 9.5 14z"/></symbol>
+<symbol id="i-settings" viewBox="0 0 24 24"><path d="M19.43 12.98c.04-.32.07-.65.07-.98s-.03-.66-.07-.98l2.11-1.65a.5.5 0 0 0 .12-.64l-2-3.46a.5.5 0 0 0-.61-.22l-2.49 1a7.3 7.3 0 0 0-1.69-.98l-.38-2.65A.49.49 0 0 0 14 2h-4a.49.49 0 0 0-.49.42l-.38 2.65c-.61.25-1.17.58-1.69.98l-2.49-1a.5.5 0 0 0-.61.22l-2 3.46a.5.5 0 0 0 .12.64l2.11 1.65c-.04.32-.07.66-.07.98s.03.66.07.98l-2.11 1.65a.5.5 0 0 0-.12.64l2 3.46c.13.23.39.32.61.22l2.49-1c.52.4 1.08.73 1.69.98l.38 2.65c.04.24.25.42.49.42h4c.24 0 .45-.18.49-.42l.38-2.65c.61-.25 1.17-.58 1.69-.98l2.49 1c.22.1.48 0 .61-.22l2-3.46a.5.5 0 0 0-.12-.64l-2.11-1.65zM12 15.5A3.5 3.5 0 1 1 12 8.5a3.5 3.5 0 0 1 0 7z"/></symbol>
+<symbol id="i-back" viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></symbol>
+<symbol id="i-add" viewBox="0 0 24 24"><path d="M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"/></symbol>
+<symbol id="i-history" viewBox="0 0 24 24"><path d="M13 3a9 9 0 0 0-9 9H1l3.89 3.89.07.14L9 12H6a7 7 0 1 1 7 7c-1.93 0-3.68-.79-4.94-2.06l-1.42 1.42A8.95 8.95 0 0 0 13 21a9 9 0 0 0 0-18zm-1 5v5l4.28 2.54.72-1.21-3.5-2.08V8H12z"/></symbol>
+<symbol id="i-grid" viewBox="0 0 24 24"><path d="M3 3v8h8V3H3m6 6H5V5h4v4m-6 4v8h8v-8H3m6 6H5v-4h4v4m4-16v8h8V3h-8m6 6h-4V5h4v4m-6 4v8h8v-8h-8m6 6h-4v-4h4v4z"/></symbol>
+<symbol id="i-list" viewBox="0 0 24 24"><path d="M3 5h2v2H3V5m4 0h14v2H7V5M3 11h2v2H3v-2m4 0h14v2H7v-2m-4 6h2v2H3v-2m4 0h14v2H7v-2z"/></symbol>
+<symbol id="i-star" viewBox="0 0 24 24"><path d="M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"/></symbol>
+<symbol id="i-star-o" viewBox="0 0 24 24"><path d="M22 9.24l-7.19-.62L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21 12 17.27 18.18 21l-1.63-7.03L22 9.24zM12 15.4l-3.76 2.27 1-4.28-3.32-2.88 4.38-.38L12 6.1l1.71 4.04 4.38.38-3.32 2.88 1 4.28L12 15.4z"/></symbol>
+<symbol id="i-chevron-r" viewBox="0 0 24 24"><path d="M10 6L8.59 7.41 13.17 12l-4.58 4.59L10 18l6-6z"/></symbol>
+<symbol id="i-chevron-d" viewBox="0 0 24 24"><path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></symbol>
+<symbol id="i-close" viewBox="0 0 24 24"><path d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z"/></symbol>
+<symbol id="i-description" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></symbol>
+<symbol id="i-folder" viewBox="0 0 24 24"><path d="M10 4H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-8l-2-2z"/></symbol>
+<symbol id="i-folder-open" viewBox="0 0 24 24"><path d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm0 12H4V8h16v10z"/></symbol>
+<symbol id="i-folder-zip" viewBox="0 0 24 24"><path d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-6 2h2v2h-2V8zm-2 2h2v2h-2v-2zm2 2h2v2h-2v-2zm-2 2h2v2h-2v-2zm2 2h2v2h-2v-2z"/></symbol>
+<symbol id="i-storage" viewBox="0 0 24 24"><path d="M2 20h20v-4H2v4zm2-3h2v2H4v-2zM2 4v4h20V4H2zm4 3H4V5h2v2zm-4 7h20v-4H2v4zm2-3h2v2H4v-2z"/></symbol>
+<symbol id="i-security" viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm0 10.99h7c-.53 4.12-3.28 7.79-7 8.94V12H5V6.3l7-3.11v8.8z"/></symbol>
+<symbol id="i-more" viewBox="0 0 24 24"><path d="M12 8a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 2a2 2 0 1 0 0 4 2 2 0 0 0 0-4zm0 6a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></symbol>
+<symbol id="i-share" viewBox="0 0 24 24"><path d="M18 16.08a2.92 2.92 0 0 0-1.96.77L8.91 12.7a3.3 3.3 0 0 0 0-1.4l7.05-4.11A2.99 2.99 0 0 0 18 7.92a3 3 0 1 0-3-3c0 .24.04.47.09.7L8.04 9.73A3 3 0 1 0 6 15a2.96 2.96 0 0 0 1.96-.77l7.12 4.16c-.05.21-.08.43-.08.61a2.92 2.92 0 1 0 2.92-2.92z"/></symbol>
+<symbol id="i-save" viewBox="0 0 24 24"><path d="M17 3H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V7l-4-4zm-5 16a3 3 0 1 1 0-6 3 3 0 0 1 0 6zm3-10H5V5h10v4z"/></symbol>
+<symbol id="i-move" viewBox="0 0 24 24"><path d="M20 6h-8l-2-2H4a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2zm-8 10l-4-4h3V8h2v4h3l-4 4z"/></symbol>
+<symbol id="i-file" viewBox="0 0 24 24"><path d="M6 2a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6H6zm7 7V3.5L18.5 9H13z"/></symbol>
+<symbol id="i-language" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm7 6h-3a15.7 15.7 0 0 0-1.4-3.6A8 8 0 0 1 19 8zM12 4.04c.83 1.2 1.48 2.53 1.91 3.96h-3.82A14.7 14.7 0 0 1 12 4.04zM4.26 14A8.15 8.15 0 0 1 4 12c0-.7.1-1.37.26-2h3.38a16.4 16.4 0 0 0-.14 2c0 .69.05 1.36.14 2H4.26zm.82 2h3c.32 1.25.78 2.45 1.38 3.56A8 8 0 0 1 5.08 16zm2.95-8h-3a8 8 0 0 1 4.33-3.56A15.7 15.7 0 0 0 8.03 8zM12 19.96A14.7 14.7 0 0 1 10.09 16h3.82A14.7 14.7 0 0 1 12 19.96zM14.34 14H9.66a14.7 14.7 0 0 1-.16-2c0-.69.06-1.36.16-2h4.68c.1.64.16 1.31.16 2s-.06 1.36-.16 2zm.25 5.56c.6-1.11 1.06-2.31 1.38-3.56h3a8.03 8.03 0 0 1-4.33 3.56zM16.36 14A15 15 0 0 0 16.5 12c0-.69-.05-1.36-.14-2h3.38c.16.63.26 1.3.26 2s-.1 1.37-.26 2h-3.38z"/></symbol>
+<symbol id="i-toc" viewBox="0 0 24 24"><path d="M3 5h2v2H3V5m4 0h14v2H7V5M3 11h2v2H3v-2m4 0h14v2H7v-2m-4 6h2v2H3v-2m4 0h14v2H7v-2z"/></symbol>
+<symbol id="i-palette" viewBox="0 0 24 24"><path d="M12 3a9 9 0 0 0 0 18 1.5 1.5 0 0 0 1.06-2.56 1.5 1.5 0 0 1 1.06-2.56H16a5 5 0 0 0 5-5c0-4.42-4.03-8-9-8zM6.5 12A1.5 1.5 0 1 1 8 10.5 1.5 1.5 0 0 1 6.5 12zm3-4A1.5 1.5 0 1 1 11 6.5 1.5 1.5 0 0 1 9.5 8zm5 0a1.5 1.5 0 1 1 1.5-1.5A1.5 1.5 0 0 1 14.5 8zm3 4a1.5 1.5 0 1 1 1.5-1.5 1.5 1.5 0 0 1-1.5 1.5z"/></symbol>
+<symbol id="i-line-spacing" viewBox="0 0 24 24"><path d="M6 7h2.5L5 3 1.5 7H4v10H1.5L5 21l3.5-4H6V7zm4-2h12v2H10V5zm0 4h12v2H10V9zm0 4h12v2H10v-2zm0 4h12v2H10v-2z"/></symbol>
+<symbol id="i-print" viewBox="0 0 24 24"><path d="M19 8H5a3 3 0 0 0-3 3v6h4v4h12v-4h4v-6a3 3 0 0 0-3-3zm-3 11H8v-5h8v5zm3-7a1 1 0 1 1 0-2 1 1 0 0 1 0 2zm-1-9H6v4h12V3z"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><path d="M11 7h2v2h-2V7zm0 4h2v6h-2v-6zm1-9a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16z"/></symbol>
+<symbol id="i-delete" viewBox="0 0 24 24"><path d="M6 19a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></symbol>
+<symbol id="i-delete-sweep" viewBox="0 0 24 24"><path d="M15 16h4v2h-4v-2zm0-8h7v2h-7V8zm0 4h6v2h-6v-2zM3 18a2 2 0 0 0 2 2h6a2 2 0 0 0 2-2V8H3v10zm2-8h6v10H5V10zm5-7h2l1 1h4v2H8V4z"/></symbol>
+<symbol id="i-rotate" viewBox="0 0 24 24"><path d="M12 6v3l4-4-4-4v3a8 8 0 1 0 8 8h-2a6 6 0 1 1-6-6z"/></symbol>
+<symbol id="i-edit" viewBox="0 0 24 24"><path d="M3 17.25V21h3.75L17.81 9.94l-3.75-3.75L3 17.25zM20.71 7.04a1 1 0 0 0 0-1.41l-2.34-2.34a1 1 0 0 0-1.41 0l-1.83 1.83 3.75 3.75 1.83-1.83z"/></symbol>
+<symbol id="i-undo" viewBox="0 0 24 24"><path d="M12.5 8c-2.65 0-5.05.99-6.9 2.6L2 7v9h9l-3.62-3.62A5.98 5.98 0 0 1 12.5 10c3.04 0 5.5 2.16 5.91 5h2.03c-.45-4.05-3.9-7-7.94-7z"/></symbol>
+<symbol id="i-redo" viewBox="0 0 24 24"><path d="M11.5 8c2.65 0 5.05.99 6.9 2.6L22 7v9h-9l3.62-3.62A5.98 5.98 0 0 0 11.5 10c-3.04 0-5.5 2.16-5.91 5H3.56c.45-4.05 3.9-7 7.94-7z"/></symbol>
+<symbol id="i-indent" viewBox="0 0 24 24"><path d="M3 21h18v-2H3v2zM3 8v8l4-4-4-4zm8 9h10v-2H11v2zM3 3v2h18V3H3zm8 6h10V7H11v2zm0 4h10v-2H11v2z"/></symbol>
+<symbol id="i-bold" viewBox="0 0 24 24"><path d="M15.6 10.79A4 4 0 0 0 13 6H7a1 1 0 0 0-1 1v10a1 1 0 0 0 1 1h6.5a4.5 4.5 0 0 0 2.1-8.21zM10 16H8v-3h2v3zm0-5H8V8h2v3zm3.5 3H12v-3h1.5a1.5 1.5 0 0 1 0 3zm0-5H12V8h1.5a1.5 1.5 0 0 1 0 3z"/></symbol>
+<symbol id="i-italic" viewBox="0 0 24 24"><path d="M10 4v3h2.21l-3.42 8H6v3h8v-3h-2.21l3.42-8H18V4z"/></symbol>
+<symbol id="i-book" viewBox="0 0 24 24"><path d="M21 5c-1.11-.35-2.33-.5-3.5-.5-1.95 0-4.05.4-5.5 1.5-1.45-1.1-3.55-1.5-5.5-1.5S2.45 4.9 1 6v14.65c0 .25.25.5.5.5.1 0 .15-.05.25-.05C3.1 20.45 5.05 20 6.5 20c1.95 0 4.05.4 5.5 1.5 1.35-.85 3.8-1.5 5.5-1.5 1.65 0 3.35.3 4.75 1.05.1.05.15.05.25.05.25 0 .5-.25.5-.5V6c-.6-.45-1.25-.75-2-1zm0 13.5c-1.1-.35-2.3-.5-3.5-.5-1.7 0-4.15.65-5.5 1.5V8c1.35-.85 3.8-1.5 5.5-1.5 1.2 0 2.4.15 3.5.5v11.5z"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><path d="M16 1H4a2 2 0 0 0-2 2v14h2V3h12V1zm3 4H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h11a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2zm0 16H8V7h11v14z"/></symbol>
+<symbol id="i-image" viewBox="0 0 24 24"><path d="M21 19V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2zM8.5 13.5l2.5 3.01L14.5 12l4.5 6H5l3.5-4.5z"/></symbol>
+<symbol id="i-music" viewBox="0 0 24 24"><path d="M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z"/></symbol>
+<symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5v14l11-7z"/></symbol>
+<symbol id="i-pause" viewBox="0 0 24 24"><path d="M6 19h4V5H6v14zm8-14v14h4V5h-4z"/></symbol>
+<symbol id="i-up" viewBox="0 0 24 24"><path d="M7.41 15.41L12 10.83l4.59 4.58L18 14l-6-6-6 6z"/></symbol>
+<symbol id="i-down" viewBox="0 0 24 24"><path d="M7.41 8.59L12 13.17l4.59-4.58L18 10l-6 6-6-6z"/></symbol>
+<symbol id="i-remove" viewBox="0 0 24 24"><path d="M19 13H5v-2h14v2z"/></symbol>
+<symbol id="i-sun" viewBox="0 0 24 24"><path d="M12 7a5 5 0 1 1 0 10 5 5 0 0 1 0-10zm0-5l1 3h-2l1-3zm0 20l-1-3h2l-1 3zM2 12l3-1v2l-3-1zm20 0l-3 1v-2l3 1zM4.2 4.2l2.8.8-.7 1.4-2.1-2.2zm15.6 15.6l-2.8-.8.7-1.4 2.1 2.2zm0-15.6l-2.1 2.2-.7-1.4 2.8-.8zM5.6 19.8l2.1-2.2.7 1.4-2.8.8z"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9z"/></symbol>
+<symbol id="i-auto" viewBox="0 0 24 24"><path d="M12 6a6 6 0 1 0 6 6 6 6 0 0 0-6-6zm0-4l2 3h-4l2-3zm0 20l-2-3h4l-2 3zM2 12l3 2v-4l-3 2zm20 0l-3-2v4l3-2zM5 5l3 1-2 2-1-3zm14 14l-3-1 2-2 1 3zm0-14l-1 3-2-2 3-1zM5 19l1-3 2 2-3 1z"/></symbol>
+<symbol id="i-clean" viewBox="0 0 24 24"><path d="M16 11h-1V3a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v8H8a5 5 0 0 0-5 5v5h18v-5a5 5 0 0 0-5-5zm-5-8h2v8h-2V3zm-4 15v-2a3 3 0 0 1 3-3h4a3 3 0 0 1 3 3v2H7z"/></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24"><path d="M11.99 18.54l-7.37-5.73L3 14.07l9 7 9-7-1.62-1.27-7.39 5.74zM12 16l7.36-5.73L21 9l-9-7-9 7 1.63 1.27L12 16z"/></symbol>
+<symbol id="i-calendar" viewBox="0 0 24 24"><path d="M19 3h-1V1h-2v2H8V1H6v2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V5a2 2 0 0 0-2-2zm0 16H5V8h14v11zM7 10h5v5H7v-5z"/></symbol>
+<symbol id="i-lock-open" viewBox="0 0 24 24"><path d="M12 17a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm6-9h-1V6a5 5 0 0 0-9.9-1l1.96.4A3 3 0 0 1 15 6v2H6a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V10a2 2 0 0 0-2-2z"/></symbol>
+<symbol id="i-category" viewBox="0 0 24 24"><path d="M12 2l-5.5 9h11L12 2zm0 3.84L13.93 9h-3.87L12 5.84zM17.5 13a2.5 2.5 0 1 0 0 5 2.5 2.5 0 0 0 0-5zm-11 2.5v5h5v-5h-5z"/></symbol>
+<symbol id="i-fingerprint" viewBox="0 0 24 24"><path d="M12 2a8 8 0 0 0-8 8c0 2 .5 3.8 1.4 5.4l1.5-1.2A6 6 0 0 1 6 10a6 6 0 0 1 12 0c0 4-1 6-2.3 8l1.7 1c1.7-2.7 2.6-5.7 2.6-9a8 8 0 0 0-8-8zm0 4a4 4 0 0 0-4 4c0 3-1 5-2 7l1.8.9c1-2 1.7-4.3 1.7-7.9a2.5 2.5 0 0 1 5 0c0 4-.7 6.7-2 9l1.8.9c1.5-2.7 2.2-5.8 2.2-9.9a4 4 0 0 0-4-4zm0 5a1 1 0 0 0-1 1c0 3.2-.7 5.3-1.8 7.3l1.8.8c1.2-2.2 1.8-4.7 1.8-8.1a1 1 0 0 0-1-1z"/></symbol>
+<symbol id="i-verified" viewBox="0 0 24 24"><path d="M12 1L3 5v6c0 5.55 3.84 10.74 9 12 5.16-1.26 9-6.45 9-12V5l-9-4zm-2 16l-4-4 1.41-1.41L10 14.17l6.59-6.59L18 9l-8 8z"/></symbol>
+<symbol id="i-explore" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm0 18a8 8 0 1 1 0-16 8 8 0 0 1 0 16zm3.5-11.5l-2.1 4.95-4.95 2.1 2.1-4.95 4.95-2.1zM12 13.1a1.1 1.1 0 1 0 0-2.2 1.1 1.1 0 0 0 0 2.2z"/></symbol>
+<symbol id="i-library" viewBox="0 0 24 24"><path d="M4 6H2v14a2 2 0 0 0 2 2h14v-2H4V6zm16-4H8a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V4a2 2 0 0 0-2-2zm0 14H8V4h12v12zM10 9h8v2h-8V9zm0 3h8v2h-8v-2zm0-6h8v2h-8V6z"/></symbol>
+<symbol id="i-checklist" viewBox="0 0 24 24"><path d="M3 5h2v2H3V5m4 0h14v2H7V5M3 11h2v2H3v-2m4 0h14v2H7v-2m-4 6h2v2H3v-2m4 0h14v2H7v-2z"/></symbol>
+<symbol id="i-table" viewBox="0 0 24 24"><path d="M10 10.02h5V21h-5V10.02zM17 21h3a2 2 0 0 0 2-2v-9h-5v11zm3-18H5a2 2 0 0 0-2 2v3h19V5a2 2 0 0 0-2-2zM3 19a2 2 0 0 0 2 2h3V10H3v9z"/></symbol>
+<symbol id="i-code" viewBox="0 0 24 24"><path d="M9.4 16.6L4.8 12l4.6-4.6L8 6l-6 6 6 6 1.4-1.4zm5.2 0l4.6-4.6-4.6-4.6L16 6l6 6-6 6-1.4-1.4z"/></symbol>
+<symbol id="i-pdf" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8l-6-6zm-1 7V3.5L18.5 9H13zM8.5 14.5c0 .8-.7 1.5-1.5 1.5H6v2H4.5v-5H7c.8 0 1.5.7 1.5 1.5zm4 1.5c0 1.1-.9 2-2 2h-1v-5h1c1.1 0 2 .9 2 2v1zm5-3h-3v5h1.5v-1.5h1c.8 0 1.5-.7 1.5-1.5v-1c0-.6-.4-1-1-1zM6 14.5h1v.5H6v-.5zm3 0h.5v1H9v-1zm5 0h.5v.5H14v-.5z"/></symbol>
+<symbol id="i-play-circle" viewBox="0 0 24 24"><path d="M12 2a10 10 0 1 0 0 20 10 10 0 0 0 0-20zm-2 14.5v-9l6 4.5-6 4.5z"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"/></symbol>
+<symbol id="i-signal" viewBox="0 0 24 24"><path d="M2 22h20V2L2 22z"/></symbol>
+<symbol id="i-wifi" viewBox="0 0 24 24"><path d="M12 21l3.5-4.5a5 5 0 0 0-7 0L12 21zm0-18C7.4 3 3.2 4.8 0 7.6l2 2.5A12.4 12.4 0 0 1 12 7c3.7 0 7.1 1.3 9.7 3.4l2-2.5C20.3 4.8 16.3 3 12 3zm0 6a9 9 0 0 0-6.4 2.6l2 2.5a6.1 6.1 0 0 1 8.8 0l2-2.5A9 9 0 0 0 12 9z"/></symbol>
+<symbol id="i-battery" viewBox="0 0 24 24"><path d="M16 4h-2V2h-4v2H8a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h8a2 2 0 0 0 2-2V6a2 2 0 0 0-2-2zm-2 14H10v-2h4v2zm0-4H10v-2h4v2zm0-4H10V8h4v2z"/></symbol>
+<symbol id="i-fullscreen-exit" viewBox="0 0 24 24"><path d="M5 16h3v3h2v-5H5v2zm3-8H5v2h5V5H8v3zm6 11h2v-3h3v-2h-5v5zm2-11V5h-2v5h5V8h-3z"/></symbol>
 </svg>
 
 <div class="phone" id="phone">
-  <div class="statusbar">
-    <span id="clock">9:41</span>
-    <span class="sicons">
-      <svg class="icon"><use href="#i-signal"/></svg>
-      <svg class="icon"><use href="#i-wifi"/></svg>
-      <svg class="icon"><use href="#i-battery"/></svg>
-    </span>
+  <div class="statusbar"><span id="clock">9:41</span>
+    <span class="sicons"><svg class="icon"><use href="#i-signal"/></svg><svg class="icon"><use href="#i-wifi"/></svg><svg class="icon"><use href="#i-battery"/></svg></span>
   </div>
-
-  <header class="appbar">
-    <div class="brand">
-      <svg class="clawmark" viewBox="0 0 32 32" aria-hidden="true">
-        <path d="M5 25 14 7" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" fill="none"/>
-        <path d="M13 27 22 7" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" fill="none"/>
-        <path d="M21 27 28 12" stroke="currentColor" stroke-width="4.4" stroke-linecap="round" fill="none"/>
-      </svg>
-      <div class="wordmark">Files<span>Claw</span></div>
-    </div>
-    <div class="spacer"></div>
-    <button class="icon-btn" id="themeBtn" aria-label="Switch theme" title="Switch theme">
-      <svg class="icon"><use id="themeUse" href="#i-moon"/></svg>
-    </button>
-  </header>
-
-  <main class="body">
-    <div class="wrap">
-
-      <section class="greeting">
-        <h1 class="hello" id="greeting">Good evening.</h1>
-        <p class="sub">Your files are here, exactly as you left them. Nothing leaves this device.</p>
-      </section>
-
-      <section class="desk" aria-label="Continue reading">
-        <div class="desk-head">
-          <span class="dot"></span>
-          <span class="label">Continue where you left off</span>
-          <span class="time">12 min ago</span>
-        </div>
-        <article class="sheet">
-          <div class="kicker"><span class="file-dot"></span>Markdown document</div>
-          <h2>System architecture</h2>
-          <p class="path">Documents / Files Claw</p>
-          <div class="progress">
-            <div class="track"><div class="fill"></div></div>
-            <div class="meta"><span>Section 4 of 7</span><span>62%</span></div>
-          </div>
-          <div class="resume-row">
-            <button class="btn-resume" data-open="system_architecture.md">
-              <svg class="icon"><use href="#i-book"/></svg>Resume
-            </button>
-            <span class="section-hint">Next: Memory budget</span>
-          </div>
-        </article>
-      </section>
-
-      <section>
-        <div class="section-head">
-          <h3>Recent</h3>
-          <span class="count" id="recentCount"></span>
-          <div class="spacer"></div>
-          <div class="view-toggle" role="group" aria-label="Layout">
-            <button id="listBtn" class="active" aria-label="List view" title="List view"><svg class="icon"><use href="#i-list"/></svg></button>
-            <button id="gridBtn" aria-label="Grid view" title="Grid view"><svg class="icon"><use href="#i-grid"/></svg></button>
-          </div>
-        </div>
-        <div id="recent"></div>
-      </section>
-
-      <section class="storage" aria-label="Storage">
-        <div class="line">
-          <b>8.4 GB used</b>
-          <span class="spacer"></span>
-          <span class="muted">64 GB internal storage</span>
-        </div>
-        <div class="bar" id="storageBar" aria-hidden="true"></div>
-        <div class="legend">
-          <span><i></i>Documents</span>
-          <span><i class="soft"></i>Media</span>
-          <span><i class="free"></i>Free</span>
-        </div>
-      </section>
-
-    </div>
-  </main>
-
-  <div class="dock">
-    <button class="browse-btn" data-open="File browser" aria-label="Browse folders" title="Browse folders">
-      <svg class="icon"><use href="#i-folder"/></svg>
-    </button>
-    <button class="open-btn" data-open="File picker">
-      <svg class="icon"><use href="#i-plus"/></svg>Open a file
-    </button>
-  </div>
-
+  <div id="viewport"></div>
   <div class="toast" id="toast" role="status"></div>
 </div>
 
 <script>
-/* UI-state only: theme, list/grid, favorites. No navigation, no file access. */
-const FILES = [
-  {id:1, name:"benchmark_report.pdf",      kind:"pdf",   icon:"pdf",   size:"28 KB",  time:"2 min ago",  fav:false},
-  {id:2, name:"executive_summary.docx",    kind:"doc",   icon:"file",  size:"18 KB",  time:"18 min ago", fav:false},
-  {id:3, name:"production_trace.log",      kind:"log",   icon:"file",  size:"184 KB", time:"1 hour ago", fav:false},
-  {id:4, name:"system_architecture.md",    kind:"md",    icon:"book",  size:"9 KB",   time:"3 hours ago",fav:true},
-  {id:5, name:"engineering_handbook.txt",  kind:"txt",   icon:"file",  size:"12 KB",  time:"Yesterday",  fav:false},
-  {id:6, name:"MainViewModel.kt",          kind:"code",  icon:"code",  size:"32 KB",  time:"Yesterday",  fav:false},
-  {id:7, name:"family_photo.jpg",          kind:"image", icon:"image", size:"2.4 MB", time:"2 days ago", fav:true},
-  {id:8, name:"midnight_session.mp3",      kind:"audio", icon:"music", size:"5.2 MB", time:"4 days ago", fav:false}
-];
-const state = {view:"list", theme:"light"};
-const $ = (s,r=document)=>r.querySelector(s);
-const ico = n => `<svg class="icon"><use href="#i-${n}"/></svg>`;
+/* ============================================================================
+   Files Claw · UI-only native port
+   Navigation mirrors MainActivity NavHost. Data is mock. No features.
+============================================================================ */
+const $=(s,r=document)=>r.querySelector(s);
+const $$=(s,r=document)=>[...r.querySelectorAll(s)];
+const ico=(n,cls="")=>`<svg class="icon ${cls}"><use href="#i-${n}"/></svg>`;
+const viewport=$("#viewport");
 
-function fileMark(f){
-  return `<span class="file-mark ${f.kind}">${ico(f.icon)}</span>`;
+/* ------------------------------- mock data -------------------------------- */
+const FILES=[
+  {id:1,name:"benchmark_report.pdf",ext:"pdf",size:28412,time:"2 min ago",icon:"pdf"},
+  {id:2,name:"executive_summary.docx",ext:"docx",size:18204,time:"18 min ago",icon:"file"},
+  {id:3,name:"production_trace.log",ext:"log",size:184320,time:"1 hour ago",icon:"description"},
+  {id:4,name:"system_architecture.md",ext:"md",size:9640,time:"3 hours ago",icon:"book"},
+  {id:5,name:"engineering_handbook.txt",ext:"txt",size:12840,time:"1 day ago",icon:"description"}
+];
+const EXTRA=[
+  {id:6,name:"family_photo.jpg",ext:"jpg",size:2480000,time:"2 days ago",icon:"image"},
+  {id:7,name:"quarterly_budget.csv",ext:"csv",size:4210,time:"2 days ago",icon:"table"},
+  {id:8,name:"project_backup.zip",ext:"zip",size:8900000,time:"5 days ago",icon:"folder-zip"},
+  {id:9,name:"MainViewModel.kt",ext:"kt",size:32110,time:"1 day ago",icon:"code"},
+  {id:10,name:"midnight_session.mp3",ext:"mp3",size:5240000,time:"2 days ago",icon:"music"},
+  {id:11,name:"keynote_clip.mp4",ext:"mp4",size:18400000,time:"4 days ago",icon:"play-circle"},
+  {id:12,name:"firmware.bin",ext:"bin",size:524288,time:"1 week ago",icon:"file"}
+];
+function allFiles(){return [...FILES,...EXTRA.filter(f=>!FILES.some(x=>x.id===f.id))]}
+let ALL=allFiles();
+const state={
+  stack:["splash"],file:FILES[3],theme:"Light",favorites:new Set([4]),
+  homeGrid:false,allGrid:false,favHome:false,favAll:false,batch:false,selected:new Set(),
+  drawerTab:"recent",query:"",fontSize:16,zoom:100,syntax:"Auto (App Theme)",
+  bars:true,editMode:false,searchTerms:["architecture","benchmark","invoice"],
+  settings:{lineNumbers:true,wordWrap:true,autoSave:true,defaultEdit:false,tabSize:4,
+    encoding:"Auto",fontSize:"Medium"},allSearch:false,showAllHistory:false,
+  findOpen:false,findQuery:"",treeBatch:false,treeSelected:new Set(),treeExpanded:new Set([0,3]),treeQuery:"",treeDest:"Documents",treePending:null,
+  zipExpanded:new Set(["assets","src"]),editorDirty:false,editorHistory:[],editorFuture:[],csvDirty:false,
+  pageIndex:0,showOutline:false,showProps:false,showAppearance:false
+};
+
+/* ------------------------------- helpers ---------------------------------- */
+function fmtSize(b){if(b<1024)return b+" B";const kb=b/1024;if(kb<1024)return kb.toFixed(1)+" KB";return(kb/1024).toFixed(1)+" MB"}
+function fileIcon(f,cls=""){
+  const map={pdf:"pdf",docx:"file",doc:"file",md:"book",txt:"description",log:"description",
+    jpg:"file",png:"file",csv:"table",zip:"folder-zip",kt:"code",mp3:"music",mp4:"play-circle",bin:"file"};
+  return `<span class="file-icon ${cls}">${ico(map[f.ext]||"file")}</span>`;
 }
-function starBtn(f){
-  return `<button class="icon-btn star ${f.fav?"on":""}" data-fav="${f.id}" aria-label="${f.fav?"Remove from":"Add to"} favorites" aria-pressed="${f.fav}">${ico(f.fav?"star":"star-o")}</button>`;
+function badge(ext){
+  const e=ext.toUpperCase();
+  const c={PDF:["rgba(229,57,53,.15)","#D32F2F"],TXT:["rgba(255,152,0,.15)","#E65100"],
+    LOG:["rgba(255,152,0,.15)","#E65100"],MD:["rgba(255,152,0,.15)","#E65100"],
+    JPG:["rgba(33,150,243,.15)","#1976D2"],PNG:["rgba(33,150,243,.15)","#1976D2"],
+    KT:["rgba(156,39,176,.15)","#7B1FA2"],JSON:["rgba(156,39,176,.15)","#7B1FA2"],
+    ZIP:["rgba(121,85,72,.15)","#5D4037"],DOCX:["rgba(0,150,136,.15)","#00796B"],
+    XLSX:["rgba(0,150,136,.15)","#00796B"],PPTX:["rgba(0,150,136,.15)","#00796B"]}[e]||["rgba(204,120,92,.15)","#CC785C"];
+  return `<span class="badge" style="background:${c[0]};color:${c[1]}">${e.slice(0,4)}</span>`;
 }
-function render(){
-  $("#recentCount").textContent = FILES.length + " files";
-  const box = $("#recent");
-  if(state.view === "grid"){
-    box.className = "recent-grid";
-    box.innerHTML = FILES.map((f,i)=>`
-      <article class="tile" style="animation-delay:${i*35}ms">
-        <div class="top">${fileMark(f)}${starBtn(f)}</div>
-        <div class="name">${f.name}</div>
-        <div class="sub">${f.size} · ${f.time}</div>
-      </article>`).join("");
-  } else {
-    box.className = "recent-list";
-    box.innerHTML = FILES.map((f,i)=>`
-      <article class="row-item" style="animation-delay:${i*35}ms">
-        ${fileMark(f)}
-        <div class="meta">
-          <div class="name">${f.name}</div>
-          <div class="sub"><span>${f.size}</span><span class="sep">·</span><span>${f.time}</span></div>
-        </div>
-        ${starBtn(f)}
-      </article>`).join("");
+function iconBtn(icon,action,cls=""){return `<button class="icon-btn ${cls}" data-action="${action}" aria-label="${action}">${ico(icon)}</button>`}
+function appbar(title,{nav="",actions="",solid=false}={}){
+  return `<div class="appbar ${solid?"solid":""}">${nav}<div class="title">${title}</div>${actions}</div>`;
+}
+function fileRow(f,opts={}){
+  const fav=state.favorites.has(f.id);
+  return `<div class="card clickable" data-open-file="${f.id}">
+    <div class="file-card"><div class="row grow" style="gap:16px">
+      ${fileIcon(f)}<div class="grow" style="min-width:0">
+        <div class="name ellipsis">${f.name}</div>
+        <div class="meta">${f.ext.toUpperCase()} &nbsp;•&nbsp; ${fmtSize(f.size)} &nbsp;•&nbsp; ${f.time}</div>
+      </div></div>
+      <div class="actions">
+        <button class="icon-btn star ${fav?"on":""}" data-fav="${f.id}" aria-label="favorite">${ico(fav?"star":"star-o")}</button>
+        ${opts.remove?`<button class="icon-btn" data-action="remove" data-id="${f.id}" style="color:var(--error);opacity:.75" aria-label="remove">${ico("close","sm")}</button>`:""}
+        ${ico("chevron-r","icon chev")}</div>
+    </div></div>`;
+}
+function gridCard(f){
+  const fav=state.favorites.has(f.id);
+  return `<div class="card clickable grid-card" data-open-file="${f.id}">
+    <div class="top">${badge(f.ext)}<button class="icon-btn star ${fav?"on":""}" data-fav="${f.id}" style="width:28px;height:28px" aria-label="favorite">${ico(fav?"star":"star-o","sm")}</button></div>
+    <div class="big-icon">${fileIcon(f)}</div>
+    <div class="name ellipsis">${f.name}</div>
+    <div class="tiny muted" style="margin-top:2px">${fmtSize(f.size)}</div></div>`;
+}
+function fileList(files,grid,remove=false){
+  if(!files.length)return "";
+  if(grid){let rows="";for(let i=0;i<files.length;i+=2)rows+=`<div class="grid2">${gridCard(files[i])}${files[i+1]?gridCard(files[i+1]):"<div></div>"}</div>`;return rows}
+  return files.map(f=>fileRow(f,{remove})).join("");
+}
+function emptyState(icon,title,sub){return `<div class="empty"><div style="color:var(--primary);opacity:.25;width:80px;height:80px">${ico(icon)}</div><div style="height:16px"></div><div style="font-size:16px;font-weight:800">${title}</div>${sub?`<div style="height:6px"></div><div class="small muted" style="max-width:270px">${sub}</div>`:""}</div>`}
+
+/* ------------------------------- screens ---------------------------------- */
+function renderSplash(){
+  return `<div class="screen" style="background:var(--bg)">
+    <div style="flex:1;display:grid;place-items:center"><div class="fade-in" style="display:flex;flex-direction:column;align-items:center">
+      <div style="width:110px;height:110px;border-radius:24px;background:var(--primary);display:grid;place-items:center;color:#fff">${ico("description","")}</div>
+      <div style="height:24px"></div><div style="font-size:28px;font-weight:800;letter-spacing:-.3px">Files Claw</div>
+      <div style="height:8px"></div><div style="font-size:14px;color:var(--muted)">Preview Everything. Edit Anywhere.</div>
+    </div></div>
+    <div style="text-align:center;padding-bottom:32px;font-size:12px;color:color-mix(in srgb,var(--muted) 60%,transparent)">v1.0.0</div></div>`;
+}
+function permissionCard(allFiles){
+  return `<div class="card" style="width:100%;background:color-mix(in srgb,var(--surface-variant) 55%,transparent)">
+    <div class="row" style="gap:12px">${ico(allFiles?"storage":"security")}<b style="font-size:15px">${allFiles?"Manage All Files Access":"Standard Storage Access"}</b></div>
+    <div style="height:8px"></div><div style="font-size:12px;color:var(--muted);line-height:1.55">
+      ${allFiles?"Allowing 'All Files Access' ensures File Claw can scan search indices, parse subfolders, and edit documents safely.":"Required to read and scan documents, images, and audio across standard directory indices."}</div>
+    <div style="height:16px"></div><button class="btn" style="width:100%" data-go="home">${allFiles?"Enable in Settings":"Grant Permission"}</button></div>`;
+}
+function renderPermission(allFiles=true){
+  return `<div class="screen"><div class="glass-backdrop"></div>
+    <div class="scroll" style="position:relative;z-index:1;display:grid;place-items:center">
+      <div style="padding:24px;width:100%;max-width:400px;display:flex;flex-direction:column;align-items:center">
+        <div style="color:var(--primary);width:80px;height:80px;display:grid;place-items:center">${ico("folder-open","")}</div>
+        <div style="height:24px"></div><div style="font-size:22px;font-weight:800;text-align:center">Storage Access Required</div>
+        <div style="height:12px"></div><div style="font-size:14px;color:var(--muted);text-align:center;padding:0 16px;line-height:1.55">
+          To search, preview, and edit files on your device safely, File Claw requires storage access permissions.</div>
+        <div style="height:8px"></div><button class="btn text" data-go="home">Continue without full access</button>
+        <div style="height:24px"></div>${permissionCard(allFiles)}
+        <div style="height:12px"></div>
+        <button class="link tiny" data-go="${allFiles?"permissionStandard":"permission"}">${allFiles?"View standard storage variant":"View all-files variant"}</button>
+      </div></div></div>`;
+}
+function renderHome(empty=false){
+  const files=empty?[]:FILES;
+  const shown=state.favHome?files.filter(f=>state.favorites.has(f.id)):files;
+  const display=shown.slice(0,state.homeGrid?6:5);
+  const h=new Date().getHours(),greet=h<12?"Good morning":h<17?"Good afternoon":"Good evening";
+  return `<div class="screen">
+    ${appbar("Files Claw",{nav:iconBtn("menu","drawer"),actions:`${iconBtn("search","goSearch")}${iconBtn("settings","goSettings")}`})}
+    <div class="scroll" style="position:relative">
+      ${!files.length?`<div class="empty" style="padding-bottom:80px">
+        <div class="empty-art">${ico("description")}</div>
+        <div style="font-size:20px;font-weight:800">Open a file to begin</div><div style="height:8px"></div>
+        <div style="font-size:14px;color:var(--muted);max-width:280px">Select any file from your device to preview or edit.</div>
+        <div style="height:28px"></div><button class="btn" data-action="picker">${ico("add","sm")} Select File</button>
+        <div style="height:24px"></div><div style="font-size:13px;color:color-mix(in srgb,var(--muted) 65%,transparent)">Recent files appear here</div>
+      </div>`:`
+      <div style="padding:24px 16px 110px;display:flex;flex-direction:column;gap:16px">
+        <div style="padding-top:8px"><h1 class="greeting">${greet}</h1>
+          <div style="font-size:14px;color:var(--muted);margin-top:2px">What would you like to open today?</div></div>
+        <div><div class="recent-head"><div class="label">${ico("history")} Recent Files</div>
+          <div class="row"><button class="icon-btn" data-action="homeGrid" style="width:32px;height:32px" aria-label="toggle layout">${ico(state.homeGrid?"list":"grid","sm")}</button>
+          <span class="link" data-go="all">View All</span></div></div>
+          <div style="height:10px"></div><div class="row" style="gap:8px">
+            <button class="chip ${!state.favHome?"selected":""}" data-action="homeFav" data-val="0">All (${files.length})</button>
+            <button class="chip fav ${state.favHome?"selected":""}" data-action="homeFav" data-val="1">★ Favorites (${files.filter(f=>state.favorites.has(f.id)).length})</button>
+          </div></div>
+        ${display.length===0?`<div class="card center" style="padding:24px">
+          <div style="color:var(--amber);width:36px;height:36px;margin:0 auto 8px">${ico("star-o")}</div>
+          <div style="font-weight:700">No favorites starred yet</div>
+          <div class="tiny muted" style="margin-top:4px">Tap the star icon on any file item to add it to your favorites.</div></div>`:
+          fileList(display,state.homeGrid)}
+      </div>
+      <button class="btn fab" data-action="picker">${ico("add","sm")} Open New File</button>`}
+    </div>${renderDrawer()}</div>`;
+}
+function renderDrawer(){
+  const recent=state.drawerTab==="recent";
+  return `<div class="scrim" id="drawerScrim" data-action="closeOverlays"></div>
+    <aside class="drawer" id="drawer" aria-label="Navigation drawer">
+      <div class="dhead"><div class="brand"><div class="logo">${ico("description")}</div>
+        <div><div style="font-size:18px;font-weight:800">Files Claw</div>
+        <div style="font-size:12px;color:var(--muted)">Your Files</div></div></div>
+        <div class="row"><button class="icon-btn" data-go="search" style="color:var(--muted)" aria-label="search">${ico("search")}</button>
+        <button class="icon-btn primary" data-action="picker" aria-label="import">${ico("add")}</button></div></div>
+      <div class="hairline" style="margin:16px 0"></div>
+      <div class="tabs"><button class="tab ${recent?"active":""}" data-action="drawerTab" data-val="recent">RECENT</button>
+        <button class="tab ${!recent?"active":""}" data-action="drawerTab" data-val="tree">FILE SYSTEM</button></div>
+      <div style="height:12px"></div>
+      ${recent?`<div class="scroll" style="flex:1;margin:0 -8px;padding:0 8px">${FILES.length?FILES.map(f=>`<div class="drawer-item" data-open-file="${f.id}">
+          ${fileIcon(f)}<div class="grow" style="min-width:0"><div class="name ellipsis">${f.name}</div>
+          <div class="time">${f.time}</div></div>
+          <button class="icon-btn" data-action="remove" data-id="${f.id}" style="width:28px;height:28px;color:var(--muted)" aria-label="remove">${ico("close","sm")}</button>
+        </div>`).join(""):"<div class='center muted' style='padding:24px;font-size:13px'>No files tracked yet</div>"}</div>`:`<div style="flex:1;min-height:0;margin:0 -8px;padding:0 8px">${renderTree()}</div>`}
+      <div class="hairline" style="margin:12px 0"></div>
+      <div class="center" style="font-size:12px;color:color-mix(in srgb,var(--muted) 60%,transparent);padding:8px">v1.0.0</div>
+    </aside>`;
+}
+const TREE_ROWS=[
+  {id:0,parent:-1,dir:1,n:"Documents"},
+  {id:1,parent:0,dir:1,n:"Project Notes"},
+  {id:2,parent:0,n:"benchmark_report.pdf",size:"28.4 KB",fileId:1},
+  {id:3,parent:0,n:"executive_summary.docx",size:"18.2 KB",fileId:2},
+  {id:4,parent:-1,dir:1,n:"Download"},
+  {id:5,parent:-1,dir:1,n:"Pictures"},
+  {id:6,parent:-1,dir:1,n:"Music"},
+  {id:7,parent:-1,n:"engineering_handbook.txt",size:"12.8 KB",fileId:5}
+];
+function treeVisibleRows(){
+  const q=state.treeQuery.toLowerCase();
+  return TREE_ROWS.filter(r=>q||r.parent<0||state.treeExpanded.has(r.parent)).map(r=>({...r,d:r.parent<0?0:1}));
+}
+function renderTree(){
+  const rows=treeVisibleRows(),batch=state.treeBatch,pending=state.treePending;
+  return `<div style="display:flex;flex-direction:column;height:100%">
+    ${batch?`<div class="row" style="padding:0 2px 8px"><button class="icon-btn" data-action="treeBatchOff" aria-label="close">${ico("close")}</button>
+      <b style="font-size:14px">${state.treeSelected.size} selected</b><span class="grow"></span>
+      <button class="link tiny" data-action="treeSelectAll">${state.treeSelected.size===rows.length&&rows.length?"Deselect All":"Select All"}</button></div>`:`
+    <div class="row" style="gap:8px;padding:0 4px 8px">
+      <div class="searchbar" style="height:40px;flex:1;border-radius:12px">${ico("search")}<input id="treeSearch" placeholder="Search files..." value="${state.treeQuery.replace(/"/g,"&quot;")}" aria-label="search files"></div>
+      <button class="icon-btn primary" data-action="treeBatchOn" aria-label="batch">${ico("checklist")}</button></div>`}
+    <div class="scroll" style="flex:1;margin:0 -8px;padding:0 8px ${pending?150:16}px">
+      ${rows.length?rows.map(r=>{const sel=state.treeSelected.has(r.id);
+        return `<div class="tree-row ${sel?"selected":""}" style="padding-left:${r.d*16+8}px;${sel?"background:rgba(204,120,92,.12)":""}" data-action="treeRow" data-id="${r.id}" ${r.fileId?`data-file-id="${r.fileId}"`:""}>
+        ${batch?checkbox(sel):""}
+        ${r.dir?`<span style="display:grid;place-items:center;width:24px">${ico(state.treeExpanded.has(r.id)?"chevron-d":"chevron-r","sm")}</span>${ico("folder")}`:`<span style="width:24px"></span>${ico("file")}`}
+        <div class="grow" style="min-width:0"><div class="ellipsis" style="font-weight:${r.dir?600:400}">${r.n}</div>
+        ${r.size?`<div class="size">${r.size}</div>`:""}</div>${!r.dir&&!batch?ico("chevron-r","icon chev sm"):""}</div>`}).join(""):emptyResult(state.treeQuery?"No matching files found":"Empty directory")}
+    </div>
+    ${batch&&state.treeSelected.size?`<div class="card tree-actionbar"><div class="row" style="justify-content:space-around">
+      ${[["copy","Copy","treeCopy"],["move","Move","treeMove"],["delete","Delete","treeDelete",1]].map(x=>`<button class="tree-action ${x[3]?"danger":""}" data-action="${x[2]}">${ico(x[0])}<span>${x[1]}</span></button>`).join("")}</div></div>`:""}
+    ${pending?`<div class="card tree-actionbar"><div class="row" style="gap:12px">
+      <span style="color:var(--primary)">${ico(pending.mode==="copy"?"copy":"move")}</span>
+      <div class="grow" style="min-width:0"><div style="font-size:14px;font-weight:800">${pending.mode==="copy"?"Copying":"Moving"} ${pending.ids.length} item(s)</div>
+      <div class="tiny muted ellipsis">Target: ${state.treeDest}</div></div>
+      <button class="icon-btn" data-action="treePendingCancel" aria-label="cancel">${ico("close")}</button></div>
+      <div class="row" style="justify-content:flex-end;gap:8px;margin-top:12px">
+      <button class="btn outline small" data-action="treeFolderPicker">Change Folder</button>
+      <button class="btn small" data-action="treePaste">${pending.mode==="copy"?"Paste Here":"Move Here"}</button></div></div>`:""}
+  </div>`;
+}
+function visibleTreeIds(){return treeVisibleRows().map(r=>r.id)}
+function treePick(id){
+  id=+id;
+  if(state.treeBatch){state.treeSelected.has(id)?state.treeSelected.delete(id):state.treeSelected.add(id);rerender();openDrawer();return}
+  const row=TREE_ROWS.find(r=>r.id===id);
+  if(row?.dir){state.treeExpanded.has(id)?state.treeExpanded.delete(id):state.treeExpanded.add(id);rerender();openDrawer();return}
+  if(row?.fileId){closeOverlays();openFile(row.fileId)}
+}
+function openDrawer(){rerender();$("#drawer").classList.add("open");$("#drawerScrim").classList.add("open")}
+function treeStartBatch(){state.treeBatch=true;state.treeSelected=new Set();rerender();openDrawer()}
+function treeBeginPending(mode){state.treePending={mode,ids:[...state.treeSelected]};state.treeBatch=false;state.treeSelected=new Set();rerender();openDrawer()}
+function treeDeleteSelected(){
+  const names=TREE_ROWS.filter(r=>state.treeSelected.has(r.id));
+  const body=`<p>Are you sure you want to delete these files? This operation permanently deletes them from disk.</p>
+    <div style="margin:12px 0">${names.slice(0,3).map(n=>`<div style="font-size:13px;color:var(--primary);padding:2px 0">• ${n.n}</div>`).join("")}
+    ${names.length>3?`<div class="small muted">...and ${names.length-3} more</div>`:""}</div>`;
+  $("#treeDeleteBody").innerHTML=body;showDialog("treeDeleteDialog");
+}
+function treeConfirmDelete(){
+  for(const id of state.treeSelected){const i=TREE_ROWS.findIndex(r=>r.id===id);if(i>=0)TREE_ROWS.splice(i,1)}
+  state.treeSelected=new Set();state.treeBatch=false;closeOverlays();rerender();openDrawer();toast("Deleted from disk");
+}
+function folderPickerHtml(){
+  const folders=TREE_ROWS.filter(r=>r.dir);
+  return `<div class="dialog-wrap" id="folderDialog"><div class="scrim" data-action="closeOverlays"></div><div class="dialog"><h3>Select Destination Folder</h3>
+    <div style="color:var(--primary);font-size:12px;font-weight:600">/storage/emulated/0/${state.treeDest}</div>
+    <div class="hairline" style="margin:8px 0"></div>
+    <div class="row" style="gap:8px;padding:8px 0;cursor:pointer" data-action="closeOverlays">${ico("back","sm")}<b style="font-size:13px">.. (Parent Folder)</b></div>
+    <div class="hairline"></div>
+    <div style="max-height:250px;overflow:auto">${folders.map(f=>`<div class="row" style="gap:8px;padding:10px 0;cursor:pointer" data-action="treeDest" data-val="${f.n}">${ico("folder")}<span style="font-size:14px">${f.n}</span></div>`).join("")}</div>
+    <div class="dactions"><button class="btn text" data-action="closeOverlays">Cancel</button><button class="btn" data-action="treeDest" data-val="${state.treeDest}">Select This Folder</button></div></div></div>`;
+}
+function treeApplyPending(){
+  const p=state.treePending;if(!p)return;
+  const verb=p.mode==="copy"?"Copied":"Moved";
+  state.treePending=null;closeOverlays();rerender();openDrawer();toast(`${verb} ${p.ids.length} item(s) to ${state.treeDest}`);
+}
+function renderAll(){
+  const base=state.favAll?FILES.filter(f=>state.favorites.has(f.id)):FILES;
+  const q=state.query.trim().toLowerCase();
+  const files=state.allSearch&&q?base.filter(f=>f.name.toLowerCase().includes(q)):base;
+  const top=state.batch?`<div class="appbar solid"><button class="icon-btn" data-action="batchOff" aria-label="close">${ico("close")}</button>
+      <div class="title">${state.selected.size} selected</div>
+      <button class="btn text" data-action="selectAll">${state.selected.size===FILES.length&&FILES.length?"Deselect All":"Select All"}</button></div>`:state.allSearch?`
+    <div class="appbar solid" style="gap:2px"><button class="icon-btn" data-action="allSearchOff" aria-label="close search">${ico("back")}</button>
+      <div class="find-field"><input id="allSearchInput" placeholder="Search files..." value="${state.query.replace(/"/g,"&quot;")}" aria-label="search files">
+      ${state.query?`<button class="icon-btn" style="width:28px;height:28px" data-action="allSearchClear" aria-label="clear">${ico("close","sm")}</button>`:""}</div></div>`:`
+    ${appbar("Recent History",{nav:iconBtn("back","back"),actions:`${iconBtn("search","allSearchOn")}${iconBtn(state.allGrid?"list":"grid","allGrid")}${iconBtn("checklist","batchOn")}${iconBtn("delete-sweep","clearHistory")}`})}`;
+  return `<div class="screen">${top}
+    <div class="scroll" style="padding:16px 16px ${state.batch&&state.selected.size?120:40}px;display:flex;flex-direction:column;gap:12px">
+      ${FILES.length&&!state.allSearch?`<div class="row" style="gap:8px">
+        <button class="chip ${!state.favAll?"selected":""}" data-action="allFav" data-val="0">All Files (${FILES.length})</button>
+        <button class="chip fav ${state.favAll?"selected":""}" data-action="allFav" data-val="1">★ Favorites (${FILES.filter(f=>state.favorites.has(f.id)).length})</button></div>`:""}
+      ${files.length===0?`<div class="empty" style="height:300px"><div style="color:${state.favAll?"var(--amber)":"var(--text)"};opacity:.45;width:68px;height:68px">${ico(state.favAll?"star-o":"library")}</div>
+        <div style="height:16px"></div><div class="muted">${state.favAll?"No favorites starred yet.":state.allSearch&&q?"No matching files found":"Your trace is clean. No files tracked."}</div></div>`:renderAllFiles(files)}
+    </div>
+    ${state.batch&&state.selected.size?`<div class="card" style="position:absolute;left:16px;right:16px;bottom:16px;z-index:20;padding:12px 16px;box-shadow:var(--shadow)">
+      <div class="row" style="justify-content:space-between"><b>${state.selected.size} files selected</b>
+      <div class="row" style="gap:4px"><button class="btn text small" data-action="batchRemove">Remove History</button>
+      <button class="btn danger small" data-action="batchDelete">${ico("delete","sm")} Delete</button></div></div></div>`:""}
+  </div>`;
+}
+function checkbox(on){return `<span class="checkbox ${on?"on":""}" role="checkbox" aria-checked="${on}">${on?ico("check","sm"):""}</span>`}
+function allGridCard(f){const sel=state.selected.has(f.id);
+  return `<div class="card clickable grid-card" data-file-select="${f.id}" style="${sel?"border-color:var(--primary);background:rgba(204,120,92,.1)":""}">
+    <div class="top">${badge(f.ext)}${state.batch?checkbox(sel):`<button class="icon-btn star ${state.favorites.has(f.id)?"on":""}" data-fav="${f.id}" style="width:28px;height:28px" aria-label="favorite">${ico(state.favorites.has(f.id)?"star":"star-o","sm")}</button>`}</div>
+    <div class="big-icon">${fileIcon(f)}</div><div class="name ellipsis">${f.name}</div>
+    <div class="tiny muted" style="margin-top:2px">${fmtSize(f.size)}</div></div>`}
+function renderAllFiles(files){
+  if(state.allGrid){let rows="";for(let i=0;i<files.length;i+=2)rows+=`<div class="grid2">${allGridCard(files[i])}${files[i+1]?allGridCard(files[i+1]):"<div></div>"}</div>`;return rows}
+  return files.map(f=>{const sel=state.selected.has(f.id),fav=state.favorites.has(f.id);
+    return `<div class="card clickable" data-file-select="${f.id}" style="${sel?"border-color:var(--primary);background:rgba(204,120,92,.1)":""}">
+      <div class="file-card"><div class="row grow" style="gap:14px">
+        ${state.batch?checkbox(sel):""}
+        ${fileIcon(f)}<div class="grow" style="min-width:0"><div class="name ellipsis" style="font-size:15px">${f.name}</div>
+        <div class="meta">${f.ext.toUpperCase()} &nbsp;•&nbsp; ${fmtSize(f.size)} &nbsp;•&nbsp; ${f.time}</div></div></div>
+        <div class="actions">${!state.batch?`<button class="icon-btn star ${fav?"on":""}" data-fav="${f.id}" aria-label="favorite">${ico(fav?"star":"star-o")}</button>
+          <button class="icon-btn" data-action="remove" data-id="${f.id}" style="color:var(--error);opacity:.75" aria-label="remove">${ico("close","sm")}</button>`:""}
+          ${ico("chevron-r","icon chev")}</div></div></div>`;}).join("");
+}
+function renderSearch(){
+  const q=state.query.trim();
+  const matches=q?ALL.filter(f=>f.name.toLowerCase().includes(q.toLowerCase())):[];
+  const hist=matches.filter(f=>FILES.includes(f)),dev=matches.filter(f=>EXTRA.includes(f));
+  return `<div class="screen">
+    <div style="background:var(--surface);border-bottom:1px solid var(--outline)">
+      <div class="row" style="gap:4px;padding:6px 8px">
+        <button class="icon-btn" data-action="searchBack" aria-label="back">${ico("back")}</button>
+        <div class="searchbar grow">${ico("search")}<input id="searchInput" placeholder="Search files & storage..." value="${q.replace(/"/g,"&quot;")}" autocomplete="off" aria-label="search">
+          ${q?`<button class="icon-btn" style="width:30px;height:30px" data-action="clearSearch" aria-label="clear">${ico("close","sm")}</button>`:""}</div>
+      </div></div>
+    <div class="scroll" style="padding:8px 16px 24px">
+      ${!q?renderSearchHome():`<div style="display:flex;flex-direction:column;gap:12px;padding-top:8px">
+        <div class="section-label"><span>RECENT HISTORY MATCHES</span><span>${hist.length} found</span></div>
+        ${hist.length?(state.showAllHistory?hist:hist.slice(0,3)).map(f=>searchResult(f,q)).join(""):emptyResult(`No history files found matching "${q}"`)}
+        ${hist.length>3&&!state.showAllHistory?`<div style="text-align:right"><span class="link small" data-action="showMoreHistory">Show More (${hist.length-3} more)</span></div>`:""}
+        <div class="section-label amber" style="margin-top:8px"><span>DEVICE STORAGE SEARCH</span><span>${dev.length} found</span></div>
+        ${dev.length?dev.map(f=>searchResult(f,q)).join(""):emptyResult(`No local device files found matching "${q}"`)}
+      </div>`}
+    </div></div>`;
+}
+function emptyResult(msg){return `<div class="center muted" style="padding:12px;font-size:13px">${msg}</div>`}
+function renderSearchHome(){
+  if(!state.searchTerms.length)return `<div class="empty"><div style="color:var(--primary);opacity:.15;width:96px;height:96px">${ico("explore")}</div>
+    <div style="height:16px"></div><div style="font-weight:800">Search files & storage</div><div style="height:6px"></div>
+    <div class="small muted" style="max-width:260px">Find documents by name across your history and device folders</div></div>`;
+  return `<div style="padding-top:4px"><div class="row" style="padding:6px 0">
+    <div class="grow section-label">RECENT SEARCHES</div>
+    <button class="btn text tiny" data-action="clearSearchHistory">${ico("delete-sweep","sm")} Clear all</button></div>
+    ${state.searchTerms.map(t=>`<div class="row" style="gap:16px;padding:12px 4px;cursor:pointer" data-search-term="${t}">
+      <span class="muted">${ico("history","sm")}</span><span class="grow" style="font-size:16px">${t}</span>
+      <button class="icon-btn" style="width:28px;height:28px;color:var(--muted)" data-action="removeTerm" data-term="${t}" aria-label="remove">${ico("close","sm")}</button></div>`).join("")}
+    <div class="empty" style="height:280px"><div style="color:var(--primary);opacity:.15;width:80px;height:80px">${ico("explore")}</div>
+    <div style="height:12px"></div><div class="small muted">Search across your recent files and device storage</div></div></div>`;
+}
+function highlightMatch(name,q){
+  if(!q)return name;
+  const i=name.toLowerCase().indexOf(q.toLowerCase());
+  if(i<0)return name;
+  return `${name.slice(0,i)}<span style="color:var(--primary);font-weight:800">${name.slice(i,i+q.length)}</span>${name.slice(i+q.length)}`;
+}
+function searchResult(f,q=""){
+  return `<div class="result" data-open-file="${f.id}">${fileIcon(f)}<div class="grow" style="min-width:0">
+    <div class="name ellipsis">${highlightMatch(f.name,q)}</div><div class="sub">${FILES.includes(f)?"History":"Storage"} • ${f.ext.toUpperCase()} • ${fmtSize(f.size)}</div></div>
+    ${ico("chevron-r","icon chev sm")}</div>`;
+}
+
+/* ------------------------------- preview ---------------------------------- */
+function previewKind(f=state.file){
+  const e=f.ext;
+  if(e==="pdf")return"PDF";if(e==="docx")return"DOCX";
+  if(["jpg","jpeg","png","webp","gif"].includes(e))return"IMAGE";
+  if(["md","txt","log"].includes(e))return"TEXT";
+  if(["csv","xlsx"].includes(e))return"CSV";if(e==="zip")return"ZIP";
+  if(["mp3","wav","m4a"].includes(e))return"AUDIO";
+  if(["mp4","mkv","webm"].includes(e))return"VIDEO";
+  if(["kt","js","json","xml","html","java","py"].includes(e))return"CODE";
+  return"HEX";
+}
+function renderPreview(){
+  const f=state.file,k=previewKind();
+  let content="";
+  if(k==="TEXT")content=renderTextDoc(f);else if(k==="PDF")content=renderPdf();
+  else if(k==="DOCX")content=renderDocx();else if(k==="IMAGE")content=renderImage();
+  else if(k==="CODE")content=renderCode(f);else if(k==="CSV")content=renderCsv();
+  else if(k==="ZIP")content=renderZip();else if(k==="AUDIO")content=renderAudio(f);
+  else if(k==="VIDEO")content=renderVideo(f);else content=renderHex(f);
+  const hasTray=["PDF","DOCX","IMAGE","TEXT","CSV","CODE"].includes(k);
+  return `<div class="screen ${syntaxClass()}" style="background:${k==="DOCX"?"#fff":"var(--bg)"}">
+    <div class="preview-body" style="position:relative;display:block">
+      <div id="previewHeader" class="preview-header ${state.bars?"":"bars-hidden"}">${state.findOpen?findBar():appbar(f.name,{nav:iconBtn(state.editMode?"close":"back",state.editMode?"discardEdits":"back"),actions:`${["TEXT","CODE","MD"].includes(k)&&f.ext!=="log"?iconBtn("search","find"):""}${iconBtn("more","overflow")}`,solid:true})}</div>
+      <div id="previewContent" data-reader-tap style="position:absolute;inset:0;padding-top:${state.bars?"var(--appbar-h)":"0px"};transition:padding-top .28s ease;background:${k==="DOCX"?"#fff":"var(--bg)"}">${content}</div>
+      ${hasTray?renderTray(k):""}
+      <div id="previewMenuMount"></div>
+    </div>
+    ${state.showOutline?sheetWrap("outline","Table of Contents",outlineContent()):""}
+    ${state.showProps?sheetWrap("properties","File Properties",propsContent()):""}
+    ${state.showAppearance?sheetWrap("appearance","Viewer Appearance",appearanceContent()):""}
+    </div>`;
+}
+function sheetWrap(kind,title,content){
+  const sub=kind==="outline"?`${state.file.name} · ${OUTLINE_HEADS.length} sections`:kind==="appearance"?"Theme, text size & zoom controls":"";
+  return `<div class="sheet-wrap open"><div class="scrim" data-action="closeOverlays"></div><div class="bottom-sheet"><div class="grabber"></div>
+    <div class="sheet-head"><div class="ht"><span style="color:var(--primary)">${ico(kind==="outline"?"toc":kind==="appearance"?"palette":"info")}</span>
+      <div><h2>${title}</h2>${sub?`<div class="sub">${sub}</div>`:""}</div></div>
+      <button class="icon-btn" data-action="closeOverlays" aria-label="close">${ico("close","sm")}</button></div>${content}</div></div>`;
+}
+function trayIcon(icon,action,sel=false,dis=false){return `<button class="icon-btn ${sel?"selected":""}" data-action="${action}" ${dis?"disabled":""} aria-label="${action}">${ico(icon)}</button>`}
+function findCount(){
+  const q=state.findQuery.trim().toLowerCase();if(!q)return 0;
+  const src=(state.file.ext==="log"?"DocumentPipeline Indexed segment Memory budget reached ":state.file.ext==="md"?"System Architecture Design Principles Rendering Pipeline Memory Budget Format Coverage local-first document previewer":currentEditorText()).toLowerCase();
+  let n=0,i=0;while((i=src.indexOf(q,i))>=0){n++;i+=q.length}return n;
+}
+function findBar(){
+  const q=state.findQuery,count=findCount();
+  if(!state.findPos||state.findPos>count)state.findPos=count?1:0;
+  return `<div class="appbar solid" style="gap:2px;padding-right:6px">
+    <button class="icon-btn" data-action="closeFind" aria-label="close search">${ico("back")}</button>
+    <div class="find-field"><input id="findInput" value="${q.replace(/"/g,"&quot;")}" placeholder="Find in document..." aria-label="find in document">
+      ${q?`<button class="icon-btn" style="width:30px;height:30px" data-action="clearFind" aria-label="clear">${ico("close","sm")}</button>`:""}</div>
+    <span class="match-badge ${count?"hit":""}">${count?(state.findPos||1)+" / "+count:"0 / 0"}</span>
+    <button class="icon-btn" style="width:34px" data-action="findPrev" ${count?"":"disabled"} aria-label="previous">${ico("up","sm")}</button>
+    <button class="icon-btn" style="width:34px" data-action="findNext" ${count?"":"disabled"} aria-label="next">${ico("down","sm")}</button>
+  </div>`;
+}
+function renderTray(k){
+  let inner="";
+  if(k==="PDF"||k==="DOCX"){
+    inner=`<span class="page-pill" data-action="jumpPage">${ico("book")} ${state.pageIndex+1} / ${k==="DOCX"?"≈3":"5"}</span>
+      ${trayIcon("rotate","toast")}${trayIcon("search","find")}${trayIcon("print","toast")}
+      ${k==="PDF"?trayIcon("share","toast"):trayIcon("edit","docxEdit")}`;
+  }else if(k==="IMAGE")inner=`<span class="page-pill">${ico("image")} Photo Viewer</span>${trayIcon("print","toast")}${trayIcon("share","toast")}`;
+  else if(k==="TEXT"&&state.editMode){
+    inner=`${trayIcon("undo","toast",false,true)}${trayIcon("redo","toast",false,true)}${trayIcon("indent","toast")}
+      ${trayIcon("bold","toast")}${trayIcon("italic","toast")}${trayIcon("history","editHistory")}
+      <span class="save-pill" data-action="saveConfirm">${ico("book")} Save</span>`;
+  }else if(k==="TEXT"){
+    inner=`${trayIcon("search","find",state.findOpen)}${trayIcon("line-spacing","jumpLine")}${trayIcon("print","toast")}
+      ${trayIcon("copy","toastCopy")}${state.file.ext!=="log"?trayIcon("edit","enterEdit"):""}${trayIcon("share","toast")}`;
+  }else inner=`${trayIcon("search","find",state.findOpen)}${trayIcon("line-spacing","jumpLine")}${trayIcon("print","toast")}
+    ${trayIcon("copy","toastCopy")}${trayIcon("share","toast")}`;
+  return `<div class="tray-wrap" id="previewTray" style="${state.bars?"":"transform:translateY(120%);opacity:0"}"><div class="tray">${inner}</div></div>`;
+}
+function renderTextDoc(f){
+  if(f.ext==="txt"){
+    const lines=["ENGINEERING HANDBOOK","=====================","","1. Scope","--------","This handbook describes the local-first document","pipeline used by Files Claw.","","2. Principles","--------------","* Read safely within memory budgets","* Preserve the original file on every write","* Keep every operation on-device","","3. Verification","----------------","Run the quality gate before every release.","No telemetry. No cloud. No surprises.",""];
+    return `<div class="doc" style="font-family:ui-monospace,Consolas,monospace;font-size:15px;white-space:pre-wrap">${lines.join("\n")}</div>`;
   }
-  $("#listBtn").classList.toggle("active", state.view==="list");
-  $("#gridBtn").classList.toggle("active", state.view==="grid");
+  if(f.ext==="log"){
+    let rows="";const levels=["INFO","DEBUG","WARN"];
+    for(let i=1;i<=80;i++)rows+=`<div><span style="color:#8E8B82">${String(i).padStart(4,"0")}</span>  <span style="color:${i%9===0?"#E8A55A":i%7===0?"#D97757":"#5DB8A6"}">2026-12-02 09:${String(i%60).padStart(2,"0")}:12 ${levels[i%3]}</span>  DocumentPipeline  ${i%9===0?"Memory budget reached, windowing content":"Indexed segment "+i+" · 4.2ms"}</div>`;
+    return `<div class="log-view" style="height:100%;overflow:auto;background:var(--code-bg);color:#FAF9F5;padding:14px 14px 120px;font:12px/1.8 ui-monospace,Consolas,monospace">${rows}</div>`;
+  }
+  return `<div class="doc"><h1>System Architecture</h1>
+    <p>Files Claw is a <strong>local-first</strong> document previewer and editor. Every parser, renderer, and search index runs on your device — <a href="#" data-action="link">no cloud round-trips</a>.</p>
+    <h2>Design Principles</h2><p>The interface follows Claude's warm editorial calm: generous space, hairline borders, and a single terracotta accent. Reading surfaces stay opaque; glass is reserved for chrome and cards.</p>
+    <blockquote>"Premium means quiet: few colours, generous space, hairlines instead of shadows, motion that explains rather than decorates."</blockquote>
+    <h2>Rendering Pipeline</h2><p>Documents are detected by signature, parsed into a bounded in-memory model, and rendered by the lightest engine that can represent them faithfully.</p>
+    <div class="codeblock"><div class="ch"><span>kotlin</span><button data-action="toastCopy">Copy</button></div>
+    <pre><code>fun open(file: File): Preview {
+    val spec = FormatRegistry.detect(file)
+    return when (spec.engine) {
+        Engine.TEXT -&gt; TextPreview(file)
+        Engine.PDF  -&gt; PdfPreview(file)
+        else        -&gt; UniversalViewer(file)
+    }
+}</code></pre></div>
+    <h2>Format Coverage</h2><table><tr><th>Family</th><th>Formats</th><th>Mode</th></tr>
+      <tr><td>Documents</td><td>PDF, DOCX, TXT, MD</td><td>Read / Edit</td></tr>
+      <tr><td>Data</td><td>CSV, XLSX, SQLite</td><td>Grid / Query</td></tr>
+      <tr><td>Media</td><td>Images, Audio, Video</td><td>Preview</td></tr></table>
+    <h3>Memory Budget</h3><p>Large text files are windowed. Search scans the complete file and opens matches in bounded excerpts, so a 2 GB log never becomes a 2 GB allocation.</p></div>`;
 }
-function setView(v){ state.view=v; render(); }
-function toggleFav(id){
-  const f = FILES.find(x=>x.id===id);
-  if(!f) return;
-  f.fav = !f.fav;
-  render();
+function renderPdf(){
+  const pages=[
+    ["Overview & Architecture",`<p>This report summarizes the measured behavior of the offline document pipeline across five representative workloads. All timings were captured on-device with no network access.</p>
+      <h3>1.1 Pipeline Summary</h3><p>Files are signature-detected, parsed into bounded models, and rendered through format-specific engines. The architecture prioritizes predictable memory use over peak throughput.</p>
+      <div class="metric"><b>Cold open (PDF, 5 pages)</b><br>Median 184 ms · P95 241 ms · Peak RSS 62 MiB</div>
+      <div class="metric"><b>Full-text search (2,000-line log)</b><br>Median 96 ms · 10,000 navigable matches</div>
+      <h3>1.2 Verification</h3><p>Every release passes the quality gate: unit tests, lint, and a debug assemble. No telemetry is collected at any stage.</p>`],
+    ["Performance Benchmark Metrics",`<p>The second page contains the measured latency distribution and memory envelope for each renderer.</p>
+      <h3>2.1 Renderer Comparison</h3><div class="metric"><b>Markdown</b> · 42 ms &nbsp;&nbsp; <b>Code</b> · 61 ms<br><b>DOCX</b> · 210 ms &nbsp;&nbsp; <b>PDF</b> · 184 ms</div>
+      <p>All values are medians over ten cold runs with the application process restarted between iterations.</p>`],
+    ["Memory & Lifecycle Analysis",`<p>Windowed readers keep large documents within the per-process budget. When a document exceeds the window, only the visible region and a small read-ahead margin are resident.</p>
+      <h3>3.1 Lifecycle</h3><p>Closing a preview releases decoded bitmaps, parser state, and the search index before the next document opens.</p>`],
+    ["Search & Indexing",`<p>The on-device index maps normalized filenames and content tokens to bounded excerpts. Search never uploads a path, a filename, or a document byte.</p>
+      <div class="metric"><b>Indexed entries</b> · 12,480<br><b>Median query</b> · 18 ms</div>`],
+    ["Release Verification",`<p>Every build is assembled, linted, and exercised against the fixture corpus before release. The sample documents in this prototype mirror that verification flow.</p>
+      <h3>5.1 Result</h3><p>All quality gates passed. No network permission is declared by the Android application.</p>`]
+  ];
+  const page=Math.max(0,Math.min(pages.length-1,state.pageIndex||0));
+  return `<div class="pdf-canvas" data-pdf-page="${page}">
+    ${pages.map((p,i)=>`<div class="pdf-page" style="display:${i===page?"block":"none"}">
+      <div style="font-size:10px;color:#8A867D;letter-spacing:1px">FILES CLAW · BENCHMARK SERIES</div>
+      <h2 style="margin-top:10px">${p[0]}</h2><div class="rule"></div>${p[1]}
+      <div style="position:absolute;bottom:18px;left:26px;right:26px;display:flex;justify-content:space-between;font-size:9px;color:#999"><span>Files Claw v1.4.0</span><span>${i+1} / ${pages.length}</span></div></div>`).join("")}
+    <div class="scrubber"><div class="rail"></div><div class="thumb" style="top:${14+page/4*70}%"><i></i><i></i><i></i></div></div></div>`;
 }
-function applyTheme(){
-  document.documentElement.dataset.theme = state.theme;
-  $("#themeUse").setAttribute("href", state.theme==="dark" ? "#i-sun" : "#i-moon");
+function renderDocx(){
+  const pages=[
+    [`<h1>Executive Summary</h1><div class="subtitle">Q4 Product Review · Confidential</div>
+      <p>Files Claw continues to deliver a fast, private, offline-first reading experience. This quarter focused on renderer fidelity, memory safety, and a calmer visual language.</p>
+      <h2>Highlights</h2><p>The document pipeline now handles 40+ formats through a single signature-detection layer. Large files are windowed rather than loaded wholesale, and every write is atomic with an automatic backup.</p>
+      <div class="callout"><b>Privacy posture</b><br>Zero telemetry. All parsing, indexing, and rendering stays on the device. The app requests no network permission.</div>`],
+    [`<h1>Renderer Fidelity</h1><div class="subtitle">Pagination & typography</div>
+      <p>Each format uses the lightest engine that can represent it faithfully. Text stays selectable, tables preserve their structure, and code keeps its monospace rhythm.</p>
+      <h2>Next Steps</h2><p>The team will continue rehabilitating high-fidelity formats, beginning with DOCX pagination accuracy, while preserving the verified behavior of the existing viewers.</p>`],
+    [`<h1>Appendix</h1><div class="subtitle">Verification fixtures</div>
+      <p>Benchmark documents are generated locally from deterministic fixtures. They exercise cold open, warm navigation, search, editing, and export flows.</p>
+      <p style="color:#888;font-size:12px;margin-top:32px">Prepared by the Files Claw engineering group · December 2026</p>`]
+  ];
+  const page=Math.max(0,Math.min(pages.length-1,state.pageIndex||0));
+  return `<div class="docx-canvas">${pages.map((p,i)=>`<div class="docx-page" style="display:${i===page?"block":"none"}">${p[0]}</div>`).join("")}</div>`;
+}
+function renderImage(){return `<div class="image-canvas"><svg class="scene" viewBox="0 0 400 760" preserveAspectRatio="xMidYMid slice">
+  <defs><linearGradient id="sky" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#2B3A55"/><stop offset=".55" stop-color="#C97B5A"/><stop offset="1" stop-color="#E8B87D"/></linearGradient>
+  <linearGradient id="lake" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#8A6A6A"/><stop offset="1" stop-color="#22303F"/></linearGradient></defs>
+  <rect width="400" height="760" fill="url(#sky)"/><circle cx="290" cy="170" r="52" fill="#FFE9C4" opacity=".92"/>
+  <path d="M0 430L110 250l70 110 60-80 160 190v120H0z" fill="#3A3340"/>
+  <path d="M0 470l130-150 90 120 55-70 125 130v110H0z" fill="#24212C"/>
+  <path d="M110 250l-28 34 28-12 26 16z" fill="#F4EDE4" opacity=".9"/>
+  <rect y="500" width="400" height="260" fill="url(#lake)"/>
+  <path d="M285 505l-40 250h120l-45-250z" fill="#F7D9A8" opacity=".18"/>
+  <g fill="#141318"><rect x="30" y="470" width="8" height="70"/><path d="M34 420l-26 60h52z"/><path d="M34 445l-22 45h44z"/>
+  <rect x="356" y="460" width="8" height="80"/><path d="M360 405l-26 65h52z"/><path d="M360 435l-22 45h44z"/></g>
+  <text x="20" y="730" fill="#FAF9F5" opacity=".8" font-size="13" font-family="sans-serif">IMG_20261202_094122.jpg</text></svg>
+  <span class="image-count">3 / 12</span></div>`}
+function renderCode(f){
+  const code=`package com.example.viewmodel
+
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.MutableStateFlow
+
+/** Owns the recent-files list and the open-document state. */
+class MainViewModel(app: Application) : AndroidViewModel(app) {
+
+    private val _files = MutableStateFlow<List<RecentFileEntity>>(emptyList())
+    val recentFilesState: StateFlow<List<RecentFileEntity>> = _files
+
+    private val _query = MutableStateFlow("")
+    val searchQuery: StateFlow<String> = _query
+
+    fun openFile(entity: RecentFileEntity) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val detected = FormatRegistry.byExtension(entity.extension)
+            _currentFile.value = loadBounded(entity, detected)
+        }
+    }
+
+    fun updateSearchQuery(value: String) {
+        _query.value = value
+        searchLocalFiles(value)
+    }
+}`;
+  const esc=code.replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;");
+  const numbered=esc.split("\n").map((l,i)=>`<span class="ln">${i+1}</span>${l}`).join("\n");
+  return `<div class="code-view"><div class="cv-head">${badge(f.ext)}<span>${fmtSize(f.size)} • Modified ${f.time}</span>
+    <span class="grow"></span><button class="btn text tiny" data-action="toastCopy">${ico("copy","sm")} Copy All</button>
+    <span style="color:var(--primary);font-weight:800">WebView Render</span></div><pre>${numbered}</pre></div>`;
+}
+const CSV_ROWS=[["Quarter","Revenue","Costs","Growth"],["Q1","128,400","84,200","12%"],["Q2","141,900","88,100","10%"],
+  ["Q3","158,300","92,450","11%"],["Q4","176,750","99,800","12%"]];
+function renderCsv(){
+  const rows=state.csvRows||CSV_ROWS;
+  let html=`<div class="sheet-table"><div class="st-head">${badge("csv")}<span>4.2 KB • Modified 2 days ago</span><span class="grow"></span>
+    ${state.csvDirty?`<button class="btn text tiny" data-action="csvSave">Save</button>`:`<span style="color:var(--primary);font-weight:800">Edit Mode</span>`}</div>
+    <div class="grid-scroll"><table class="sheet">
+    <tr><th class="rownum"></th>${["A","B","C","D"].map(c=>`<th>${c}</th>`).join("")}</tr>`;
+  rows.forEach((r,i)=>{html+=`<tr><td class="rownum">${i+1}</td>${r.map((c,j)=>`<td contenteditable="true" data-cell="${i},${j}" spellcheck="false">${c}</td>`).join("")}</tr>`});
+  for(let i=rows.length+1;i<=16;i++)html+=`<tr><td class="rownum">${i}</td>${"<td></td>".repeat(4)}</tr>`;
+  return html+"</table></div></div>";
+}
+function bindCsvEditor(){
+  $$("[data-cell]",viewport).forEach(td=>{
+    td.addEventListener("input",()=>{const [r,c]=td.dataset.cell.split(",").map(Number);
+      if(!state.csvRows)state.csvRows=CSV_ROWS.map(row=>[...row]);
+      state.csvRows[r][c]=td.textContent;state.csvDirty=true;
+      const head=$(".st-head",viewport);if(head&&!head.querySelector("[data-action=csvSave]")){
+        const label=head.querySelector("span:last-child");if(label)label.outerHTML='<button class="btn text tiny" data-action="csvSave">Save</button>'
+      }});
+  });
+}
+function csvSave(){state.csvDirty=false;rerender();toast("Spreadsheet saved")}
+function csvDiscard(){state.csvDirty=false;state.csvRows=null;rerender();toast("Changes discarded")}
+const ZIP_NODES=[
+  {id:"assets",parent:"",dir:1,n:"assets"},
+  {id:"assets/images",parent:"assets",dir:1,n:"images"},
+  {id:"assets/readme.md",parent:"assets",n:"readme.md",s:"2.1 KB",text:true},
+  {id:"src",parent:"",dir:1,n:"src"},
+  {id:"src/MainViewModel.kt",parent:"src",n:"MainViewModel.kt",s:"32.1 KB",text:true},
+  {id:"src/HomeScreen.kt",parent:"src",n:"HomeScreen.kt",s:"51.3 KB",text:true},
+  {id:"src/Theme.kt",parent:"src",n:"Theme.kt",s:"3.3 KB",text:true},
+  {id:"build.gradle.kts",parent:"",n:"build.gradle.kts",s:"1.8 KB",text:true},
+  {id:"README.md",parent:"",n:"README.md",s:"1.6 KB",text:true}
+];
+function zipVisibleNodes(){
+  return ZIP_NODES.filter(n=>!n.parent||state.zipExpanded.has(n.parent)).map(n=>({...n,d:n.parent?1:0}));
+}
+function renderZip(){
+  const nodes=zipVisibleNodes();
+  return `<div style="height:100%;display:flex;flex-direction:column"><div class="zip-head">${badge("zip")}
+    <span>8.9 MB • Modified 5 days ago</span><span class="grow"></span><span style="font-weight:800;opacity:.5">Read-only</span></div>
+    <div class="zip-body"><div class="card" style="margin-bottom:16px"><div class="row" style="gap:16px">
+      <div style="width:45px;height:45px;border-radius:8px;background:#FBF0EC;display:grid;place-items:center;color:var(--primary)">${ico("folder")}</div>
+      <div><div style="font-size:15px;font-weight:800">project_backup.zip</div>
+      <div class="small muted" style="margin-top:2px">9 files • 8.9 MB uncompressed</div></div></div></div>
+      ${nodes.map(n=>`<div class="zip-node" data-action="zipNode" data-id="${n.id}" data-dir="${n.dir?1:0}" style="padding-left:${n.d*20}px">
+        ${n.dir?ico(state.zipExpanded.has(n.id)?"chevron-d":"chevron-r","sm"):"<span style='width:18px'></span>"}
+        ${n.dir?ico("folder"):ico("file")}<span style="font-weight:${n.dir?700:400};font-size:${n.dir?14:13}px">${n.n}</span>
+        ${n.s?`<span class="zsize">${n.s}</span>`:""}</div>`).join("")}</div></div>`;
+}
+function zipNode(id){
+  const node=ZIP_NODES.find(n=>n.id===id);if(!node)return;
+  if(node.dir){state.zipExpanded.has(id)?state.zipExpanded.delete(id):state.zipExpanded.add(id);rerender();return}
+  if(node.text){state.file={id:200+ZIP_NODES.indexOf(node),name:node.n,ext:node.n.split(".").pop(),size:Math.round(parseFloat(node.s)*1024)||1024,time:"5 days ago"};
+    state.editorText=(node.n.endsWith("md")?"# "+node.n+"\n\nArchived document preview.\n":"// "+node.n+"\n// Opened from project_backup.zip\n");
+    navigate("editor");return}
+  toast("Binary entry preview (UI only)");
+}
+function renderAudio(f){return `<div class="audio"><div class="note">${ico("music")}</div><h2>${f.name}</h2>
+  <div class="slider"><div class="fill"></div><div class="knob"></div></div>
+  <div class="row" style="justify-content:space-between;width:100%"><span class="tiny muted">01:12</span><span class="tiny muted">03:24</span></div>
+  <button class="play-fab" data-action="play" aria-label="play">${ico("play")}</button></div>`}
+function renderVideo(f){return `<div class="video-wrap"><div class="video-title">${f.name}</div>
+  <div class="video"><div class="bigplay">${ico("play","lg")}</div>
+  <div class="controls"><div class="slider" style="margin:0 0 8px"><div class="fill" style="width:22%"></div><div class="knob" style="left:22%"></div></div>
+  <div class="row" style="justify-content:space-between"><span>00:42 / 03:10</span><span>1080p · 16:9</span></div></div></div></div>`}
+function renderHex(f){
+  let rows="";const hex=["46 49 4C 45 43 4C 41 57","00 01 02 03 04 05 06 07","89 50 4E 47 0D 0A 1A 0A","FF D8 FF E0 00 10 4A 46","50 4B 03 04 14 00 00 00","25 50 44 46 2D 31 2E 37"];
+  const asc=["FILECLAW","........","‰PNG....","ÿØÿà..JF","PK......","%PDF-1.7"];
+  for(let i=0;i<40;i++)rows+=`<div class="hex-row"><span class="h">${(i*8).toString(16).padStart(8,"0")}  ${hex[i%6]}  ${hex[(i+3)%6]}</span><span class="a">| ${asc[i%6]}${asc[(i+3)%6]} |</span></div>`;
+  return `<div class="hex"><div class="hex-head">${badge(f.ext)}<span>${fmtSize(f.size)} • Modified ${f.time}</span></div><div class="hex-body">${rows}</div></div>`;
+}
+function renderLoading(){return `<div class="screen">${appbar("Preview",{nav:iconBtn("back","back"),solid:true})}<div class="loading-center"><div class="spinner"></div><div class="small muted">Loading file...</div></div></div>`}
+function syntaxClass(){return{"Claude Glass":"syntax-glass","Nord Dark":"syntax-nord","Warm Parchment":"syntax-parchment"}[state.syntax]||""}
+function notice(text){return `<div class="notice">${text}</div>`}
+
+/* ------------------------------- editor ----------------------------------- */
+function editorFile(){return state.file}
+function openEditor(f=state.file){state.file=f;state.editMode=true;state.bars=true;state.findOpen=false;
+  if(state.editorText==null)state.editorText=currentEditorText();navigate("editor")}
+const DEFAULT_EDITOR_TEXT=`ENGINEERING HANDBOOK
+=====================
+
+1. Scope
+--------
+This handbook describes the local-first document
+pipeline used by Files Claw.
+
+2. Principles
+--------------
+* Read safely within memory budgets
+* Preserve the original file on every write
+* Keep every operation on-device
+
+3. Verification
+----------------
+Run the quality gate before every release.
+No telemetry. No cloud. No surprises.
+`;
+function currentEditorText(){return state.editorText??DEFAULT_EDITOR_TEXT}
+function renderEditor(){
+  const f=editorFile();
+  const text=currentEditorText();
+  const lines=text.split("\n").length;
+  const fontSize={Small:13,Medium:15,Large:18}[state.settings.fontSize];
+  const chips=[["undo","Undo","edUndo",!state.editorHistory.length],["redo","Redo","edRedo",!state.editorFuture.length],
+    ["","TAB","edTab"],["indent","Smart Auto-Indent","edIndent"],["","Tabs → Spaces","edTabsSpaces"],
+    ["clean","Trim Spaces","edTrim"],["","MD Heading (#)","edHeading"],["","MD Bullet (*)","edBullet"]];
+  return `<div class="screen">
+    ${appbar(`Edit: ${f.name}`,{nav:iconBtn("close","editorExit"),actions:`${iconBtn("move","saveAs")}<button class="icon-btn" data-action="saveConfirm" aria-label="save" style="color:${state.editorDirty?"var(--primary)":"var(--muted)"}">${ico("save")}</button>`})}
+    <div class="editor-tools">${chips.map(x=>`<button class="input-chip" data-action="${x[2]}" ${x[3]?"disabled":""}>${x[0]?ico(x[0]):""}${x[1]}</button>`).join("")}</div>
+    <div class="editor-main">${state.settings.lineNumbers?`<div class="gutter" id="gutter" style="font-size:${fontSize}px">${Array.from({length:lines},(_,i)=>i+1).join("\n")}</div>`:""}
+      <textarea class="editor-text" id="editorText" spellcheck="false" aria-label="editor" style="font-size:${fontSize}px;white-space:${state.settings.wordWrap?"pre-wrap":"pre"}">${text}</textarea></div>
+    <div class="editor-footer"><span class="muted" style="font-weight:600">Lines: <span id="lineCount">${lines}</span> • Chars: <span id="charCount">${text.length}</span></span>
+      <span style="color:var(--primary);font-weight:800">Encoding: ${state.settings.encoding}</span></div></div>`;
+}
+
+/* ------------------------------- settings --------------------------------- */
+function toggle(on){return `<span class="switch ${on?"on":""}" data-action="switch" role="switch" aria-checked="${!!on}"></span>`}
+function renderSettings(){
+  const s=state.settings,t=state.theme;
+  return `<div class="screen">${appbar("Settings",{nav:iconBtn("back","back")})}
+    <div class="scroll"><div class="settings">
+      <div style="height:6px"></div><div class="section-title">APPEARANCE</div>
+      <div class="card setting-card"><div style="font-size:14px;font-weight:600">Color Theme</div>
+        <div class="segmented">${[["Light","sun"],["Dark","moon"],["System","auto"]].map(([k,ic])=>
+          `<button class="segment ${t===k?"selected":""}" data-action="theme" data-val="${k}">${ico(ic,"sm")} ${k}</button>`).join("")}</div>
+        <div class="hairline"></div><div><div style="font-size:14px;font-weight:600">Reading & Code Text Size</div><div style="height:10px"></div>
+        <div class="segmented">${["Small","Medium","Large"].map(k=>`<button class="segment ${s.fontSize===k?"selected":""}" data-action="readingSize" data-val="${k}">${k}</button>`).join("")}</div></div>
+      </div>
+      <div class="section-title">READING & EDITOR</div>
+      <div class="card" style="padding-top:6px;padding-bottom:6px">
+        ${[["lineNumbers","Show Line Numbers","Display gutter line numbers in text and code files"],
+           ["wordWrap","Word Wrap","Soft-wrap long lines to fit the reading viewport"],
+           ["autoSave","Auto-save Edits","Automatically save modified files when leaving editor"],
+           ["defaultEdit","Default to Edit Mode","Open editable text files directly in edit mode"]].map((r,i)=>`
+          ${i?'<div class="hairline"></div>':""}<div class="setting-row"><div class="grow"><div class="t">${r[1]}</div><div class="d">${r[2]}</div></div>
+          <span class="switch ${s[r[0]]?"on":""}" data-action="settingToggle" data-key="${r[0]}" role="switch" aria-checked="${s[r[0]]}"></span></div>`).join("")}
+        <div class="hairline"></div>
+        <div class="setting-row"><div class="grow"><div class="t">Tab Indentation</div><div class="d">Number of spaces inserted for tab key</div></div>
+          <div class="mini-options">${[2,4].map(n=>`<button class="mini ${s.tabSize===n?"selected":""}" data-action="tabSize" data-val="${n}">${n} spaces</button>`).join("")}</div></div>
+      </div>
+      <div class="section-title">STORAGE & PERFORMANCE</div>
+      <div class="card" style="padding-top:6px;padding-bottom:6px">
+        <div class="setting-row"><div class="row grow" style="gap:14px"><div class="storage-icon">${ico("storage")}</div>
+          <div><div class="t">Preview & Render Cache</div><div class="d" id="cacheSize">Currently using 12.4 MB</div></div></div>
+          <button class="btn tonal small" data-action="clearCache">Clear</button></div>
+        <div class="hairline"></div>
+        ${settingAction("description","Generate Benchmark Sample Files","Creates formatted DOCX, PDF, LOG, TXT & MD test files","primary","seedSamples")}
+        <div class="hairline"></div>
+        ${settingAction("history","Clear Recent Files History","Remove document history entries without deleting disk files","error","settingsClearHistory")}
+        <div class="hairline"></div>
+        <div style="padding:10px 0"><div class="t">Default Text Encoding</div><div style="height:8px"></div>
+          <div class="mini-options">${["Auto","UTF-8","ASCII","ISO-8859-1","Windows-1252"].map(e=>
+            `<button class="mini ${s.encoding===e?"selected":""}" data-action="encoding" data-val="${e}" style="font-size:11px">${e}</button>`).join("")}</div></div>
+      </div>
+      <div class="section-title">ABOUT</div>
+      <div class="card"><div class="row" style="gap:16px"><div class="about-icon">${ico("info")}</div>
+        <div><div style="font-size:15px;font-weight:800">File Claw v1.3.0</div>
+        <div class="small muted">100% Offline Document Previewer & Editor</div><div style="height:2px"></div>
+        <div style="font-size:11px;font-weight:600;color:var(--primary)">Zero Telemetry • All Data Stays On Device</div></div></div></div>
+      <div style="height:16px"></div>
+    </div></div></div>`;
+}
+function settingAction(icon,title,sub,color,action){
+  const c=color==="error"?"var(--error)":"var(--primary)";
+  return `<div class="setting-action" data-action="${action}"><span style="color:${c}">${ico(icon)}</span>
+    <div class="grow"><div class="t" style="color:${c}">${title}</div><div class="d">${sub}</div></div>
+    ${ico("chevron-r","icon chev")}</div>`;
+}
+
+/* ------------------------------- overlays --------------------------------- */
+function closeOverlays(){
+  $$(".scrim").forEach(s=>s.classList.remove("open"));
+  $$(".sheet-wrap,.dialog-wrap").forEach(s=>s.classList.remove("open"));
+  $("#sheetMount")?.remove();$("#tempDialog")?.remove();
+  $("#drawer")?.classList.remove("open");$(".menu-pop")?.remove();
+  state.showOutline=false;state.showProps=false;state.showAppearance=false;
+  if(window._menuDismiss){document.removeEventListener("click",window._menuDismiss);window._menuDismiss=null}
+}
+function mountSheet(html){closeOverlays();$("#sheetMount")?.remove();const d=document.createElement("div");d.id="sheetMount";d.innerHTML=html;$(".phone").appendChild(d);requestAnimationFrame(()=>$(".sheet-wrap",d)?.classList.add("open"))}
+function showDialog(id){closeOverlays();$("#"+id)?.classList.add("open")}
+function mountDialog(html){closeOverlays();$("#tempDialog")?.remove();const d=document.createElement("div");d.id="tempDialog";d.innerHTML=html;$(".phone").appendChild(d);requestAnimationFrame(()=>$(".dialog-wrap",d)?.classList.add("open"))}
+const OUTLINE_HEADS=[[1,"System Architecture",1],[2,"Design Principles",8],[2,"Rendering Pipeline",14],[3,"Memory Budget",32],[2,"Format Coverage",22]];
+function appearanceContent(){
+  const themes=[["Auto (App Theme)","Follows the app's light / dark mode","#FAF9F5","#141413"],
+    ["Claude Glass","Restrained, ultra-clean neutral surface","#1E1E1E","#D4D4D4"],
+    ["Nord Dark","Arctic blues, soft frost syntax palette","#2E3440","#D8DEE9"],
+    ["Warm Parchment","Warm antique paper tone for long reading","#FBF0D9","#433422"]];
+  const bg={"Auto (App Theme)":"var(--bg)","Claude Glass":"#1E1E1E","Nord Dark":"#2E3440","Warm Parchment":"#FBF0D9"}[state.syntax];
+  const fg={"Auto (App Theme)":"var(--text)","Claude Glass":"#D4D4D4","Nord Dark":"#D8DEE9","Warm Parchment":"#433422"}[state.syntax];
+  return `<div class="sheet-section">SYNTAX THEME</div>
+    ${themes.map(t=>`<div class="theme-option ${state.syntax===t[0]?"selected":""}" data-action="syntax" data-val="${t[0]}">
+      <div class="row" style="gap:12px"><div class="theme-swatch" style="background:${t[2]};color:${t[3]}">Aa</div>
+      <div><div style="font-size:14px;font-weight:600">${t[0]}</div><div style="font-size:11px;color:var(--muted)">${t[1]}</div></div></div>
+      <span class="radio ${state.syntax===t[0]?"on":""}"></span></div>`).join("")}
+    <div class="sheet-section">FONT SIZE</div>
+    <div class="row" style="justify-content:space-between"><div class="tiny muted">Text & code viewer scaling</div>
+      <div class="font-stepper"><button class="step-btn" data-action="fontDown" aria-label="decrease">${ico("remove","sm")}</button>
+      <div class="val" id="fontVal">${state.fontSize}sp</div>
+      <button class="step-btn" data-action="fontUp" aria-label="increase">${ico("add","sm")}</button></div></div>
+    <div class="sheet-section">DOCUMENT ZOOM</div>
+    <div class="zoom-box"><div class="row" style="justify-content:space-between"><span class="small muted">Like a browser, 25% - 500%</span>
+      <span class="badge" style="background:rgba(204,120,92,.12);color:var(--primary);font-size:14px;padding:4px 10px" id="zoomVal">${state.zoom}%</span></div>
+      <div style="height:10px"></div><div class="row" style="gap:10px">
+      <button class="step-btn" data-action="zoomDown" aria-label="zoom out">${ico("remove","sm")}</button>
+      <div class="slider grow"><div class="fill" style="width:${(state.zoom-25)/475*100}%"></div><div class="knob" style="left:${(state.zoom-25)/475*100}%"></div></div>
+      <button class="step-btn" data-action="zoomUp" aria-label="zoom in">${ico("add","sm")}</button></div>
+      <div class="zoom-presets">${[50,75,100,150,200,300,500].map(z=>`<button class="mini ${state.zoom===z?"selected":""}" data-action="zoom" data-val="${z}">${z}%</button>`).join("")}</div></div>
+    <div class="live-preview" style="background:${bg};color:${fg}">
+      <div style="color:var(--primary);font-size:${state.fontSize}px">// Live Code Preview</div><div style="height:4px"></div>
+      <div style="font-size:${state.fontSize}px">fun renderDocument(file: String) { println(file) }</div></div>`;
+}
+function outlineContent(){
+  return `<div style="height:16px"></div><div class="small" style="color:var(--primary);font-weight:600;margin-bottom:8px">${OUTLINE_HEADS.length} sections in document</div>
+    ${OUTLINE_HEADS.map(h=>`<div class="outline-item" style="margin-left:${(h[0]-1)*16}px" data-action="outlineJump" data-line="${h[2]}">
+      <span class="hbadge" style="${h[0]===2?"background:rgba(229,169,60,.2);color:#E5A93C":""}">H${h[0]}</span>
+      <span style="font-weight:${h[0]===1?800:400};font-size:${h[0]===1?14:13}px">${h[1]}</span><span class="ln">L${h[2]}</span></div>`).join("")}`;
+}
+function propsContent(){
+  const f=state.file;
+  return `<div class="row" style="gap:16px">${fileIcon(f)}<div class="grow" style="min-width:0">
+      <div style="font-size:17px;font-weight:800">${f.name}</div><div style="height:4px"></div>
+      <div class="row" style="gap:8px">${badge(f.ext)}<span class="small muted">${f.ext.toUpperCase()} File</span></div></div></div>
+    <div class="hairline" style="margin:16px 0"></div>
+    <div class="tiny" style="color:var(--primary);font-weight:800;margin-bottom:8px">Attributes</div>
+    <div class="prop-grid">${propChip("storage","Size",fmtSize(f.size))}${propChip("layers","Exact Bytes",f.size.toLocaleString()+" B")}
+      ${propChip("calendar","Modified","Dec 02, 2026 • 09:41:22")}${propChip("lock-open","Access","Read / Write")}</div>
+    <div style="height:16px"></div>
+    ${metaBox("category","MIME Type",f.ext==="pdf"?"application/pdf":f.ext==="md"?"text/markdown":"application/octet-stream")}
+    ${metaBox("folder-open","Storage Path","/storage/emulated/0/Documents/"+f.name)}
+    <div class="tiny" style="color:var(--primary);font-weight:800;margin:16px 0 10px">Security & Integrity (Checksum)</div>
+    ${metaBox("fingerprint","MD5 Hash","9f2c4a7e1b6d83f05a2c9e47b1d63a80",true)}
+    ${metaBox("verified","SHA-256 Hash","3b7f9a2c1e6d48f05a2c9e47b1d63a809f2c4a7e1b6d83f05a2c9e47b1d63a80",true)}
+    <div class="row" style="gap:12px;margin-top:10px">
+      <button class="btn outline" style="flex:1" data-action="toast" data-msg="File path copied">${ico("copy","sm")} Copy Path</button>
+      <button class="btn" style="flex:1" data-action="closeOverlays">Done</button></div>`;
+}
+function appearanceSheet(){
+  const themes=[["Auto (App Theme)","Follows the app's light / dark mode","#FAF9F5","#141413"],
+    ["Claude Glass","Restrained, ultra-clean neutral surface","#1E1E1E","#D4D4D4"],
+    ["Nord Dark","Arctic blues, soft frost syntax palette","#2E3440","#D8DEE9"],
+    ["Warm Parchment","Warm antique paper tone for long reading","#FBF0D9","#433422"]];
+  const previewBg={ "Auto (App Theme)":"var(--bg)","Claude Glass":"#1E1E1E","Nord Dark":"#2E3440","Warm Parchment":"#FBF0D9" }[state.syntax];
+  const previewFg={ "Auto (App Theme)":"var(--text)","Claude Glass":"#D4D4D4","Nord Dark":"#D8DEE9","Warm Parchment":"#433422" }[state.syntax];
+  return `<div class="sheet-wrap"><div class="scrim" data-action="closeOverlays"></div><div class="bottom-sheet"><div class="grabber"></div>
+    <div class="sheet-head"><div class="ht"><span style="color:var(--primary)">${ico("palette")}</span>
+      <div><h2>Viewer Appearance</h2><div class="sub">Theme, text size & zoom controls</div></div></div>
+      <button class="icon-btn" data-action="closeOverlays" aria-label="close">${ico("close","sm")}</button></div>
+    <div class="sheet-section">SYNTAX THEME</div>
+    ${themes.map(t=>`<div class="theme-option ${state.syntax===t[0]?"selected":""}" data-action="syntax" data-val="${t[0]}">
+      <div class="row" style="gap:12px"><div class="theme-swatch" style="background:${t[2]};color:${t[3]}">Aa</div>
+      <div><div style="font-size:14px;font-weight:600">${t[0]}</div><div style="font-size:11px;color:var(--muted)">${t[1]}</div></div></div>
+      <span class="radio ${state.syntax===t[0]?"on":""}"></span></div>`).join("")}
+    <div class="sheet-section">FONT SIZE</div>
+    <div class="row" style="justify-content:space-between"><div class="tiny muted">Text & code viewer scaling</div>
+      <div class="font-stepper"><button class="step-btn" data-action="fontDown" aria-label="decrease">${ico("remove","sm")}</button>
+      <div class="val" id="fontVal">${state.fontSize}sp</div>
+      <button class="step-btn" data-action="fontUp" aria-label="increase">${ico("add","sm")}</button></div></div>
+    <div class="sheet-section">DOCUMENT ZOOM</div>
+    <div class="zoom-box"><div class="row" style="justify-content:space-between"><span class="small muted">Like a browser, 25% - 500%</span>
+      <span class="badge" style="background:rgba(204,120,92,.12);color:var(--primary);font-size:14px;padding:4px 10px" id="zoomVal">${state.zoom}%</span></div>
+      <div style="height:10px"></div><div class="row" style="gap:10px">
+      <button class="step-btn" data-action="zoomDown" aria-label="zoom out">${ico("remove","sm")}</button>
+      <div class="slider grow"><div class="fill" style="width:${(state.zoom-25)/475*100}%"></div><div class="knob" style="left:${(state.zoom-25)/475*100}%"></div></div>
+      <button class="step-btn" data-action="zoomUp" aria-label="zoom in">${ico("add","sm")}</button></div>
+      <div class="zoom-presets">${[50,75,100,150,200,300,500].map(z=>`<button class="mini ${state.zoom===z?"selected":""}" data-action="zoom" data-val="${z}">${z}%</button>`).join("")}</div></div>
+    <div class="live-preview" style="background:${previewBg};color:${previewFg}">
+      <div style="color:var(--primary);font-size:${state.fontSize}px">// Live Code Preview</div><div style="height:4px"></div>
+      <div style="font-size:${state.fontSize}px">fun renderDocument(file: String) { println(file) }</div></div>
+  </div></div>`;
+}
+function outlineSheet(){
+  const heads=[[1,"System Architecture",1],[2,"Design Principles",8],[2,"Rendering Pipeline",14],[3,"Memory Budget",32],[2,"Format Coverage",22]];
+  return `<div class="sheet-wrap"><div class="scrim" data-action="closeOverlays"></div><div class="bottom-sheet"><div class="grabber"></div>
+    <div class="sheet-head"><div class="ht"><span style="color:var(--primary)">${ico("toc")}</span>
+      <div><h2>Table of Contents</h2><div class="sub">${state.file.name}</div></div></div>
+      <button class="icon-btn" data-action="closeOverlays" aria-label="close">${ico("close","sm")}</button></div>
+    <div style="height:16px"></div><div class="small" style="color:var(--primary);font-weight:600;margin-bottom:8px">${heads.length} sections in document</div>
+    ${heads.map(h=>`<div class="outline-item" style="margin-left:${(h[0]-1)*16}px" data-action="closeOverlays">
+      <span class="hbadge" style="${h[0]===2?"background:rgba(229,169,60,.2);color:#E5A93C":""}">H${h[0]}</span>
+      <span style="font-weight:${h[0]===1?800:400};font-size:${h[0]===1?14:13}px">${h[1]}</span><span class="ln">L${h[2]}</span></div>`).join("")}
+  </div></div>`;
+}
+function propertiesSheet(){
+  const f=state.file;
+  return `<div class="sheet-wrap"><div class="scrim" data-action="closeOverlays"></div><div class="bottom-sheet"><div class="grabber"></div>
+    <div class="row" style="gap:16px">${fileIcon(f)}<div class="grow" style="min-width:0">
+      <div style="font-size:17px;font-weight:800">${f.name}</div><div style="height:4px"></div>
+      <div class="row" style="gap:8px">${badge(f.ext)}<span class="small muted">${f.ext.toUpperCase()} File</span></div></div></div>
+    <div class="hairline" style="margin:16px 0"></div>
+    <div class="tiny" style="color:var(--primary);font-weight:800;margin-bottom:8px">Attributes</div>
+    <div class="prop-grid">${propChip("storage","Size",fmtSize(f.size))}${propChip("layers","Exact Bytes",f.size.toLocaleString()+" B")}
+      ${propChip("calendar","Modified","Dec 02, 2026 • 09:41:22")}${propChip("lock-open","Access","Read / Write")}</div>
+    <div style="height:16px"></div>
+    ${metaBox("category","MIME Type",f.ext==="pdf"?"application/pdf":f.ext==="md"?"text/markdown":"application/octet-stream")}
+    ${metaBox("folder-open","Storage Path","/storage/emulated/0/Documents/"+f.name)}
+    <div class="tiny" style="color:var(--primary);font-weight:800;margin:16px 0 10px">Security & Integrity (Checksum)</div>
+    ${metaBox("fingerprint","MD5 Hash","9f2c4a7e1b6d83f05a2c9e47b1d63a80",true)}
+    ${metaBox("verified","SHA-256 Hash","3b7f9a2c1e6d48f05a2c9e47b1d63a809f2c4a7e1b6d83f05a2c9e47b1d63a80",true)}
+    <div class="row" style="gap:12px;margin-top:10px">
+      <button class="btn outline" style="flex:1" data-action="toast" data-msg="File path copied">${ico("copy","sm")} Copy Path</button>
+      <button class="btn" style="flex:1" data-action="closeOverlays">Done</button></div>
+  </div></div>`;
+}
+function propChip(ic,l,v){return `<div class="prop-chip">${ico(ic)}<div style="min-width:0"><div class="l">${l}</div><div class="v">${v}</div></div></div>`}
+function metaBox(ic,t,c,mono=false){return `<div class="meta-box">${ico(ic)}<div class="grow" style="min-width:0"><div class="t">${t}</div><div class="c ${mono?"mono":""}">${c}</div></div><button class="icon-btn" style="width:32px;height:32px" data-action="toast" data-msg="${t} copied" aria-label="copy">${ico("copy","sm")}</button></div>`}
+function overflowMenu(){
+  const k=previewKind(),f=state.file,items=[["share","Share file","share"]];
+  if(["IMAGE","VIDEO","AUDIO"].includes(k))items.push(["download","Save to Device","saveDevice"]);
+  if(state.editMode)items.push(["save","Save changes","saveConfirm",1],["move","Export modified copy…","exportCopy"]);
+  if(k==="PDF"||k==="DOCX"){
+    items.push(["file","Go to Page","jumpPage"]);
+    if(k==="PDF")items.push(["language","Open in System Viewer","sysPdf"]);
+  }
+  if(["MD","TEXT","CODE","PDF","DOCX"].includes(k)&&f.ext!=="log")items.push(["toc","Document Outline","outline"]);
+  if(["md","txt","log","kt","js"].includes(f.ext))items.push(["palette","Viewer Appearance","appearance"],["line-spacing","Go to Line...","jumpLine"]);
+  if(["PDF","IMAGE","TEXT","MD","DOCX"].includes(k))items.push(["print","Print / Export as PDF","printExport"]);
+  items.push(["info","Properties","properties"],["delete","Remove from history","removeBack"]);
+  return `<div class="menu-pop">${items.map(i=>`<div class="menu-item ${i[3]?"emph":""}" data-action="${i[2]}">${ico(i[0])}<span>${i[1]}</span></div>`).join("")}</div>`;
+}
+
+/* ------------------------------- router ----------------------------------- */
+const ROUTES={splash:renderSplash,permission:()=>renderPermission(true),permissionStandard:()=>renderPermission(false),
+  home:()=>renderHome(false),homeEmpty:()=>renderHome(true),all:renderAll,search:renderSearch,
+  preview:renderPreview,loading:renderLoading,editor:renderEditor,settings:renderSettings};
+let applyingHistory=false;
+function routeHash(){
+  const r=state.stack.at(-1)||"home";
+  return "#"+r+(r==="preview"?"/"+state.file.id:"");
+}
+function renderRoute(name){
+  closeOverlays();state.bars=true;
+  const fn=ROUTES[name]||ROUTES.home;
+  viewport.innerHTML=fn();
+  $$(".scroll",viewport).forEach(s=>s.scrollTop=0);
+  if(name==="search")setTimeout(()=>$("#searchInput")?.focus(),80);
+  if(name==="splash")setTimeout(()=>{if(state.stack.at(-1)==="splash")navigate("permission",{replace:true})},1400);
+  if(name==="editor")bindEditor();
+  if(name==="preview"&&state.file.ext==="csv")bindCsvEditor();
+  if(name==="preview"&&state.findOpen)bindFind();
+  if(name==="search")bindSearch();
+}
+function writeHistory(replace){
+  if(applyingHistory)return;
+  try{
+    history[replace?"replaceState":"pushState"]({stack:[...state.stack],file:state.file.id},"",routeHash());
+  }catch(_){/* file:// fallback: in-app stack still drives back */}
+}
+function navigate(name,{replace=false}={}){
+  if(name==="back"){
+    if(state.stack.at(-1)==="editor"&&state.editorDirty){showDialog("discardDialog");return}
+    if(state.stack.length>1){
+      if(history.state&&history.state.stack&&history.length>1){history.back();return}
+      state.stack.pop();writeHistory(true);renderRoute(state.stack.at(-1));return;
+    }
+    state.stack=["home"];writeHistory(true);renderRoute("home");return;
+  }
+  if(name==="home")state.stack=["home"];
+  else if(replace)state.stack[state.stack.length-1]=name;
+  else state.stack.push(name);
+  writeHistory(replace);
+  renderRoute(name);
+}
+function restoreFromHistory(ev){
+  if($(".dialog-wrap.open,.sheet-wrap.open,.drawer.open")||$(".menu-pop")){
+    closeOverlays();
+    writeHistory(false);
+    return;
+  }
+  applyingHistory=true;
+  const st=ev.state;
+  if(st&&Array.isArray(st.stack)&&st.stack.length){
+    state.stack=[...st.stack];
+    const f=ALL.find(x=>x.id===+st.file);if(f)state.file=f;
+  }else{
+    const parts=(location.hash||"#home").slice(1).split("/");
+    const name=ROUTES[parts[0]]?parts[0]:"home";
+    if(name==="preview"&&parts[1]){const f=ALL.find(x=>x.id===+parts[1]);if(f)state.file=f}
+    state.stack=name==="home"?["home"]:state.stack;
+    if(state.stack.at(-1)!==name)state.stack.push(name);
+  }
+  renderRoute(state.stack.at(-1));
+  applyingHistory=false;
+}
+window.addEventListener("popstate",restoreFromHistory);
+window.addEventListener("hashchange",()=>{if(!applyingHistory&&!(history.state&&history.state.stack))restoreFromHistory({state:null})});
+function openFile(id){
+  const next=ALL.find(f=>f.id===+id)||FILES[0];
+  state.file=next;state.editMode=false;state.findOpen=false;state.findQuery="";
+  state.bars=true;state.editorText=null;state.editorDirty=false;state.editorHistory=[];state.editorFuture=[];
+  state.csvRows=null;state.csvDirty=false;state.pageIndex=0;
+  state.showOutline=false;state.showProps=false;state.showAppearance=false;
+  if(state.stack.at(-1)==="search"){state.query="";state.showAllHistory=false}
+  const k=previewKind();
+  if(k==="TEXT"&&state.file.ext==="txt"&&state.settings.defaultEdit){navigate("editor");return}
+  navigate("loading");
+  clearTimeout(openFile.timer);
+  openFile.timer=setTimeout(()=>{if(state.stack.at(-1)==="loading")navigate("preview",{replace:true})},200);
+}
+function toggleBars(){
+  state.bars=!state.bars;
+  $("#previewHeader")?.classList.toggle("bars-hidden",!state.bars);
+  const c=$("#previewContent");if(c)c.style.paddingTop=state.bars?"var(--appbar-h)":"0px";
+  const t=$("#previewTray");if(t){t.style.transform=state.bars?"":"translateY(120%)";t.style.opacity=state.bars?"":"0"}
+}
+function bindEditor(){
+  const ta=$("#editorText"),g=$("#gutter");if(!ta)return;
+  ta.addEventListener("input",()=>{const n=ta.value.split("\n").length;
+    $("#lineCount").textContent=n;$("#charCount").textContent=ta.value.length;
+    if(g)g.textContent=Array.from({length:n},(_,i)=>i+1).join("\n");
+    const prev=state.editorText??"";
+    if(ta.value!==prev){state.editorHistory.push(prev);if(state.editorHistory.length>50)state.editorHistory.shift();state.editorFuture=[]}
+    state.editorText=ta.value;state.editorDirty=true});
+  ta.addEventListener("scroll",()=>{if(g)g.scrollTop=ta.scrollTop});
+  ta.addEventListener("keydown",e=>{if(e.key==="Tab"){e.preventDefault();
+    const n=+state.settings.tabSize||4,start=ta.selectionStart;
+    ta.setRangeText(" ".repeat(n),start,ta.selectionEnd,"end");ta.dispatchEvent(new Event("input"))}});
+}
+function editorMutate(fn){const ta=$("#editorText");if(!ta)return;
+  state.editorHistory.push(ta.value);if(state.editorHistory.length>50)state.editorHistory.shift();
+  state.editorFuture=[];state.editorText=fn(ta.value);state.editorDirty=true;rerender();
+  setTimeout(()=>{const el=$("#editorText");if(el){el.focus();el.selectionStart=el.selectionEnd=el.value.length}},30)}
+function editorUndo(){const ta=$("#editorText");if(!ta||!state.editorHistory.length)return;
+  state.editorFuture.push(ta.value);state.editorText=state.editorHistory.pop();state.editorDirty=true;rerender()}
+function editorRedo(){const ta=$("#editorText");if(!ta||!state.editorFuture.length)return;
+  state.editorHistory.push(ta.value);state.editorText=state.editorFuture.pop();state.editorDirty=true;rerender()}
+function linePrefix(prefix){return text=>text.split("\n").map(l=>l.startsWith(prefix)?l.slice(prefix.length):prefix+l).join("\n")}
+function editorExit(){if(state.editorDirty)showDialog("discardDialog");else navigate("back")}
+function saveEdits(){state.editorDirty=false;closeOverlays();rerender();toast("Saved locally (UI only)")}
+function bindFind(){
+  const input=$("#findInput");if(!input)return;
+  input.addEventListener("input",e=>{state.findQuery=e.target.value;rerender();
+    const el=$("#findInput");el.focus();el.setSelectionRange(el.value.length,el.value.length)});
+  input.addEventListener("keydown",e=>{if(e.key==="Escape"){state.findOpen=false;state.findQuery="";rerender()}});
+}
+function bindTreeSearch(){
+  const input=$("#treeSearch");if(!input)return;
+  input.addEventListener("input",e=>{state.treeQuery=e.target.value;openDrawer();
+    const el=$("#treeSearch");el.focus();el.setSelectionRange(el.value.length,el.value.length)});
+}
+function bindSearch(){
+  const input=$("#searchInput");if(!input)return;
+  input.addEventListener("input",e=>{state.query=e.target.value;state.showAllHistory=false;navigate("search",{replace:true});
+    const el=$("#searchInput");el.focus();el.setSelectionRange(el.value.length,el.value.length)});
+  input.addEventListener("keydown",e=>{if(e.key==="Enter"&&state.query.trim()){
+    state.searchTerms=[state.query.trim(),...state.searchTerms.filter(x=>x!==state.query.trim())].slice(0,8);
+    toast("Search saved");input.blur()}});
 }
 let toastTimer;
-function toast(msg){
-  const t=$("#toast");
-  t.textContent=msg;
-  t.classList.add("show");
-  clearTimeout(toastTimer);
-  toastTimer=setTimeout(()=>t.classList.remove("show"),1700);
+function toast(msg){const t=$("#toast");t.textContent=msg;t.classList.add("show");
+  clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.classList.remove("show"),1800)}
+function bindAllSearch(){
+  const input=$("#allSearchInput");if(!input)return;
+  input.addEventListener("input",e=>{state.query=e.target.value;rerender();
+    const el=$("#allSearchInput");el.focus();el.setSelectionRange(el.value.length,el.value.length)});
 }
-function tick(){
-  const d=new Date(), h=d.getHours();
-  $("#clock").textContent = `${h%12||12}:${String(d.getMinutes()).padStart(2,"0")}`;
-  $("#greeting").textContent = h<12 ? "Good morning." : h<17 ? "Good afternoon." : "Good evening.";
+function rerender(){const cur=state.stack.at(-1);const y=$$(".scroll",viewport).map(s=>s.scrollTop);
+  viewport.innerHTML=(ROUTES[cur]||ROUTES.home)();
+  $$(".scroll",viewport).forEach((s,i)=>s.scrollTop=y[i]||0);
+  if(cur==="search")bindSearch();if(cur==="editor")bindEditor();
+  if(cur==="all"&&state.allSearch)bindAllSearch();
+  if(cur==="preview"&&state.file.ext==="csv")bindCsvEditor();
+  if(cur==="preview"&&state.findOpen)bindFind();
+  if($("#treeSearch"))bindTreeSearch()}
+function removeFile(id){const i=FILES.findIndex(f=>f.id===id);if(i>=0)FILES.splice(i,1);state.favorites.delete(id);
+  const cur=state.stack.at(-1);if(cur==="home"||cur==="all"||cur==="homeEmpty")rerender();
+  else if($("#drawer")?.classList.contains("open")){rerender();$("#drawer").classList.add("open");$("#drawerScrim").classList.add("open")}
+  toast("Removed from history")}
+function toggleFav(id){id=+id;state.favorites.has(id)?state.favorites.delete(id):state.favorites.add(id);rerender()}
+function applyTheme(){
+  const dark=state.theme==="Dark"||(state.theme==="System"&&matchMedia("(prefers-color-scheme: dark)").matches);
+  document.documentElement.dataset.theme=dark?"dark":"light";
 }
 
-$("#listBtn").addEventListener("click",()=>setView("list"));
-$("#gridBtn").addEventListener("click",()=>setView("grid"));
-$("#themeBtn").addEventListener("click",()=>{
-  state.theme = state.theme==="dark" ? "light" : "dark";
-  applyTheme();
+/* ------------------------------- global actions --------------------------- */
+document.addEventListener("click",e=>{
+  const t=e.target;
+  const go=t.closest("[data-go]");
+  if(go){e.preventDefault();navigate(go.dataset.go);return}
+  const of=t.closest("[data-open-file]");
+  if(of&&!t.closest("[data-fav]")&&!t.closest("[data-action]")){openFile(of.dataset.openFile);return}
+  const fav=t.closest("[data-fav]");
+  if(fav){e.stopPropagation();toggleFav(fav.dataset.fav);return}
+  const term=t.closest("[data-search-term]");
+  if(term&&!t.closest("[data-action]")){state.query=term.dataset.searchTerm;state.showAllHistory=false;navigate("search",{replace:true});return}
+  const fs=t.closest("[data-file-select]");
+  if(fs&&state.batch&&!t.closest("[data-action]")&&!t.closest("[data-fav]")){const id=+fs.dataset.fileSelect;
+    state.selected.has(id)?state.selected.delete(id):state.selected.add(id);
+    const y=$(".scroll",viewport)?.scrollTop||0;viewport.innerHTML=renderAll();$(".scroll",viewport).scrollTop=y;return}
+  const reader=t.closest("[data-reader-tap]");
+  if(reader&&!t.closest("button,a,input,textarea,[data-action],[contenteditable],.zip-node,.tree-row")){toggleBars();return}
+  const el=t.closest("[data-action]");if(!el)return;
+  if(el.tagName==="A")e.preventDefault();
+  if(el.closest(".menu-pop"))$(".menu-pop")?.remove();
+  const a=el.dataset.action;
+  switch(a){
+    case "noop":break;
+    case "back":navigate("back");break;
+    case "goSearch":navigate("search");break;
+    case "goSettings":navigate("settings");break;
+    case "searchBack":state.query="";state.showAllHistory=false;navigate("back");break;
+    case "allSearchOn":state.allSearch=true;state.query="";rerender();setTimeout(()=>$("#allSearchInput")?.focus(),40);break;
+    case "allSearchOff":state.allSearch=false;state.query="";rerender();break;
+    case "allSearchClear":state.query="";rerender();setTimeout(()=>$("#allSearchInput")?.focus(),40);break;
+    case "showMoreHistory":state.showAllHistory=true;rerender();break;
+    case "batchRemove":FILES.splice(0,FILES.length,...FILES.filter(f=>!state.selected.has(f.id)));ALL=allFiles();state.batch=false;state.selected=new Set();rerender();toast("Removed from history");break;
+    case "discardEdits":if(state.editorDirty)showDialog("discardDialog");else{state.editMode=false;rerender()}break;
+    case "keepEditing":closeOverlays();break;
+    case "confirmDiscard":{const wasEditing=state.stack.at(-1)==="editor";state.editorDirty=false;state.editMode=false;closeOverlays();if(wasEditing)navigate("back");else rerender();break}
+    case "editorExit":editorExit();break;
+    case "edUndo":editorUndo();break;
+    case "edRedo":editorRedo();break;
+    case "edTab":editorMutate(t=>t+" ".repeat(+state.settings.tabSize||4));break;
+    case "edIndent":editorMutate(t=>t.split("\n").map(l=>l.trim()?"  "+l:l).join("\n"));break;
+    case "edTabsSpaces":editorMutate(t=>t.replace(/\t/g," ".repeat(+state.settings.tabSize||4)));break;
+    case "edTrim":editorMutate(t=>t.split("\n").map(l=>l.replace(/\s+$/,"")).join("\n"));break;
+    case "edHeading":editorMutate(linePrefix("# "));break;
+    case "edBullet":editorMutate(linePrefix("* "));break;
+    case "csvSave":csvSave();break;
+    case "csvDiscard":csvDiscard();break;
+    case "saveEdits":saveEdits();break;
+    case "exportCopy":state.editorDirty=false;closeOverlays();toast("Exported modified copy (UI only)");break;
+    case "cacheCleared":{const c=$("#cacheSize");if(c)c.textContent="Currently using 0 MB";closeOverlays();toast("Cache cleared");break}
+    case "pageJump":{const val=$("#pageDialog input")?.value;state.pageIndex=Math.max(0,Math.min(previewKind()==="DOCX"?2:4,(+val||1)-1));closeOverlays();rerender();toast("Page "+(state.pageIndex+1));break}
+    case "lineJump":{const val=$("#lineDialog input")?.value;closeOverlays();toast("Line "+(+val||1)+" (UI only)");break}
+    case "find":state.findOpen=true;rerender();setTimeout(()=>$("#findInput")?.focus(),40);break;
+    case "closeFind":state.findOpen=false;state.findQuery="";rerender();break;
+    case "clearFind":state.findQuery="";rerender();setTimeout(()=>$("#findInput")?.focus(),40);break;
+    case "findPrev":state.findPos=((state.findPos||1)-2+findCount())%Math.max(1,findCount())+1;rerender();break;
+    case "findNext":state.findPos=(state.findPos||1)%Math.max(1,findCount())+1;rerender();break;
+    case "toggleBars":toggleBars();break;
+    case "treeRow":treePick(el.dataset.id);break;
+    case "treeBatchOn":treeStartBatch();break;
+    case "treeBatchOff":state.treeBatch=false;state.treeSelected=new Set();rerender();openDrawer();break;
+    case "treeSelectAll":{const ids=visibleTreeIds();state.treeSelected=state.treeSelected.size===ids.length?new Set():new Set(ids);rerender();openDrawer();break}
+    case "treeCopy":treeBeginPending("copy");break;
+    case "treeMove":treeBeginPending("move");break;
+    case "treeDelete":treeDeleteSelected();break;
+    case "treeConfirmDelete":treeConfirmDelete();break;
+    case "treePendingCancel":state.treePending=null;rerender();openDrawer();break;
+    case "treeFolderPicker":mountDialog(folderPickerHtml());break;
+    case "treeDest":state.treeDest=el.dataset.val;closeOverlays();if(state.treePending){rerender();openDrawer()}break;
+    case "treePaste":treeApplyPending();break;
+    case "zipNode":zipNode(el.dataset.id);break;
+    case "play":{const u=el.querySelector("use");if(u){const on=u.getAttribute("href").endsWith("play");u.setAttribute("href",on?"#i-pause":"#i-play")}break}
+    case "picker":toast("Document picker (UI only)");break;
+    case "toast":toast(el.dataset.msg||"UI preview only");break;
+    case "toastCopy":toast("Copied to clipboard");break;
+    case "drawer":$("#drawer").classList.add("open");$("#drawerScrim").classList.add("open");break;
+    case "closeOverlays":closeOverlays();break;
+    case "drawerTab":state.drawerTab=el.dataset.val;rerender();$("#drawer").classList.add("open");$("#drawerScrim").classList.add("open");break;
+    case "homeGrid":state.homeGrid=!state.homeGrid;rerender();break;
+    case "allGrid":state.allGrid=!state.allGrid;rerender();break;
+    case "homeFav":state.favHome=el.dataset.val==="1";rerender();break;
+    case "allFav":state.favAll=el.dataset.val==="1";rerender();break;
+    case "batchOn":state.batch=true;state.selected=new Set();rerender();break;
+    case "batchOff":state.batch=false;state.selected=new Set();rerender();break;
+    case "selectAll":state.selected=state.selected.size===FILES.length?new Set():new Set(FILES.map(f=>f.id));rerender();break;
+    case "batchDelete":showDialog("deleteDialog");break;
+    case "batchDeleteConfirm":FILES.splice(0,FILES.length,...FILES.filter(f=>!state.selected.has(f.id)));ALL=allFiles();state.batch=false;state.selected=new Set();closeOverlays();rerender();toast("Deleted selected files");break;
+    case "batchHint":toast("Batch selection lives in All Files");break;
+    case "clearHistory":showDialog("clearDialog");break;
+    case "settingsClearHistory":showDialog("settingsClearDialog");break;
+    case "clearCache":showDialog("cacheDialog");break;
+    case "historyCleared":FILES.length=0;ALL=allFiles();closeOverlays();state.stack=["home"];navigate("home");toast("Recent files history cleared");break;
+    case "theme":state.theme=el.dataset.val;applyTheme();rerender();break;
+    case "readingSize":state.settings.fontSize=el.dataset.val;state.fontSize={Small:13,Medium:16,Large:19}[el.dataset.val];rerender();break;
+    case "settingToggle":{const k=el.dataset.key;state.settings[k]=!state.settings[k];rerender();break}
+    case "tabSize":state.settings.tabSize=+el.dataset.val;rerender();break;
+    case "encoding":state.settings.encoding=el.dataset.val;rerender();break;
+    case "seedSamples":{const base=Date.now();[["benchmark_report.pdf","pdf",28412],["executive_summary.docx","docx",18204],["production_trace.log","log",184320],["engineering_handbook.txt","txt",12840],["system_architecture.md","md",9640]].forEach((x,i)=>{
+      if(!FILES.some(f=>f.name===x[0]))FILES.unshift({id:base+i,name:x[0],ext:x[1],size:x[2],time:"just now"})});ALL=allFiles();toast("5 benchmark files generated in Recent Files");break}
+    case "switch":el.classList.toggle("on");break;
+    case "overflow":{$(".menu-pop")?.remove();
+      if(window._menuDismiss){document.removeEventListener("click",window._menuDismiss);window._menuDismiss=null}
+      const m=document.createElement("div");m.innerHTML=overflowMenu();
+      $("#previewMenuMount").appendChild(m.firstElementChild);
+      window._menuDismiss=function h(ev){if(!ev.target.closest(".menu-pop")){$(".menu-pop")?.remove();
+        document.removeEventListener("click",h);window._menuDismiss=null}};
+      setTimeout(()=>document.addEventListener("click",window._menuDismiss),0);break}
+    case "appearance":state.showAppearance=true;state.showOutline=false;state.showProps=false;rerender();break;
+    case "outline":state.showOutline=true;state.showAppearance=false;state.showProps=false;rerender();break;
+    case "properties":state.showProps=true;state.showOutline=false;state.showAppearance=false;rerender();break;
+    case "outlineJump":state.showOutline=false;rerender();toast("Line "+el.dataset.line+" (UI only)");break;
+    case "saveDevice":toast("Saved to Downloads (UI only)");break;
+    case "sysPdf":toast("Opening system PDF viewer (UI only)");break;
+    case "printExport":toast("Print / export (UI only)");break;
+    case "share":toast("Share sheet (UI only)");break;
+    case "syntax":state.syntax=el.dataset.val;rerender();break;
+    case "fontUp":state.fontSize=Math.min(22,state.fontSize+1);$("#fontVal").textContent=state.fontSize+"sp";break;
+    case "fontDown":state.fontSize=Math.max(11,state.fontSize-1);$("#fontVal").textContent=state.fontSize+"sp";break;
+    case "zoomUp":state.zoom=Math.min(500,state.zoom+10);$("#zoomVal").textContent=state.zoom+"%";break;
+    case "zoomDown":state.zoom=Math.max(25,state.zoom-10);$("#zoomVal").textContent=state.zoom+"%";break;
+    case "zoom":state.zoom=+el.dataset.val;state.showAppearance=true;rerender();break;
+    case "find":state.findOpen=true;rerender();setTimeout(()=>$("#findInput")?.focus(),40);break;
+    case "findPrev":toast("Previous match (UI only)");break;
+    case "findNext":toast("Next match (UI only)");break;
+    case "jumpPage":showDialog("pageDialog");break;
+    case "jumpLine":showDialog("lineDialog");break;
+    case "enterEdit":openEditor(state.file);toast("Editing inline");break;
+    case "saveConfirm":{const b=$("#saveBody");if(b)b.textContent=`Save your edits to "${state.file.name}"? A .bak backup of the original is kept automatically.`;showDialog("saveDialog");break}
+    case "saveAs":showDialog("saveAsDialog");break;
+    case "editHistory":{const b=$("#historyBody");if(b)b.textContent=state.editorHistory.length?state.editorHistory.map((x,i)=>`Revision ${i+1}: ${x.split("\n").length} lines`).join("\n"):"No history yet. Changes you make while editing are captured here automatically.";showDialog("historyDialog");break}
+    case "docxEdit":showDialog("docxDialog");break;
+    case "link":showDialog("linkDialog");break;
+    case "removeBack":closeOverlays();removeFile(state.file.id);navigate("back");toast("Removed from history");break;
+    case "remove":removeFile(+el.dataset.id);break;
+    case "clearSearch":state.query="";navigate("search",{replace:true});break;
+    case "clearSearchHistory":state.searchTerms=[];rerender();toast("Search history cleared");break;
+    case "removeTerm":state.searchTerms=state.searchTerms.filter(x=>x!==el.dataset.term);rerender();break;
+    case "confirmClear":FILES.length=0;ALL=allFiles();closeOverlays();state.stack=["home"];navigate("home");toast("History cleared");break;
+  }
 });
-$("#recent").addEventListener("click",e=>{
-  const star=e.target.closest("[data-fav]");
-  if(star){ toggleFav(+star.dataset.fav); return; }
-  const item=e.target.closest(".row-item,.tile");
-  if(item){ /* concept only: no navigation */ }
+
+/* ------------------------------- dialogs ---------------------------------- */
+function dialog(id,title,body,actions){return `<div class="dialog-wrap" id="${id}"><div class="scrim" data-action="closeOverlays"></div><div class="dialog"><h3>${title}</h3>${body}<div class="dactions">${actions}</div></div></div>`}
+const dialogMount=document.createElement("div");
+dialogMount.innerHTML=
+  dialog("clearDialog","Clear History?",`<p>Are you sure you want to delete all files from your recent history? This action cannot be undone.</p>`,
+    `<button class="btn text" data-action="closeOverlays">Cancel</button><button class="btn text" style="color:var(--error);font-weight:800" data-action="confirmClear">Delete All</button>`)+
+  dialog("settingsClearDialog","Clear Recent Files",`<p>Are you sure you want to clear your recent file history? Your actual files will not be deleted.</p>`,
+    `<button class="btn text" data-action="closeOverlays">Cancel</button><button class="btn text" style="color:var(--error);font-weight:800" data-action="historyCleared">Clear History</button>`)+
+  dialog("deleteDialog","Delete selected files?",`<p>Select how you want to remove the selected files:</p>
+    <label class="row" style="gap:8px;cursor:pointer"><span class="switch on" style="width:22px;height:22px;border-radius:4px" data-action="switch"></span>
+    <span><span style="font-size:13px;font-weight:600">Also delete permanently from device storage</span><br>
+    <span style="font-size:11px;color:var(--error)">Warning: cannot be undone</span></span></label>`,
+    `<button class="btn text" data-action="closeOverlays">Cancel</button><button class="btn danger" data-action="batchDeleteConfirm">Delete from Disk</button>`)+
+  dialog("discardDialog","Discard changes?",`<p>Your edits to this file have not been saved yet. Discard them?</p>`,
+    `<button class="btn text" data-action="keepEditing">Keep editing</button><button class="btn text" style="color:var(--error);font-weight:800" data-action="confirmDiscard">Discard</button>`)+
+  dialog("cacheDialog","Clear Cache",`<p>This will free up 12.4 MB of preview and temporary rendering data. All documents remain intact on your device.</p>`,
+    `<button class="btn text" data-action="closeOverlays">Cancel</button><button class="btn text" style="color:var(--error);font-weight:800" data-action="cacheCleared">Clear</button>`)+
+  dialog("treeDeleteDialog","Delete item(s)?",`<div id="treeDeleteBody"></div>`,
+    `<button class="btn text" data-action="closeOverlays">Cancel</button><button class="btn danger" data-action="treeConfirmDelete">Delete</button>`)+
+  dialog("treeDeleteDialog","Delete item(s)?",`<div id="treeDeleteBody"></div>`,
+    `<button class="btn text" data-action="closeOverlays">Cancel</button><button class="btn danger" data-action="treeConfirmDelete">Delete</button>`)+
+  dialog("pageDialog","Go to Page",`<p>Enter page number (1 to 5):</p><input class="field" type="number" value="1" min="1" max="5" aria-label="page number">`,
+    `<button class="btn text" data-action="closeOverlays">Cancel</button><button class="btn" data-action="pageJump">Go</button>`)+
+  dialog("lineDialog","Go to Line",`<p>Enter line number (1 to 128):</p><input class="field" type="number" value="1" min="1" aria-label="line number">`,
+    `<button class="btn text" data-action="closeOverlays">Cancel</button><button class="btn" data-action="lineJump">Go</button>`)+
+  dialog("saveDialog","Save changes?",`<p id="saveBody">Save your edits to this file? A .bak backup of the original is kept automatically.</p>`,
+    `<button class="btn text" data-action="closeOverlays">Cancel</button><button class="btn" data-action="saveEdits">Save</button>`)+
+  dialog("saveAsDialog","Export Modified Copy",`<p>Atomically save changes into a new copy without overwriting the original file:</p>
+    <input class="field" value="engineering_handbook_copy.txt" aria-label="file name">`,
+    `<button class="btn text" data-action="closeOverlays">Cancel</button><button class="btn" data-action="exportCopy">Export Copy</button>`)+
+  dialog("docxDialog","Edit",`<p>Coming Soon</p>`,`<button class="btn text" data-action="closeOverlays">OK</button>`)+
+  dialog("linkDialog","Open Link",`<p>Do you want to open this link in your browser?<br><br>https://example.com/docs</p>`,
+    `<button class="btn text" data-action="closeOverlays">Cancel</button><button class="btn text" data-action="closeOverlays">Open</button>`)+
+  dialog("historyDialog","Edit History",`<p id="historyBody">No history yet. Changes you make while editing are captured here automatically.</p>`,
+    `<button class="btn text" data-action="closeOverlays">Close</button>`);
+$(".phone").appendChild(dialogMount);
+
+/* ------------------------------- boot ------------------------------------- */
+function tick(){const d=new Date();$("#clock").textContent=`${d.getHours()%12||12}:${String(d.getMinutes()).padStart(2,"0")}`}
+tick();setInterval(tick,30000);
+document.addEventListener("keydown",e=>{
+  if(e.key!=="Escape")return;
+  if($(".dialog-wrap.open,.sheet-wrap.open,.drawer.open")||$(".menu-pop")){closeOverlays();return}
+  navigate("back");
 });
-document.querySelectorAll("[data-open]").forEach(b=>
-  b.addEventListener("click",()=>toast(`${b.dataset.open} — home screen concept`)))
-;
-
-/* storage bar: 24 segments, docs 9, media 5, free 10 */
-$("#storageBar").innerHTML = Array.from({length:24},(_,i)=>
-  `<i class="${i<9?"used":i<14?"used soft":""}"></i>`).join("");
-
-tick();
-setInterval(tick,30000);
 applyTheme();
-render();
+navigate("splash",{replace:true});
 </script>
 </body>
 </html>
