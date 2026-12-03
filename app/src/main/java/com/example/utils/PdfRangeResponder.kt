@@ -49,6 +49,31 @@ object PdfRangeResponder {
         }
     }
 
+    internal fun openSliceStream(file: File, start: Long, endInclusive: Long): Pair<InputStream, Long>? {
+        if (!file.isFile || file.length() == 0L) return null
+        val totalLength = file.length()
+        if (start < 0L || start >= totalLength || endInclusive < start) return null
+        val clampedEnd = minOf(endInclusive, totalLength - 1L)
+        val sliceLength = (clampedEnd - start + 1L).coerceAtLeast(1L)
+        return BoundedFileInputStream(file, start, sliceLength) to sliceLength
+    }
+
+    fun respondSlice(file: File, start: Long, endInclusive: Long): WebResourceResponse? {
+        val (stream, sliceLength) = openSliceStream(file, start, endInclusive) ?: return null
+        val headers = mapOf(
+            "Content-Length" to sliceLength.toString(),
+            "Cache-Control" to "no-store"
+        )
+        return WebResourceResponse(
+            "application/pdf",
+            null,
+            200,
+            "OK",
+            headers,
+            stream
+        )
+    }
+
     fun respond(file: File, requestHeaders: Map<String, String>?): WebResourceResponse? {
         if (!file.isFile || file.length() == 0L) return null
         val totalLength = file.length()
@@ -62,7 +87,6 @@ object PdfRangeResponder {
             if (range != null) {
                 val stream = BoundedFileInputStream(file, range.start, range.length)
                 val headers = mapOf(
-                    "Content-Type" to "application/pdf",
                     "Accept-Ranges" to "bytes",
                     "Content-Range" to range.contentRangeHeader,
                     "Content-Length" to range.length.toString(),
@@ -71,7 +95,7 @@ object PdfRangeResponder {
                 )
                 return WebResourceResponse(
                     "application/pdf",
-                    "binary",
+                    null,
                     206,
                     "Partial Content",
                     headers,
@@ -96,7 +120,6 @@ object PdfRangeResponder {
 
         // Full document (status 200) with Accept-Ranges declared
         val headers = mapOf(
-            "Content-Type" to "application/pdf",
             "Accept-Ranges" to "bytes",
             "Content-Length" to totalLength.toString(),
             "Access-Control-Allow-Origin" to "*",
@@ -104,7 +127,7 @@ object PdfRangeResponder {
         )
         return WebResourceResponse(
             "application/pdf",
-            "binary",
+            null,
             200,
             "OK",
             headers,

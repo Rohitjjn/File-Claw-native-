@@ -90,7 +90,8 @@ internal fun PreviewScreenSurface(
         containerColor = previewCanvasColor,
         modifier = modifier.testTag("file_preview_screen")
     ) { innerPadding ->
-        val isDocxSurface = fileState is MainViewModel.FileContentState.DocxSuccess
+        val usesTopTranslationOffset = fileState is MainViewModel.FileContentState.DocxSuccess ||
+            fileState is MainViewModel.FileContentState.PdfSuccess
         val density = LocalDensity.current
         val currentStatusTopPx = WindowInsets.statusBars.getTop(density)
         var latchedStatusTopPx by remember { mutableIntStateOf(currentStatusTopPx) }
@@ -104,7 +105,7 @@ internal fun PreviewScreenSurface(
             label = "preview_focus_chrome"
         )
         val animatedHeaderOffsetPx = effectiveHeaderHeightPx * focusChromeProgress
-        val contentTopPaddingDp = if (!isDocxSurface) with(density) { animatedHeaderOffsetPx.roundToInt().toDp() } else 0.dp
+        val contentTopPaddingDp = if (!usesTopTranslationOffset) with(density) { animatedHeaderOffsetPx.roundToInt().toDp() } else 0.dp
         val usesReaderGestures = (activeFile?.extension?.lowercase() in setOf("pdf", "docx", "txt", "md", "png", "jpg", "jpeg", "webp", "gif", "bmp")) ||
             fileState is MainViewModel.FileContentState.PdfSuccess ||
             fileState is MainViewModel.FileContentState.DocxSuccess ||
@@ -153,7 +154,8 @@ internal fun PreviewScreenSurface(
                     currentPdfPage = screenState.currentPdfPage,
                     totalPdfPages = screenState.totalPdfPages,
                     docxViewerState = docxViewerState,
-                    docxTopOffsetPx = animatedHeaderOffsetPx
+                    docxTopOffsetPx = animatedHeaderOffsetPx,
+                    pdfTopOffsetPx = animatedHeaderOffsetPx
                 ),
                 actions = PreviewContentActions(
                     onBack = handleBack,

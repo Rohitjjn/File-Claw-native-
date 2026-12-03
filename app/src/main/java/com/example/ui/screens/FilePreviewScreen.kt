@@ -115,7 +115,8 @@ fun FilePreviewScreen(
     // system-theme seed for documents that still support dark mode.
 
     val isDocxPreview = activeFile?.extension?.lowercase() == "docx"
-    val previewCanvasColor = if (isDocxPreview) Color.White else MaterialTheme.colorScheme.background
+    val isPdfPreview = activeFile?.extension?.lowercase() == "pdf"
+    val previewCanvasColor = if (isDocxPreview || isPdfPreview) Color.White else MaterialTheme.colorScheme.background
     // Loop 14: bumped on every explicit jump (scrubber release, Go-to-Page dialog) so
     // re-navigating to the SAME page number still re-fires the WebView navigation
     // effect (a repeated identical Int would not).

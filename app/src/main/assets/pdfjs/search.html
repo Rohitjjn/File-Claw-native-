@@ -66,29 +66,6 @@
       outline: 2px solid rgba(204, 120, 92, .95);
       z-index: 2;
     }
-    /* Rounded page skeleton with soft shimmer */
-    .pdf-page.skeleton {
-      border-radius: 12px;
-    }
-    .pdf-page.skeleton::after {
-      content: '';
-      position: absolute;
-      inset: 0;
-      border-radius: 12px;
-      background: linear-gradient(100deg,
-        rgba(25, 25, 25, 0) 30%,
-        rgba(25, 25, 25, 0.08) 50%,
-        rgba(25, 25, 25, 0) 70%);
-      animation: pdf-skeleton-pulse 1.4s ease-in-out infinite;
-      pointer-events: none;
-    }
-    @keyframes pdf-skeleton-pulse {
-      0% { transform: translateX(-60%); }
-      100% { transform: translateX(60%); }
-    }
-    @media (prefers-reduced-motion: reduce) {
-      .pdf-page.skeleton::after { animation: none; }
-    }
     /* Loop 12 (Bug C): per-page render failure recovery. A failed page used to stay
        permanently blank until the user scrolled far enough away and back. */
     .page-failure {
@@ -129,8 +106,8 @@
   <script type="module">
     import * as pdfjsLib from './pdf.min.mjs';
 
-    const assetBase = '/assets/pdfjs/';
-    const pdfUrl = '/search-pdf/document.pdf';
+    const assetBase = new URL('/assets/pdfjs/', window.location.href).href;
+    const pdfUrl = new URL('/search-pdf/document.pdf', window.location.href).href;
     const maxStoredMatches = 2000;
     const maxRectsPerMatch = 24;
     // v1.3.0: hi-DPI aware rasterization budget. Each rendered page backs at most
@@ -394,7 +371,6 @@
       if (!keepCanvas) {
         record.canvas.width = 0;
         record.canvas.height = 0;
-        showRecordSkeleton(record);
       }
       drawHighlights(record);
     }
@@ -428,18 +404,6 @@
         releaseRecord(candidates[index]);
         if (!candidates[index].rendered) renderedCount--;
       }
-    }
-
-    // Loop 14 (skeletons): a page element carries the 'skeleton' class only while it
-    // has no usable bitmap — after prepareDocument, after a release, or while an
-    // updateRecordGeometry pass zeroed the canvas. The class is removed the moment a
-    // real canvas is swapped in, and never drawn over live content.
-    function showRecordSkeleton(record) {
-      if (record.element) record.element.classList.add('skeleton');
-    }
-
-    function clearRecordSkeleton(record) {
-      if (record.element) record.element.classList.remove('skeleton');
     }
 
     // Loop 12 (Bug C): a failed page shows a local retry affordance instead of
@@ -537,7 +501,6 @@
           record.lastRenderedAt = Date.now();
           record.renderTask = null; // slot free; the finally below stays a no-op
           clearPageFailure(record);
-          clearRecordSkeleton(record);
           drawHighlights(record);
           enforceResidentWindow();
           // The page may have scrolled out of the prefetch window while this render
@@ -582,7 +545,7 @@
       if (Math.abs(next - renderScaleHint) < 0.05) return;
       renderScaleHint = next;
       pageRecords.forEach(function (record) {
-        if (record.rendered && record.canvas && record.canvas.width > 0 && !record.renderTask) {
+        if (record.visible && record.rendered && record.canvas && record.canvas.width > 0 && !record.renderTask) {
           record.rendered = false;
           renderRecord(record);
         }
@@ -616,7 +579,6 @@
       record.canvas.width = 0;
       record.canvas.height = 0;
       record.rendered = false;
-      showRecordSkeleton(record);
       clearPageFailure(record);
       // Loop 12: drop the PDFPageProxy as well. page.cleanup() frees the worker-side
       // operator list and decoded objects for this page (it is a safe no-op while a
@@ -713,9 +675,7 @@
 
       for (let pageNumber = 1; pageNumber <= documentProxy.numPages; pageNumber++) {
         const pageElement = document.createElement('section');
-        // Loop 14: 'skeleton' until the first canvas lands; the dark 'natural' class
-        // went away with the PDF night mode.
-        pageElement.className = 'pdf-page skeleton';
+        pageElement.className = 'pdf-page';
         pageElement.dataset.pageNumber = String(pageNumber);
         const canvas = document.createElement('canvas');
         canvas.setAttribute('aria-label', 'Page ' + pageNumber);
@@ -784,21 +744,108 @@
       }
     }
 
+    function createPdfRangeTransport(totalBytes, onTransportFailure) {
+      const transport = new pdfjsLib.PDFDataRangeTransport(totalBytes, null, false, null);
+      const controllers = new Set();
+      let aborted = false;
+
+      async function fetchSlice(begin, endInclusive) {
+        const sliceUrl = pdfUrl + '?rangeStart=' + begin + '&rangeEnd=' + endInclusive;
+        let lastError = null;
+        for (let attempt = 0; attempt < 2; attempt++) {
+          if (aborted) return null;
+          const controller = new AbortController();
+          controllers.add(controller);
+          try {
+            const response = await fetch(sliceUrl, { cache: 'no-store', signal: controller.signal });
+            if (!response.ok) {
+              throw new Error('Unexpected PDF slice response (' + response.status + ')');
+            }
+            const buffer = await response.arrayBuffer();
+            if (aborted) return null;
+            return new Uint8Array(buffer);
+          } catch (error) {
+            lastError = error;
+            if (aborted || (error && error.name === 'AbortError')) return null;
+          } finally {
+            controllers.delete(controller);
+          }
+        }
+        throw lastError || new Error('Could not read PDF byte range');
+      }
+
+      transport.requestDataRange = function (begin, end) {
+        if (aborted) return;
+        const safeBegin = Math.max(0, Math.floor(Number(begin) || 0));
+        const safeEnd = Math.min(totalBytes, Math.max(safeBegin + 1, Math.floor(Number(end) || 0)));
+        const sliceEnd = Math.max(safeBegin, safeEnd - 1);
+        fetchSlice(safeBegin, sliceEnd).then(function (bytes) {
+          if (bytes && !aborted) {
+            transport.onDataRange(safeBegin, bytes);
+          }
+        }).catch(function (error) {
+          if (!aborted) {
+            onTransportFailure(error);
+          }
+        });
+      };
+
+      transport.abort = function () {
+        aborted = true;
+        controllers.forEach(function (controller) {
+          try { controller.abort(); } catch (_) {}
+        });
+        controllers.clear();
+      };
+
+      return transport;
+    }
+
     async function loadPdf() {
       if (pdfDocument) return pdfDocument;
       if (loadingPromise) return loadingPromise;
 
-      const loadingTask = pdfjsLib.getDocument({
-        url: pdfUrl,
+      const pdfByteLength = (window.Android && typeof window.Android.getPdfByteLength === 'function')
+        ? (Number(window.Android.getPdfByteLength()) || 0)
+        : 0;
+      const useRangeTransport = pdfByteLength > 262144 && typeof pdfjsLib.PDFDataRangeTransport === 'function';
+      let loadingTask = null;
+      let reportedError = false;
+
+      function reportFatalError(error) {
+        if (reportedError) return;
+        reportedError = true;
+        loadingPromise = null;
+        bridgeCall('onPdfError', String(error && (error.message || error) || 'Could not open this PDF'));
+      }
+
+      const documentOptions = {
         cMapUrl: assetBase + 'cmaps/',
         cMapPacked: true,
         standardFontDataUrl: assetBase + 'standard_fonts/',
         isEvalSupported: false,
-        useWorkerFetch: true,
-        disableRange: false,
-        disableStream: true,
-        disableAutoFetch: true
-      });
+        useWorkerFetch: true
+      };
+
+      if (useRangeTransport) {
+        documentOptions.range = createPdfRangeTransport(pdfByteLength, function (error) {
+          reportFatalError(error);
+          if (loadingTask) {
+            try { loadingTask.destroy(); } catch (_) {}
+          }
+        });
+        documentOptions.length = pdfByteLength;
+        documentOptions.disableRange = false;
+        documentOptions.disableStream = true;
+        documentOptions.disableAutoFetch = true;
+      } else {
+        documentOptions.url = pdfUrl;
+        documentOptions.disableRange = true;
+        documentOptions.disableStream = false;
+        documentOptions.disableAutoFetch = false;
+      }
+
+      loadingTask = pdfjsLib.getDocument(documentOptions);
       loadingTask.onPassword = function (updatePassword, reason) {
         passwordUpdater = updatePassword;
         bridgeCall('onPdfPasswordRequired', Number(reason) || 1);
@@ -808,8 +855,7 @@
         await prepareDocument(documentProxy);
         return documentProxy;
       }).catch(function (error) {
-        loadingPromise = null;
-        bridgeCall('onPdfError', String(error && (error.message || error) || 'Could not open this PDF'));
+        reportFatalError(error);
         throw error;
       });
       return loadingPromise;
@@ -1019,24 +1065,8 @@
       }
     }
 
-    let lastTapTime = 0;
-    let singleTapTimer = null;
-    document.addEventListener('click', function (event) {
-      if (event.target && event.target.closest && event.target.closest('button, a, input, textarea, select')) return;
-      const now = Date.now();
-      if (now - lastTapTime < 280) {
-        lastTapTime = 0;
-        if (singleTapTimer) { clearTimeout(singleTapTimer); singleTapTimer = null; }
-        bridgeCall('onPdfDoubleTap');
-      } else {
-        lastTapTime = now;
-        if (singleTapTimer) clearTimeout(singleTapTimer);
-        singleTapTimer = setTimeout(function () {
-          singleTapTimer = null;
-          bridgeCall('onPdfSingleTap');
-        }, 250);
-      }
-    });
+    // Single-tap Focus Mode and 60fps double-tap zoom are owned by Android GestureDetector
+    // in PdfWebViewGestures so Chromium pinch/zoom and tap timing never conflict.
     let resizeTimer = null;
     window.addEventListener('resize', function () {
       if (!pdfDocument || !pageRecords.length) return;

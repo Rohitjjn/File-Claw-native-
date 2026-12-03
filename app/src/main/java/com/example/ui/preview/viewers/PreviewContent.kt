@@ -53,6 +53,7 @@ data class PreviewContentState(
     val totalPdfPages: Int,
     val docxViewerState: DocxViewerState,
     val docxTopOffsetPx: Float = 0f,
+    val pdfTopOffsetPx: Float = 0f,
 )
 
 /** Explicit effects requested by a route; the renderer never reaches into the coordinator. */
@@ -85,8 +86,12 @@ fun PreviewContent(state: PreviewContentState, actions: PreviewContentActions, m
     Box(modifier.fillMaxSize()) {
         when (val routedState = state.fileState) {
                         is MainViewModel.FileContentState.Loading -> {
-                            Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                                com.example.ui.component.PremiumLoadingIndicator(text = "Loading file...")
+                            if (routedState.file?.extension?.lowercase() == "pdf") {
+                                com.example.ui.preview.pdf.PdfLoadingOverlay()
+                            } else {
+                                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                    com.example.ui.component.PremiumLoadingIndicator(text = "Loading file...")
+                                }
                             }
                         }
                         is MainViewModel.FileContentState.DocxPreviewLimitExceeded -> {
@@ -305,6 +310,7 @@ fun PreviewContent(state: PreviewContentState, actions: PreviewContentActions, m
                                 selectedMatchIndex = state.currentMatchIndex,
                                 scrollToPage = state.scrollToPage,
                                 scrollToken = state.pageJumpToken,
+                                topContentOffsetPx = state.pdfTopOffsetPx,
                                 onScrollToPageHandled = actions.onPdfScrollHandled,
                                 scrubberPage = state.currentPdfPage,
                                 scrubberPageCount = state.totalPdfPages,

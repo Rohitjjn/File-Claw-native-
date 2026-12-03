@@ -1,0 +1,396 @@
+package com.example.ui.preview.pdf
+
+import android.animation.Animator
+import android.animation.AnimatorListenerAdapter
+import android.animation.ValueAnimator
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.graphics.Bitmap
+import android.graphics.Rect
+import android.graphics.drawable.BitmapDrawable
+import android.os.Handler
+import android.os.Looper
+import android.view.GestureDetector
+import android.view.MotionEvent
+import android.view.PixelCopy
+import android.view.ViewGroup
+import android.view.Window
+import android.view.animation.PathInterpolator
+import android.webkit.WebView
+import com.example.core.format.PdfZoomPolicy
+import java.util.WeakHashMap
+import java.util.concurrent.atomic.AtomicInteger
+import kotlin.math.abs
+import org.json.JSONObject
+import org.json.JSONTokener
+
+/**
+ * Installs confirmed single-tap and double-tap gesture detection for PDF preview while
+ * leaving Chromium in control of scrolling and multi-touch pinch zooming.
+ */
+internal fun WebView.installPdfGestureListeners(
+    isActive: () -> Boolean = { true },
+    onSingleTapConfirmed: (MotionEvent) -> Unit,
+    onDoubleTap: (MotionEvent) -> Unit
+) {
+    var consumeDoubleTapSequence = false
+    val detector = GestureDetector(context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onDown(event: MotionEvent): Boolean = true
+
+        override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
+            if (isActive()) onSingleTapConfirmed(event)
+            return true
+        }
+
+        override fun onDoubleTap(event: MotionEvent): Boolean {
+            if (isActive()) {
+                consumeDoubleTapSequence = true
+                onDoubleTap(event)
+            }
+            return true
+        }
+    })
+    setOnTouchListener { _, event ->
+        detector.onTouchEvent(event)
+        if (event.pointerCount > 1) {
+            consumeDoubleTapSequence = false
+            false
+        } else {
+            val consume = consumeDoubleTapSequence
+            if (event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL) {
+                consumeDoubleTapSequence = false
+            }
+            consume
+        }
+    }
+}
+
+/** Keeps links and page retry controls clickable instead of toggling Focus Mode. */
+internal fun WebView.dispatchPdfSingleTapIfNotInteractive(
+    event: MotionEvent,
+    onTap: () -> Unit,
+    isActive: () -> Boolean = { true }
+) {
+    val density = resources.displayMetrics.density
+    val x = event.x.toString()
+    val y = event.y.toString()
+    evaluateJavascript(
+        "(function(){var node=document.elementFromPoint($x/$density,$y/$density);return !!(node&&node.closest&&node.closest('a[href],button,input,textarea,select,.page-failure'));})()"
+    ) { result ->
+        if (isActive() && result != "true") {
+            onTap()
+        }
+    }
+}
+
+private val activePdfZoomAnimations = WeakHashMap<WebView, ValueAnimator>()
+private val activePdfOverlayCleanups = WeakHashMap<WebView, () -> Unit>()
+private val activePdfZoomSessions = WeakHashMap<WebView, AtomicInteger>()
+private val pdfOverlayHandler = Handler(Looper.getMainLooper())
+
+private tailrec fun Context.findPdfHostWindow(): Window? = when (this) {
+    is Activity -> window
+    is ContextWrapper -> baseContext.findPdfHostWindow()
+    else -> null
+}
+
+private fun capturePdfWindowPixelCopyOverlay(
+    webView: WebView,
+    isSessionValid: () -> Boolean,
+    onReady: ((() -> Unit)?) -> Unit
+) {
+    val parentGroup = webView.parent as? ViewGroup
+    val parentOverlay = parentGroup?.overlay
+    val window = webView.context.findPdfHostWindow()
+    if (parentGroup == null || parentOverlay == null || window == null ||
+        webView.width <= 0 || webView.height <= 0 || !webView.isAttachedToWindow
+    ) {
+        onReady(null)
+        return
+    }
+    val parentLoc = IntArray(2)
+    parentGroup.getLocationInWindow(parentLoc)
+    val decor = window.decorView
+    val decorW = decor.width
+    val decorH = decor.height
+    val cropLeft = (parentLoc[0] + webView.left).coerceIn(0, decorW)
+    val cropTop = (parentLoc[1] + webView.top).coerceIn(0, decorH)
+    val cropRight = (parentLoc[0] + webView.right).coerceIn(cropLeft, decorW)
+    val cropBottom = (parentLoc[1] + webView.bottom).coerceIn(cropTop, decorH)
+    val cropW = cropRight - cropLeft
+    val cropH = cropBottom - cropTop
+    if (cropW <= 0 || cropH <= 0) {
+        onReady(null)
+        return
+    }
+    val downscale = if (cropW.toLong() * cropH.toLong() * 4L > 32_000_000L) 0.5f else 1f
+    val bmpW = (cropW * downscale).toInt().coerceAtLeast(1)
+    val bmpH = (cropH * downscale).toInt().coerceAtLeast(1)
+    val bitmap = runCatching {
+        Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
+    }.getOrNull()
+    if (bitmap == null) {
+        onReady(null)
+        return
+    }
+    val srcRect = Rect(cropLeft, cropTop, cropRight, cropBottom)
+    val requested = runCatching {
+        PixelCopy.request(
+            window,
+            srcRect,
+            bitmap,
+            { copyResult ->
+                if (copyResult != PixelCopy.SUCCESS || !isSessionValid() || !webView.isAttachedToWindow) {
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                    onReady(null)
+                    return@request
+                }
+                val handoffDrawable = BitmapDrawable(webView.resources, bitmap).apply {
+                    setBounds(
+                        cropLeft - parentLoc[0],
+                        cropTop - parentLoc[1],
+                        cropRight - parentLoc[0],
+                        cropBottom - parentLoc[1]
+                    )
+                }
+                var handoffCleaned = false
+                var handoffTimeout: Runnable? = null
+                fun clearHandoffOverlay() {
+                    if (handoffCleaned) return
+                    handoffCleaned = true
+                    handoffTimeout?.let(pdfOverlayHandler::removeCallbacks)
+                    activePdfOverlayCleanups.remove(webView)
+                    runCatching { parentOverlay.remove(handoffDrawable) }
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                }
+                parentOverlay.add(handoffDrawable)
+                activePdfOverlayCleanups[webView] = ::clearHandoffOverlay
+                val fallback = Runnable { clearHandoffOverlay() }
+                handoffTimeout = fallback
+                pdfOverlayHandler.postDelayed(fallback, 750L)
+                onReady(::clearHandoffOverlay)
+            },
+            pdfOverlayHandler
+        )
+    }.isSuccess
+    if (!requested) {
+        if (!bitmap.isRecycled) bitmap.recycle()
+        onReady(null)
+    }
+}
+
+/**
+ * Smooth 60fps double-tap zoom matching the DOCX reader: GPU RenderNode animation with
+ * PixelCopy visual handoff into native Chromium zoomBy() + focal scroll anchoring and
+ * crisp offscreen tile re-rasterization afterwards.
+ */
+internal fun WebView.animatePdfDoubleTapZoom(
+    event: MotionEvent,
+    isActive: () -> Boolean = { true }
+) {
+    val webView = this
+    val sessionCounter = activePdfZoomSessions.getOrPut(webView) { AtomicInteger(0) }
+    val sessionId = sessionCounter.incrementAndGet()
+    activePdfZoomAnimations.remove(webView)?.cancel()
+    activePdfOverlayCleanups.remove(webView)?.invoke()
+
+    fun isSessionValid(): Boolean =
+        isActive() && webView.isAttachedToWindow && sessionCounter.get() == sessionId
+
+    val density = resources.displayMetrics.density
+    val tapX = event.x.toDouble()
+    val tapY = event.y.toDouble()
+
+    fun parseMetrics(result: String?): JSONObject? = runCatching {
+        JSONObject(JSONTokener(result).nextValue().toString())
+    }.getOrNull()
+
+    fun metricsScript(): String =
+        "(function(){var v=window.visualViewport,scale=v&&v.scale>0?v.scale:1,pageLeft=v?v.pageLeft:(window.scrollX||0),pageTop=v?v.pageTop:(window.scrollY||0);return JSON.stringify({scale:scale,anchorX:pageLeft+$tapX/($density*scale),anchorY:pageTop+$tapY/($density*scale)});})()"
+
+    fun launchScaleAnimator(
+        startDesiredScale: Float,
+        endDesiredScale: Float,
+        renderDenominator: Float,
+        pivotXValue: Float,
+        pivotYValue: Float,
+        onEnd: () -> Unit
+    ) {
+        if (!isSessionValid()) return
+        pivotX = pivotXValue
+        pivotY = pivotYValue
+        val startRenderScale = (startDesiredScale / renderDenominator).coerceAtLeast(0.01f)
+        scaleX = startRenderScale
+        scaleY = startRenderScale
+        var wasCancelled = false
+        val animator = ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 260L
+            interpolator = PathInterpolator(0.25f, 0.1f, 0.25f, 1.0f)
+            addUpdateListener { valueAnimator ->
+                if (!isSessionValid()) {
+                    cancel()
+                    return@addUpdateListener
+                }
+                val fraction = valueAnimator.animatedValue as Float
+                val desiredScale = startDesiredScale + (endDesiredScale - startDesiredScale) * fraction
+                val renderScale = desiredScale / renderDenominator
+                if (renderScale.isFinite() && renderScale > 0f && abs(renderScale - scaleX) > 0.0001f) {
+                    scaleX = renderScale
+                    scaleY = renderScale
+                }
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    activePdfZoomAnimations.remove(this@animatePdfDoubleTapZoom)
+                    if (wasCancelled) return
+                    onEnd()
+                }
+
+                override fun onAnimationCancel(animation: Animator) {
+                    wasCancelled = true
+                    activePdfZoomAnimations.remove(this@animatePdfDoubleTapZoom)
+                    activePdfOverlayCleanups.remove(this@animatePdfDoubleTapZoom)?.invoke()
+                    scaleX = 1f
+                    scaleY = 1f
+                    pivotX = width / 2f
+                    pivotY = height / 2f
+                }
+            })
+        }
+        activePdfZoomAnimations[this@animatePdfDoubleTapZoom] = animator
+        animator.start()
+    }
+
+    fun startZoom(metrics: JSONObject) {
+        if (!isSessionValid()) return
+        val current = metrics.optDouble("scale", 1.0).toFloat()
+            .takeIf { it.isFinite() && it > 0f }
+            ?: PdfZoomPolicy.DEFAULT_ZOOM
+        val target = PdfZoomPolicy.doubleTapTarget(current).coerceAtMost(PdfZoomPolicy.MAX_ZOOM)
+        if (!target.isFinite() || target <= 0f || abs(target - current) < 0.01f) return
+
+        val anchorX = metrics.optDouble("anchorX", 0.0)
+        val anchorY = metrics.optDouble("anchorY", 0.0)
+        val zoomingIn = target > current
+
+        if (zoomingIn) {
+            launchScaleAnimator(
+                startDesiredScale = current,
+                endDesiredScale = target,
+                renderDenominator = current,
+                pivotXValue = tapX.toFloat(),
+                pivotYValue = tapY.toFloat()
+            ) {
+                if (!isSessionValid()) return@launchScaleAnimator
+                capturePdfWindowPixelCopyOverlay(webView, ::isSessionValid) { clearOverlay ->
+                    if (!isSessionValid()) {
+                        clearOverlay?.invoke()
+                        return@capturePdfWindowPixelCopyOverlay
+                    }
+                    scaleX = 1f
+                    scaleY = 1f
+                    pivotX = width / 2f
+                    pivotY = height / 2f
+                    zoomBy(target / current)
+
+                    evaluateJavascript(
+                        "(function(){var v=window.visualViewport;if(!v){window.__pdfZoomSettling=false;return;}window.__pdfZoomSettling=true;var stable=0,tries=0;function settle(){var scale=v.scale>0?v.scale:1,curX=v.pageLeft+$tapX/($density*scale),curY=v.pageTop+$tapY/($density*scale),dx=$anchorX-curX,dy=$anchorY-curY;if(Math.abs(scale-$target)>Math.max(0.05,$target*0.03)){stable=0;}else if(Math.abs(dx)>0.5||Math.abs(dy)>0.5){window.scrollBy({left:dx,top:dy,behavior:'instant'});stable=0;}else{stable++;}if(stable<3&&tries++<40){requestAnimationFrame(settle);return;}window.__pdfZoomSettling=false;}requestAnimationFrame(settle);})()",
+                        null
+                    )
+
+                    if (clearOverlay != null) {
+                        var visualRequestId = 0L
+                        fun awaitSettle(attempt: Int) {
+                            if (!isSessionValid()) {
+                                clearOverlay()
+                                return
+                            }
+                            evaluateJavascript("(function(){return !!window.__pdfZoomSettling;})()") { activeFlag ->
+                                if (!isSessionValid()) {
+                                    clearOverlay()
+                                } else if (activeFlag == "false" || attempt >= 30) {
+                                    postVisualStateCallback(++visualRequestId, object : WebView.VisualStateCallback() {
+                                        override fun onComplete(requestId: Long) {
+                                            clearOverlay()
+                                        }
+                                    })
+                                } else {
+                                    pdfOverlayHandler.postDelayed({ awaitSettle(attempt + 1) }, 16L)
+                                }
+                            }
+                        }
+                        pdfOverlayHandler.postDelayed({ awaitSettle(0) }, 16L)
+                    }
+                }
+            }
+        } else {
+            capturePdfWindowPixelCopyOverlay(webView, ::isSessionValid) { clearOverlay ->
+                if (!isSessionValid()) {
+                    clearOverlay?.invoke()
+                    return@capturePdfWindowPixelCopyOverlay
+                }
+                scaleX = 1f
+                scaleY = 1f
+                pivotX = width / 2f
+                pivotY = height / 2f
+                zoomBy(target / current)
+
+                var visualRequestId = 0L
+                fun awaitZoomOutScaleCommitted(attempt: Int) {
+                    if (!isSessionValid()) {
+                        clearOverlay?.invoke()
+                        return
+                    }
+                    evaluateJavascript(
+                        "(function(){var v=window.visualViewport,scale=v&&v.scale>0?v.scale:1;if(Math.abs(scale-$target)>Math.max(0.05,$target*0.05)&&$attempt<16){return JSON.stringify({ready:false});}var desiredTop=Math.max(0,$anchorY-$tapY/($density*scale));window.scrollTo({left:0,top:desiredTop,behavior:'instant'});var pL=v?v.pageLeft:(window.scrollX||0),pT=v?v.pageTop:(window.scrollY||0);return JSON.stringify({ready:true,sx1:($anchorX-pL)*($density*scale),sy1:($anchorY-pT)*($density*scale)});})()"
+                    ) { json ->
+                        if (!isSessionValid()) {
+                            clearOverlay?.invoke()
+                            return@evaluateJavascript
+                        }
+                        val parsed = parseMetrics(json)
+                        if (parsed == null || (!parsed.optBoolean("ready", false) && attempt < 16)) {
+                            pdfOverlayHandler.postDelayed({ awaitZoomOutScaleCommitted(attempt + 1) }, 12L)
+                            return@evaluateJavascript
+                        }
+                        val sx1 = parsed.optDouble("sx1", tapX).toFloat()
+                        val sy1 = parsed.optDouble("sy1", tapY).toFloat()
+                        val ratio = (current / target).coerceAtLeast(1f)
+                        val outPivotX = PdfZoomPolicy.zoomOutPivot(sx1, tapX.toFloat(), ratio)
+                        val outPivotY = PdfZoomPolicy.zoomOutPivot(sy1, tapY.toFloat(), ratio)
+
+                        postVisualStateCallback(++visualRequestId, object : WebView.VisualStateCallback() {
+                            override fun onComplete(requestId: Long) {
+                                if (!isSessionValid()) {
+                                    clearOverlay?.invoke()
+                                    return
+                                }
+                                launchScaleAnimator(
+                                    startDesiredScale = current,
+                                    endDesiredScale = target,
+                                    renderDenominator = target,
+                                    pivotXValue = outPivotX,
+                                    pivotYValue = outPivotY
+                                ) {
+                                    scaleX = 1f
+                                    scaleY = 1f
+                                    pivotX = width / 2f
+                                    pivotY = height / 2f
+                                }
+                                clearOverlay?.invoke()
+                            }
+                        })
+                    }
+                }
+                pdfOverlayHandler.post { awaitZoomOutScaleCommitted(0) }
+            }
+        }
+    }
+
+    evaluateJavascript(metricsScript()) { result ->
+        if (isSessionValid()) {
+            parseMetrics(result)?.let(::startZoom)
+        }
+    }
+}

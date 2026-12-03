@@ -1,0 +1,307 @@
+package com.example.ui.preview.pdf
+
+import android.content.Context
+import android.webkit.WebView
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.data.RecentFileEntity
+import com.example.ui.preview.viewers.PdfSearchSnapshot
+import org.json.JSONObject
+
+internal const val PDF_LOADING_SPINNER_TEST_TAG = "pdf-loading-spinner"
+private val PdfCanvasColor = Color(0xFFF0F0F0)
+
+/** Dedicated PDF preview surface mirroring DocxPreviewScreen's layout & loading overlay behavior. */
+@Composable
+fun PdfPreviewScreen(
+    fileEntity: RecentFileEntity,
+    viewRotation: Int = 0,
+    searchQuery: String = "",
+    selectedMatchIndex: Int = 0,
+    scrollToPage: Int? = null,
+    scrollToken: Int = 0,
+    topContentOffsetPx: Float = 0f,
+    onScrollToPageHandled: () -> Unit = {},
+    scrubberPage: Int = 1,
+    scrubberPageCount: Int = 0,
+    onScrubJump: (Int) -> Unit = {},
+    onSearchSnapshot: (PdfSearchSnapshot, Boolean) -> Unit = { _, _ -> },
+    onSearchError: (String) -> Unit = {},
+    modifier: Modifier = Modifier,
+    onSingleTap: () -> Unit = {},
+    onPageChanged: (Int, Int) -> Unit = { _, _ -> },
+    onBackClick: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val bookmarkKey = remember(fileEntity.path) { "bookmark_${fileEntity.path.hashCode()}" }
+    val bookmarkPrefs = remember(context) {
+        context.getSharedPreferences("pdf_bookmarks", Context.MODE_PRIVATE)
+    }
+    val savedPage = remember(fileEntity.path) { bookmarkPrefs.getInt(bookmarkKey, 0) }
+
+    var webViewRef by remember(fileEntity.path) { mutableStateOf<WebView?>(null) }
+    var isPdfReady by remember(fileEntity.path) { mutableStateOf(false) }
+    var requirePassword by remember(fileEntity.path) { mutableStateOf(false) }
+    var passwordError by remember(fileEntity.path) { mutableStateOf(false) }
+    var pdfPassword by remember(fileEntity.path) { mutableStateOf("") }
+    var pdfErrorMessage by remember(fileEntity.path) { mutableStateOf<String?>(null) }
+    var pdfReloadKey by remember(fileEntity.path) { mutableIntStateOf(0) }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(PdfCanvasColor) // PDF is always light mode
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer { translationY = topContentOffsetPx }
+        ) {
+            if (pdfErrorMessage == null) {
+                PdfWebViewHost(
+                    filePath = fileEntity.path,
+                    reloadKey = pdfReloadKey,
+                    viewRotation = viewRotation,
+                    searchQuery = searchQuery,
+                    selectedMatchIndex = selectedMatchIndex,
+                    scrollToPage = scrollToPage,
+                    scrollToken = scrollToken,
+                    savedPage = savedPage,
+                    onScrollToPageHandled = onScrollToPageHandled,
+                    onWebViewChanged = { webViewRef = it },
+                    onJavascriptReady = {},
+                    onDocumentLoaded = { pageCount ->
+                        isPdfReady = true
+                        requirePassword = false
+                        passwordError = false
+                        pdfErrorMessage = null
+                        onPageChanged(1, pageCount)
+                    },
+                    onPageChanged = { page, pageCount ->
+                        bookmarkPrefs.edit().putInt(bookmarkKey, (page - 1).coerceAtLeast(0)).apply()
+                        onPageChanged(page, pageCount)
+                    },
+                    onSearchSnapshot = onSearchSnapshot,
+                    onSearchError = onSearchError,
+                    onPasswordRequired = { reason ->
+                        passwordError = reason == 2
+                        requirePassword = true
+                    },
+                    onError = { message ->
+                        pdfErrorMessage = message
+                        isPdfReady = false
+                    },
+                    onSingleTap = onSingleTap,
+                    onRendererGone = {
+                        pdfErrorMessage = "The PDF renderer stopped unexpectedly."
+                        isPdfReady = false
+                    },
+                    onResetFlagsForReload = {
+                        isPdfReady = false
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
+
+            if (isPdfReady && pdfErrorMessage == null && scrubberPageCount > 1) {
+                PdfPageScrubber(
+                    currentPage = scrubberPage.coerceIn(1, scrubberPageCount),
+                    pageCount = scrubberPageCount,
+                    onJumpRequest = onScrubJump,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .navigationBarsPadding()
+                        .padding(end = 2.dp)
+                )
+            }
+
+            if (pdfErrorMessage != null) {
+                PdfErrorState(
+                    message = pdfErrorMessage.orEmpty(),
+                    onSingleTap = onSingleTap,
+                    onBackClick = onBackClick,
+                    onRetryClick = {
+                        pdfErrorMessage = null
+                        isPdfReady = false
+                        requirePassword = false
+                        passwordError = false
+                        pdfReloadKey++
+                    }
+                )
+            }
+        }
+
+        if (!isPdfReady && pdfErrorMessage == null && !requirePassword) {
+            PdfLoadingOverlay()
+        }
+
+        if (requirePassword) {
+            PdfPasswordDialog(
+                password = pdfPassword,
+                passwordError = passwordError,
+                onPasswordChange = {
+                    pdfPassword = it
+                    passwordError = false
+                },
+                onSubmit = {
+                    requirePassword = false
+                    webViewRef?.evaluateJavascript(
+                        "submitPdfPassword(${JSONObject.quote(pdfPassword)});",
+                        null
+                    )
+                },
+                onCancel = onBackClick
+            )
+        }
+    }
+}
+
+/** Light loading surface with black progress indicator matching DocxLoadingOverlay. */
+@Composable
+fun PdfLoadingOverlay(modifier: Modifier = Modifier) {
+    Surface(
+        modifier = modifier.fillMaxSize(),
+        color = Color.White
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(28.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            CircularProgressIndicator(
+                modifier = Modifier.testTag(PDF_LOADING_SPINNER_TEST_TAG),
+                color = Color.Black,
+                trackColor = Color.White
+            )
+            Text(
+                text = "Loading document",
+                modifier = Modifier.padding(top = 12.dp),
+                color = Color.Black,
+                style = MaterialTheme.typography.bodyMedium
+            )
+        }
+    }
+}
+
+@Composable
+private fun PdfErrorState(
+    message: String,
+    onSingleTap: () -> Unit,
+    onBackClick: () -> Unit,
+    onRetryClick: () -> Unit
+) {
+    val tapInteraction = remember { MutableInteractionSource() }
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .clickable(interactionSource = tapInteraction, indication = null) { onSingleTap() }
+            .padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Icon(
+            imageVector = Icons.Outlined.Info,
+            contentDescription = "PDF Error",
+            tint = MaterialTheme.colorScheme.error,
+            modifier = Modifier.size(56.dp)
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+        Text(
+            text = "Could not open PDF",
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Bold
+        )
+        Spacer(modifier = Modifier.height(8.dp))
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+            textAlign = TextAlign.Center
+        )
+        Spacer(modifier = Modifier.height(24.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Button(onClick = onBackClick) { Text("Go Back") }
+            Button(onClick = onRetryClick) { Text("Try Again") }
+        }
+    }
+}
+
+@Composable
+private fun PdfPasswordDialog(
+    password: String,
+    passwordError: Boolean,
+    onPasswordChange: (String) -> Unit,
+    onSubmit: () -> Unit,
+    onCancel: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onCancel,
+        title = { Text("Password Required") },
+        text = {
+            Column {
+                Text("This PDF is password protected.", fontSize = 14.sp)
+                Spacer(modifier = Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = onPasswordChange,
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    isError = passwordError,
+                    label = { Text("Password") },
+                    modifier = Modifier.fillMaxWidth()
+                )
+                if (passwordError) {
+                    Text(
+                        text = "Incorrect password",
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        },
+        confirmButton = { Button(onClick = onSubmit) { Text("Open") } },
+        dismissButton = { TextButton(onClick = onCancel) { Text("Cancel") } }
+    )
+}
