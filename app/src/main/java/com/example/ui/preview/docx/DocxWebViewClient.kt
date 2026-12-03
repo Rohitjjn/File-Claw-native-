@@ -58,6 +58,10 @@ internal class DocxWebViewClient(
 
     override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) {
         super.onScaleChanged(view, oldScale, newScale)
+        view.evaluateJavascript(
+            "if (window.DocxViewer && DocxViewer.syncZoomAnchorSpace) DocxViewer.syncZoomAnchorSpace();",
+            null
+        )
         onScaleChanged(newScale)
     }
 }

@@ -76,7 +76,7 @@
 
     function reportPage() {
         const pages = Array.from(els.document.querySelectorAll('.docx, section.docx'));
-        if (!pages.length) return;
+        if (!pages.length) return 1;
         const center = els.scroller.getBoundingClientRect().top + Math.min(els.scroller.clientHeight * .45, 240);
         let nearest = 0;
         let distance = Number.POSITIVE_INFINITY;
@@ -89,6 +89,16 @@
             activePage = nearest;
             send('onPageChanged', { page: nearest + 1, pages: pages.length });
         }
+        return nearest + 1;
+    }
+
+    function reportScrollProgress() {
+        if (!els.scroller || !readySent) return;
+        const maxScroll = Math.max(0, els.scroller.scrollHeight - els.scroller.clientHeight);
+        const progress = maxScroll > 0 ? Math.min(1, Math.max(0, els.scroller.scrollTop / maxScroll)) : 0;
+        const totalPages = pageCount();
+        const page = reportPage();
+        send('onScrollProgress', { progress, page, pages: totalPages });
     }
 
     function reportReady(id) {
@@ -108,6 +118,7 @@
         });
         observeViewportWidth();
         reportPage();
+        reportScrollProgress();
     }
 
     function clearHighlights() {
@@ -195,10 +206,16 @@
         lastKnownScrollRatio = range > 0 ? els.scroller.scrollTop / range : 0;
     }
 
+    let scrollReportScheduled = false;
     function configureScrollReporting() {
         els.scroller.addEventListener('scroll', () => {
             rememberFitScrollProgress();
-            requestAnimationFrame(reportPage);
+            if (scrollReportScheduled) return;
+            scrollReportScheduled = true;
+            requestAnimationFrame(() => {
+                scrollReportScheduled = false;
+                reportScrollProgress();
+            });
         }, { passive: true });
     }
 
@@ -444,7 +461,7 @@
         const response = await fetch(fileUrl);
         if (generation !== renderId) return;
         if (!response.ok) throw new Error('LOAD_FAILED_' + response.status);
-        const buffer = await readDocumentStream(response, generation);
+        let buffer = await readDocumentStream(response, generation);
         if (generation !== renderId) return;
         if (buffer.byteLength > MAX_BYTES) throw new Error('RESOURCE_LIMIT_EXCEEDED');
         status('Preparing document…');
@@ -455,9 +472,13 @@
             if (!archive.file('[Content_Types].xml') || !archive.file('word/document.xml')) throw new Error('INVALID_PACKAGE');
             if (entries.length > 20000) throw new Error('RESOURCE_LIMIT_EXCEEDED');
             const core = archive.file('word/document.xml');
-            const xml = await core.async('string');
+            const declaredXmlSize = core && core._data && Number(core._data.uncompressedSize);
+            if (Number.isFinite(declaredXmlSize) && declaredXmlSize > MAX_TEXT_CHARS * 8) throw new Error('RESOURCE_LIMIT_EXCEEDED');
+            let xml = await core.async('string');
+            const xmlLen = xml.length;
+            xml = '';
             if (generation !== renderId) return;
-            if (xml.length > MAX_TEXT_CHARS * 8) throw new Error('RESOURCE_LIMIT_EXCEEDED');
+            if (xmlLen > MAX_TEXT_CHARS * 8) throw new Error('RESOURCE_LIMIT_EXCEEDED');
         } catch (error) {
             if (/INVALID_PACKAGE|RESOURCE_LIMIT/.test(String(error && error.message))) throw error;
             throw new Error('INVALID_PACKAGE');
@@ -472,8 +493,11 @@
             renderAltChunks: false, debug: false
         };
         try {
-            if (!await renderOnce(buffer, generation, options)) return;
+            const rendered = await renderOnce(buffer, generation, options);
+            buffer = null;
+            if (!rendered) return;
         } catch (_) {
+            buffer = null;
             throw new Error('RENDER_FAILED');
         }
         const wrappers = els.document.querySelectorAll('.docx-wrapper').length;
@@ -526,6 +550,27 @@
             const pages = els.document.querySelectorAll('.docx, section.docx');
             const page = pages[Math.max(0, Math.min(pages.length - 1, Number(index) || 0))];
             if (page) els.scroller.scrollTo({ top: els.scroller.scrollTop + page.getBoundingClientRect().top - els.scroller.getBoundingClientRect().top, behavior: 'smooth' });
+        },
+        scrollToFraction(fraction) {
+            if (!els.scroller || !readySent) return;
+            const clamped = Math.min(1, Math.max(0, Number(fraction) || 0));
+            const maxScroll = Math.max(0, els.scroller.scrollHeight - els.scroller.clientHeight);
+            els.scroller.scrollTo({ top: clamped * maxScroll, behavior: 'instant' });
+            rememberFitScrollProgress();
+            reportScrollProgress();
+        },
+        syncZoomAnchorSpace() {
+            const v = window.visualViewport;
+            const baseFit = window.__docxNativeFitScale || fitScale || 1;
+            if (window.__docxDoubleTapZoomActive || !els.scroller || !els.document || !v) return;
+            if (els.scroller.classList.contains('zoom-anchor-space') && v.scale <= baseFit * 1.05) {
+                const b = els.document.getBoundingClientRect();
+                els.scroller.classList.remove('zoom-anchor-space');
+                void els.scroller.offsetWidth;
+                const a = els.document.getBoundingClientRect();
+                els.scroller.scrollLeft = 0;
+                els.scroller.scrollTop = Math.max(0, els.scroller.scrollTop + (a.top - b.top));
+            }
         },
         clearSearch() { clearHighlights(); send('onSearchResults', { total: 0, current: 0, truncated: false }); },
         recalculateFitToWidth() { return recalculateFitToWidth(); },

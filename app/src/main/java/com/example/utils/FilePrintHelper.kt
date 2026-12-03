@@ -158,9 +158,27 @@ object FilePrintHelper {
             "fileSizeBytes" to docxFile.length(), "decision" to "print_webview"
         )
 
-        mainHandler.post {
-            var createdWebView: WebView? = null
-            try {
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + kotlinx.coroutines.Dispatchers.IO).launch {
+            val preparedResult = runCatching {
+                val cache = com.example.ui.preview.docx.DocxCacheManager(File(uiContext.cacheDir, "docx_cache"))
+                com.example.ui.preview.docx.DocxDocumentLoader(cache).prepare(docxFile).file
+            }
+            val prepError = preparedResult.exceptionOrNull()
+            if (prepError != null && com.example.core.format.LegacyDocToDocxConverter.isLegacyWordBinary(docxFile)) {
+                mainHandler.post {
+                    android.widget.Toast.makeText(
+                        uiContext,
+                        prepError.message ?: "Unable to prepare Word document for printing.",
+                        android.widget.Toast.LENGTH_LONG
+                    ).show()
+                }
+                return@launch
+            }
+            val resolvedDocxFile = preparedResult.getOrElse { docxFile }
+
+            mainHandler.post {
+                var createdWebView: WebView? = null
+                try {
                 val tempWebView = WebView(uiContext)
                 // Attach the print WebView invisibly to the Activity content root so Chromium
                 // ticks requestAnimationFrame and commits visual states instead of throttling a
@@ -205,7 +223,7 @@ object FilePrintHelper {
                         override fun handle(path: String): android.webkit.WebResourceResponse? {
                             if (path != "document.docx") return null
                             val assetUrl = "https://appassets.androidplatform.net/docx-src/$path"
-                            if (!docxFile.isFile) {
+                            if (!resolvedDocxFile.isFile) {
                                 DocxPreviewDiagnostics.log(
                                     "asset_request", "mode" to "print", "assetRequestUrl" to assetUrl,
                                     "fileName" to docxFile.name, "responseStatus" to 404,
@@ -213,7 +231,7 @@ object FilePrintHelper {
                                 )
                                 return null
                             }
-                            val sizeBytes = docxFile.length()
+                            val sizeBytes = resolvedDocxFile.length()
                             DocxPreviewDiagnostics.log(
                                 "asset_request", "mode" to "print", "assetRequestUrl" to assetUrl,
                                 "fileName" to docxFile.name, "responseStatus" to 200,
@@ -227,7 +245,7 @@ object FilePrintHelper {
                                     200,
                                     "OK",
                                     mapOf("Content-Length" to sizeBytes.toString()),
-                                    DocxCountingInputStream(FileInputStream(docxFile), docxFile.name, sizeBytes)
+                                    DocxCountingInputStream(FileInputStream(resolvedDocxFile), docxFile.name, sizeBytes)
                                 )
                             }.onFailure { error ->
                                 DocxPreviewDiagnostics.log(
@@ -614,6 +632,7 @@ object FilePrintHelper {
                     runCatching { webView.destroy() }
                 }
                 android.widget.Toast.makeText(uiContext, "Print initialization error: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+                }
             }
         }
     }

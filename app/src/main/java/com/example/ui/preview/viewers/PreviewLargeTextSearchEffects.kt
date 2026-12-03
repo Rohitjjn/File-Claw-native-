@@ -31,7 +31,11 @@ fun PreviewLargeTextSearchEffects(
 ) {
     LaunchedEffect(filePath, fileState) {
         val text = fileState as? MainViewModel.FileContentState.TextSuccess
-        onPreviewTextChanged(if (text != null && text.file.extension.lowercase() in setOf("txt", "md")) text.content else null)
+        onPreviewTextChanged(
+            if (text != null && text.file.extension.lowercase() in (com.example.core.io.EditCopyStorage.MARKDOWN_EXTENSIONS + com.example.core.io.EditCopyStorage.COPY_MANAGED_TEXT_EXTENSIONS)) {
+                text.content
+            } else null
+        )
     }
 
     LaunchedEffect(filePath, query, searchable, fileState) {

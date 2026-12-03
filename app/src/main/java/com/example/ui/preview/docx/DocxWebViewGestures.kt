@@ -197,7 +197,7 @@ internal fun WebView.animateDocxDoubleTapZoom(
 
     fun clearActiveFlag() {
         evaluateJavascript(
-            "(function(){if(window.DocxViewer)window.DocxViewer.stopZoomAnchorCorrection();window.__docxDoubleTapZoomActive=false;if(window.__docxDoubleTapReleaseTimer)clearTimeout(window.__docxDoubleTapReleaseTimer);window.__docxDoubleTapReleaseTimer=0;})()",
+            "(function(){if(window.DocxViewer)window.DocxViewer.stopZoomAnchorCorrection();window.__docxDoubleTapZoomActive=false;})()",
             null
         )
     }
@@ -276,10 +276,6 @@ internal fun WebView.animateDocxDoubleTapZoom(
         val zoomingIn = target > current
 
         if (zoomingIn) {
-            evaluateJavascript(
-                "(function(){window.__docxZoomRequest={current:$current,fitScale:$fitScale,targetZoom:$targetZoom,target:$target,duration:260,easing:'cubic-bezier(0.25,0.1,0.25,1)'};window.__docxDoubleTapZoomActive=true;if(window.__docxDoubleTapReleaseTimer)clearTimeout(window.__docxDoubleTapReleaseTimer);window.__docxDoubleTapReleaseTimer=setTimeout(function(){window.__docxDoubleTapZoomActive=false;window.__docxDoubleTapReleaseTimer=0;},5000);if(window.DocxViewer)window.DocxViewer.startZoomAnchorCorrection($anchorX,$anchorY,$tapX,$tapY,$density);})()",
-                null
-            )
             launchScaleAnimator(
                 startDesiredScale = current,
                 endDesiredScale = target,
@@ -301,7 +297,7 @@ internal fun WebView.animateDocxDoubleTapZoom(
                     zoomBy(target / current)
 
                     evaluateJavascript(
-                        "(function(){if(window.DocxViewer)window.DocxViewer.stopZoomAnchorCorrection();var s=document.getElementById('scroller'),d=document.getElementById('scaled-document'),v=window.visualViewport;if(s&&d&&v){if(!s.classList.contains('zoom-anchor-space')){var b=d.getBoundingClientRect();s.classList.add('zoom-anchor-space');void s.offsetWidth;var a=d.getBoundingClientRect();s.scrollLeft=Math.max(0,s.scrollLeft+(a.left-b.left));s.scrollTop=Math.max(0,s.scrollTop+(a.top-b.top));}var stable=0,tries=0;function settle(){var r=d.getBoundingClientRect(),sr=s.getBoundingClientRect(),scale=v.scale,x=$tapX/($density*scale)+v.offsetLeft-(r.left-sr.left),y=$tapY/($density*scale)+v.offsetTop-(r.top-sr.top),dx=$anchorX-x,dy=$anchorY-y;window.__docxAnchorCorrection={x:x,y:y,dx:dx,dy:dy,scrollLeft:s.scrollLeft,scrollTop:s.scrollTop,maxScrollTop:s.scrollHeight-s.clientHeight,scale:scale};if(Math.abs(scale-$target)>Math.max(0.05,$target*0.03)){stable=0;}else if(Math.abs(dx)>0.5||Math.abs(dy)>0.5){s.scrollLeft+=dx;s.scrollTop+=dy;stable=0;}else stable++;if(stable<3&&tries++<40){requestAnimationFrame(settle);return;}window.__docxDoubleTapZoomActive=false;if(window.__docxDoubleTapReleaseTimer)clearTimeout(window.__docxDoubleTapReleaseTimer);window.__docxDoubleTapReleaseTimer=0;}requestAnimationFrame(settle);}else{window.__docxDoubleTapZoomActive=false;}})()",
+                        "(function(){window.__docxZoomRequest={current:$current,fitScale:$fitScale,targetZoom:$targetZoom,target:$target,duration:260,easing:'cubic-bezier(0.25,0.1,0.25,1)'};window.__docxDoubleTapZoomActive=true;var s=document.getElementById('scroller'),d=document.getElementById('scaled-document'),v=window.visualViewport;if(s&&d&&v){if(!s.classList.contains('zoom-anchor-space')){var b=d.getBoundingClientRect();s.classList.add('zoom-anchor-space');void s.offsetWidth;var a=d.getBoundingClientRect();s.scrollLeft=Math.max(0,s.scrollLeft+(a.left-b.left));s.scrollTop=Math.max(0,s.scrollTop+(a.top-b.top));}var stable=0,tries=0;function settle(){var r=d.getBoundingClientRect(),sr=s.getBoundingClientRect(),scale=v.scale,x=$tapX/($density*scale)+v.offsetLeft-(r.left-sr.left),y=$tapY/($density*scale)+v.offsetTop-(r.top-sr.top),dx=$anchorX-x,dy=$anchorY-y;window.__docxAnchorCorrection={x:x,y:y,dx:dx,dy:dy,scrollLeft:s.scrollLeft,scrollTop:s.scrollTop,maxScrollTop:s.scrollHeight-s.clientHeight,scale:scale};window.__docxZoomCorrectionFrames=(window.__docxZoomCorrectionFrames||0)+1;if(Math.abs(scale-$target)>Math.max(0.05,$target*0.03)){stable=0;}else if(Math.abs(dx)>0.5||Math.abs(dy)>0.5){s.scrollLeft+=dx;s.scrollTop+=dy;stable=0;}else stable++;if(stable<3&&tries++<40){requestAnimationFrame(settle);return;}window.__docxDoubleTapZoomActive=false;}window.__docxZoomCorrectionFrames=0;requestAnimationFrame(settle);}else{window.__docxDoubleTapZoomActive=false;}})()",
                         null
                     )
 
@@ -332,7 +328,7 @@ internal fun WebView.animateDocxDoubleTapZoom(
             }
         } else {
             evaluateJavascript(
-                "(function(){window.__docxZoomRequest={current:$current,fitScale:$fitScale,targetZoom:$targetZoom,target:$target,duration:260,easing:'cubic-bezier(0.25,0.1,0.25,1)'};window.__docxDoubleTapZoomActive=true;if(window.__docxDoubleTapReleaseTimer)clearTimeout(window.__docxDoubleTapReleaseTimer);window.__docxDoubleTapReleaseTimer=setTimeout(function(){window.__docxDoubleTapZoomActive=false;window.__docxDoubleTapReleaseTimer=0;},5000);})()",
+                "(function(){window.__docxZoomRequest={current:$current,fitScale:$fitScale,targetZoom:$targetZoom,target:$target,duration:260,easing:'cubic-bezier(0.25,0.1,0.25,1)'};window.__docxDoubleTapZoomActive=true;})()",
                 null
             )
             captureWindowPixelCopyOverlay(webView, ::isSessionValid) { clearOverlay ->

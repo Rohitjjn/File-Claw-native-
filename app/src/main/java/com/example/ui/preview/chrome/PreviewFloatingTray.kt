@@ -24,6 +24,7 @@ import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.FormatLineSpacing
 import androidx.compose.material.icons.outlined.FormatIndentIncrease
 import androidx.compose.material.icons.outlined.Image
+import androidx.compose.material.icons.automirrored.outlined.Toc
 import androidx.compose.material.icons.outlined.Print
 import androidx.compose.material.icons.outlined.RotateRight
 import androidx.compose.material.icons.outlined.Search
@@ -39,14 +40,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 /** The preview route that determines the compact action set. */
-enum class PreviewTrayKind { PDF, DOCX, IMAGE, TEXT }
+enum class PreviewTrayKind { PDF, DOCX, IMAGE, MARKDOWN, TEXT }
 enum class PreviewTrayAction {
     JUMP_PAGE, ROTATE, FIND, PRINT, SHARE, EDIT_DOCUMENT,
-    UNDO, REDO, INDENT, BOLD, ITALIC, HISTORY, SAVE, JUMP_LINE, COPY, ENTER_EDIT
+    UNDO, REDO, INDENT, BOLD, ITALIC, HISTORY, SAVE, JUMP_LINE, OUTLINE, COPY, ENTER_EDIT
 }
 
 data class PreviewTrayState(
@@ -127,34 +130,73 @@ fun PreviewFloatingTray(
                             TrayIcon(Icons.Outlined.Print, "Print photo", PreviewTrayAction.PRINT, onAction)
                             TrayIcon(Icons.Outlined.Share, "Share image", PreviewTrayAction.SHARE, onAction)
                         }
-                        PreviewTrayKind.TEXT -> if (state.isEditMode) {
+                        PreviewTrayKind.MARKDOWN, PreviewTrayKind.TEXT -> if (state.isEditMode) {
                             TrayIcon(Icons.Default.Undo, "Undo", PreviewTrayAction.UNDO, onAction, enabled = state.hasUndo)
                             TrayIcon(Icons.Default.Redo, "Redo", PreviewTrayAction.REDO, onAction, enabled = state.hasRedo)
                             TrayIcon(Icons.Outlined.FormatIndentIncrease, "Indent", PreviewTrayAction.INDENT, onAction)
                             TrayIcon(Icons.Default.FormatBold, "Bold", PreviewTrayAction.BOLD, onAction)
                             TrayIcon(Icons.Default.FormatItalic, "Italic", PreviewTrayAction.ITALIC, onAction)
                             TrayIcon(Icons.Default.History, "Edit history", PreviewTrayAction.HISTORY, onAction, enabled = state.hasUndo)
-                            Surface(
-                                shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.clickable { onAction(PreviewTrayAction.SAVE) }
-                            ) {
-                                Row(Modifier.padding(horizontal = 12.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                    Icon(Icons.Default.MenuBook, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(14.dp))
-                                    Spacer(Modifier.width(4.dp))
-                                    Text("Save", color = MaterialTheme.colorScheme.onPrimary, fontSize = 12.sp)
-                                }
-                            }
+                            ClaudeActionPill(
+                                icon = Icons.Default.MenuBook,
+                                label = "Save",
+                                action = PreviewTrayAction.SAVE,
+                                onAction = onAction,
+                                testTag = "tray_save_button"
+                            )
                         } else {
                             TrayIcon(Icons.Outlined.Search, "Find in document", PreviewTrayAction.FIND, onAction, state.isSearchOpen)
-                            TrayIcon(Icons.Outlined.FormatLineSpacing, "Jump to line", PreviewTrayAction.JUMP_LINE, onAction)
+                            if (state.kind == PreviewTrayKind.MARKDOWN) {
+                                TrayIcon(Icons.AutoMirrored.Outlined.Toc, "Document outline", PreviewTrayAction.OUTLINE, onAction)
+                            } else {
+                                TrayIcon(Icons.Outlined.FormatLineSpacing, "Jump to line", PreviewTrayAction.JUMP_LINE, onAction)
+                            }
                             TrayIcon(Icons.Outlined.Print, "Print or export as PDF", PreviewTrayAction.PRINT, onAction)
                             TrayIcon(Icons.Outlined.ContentCopy, "Copy all text", PreviewTrayAction.COPY, onAction)
-                            if (state.canEdit) TrayIcon(Icons.Default.Edit, "Edit", PreviewTrayAction.ENTER_EDIT, onAction)
-                            TrayIcon(Icons.Outlined.Share, "Share file", PreviewTrayAction.SHARE, onAction)
+                            if (state.canEdit) {
+                                ClaudeActionPill(
+                                    icon = Icons.Default.Edit,
+                                    label = "Edit",
+                                    action = PreviewTrayAction.ENTER_EDIT,
+                                    onAction = onAction,
+                                    testTag = "tray_edit_button"
+                                )
+                            }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun ClaudeActionPill(
+    icon: ImageVector,
+    label: String,
+    action: PreviewTrayAction,
+    onAction: (PreviewTrayAction) -> Unit,
+    testTag: String
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier
+            .testTag(testTag)
+            .clickable { onAction(action) }
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, null, tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(14.dp))
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = label,
+                color = MaterialTheme.colorScheme.onPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.Medium
+            )
         }
     }
 }

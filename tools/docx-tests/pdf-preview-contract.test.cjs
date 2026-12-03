@@ -85,3 +85,67 @@ test('PDF multi-page loading avoids WebView 206/AbortController failure via HTTP
   assert.match(html, /getPdfByteLength/);
 });
 
+test('PDF double-tap zoom anchors against #pdf-scroller.zoom-anchor-space without centering back', () => {
+  const gestures = read('app/src/main/java/com/example/ui/preview/pdf/PdfWebViewGestures.kt');
+  const html = read('app/src/main/assets/pdfjs/search.html');
+  const client = read('app/src/main/java/com/example/ui/preview/pdf/PdfWebViewClient.kt');
+
+  assert.match(html, /#pdf-scroller\.zoom-anchor-space #pdf-stage/);
+  assert.match(html, /#pdf-scroller\.zoom-anchor-space #pdf-document/);
+  assert.match(gestures, /zoom-anchor-space/);
+  assert.match(gestures, /document\.getElementById\('pdf-document'\)/);
+  assert.match(gestures, /s\.scrollLeft\+=dx;s\.scrollTop\+=dy/);
+  assert.match(client, /syncPdfZoomAnchorSpace/);
+  assert.match(html, /function syncPdfZoomAnchorSpace\(\)/);
+});
+
+test('PDF rotation avoids black blink via light window background, crossfade rotation, and resize width guard', () => {
+  const themes = read('app/src/main/res/values/themes.xml');
+  const effects = read('app/src/main/java/com/example/ui/preview/chrome/PreviewWindowEffects.kt');
+  const html = read('app/src/main/assets/pdfjs/search.html');
+
+  assert.match(themes, /android:windowBackground">@android:color\/white</);
+  assert.match(effects, /ROTATION_ANIMATION_CROSSFADE/);
+  assert.match(html, /Math\.abs\(nextWidth - lastLayoutWidth\) < 2/);
+  assert.match(html, /setPdfZoom\(currentZoom, true\)/);
+  assert.match(html, /restoreScrollAnchor\(preservedAnchor\)/);
+});
+
+test('PDF and DOCX share live Google-Drive-style continuous right-edge DocumentFastScroller', () => {
+  const scroller = read('app/src/main/java/com/example/ui/preview/chrome/DocumentFastScroller.kt');
+  const pdfScrubber = read('app/src/main/java/com/example/ui/preview/pdf/PdfPageScrubber.kt');
+  const pdfScreen = read('app/src/main/java/com/example/ui/preview/pdf/PdfPreviewScreen.kt');
+  const pdfHtml = read('app/src/main/assets/pdfjs/search.html');
+  const docxScreen = read('app/src/main/java/com/example/ui/preview/docx/DocxPreviewScreen.kt');
+  const docxViewer = read('app/src/main/assets/docx_viewer/viewer.js');
+
+  assert.doesNotMatch(scroller, /MainViewModel/);
+  assert.match(scroller, /detectVerticalDragGestures/);
+  assert.match(scroller, /onScrubFraction\(f\)/);
+  assert.match(scroller, /releasedLatchUntilMs/);
+  assert.match(pdfScrubber, /DocumentFastScroller\(/);
+  assert.match(pdfScreen, /scrollToPdfFraction/);
+  assert.match(pdfHtml, /function scrollToPdfFraction\(fraction\)/);
+  assert.match(pdfHtml, /behavior:\s*'instant'/);
+  assert.match(docxScreen, /DocumentFastScroller\(/);
+  assert.match(docxScreen, /DocxViewer\.scrollToFraction/);
+  assert.match(docxViewer, /scrollToFraction\(fraction\)/);
+});
+
+test('PDF pre-flight validation, WebView cleanup, and cache optimization stay wired', () => {
+  const validator = read('app/src/main/java/com/example/core/format/PdfDocumentValidator.kt');
+  const pdfScreen = read('app/src/main/java/com/example/ui/preview/pdf/PdfPreviewScreen.kt');
+  const pdfHost = read('app/src/main/java/com/example/ui/preview/pdf/PdfWebViewHost.kt');
+  const docxCache = read('app/src/main/java/com/example/ui/preview/docx/DocxCacheManager.kt');
+  const cacheManager = read('app/src/main/java/com/example/utils/CacheManager.kt');
+
+  assert.match(validator, /fun validate\(file: File\)/);
+  assert.match(pdfScreen, /PdfDocumentValidator\.validate/);
+  assert.match(pdfHost, /disposePdfReader\(\)/);
+  assert.match(docxCache, /fun prune\(\)/);
+  assert.match(docxCache, /sweepStaleAndOrphanFiles/);
+  assert.match(cacheManager, /docx_cache/);
+  assert.match(cacheManager, /DocxCacheManager\(docxCacheDir\)\.prune\(\)/);
+});
+
+

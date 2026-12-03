@@ -10,12 +10,14 @@ import com.example.data.AppRepository
 import com.example.data.RecentFileEntity
 import com.example.data.SettingEntity
 import com.example.core.format.Detection
+import com.example.core.format.DocxPreviewPolicy
 import com.example.core.format.FileKind
 import com.example.core.format.FormatDetector
 import com.example.core.format.FormatRegistry
 import com.example.core.format.Support
 import com.example.core.io.AtomicFileWriter
 import com.example.core.io.BatchFileOperations
+import com.example.core.io.EditCopyStorage
 import com.example.core.io.TextEncoding
 import com.example.core.io.TextLoadException
 import com.example.core.io.TextLoader
@@ -26,6 +28,7 @@ import com.example.core.text.EpubReader
 import com.example.core.text.OdfTextExtractor
 import com.example.core.text.RtfExtractor
 import com.example.services.FileManager
+import com.example.utils.DocxPreviewDiagnostics
 import com.example.utils.SampleFilesGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -587,25 +590,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val spec = detection.spec
         val ext = FormatRegistry.extensionOf(file.name).ifEmpty { entity.extension.lowercase() }
         return when (spec.kind) {
-            FileKind.DOCX -> {
-                val sizeBytes = file.length()
-                val route = com.example.core.format.DocxPreviewPolicy.route(sizeBytes)
-                val decision = when (route) {
-                    com.example.core.format.DocxPreviewPolicy.Route.FormattedPreview -> "formatted_preview"
-                    is com.example.core.format.DocxPreviewPolicy.Route.LimitExceeded -> "preview_limit_exceeded"
-                }
-                com.example.utils.DocxPreviewDiagnostics.log(
-                    "file_route",
-                    "fileName" to file.name,
-                    "fileSizeBytes" to sizeBytes,
-                    "decision" to decision
-                )
-                when (route) {
-                    com.example.core.format.DocxPreviewPolicy.Route.FormattedPreview -> FileContentState.DocxSuccess(entity)
-                    is com.example.core.format.DocxPreviewPolicy.Route.LimitExceeded ->
-                        FileContentState.DocxPreviewLimitExceeded(entity, route.maxBytes)
-                }
-            }
+            FileKind.DOCX -> routeWordDocument(file, entity)
             FileKind.PPTX -> webDocument(file, entity, password) { FileContentState.PptxSuccess(it, entity) }
             FileKind.PDF -> FileContentState.PdfSuccess(entity)
             FileKind.DELIMITED -> {
@@ -638,11 +623,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 else -> identifyOnly(file, entity, detection, "${spec.displayName} models can't be viewed yet.")
             }
             FileKind.RTF -> {
-                val raw = TextLoader.load(file, "ISO-8859-1", 20_000_000)
-                FileContentState.TextSuccess(
-                    RtfExtractor.extract(raw.text), entity,
-                    readOnlyReason = "Rich Text is shown as plain text (read-only)."
-                )
+                if (ext == "doc") {
+                    routeWordDocument(file, entity)
+                } else {
+                    val raw = TextLoader.load(file, "ISO-8859-1", 20_000_000)
+                    FileContentState.TextSuccess(
+                        RtfExtractor.extract(raw.text), entity,
+                        readOnlyReason = "Rich Text is shown as plain text (read-only)."
+                    )
+                }
             }
             FileKind.ODF -> FileContentState.TextSuccess(
                 OdfTextExtractor.extract(file), entity,
@@ -650,7 +639,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             )
             FileKind.EPUB -> FileContentState.HtmlSuccess(EpubReader.toHtml(file), entity, entity.name)
             FileKind.LEGACY_OFFICE -> {
-                val ext = entity.extension.lowercase()
                 when (ext) {
                     "xls" -> {
                         val parsed = runCatching { com.example.core.format.Biff8XlsParser.parse(file) }.getOrNull()
@@ -666,18 +654,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                             identifyOnly(file, entity, detection, "Legacy Excel (.xls) binary file could not be parsed.")
                         }
                     }
-                    "doc" -> {
-                        val extracted = runCatching { com.example.core.format.LegacyDocExtractor.extract(file) }.getOrNull()
-                        if (extracted != null && extracted.paragraphs.isNotEmpty()) {
-                            FileContentState.TextSuccess(
-                                content = extracted.text,
-                                file = entity,
-                                readOnlyReason = "Text recovered from legacy Word (.doc) binary file (read-only)."
-                            )
-                        } else {
-                            identifyOnly(file, entity, detection, "Legacy Word (.doc) binary file could not be parsed.")
-                        }
-                    }
+                    "doc" -> routeWordDocument(file, entity)
                     else -> identifyOnly(
                         file, entity, detection,
                         "Legacy binary Office format. Convert it to .docx / .xlsx / .pptx to open it here."
@@ -689,6 +666,31 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (detection.mismatch) "The extension says one thing, but the content is binary data." else null
             )
             FileKind.TEXT, FileKind.MARKDOWN, FileKind.HTML -> loadTextState(file, entity, encoding)
+        }
+    }
+
+    private fun routeWordDocument(file: File, entity: RecentFileEntity): FileContentState {
+        val bytes = file.length()
+        return when (val route = DocxPreviewPolicy.route(bytes)) {
+            DocxPreviewPolicy.Route.FormattedPreview -> {
+                DocxPreviewDiagnostics.log(
+                    "file_route",
+                    "route" to "formatted_preview",
+                    "extension" to entity.extension.lowercase(),
+                    "sizeBytes" to bytes
+                )
+                FileContentState.DocxSuccess(entity)
+            }
+            is DocxPreviewPolicy.Route.LimitExceeded -> {
+                DocxPreviewDiagnostics.log(
+                    "file_route",
+                    "route" to "limit_exceeded",
+                    "extension" to entity.extension.lowercase(),
+                    "sizeBytes" to bytes,
+                    "maxBytes" to route.maxBytes
+                )
+                FileContentState.DocxPreviewLimitExceeded(entity, route.maxBytes)
+            }
         }
     }
 
@@ -886,7 +888,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun saveTextFile(fileEntity: RecentFileEntity, newContent: String) {
+    fun saveTextFile(
+        fileEntity: RecentFileEntity,
+        newContent: String,
+        exitEditOnSave: Boolean = false
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
             try {
                 val current = (_currentFileState.value as? FileContentState.TextSuccess)
@@ -896,8 +902,84 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     return@launch
                 }
 
-                // Safety backup before overwriting to ensure user data is never lost or corrupted
+                val explicit = TextEncoding.resolve(settingsState.value.defaultEncoding)
+                val charset = explicit
+                    ?: current?.charsetName?.let { runCatching { java.nio.charset.Charset.forName(it) }.getOrNull() }
+                    ?: Charsets.UTF_8
+                val writeBom = current?.hadBom == true
                 val diskFile = File(fileEntity.path)
+                val ext = FormatRegistry.extensionOf(fileEntity.name).ifEmpty { fileEntity.extension.lowercase() }
+
+                if (EditCopyStorage.isNonDestructiveCopyExtension(ext)) {
+                    val appContext = getApplication<Application>()
+                    val externalRoot = runCatching { android.os.Environment.getExternalStorageDirectory() }.getOrNull()
+                    val preferredRoots = listOfNotNull(
+                        externalRoot,
+                        appContext.getExternalFilesDir(null),
+                        appContext.filesDir
+                    ).distinctBy { it.absolutePath }
+
+                    val linkPrefs = appContext.getSharedPreferences("edit_copy_links", android.content.Context.MODE_PRIVATE)
+                    val originalCanonical = runCatching { diskFile.canonicalPath }.getOrElse { diskFile.absolutePath }
+                    val linkedCopyPath = linkPrefs.getString(originalCanonical, null)
+
+                    val target = EditCopyStorage.resolveSaveDestination(
+                        sourceFile = diskFile,
+                        extension = ext,
+                        preferredRoots = preferredRoots,
+                        linkedCopyPath = linkedCopyPath
+                    )
+                    fileManager.saveText(target.file.absolutePath, newContent, charset, writeBom)
+
+                    if (!EditCopyStorage.isInsideManagedFolder(diskFile, preferredRoots)) {
+                        val copyCanonical = runCatching { target.file.canonicalPath }.getOrElse { target.file.absolutePath }
+                        linkPrefs.edit().putString(originalCanonical, copyCanonical).apply()
+                    }
+
+                    val existingTarget = repository.getRecentFileByPath(target.file.absolutePath)
+                    val copyEntity = RecentFileEntity(
+                        id = existingTarget?.id ?: 0,
+                        path = target.file.absolutePath,
+                        name = target.file.name,
+                        size = target.file.length(),
+                        extension = target.file.extension.lowercase().ifEmpty { ext },
+                        lastOpened = System.currentTimeMillis(),
+                        isSample = false,
+                        sourceUri = null,
+                        parentZipPath = null,
+                        zipEntryPath = null
+                    )
+                    val savedId = repository.insertRecentFile(copyEntity)
+                    val savedEntity = copyEntity.copy(id = existingTarget?.id ?: savedId.toInt())
+                    indexFile(target.file.absolutePath)
+
+                    appContext.getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+                        .edit()
+                        .putString("last_previewed_file_path", target.file.absolutePath)
+                        .apply()
+
+                    val currentState = _currentFileState.value
+                    if (currentState is FileContentState.TextSuccess && currentState.file.path == fileEntity.path) {
+                        _currentFileState.value = FileContentState.TextSuccess(
+                            content = newContent,
+                            file = savedEntity,
+                            truncated = false,
+                            totalBytes = target.file.length(),
+                            charsetName = charset.name(),
+                            hadBom = writeBom
+                        )
+                        if (exitEditOnSave) _isEditMode.value = false
+                    }
+
+                    _fileEvent.value = if (target.createdNewCopy) {
+                        "Saved edited copy in File Claw/${target.folderName}/${target.file.name}. Original file unchanged."
+                    } else {
+                        "Updated copy in File Claw/${target.folderName}."
+                    }
+                    return@launch
+                }
+
+                // Safety backup before overwriting non-copy-managed text files
                 if (diskFile.exists() && diskFile.length() > 0) {
                     try {
                         val backupDir = diskFile.parentFile ?: getApplication<Application>().cacheDir
@@ -906,11 +988,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     } catch (_: Exception) {}
                 }
 
-                val explicit = TextEncoding.resolve(settingsState.value.defaultEncoding)
-                val charset = explicit
-                    ?: current?.charsetName?.let { runCatching { java.nio.charset.Charset.forName(it) }.getOrNull() }
-                    ?: Charsets.UTF_8
-                val writeBom = current?.hadBom == true
                 fileManager.saveText(fileEntity.path, newContent, charset, writeBom)
 
                 val updatedEntity = fileEntity.copy(size = diskFile.length(), lastOpened = System.currentTimeMillis())
@@ -924,6 +1001,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     _currentFileState.value = FileContentState.TextSuccess(
                         newContent, updatedEntity, false, diskFile.length(), charset.name(), writeBom
                     )
+                    if (exitEditOnSave) _isEditMode.value = false
                 }
 
                 val writeBackError = if (fileEntity.sourceUri != null) {

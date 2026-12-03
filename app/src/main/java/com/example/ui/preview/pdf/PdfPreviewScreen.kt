@@ -1,6 +1,9 @@
 package com.example.ui.preview.pdf
 
 import android.content.Context
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.webkit.WebView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -28,8 +31,12 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -44,8 +51,12 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.format.PdfDocumentValidator
 import com.example.data.RecentFileEntity
 import com.example.ui.preview.viewers.PdfSearchSnapshot
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 
 internal const val PDF_LOADING_SPINNER_TEST_TAG = "pdf-loading-spinner"
@@ -81,11 +92,56 @@ fun PdfPreviewScreen(
 
     var webViewRef by remember(fileEntity.path) { mutableStateOf<WebView?>(null) }
     var isPdfReady by remember(fileEntity.path) { mutableStateOf(false) }
+    var preflightPassed by remember(fileEntity.path) { mutableStateOf(false) }
     var requirePassword by remember(fileEntity.path) { mutableStateOf(false) }
     var passwordError by remember(fileEntity.path) { mutableStateOf(false) }
     var pdfPassword by remember(fileEntity.path) { mutableStateOf("") }
     var pdfErrorMessage by remember(fileEntity.path) { mutableStateOf<String?>(null) }
     var pdfReloadKey by remember(fileEntity.path) { mutableIntStateOf(0) }
+    var scrollProgress by remember(fileEntity.path) { mutableFloatStateOf(0f) }
+
+    val scrubHandler = remember(fileEntity.path) { Handler(Looper.getMainLooper()) }
+    var lastScrubDispatchMs by remember(fileEntity.path) { mutableLongStateOf(0L) }
+    var pendingScrubRunnable by remember(fileEntity.path) { mutableStateOf<Runnable?>(null) }
+
+    DisposableEffect(fileEntity.path) {
+        onDispose {
+            pendingScrubRunnable?.let(scrubHandler::removeCallbacks)
+            pendingScrubRunnable = null
+        }
+    }
+
+    LaunchedEffect(fileEntity.path, pdfReloadKey) {
+        preflightPassed = false
+        val validation = withContext(Dispatchers.IO) { PdfDocumentValidator.validate(File(fileEntity.path)) }
+        if (validation.isValid) {
+            preflightPassed = true
+        } else {
+            pdfErrorMessage = validation.errorMessage ?: "This PDF could not be opened."
+            isPdfReady = false
+        }
+    }
+
+    val dispatchLiveScrub: (Float) -> Unit = { fraction ->
+        val safe = fraction.coerceIn(0f, 1f)
+        scrollProgress = safe
+        pendingScrubRunnable?.let(scrubHandler::removeCallbacks)
+        val elapsed = SystemClock.uptimeMillis() - lastScrubDispatchMs
+        val task = Runnable {
+            lastScrubDispatchMs = SystemClock.uptimeMillis()
+            pendingScrubRunnable = null
+            webViewRef?.evaluateJavascript(
+                "if (window.scrollToPdfFraction) scrollToPdfFraction($safe);",
+                null
+            )
+        }
+        if (elapsed >= 16L) {
+            task.run()
+        } else {
+            pendingScrubRunnable = task
+            scrubHandler.postDelayed(task, (16L - elapsed).coerceAtLeast(1L))
+        }
+    }
 
     Box(
         modifier = modifier
@@ -97,7 +153,7 @@ fun PdfPreviewScreen(
                 .fillMaxSize()
                 .graphicsLayer { translationY = topContentOffsetPx }
         ) {
-            if (pdfErrorMessage == null) {
+            if (preflightPassed && pdfErrorMessage == null) {
                 PdfWebViewHost(
                     filePath = fileEntity.path,
                     reloadKey = pdfReloadKey,
@@ -132,6 +188,9 @@ fun PdfPreviewScreen(
                         isPdfReady = false
                     },
                     onSingleTap = onSingleTap,
+                    onScrollProgress = { progress, _, _ ->
+                        scrollProgress = progress
+                    },
                     onRendererGone = {
                         pdfErrorMessage = "The PDF renderer stopped unexpectedly."
                         isPdfReady = false
@@ -147,6 +206,8 @@ fun PdfPreviewScreen(
                 PdfPageScrubber(
                     currentPage = scrubberPage.coerceIn(1, scrubberPageCount),
                     pageCount = scrubberPageCount,
+                    scrollFraction = scrollProgress,
+                    onScrubFraction = dispatchLiveScrub,
                     onJumpRequest = onScrubJump,
                     modifier = Modifier
                         .align(Alignment.CenterEnd)
@@ -162,6 +223,7 @@ fun PdfPreviewScreen(
                     onBackClick = onBackClick,
                     onRetryClick = {
                         pdfErrorMessage = null
+                        preflightPassed = false
                         isPdfReady = false
                         requirePassword = false
                         passwordError = false

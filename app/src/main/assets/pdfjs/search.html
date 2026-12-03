@@ -16,20 +16,53 @@
       --page-border: rgba(25, 25, 25, .10);
     }
     * { box-sizing: border-box; }
-    html, body { width: 100%; min-height: 100%; margin: 0; }
+    html, body { width: 100%; min-width: 0; height: 100%; margin: 0; overflow: hidden; background: var(--reader-background); }
     body {
-      overflow: auto;
       background: var(--reader-background);
       -webkit-text-size-adjust: 100%;
+    }
+    #pdf-scroller {
+      position: absolute;
+      inset: 0;
+      overflow: auto;
       overscroll-behavior: contain;
+      -webkit-overflow-scrolling: touch;
+      background: var(--reader-background);
+    }
+    #pdf-stage {
+      position: relative;
+      display: flex;
+      justify-content: center;
+      align-items: flex-start;
+      width: 100%;
+      min-height: 100%;
     }
     #pdf-document {
+      position: relative;
+      flex: 0 0 100%;
+      width: 100%;
+      max-width: 100%;
       display: flex;
       min-height: 100vh;
       flex-direction: column;
       align-items: center;
       gap: 16px;
       padding: 12px 10px 32px;
+    }
+    #pdf-scroller.zoom-anchor-space #pdf-stage {
+      width: 200%;
+      justify-content: flex-start;
+      padding-top: 50vh;
+      padding-bottom: 50vh;
+    }
+    #pdf-scroller.zoom-anchor-space #pdf-stage::before {
+      content: "";
+      flex: 0 0 25%;
+    }
+    #pdf-scroller.zoom-anchor-space #pdf-document {
+      flex: 0 0 50%;
+      width: 50%;
+      max-width: none;
     }
     .pdf-page {
       position: relative;
@@ -95,7 +128,7 @@
   </style>
 </head>
 <body>
-  <main id="pdf-document" aria-label="PDF document"></main>
+  <div id="pdf-scroller"><div id="pdf-stage"><main id="pdf-document" aria-label="PDF document"></main></div></div>
   <script>
     window.addEventListener('error', function (event) {
       if (window.Android && window.Android.onPdfError && event && event.message) {
@@ -137,6 +170,8 @@
 
     let pdfDocument = null;
     let loadingPromise = null;
+    let activeLoadingTask = null;
+    let activeRangeTransport = null;
     let passwordUpdater = null;
     let indexedPages = new Map();
     // Loop 12 (Bug C): bounded retention for extracted page text. Keeping every
@@ -151,6 +186,15 @@
     let currentZoom = 1;
     let pageObserver = null;
     let currentPage = 0;
+    let lastLayoutWidth = 0;
+    let lastKnownScrollAnchor = { page: 1, fraction: 0, top: 0 };
+    let scrollListenerAttached = false;
+    let scrollReportFrame = 0;
+    let isResizingLayout = false;
+
+    function getPdfScroller() {
+      return document.getElementById('pdf-scroller') || document.scrollingElement || document.documentElement || document.body;
+    }
     // Loop 14: PDF view rotation in degrees clockwise (0/90/180/270), driven from
     // Android via setPageRotation(). Pure viewer state — rotating NEVER reloads the
     // document, recreates the WebView or re-runs the password flow: pages are
@@ -294,7 +338,8 @@
     }
 
     function computePageScale(baseWidth) {
-      const availableWidth = Math.max(240, (window.innerWidth || document.documentElement.clientWidth || 360) - 24);
+      const scroller = document.getElementById('pdf-scroller');
+      const availableWidth = Math.max(240, ((scroller && scroller.clientWidth) || window.innerWidth || document.documentElement.clientWidth || 360) - 24);
       return Math.max(.1, Math.min(availableWidth / Math.max(1, baseWidth), 2.5)) * currentZoom;
     }
 
@@ -611,21 +656,74 @@
       }
     }
 
+    function findMostVisiblePage(entries) {
+      const scroller = getPdfScroller();
+      const scrollerRect = scroller && scroller.getBoundingClientRect ? scroller.getBoundingClientRect() : null;
+      const viewportCenter = scrollerRect
+        ? (scrollerRect.top + scrollerRect.height / 2)
+        : ((window.innerHeight || 0) / 2);
+
+      if (entries && entries.length) {
+        const visible = entries.filter(function (entry) { return entry.isIntersecting; });
+        if (visible.length) {
+          visible.sort(function (a, b) {
+            const rectA = a.boundingClientRect;
+            const rectB = b.boundingClientRect;
+            const distanceA = Math.abs((rectA.top + rectA.bottom) / 2 - viewportCenter);
+            const distanceB = Math.abs((rectB.top + rectB.bottom) / 2 - viewportCenter);
+            return distanceA - distanceB;
+          });
+          return Number(visible[0].target.dataset.pageNumber) || currentPage || 1;
+        }
+      }
+      if (!pageRecords.length) return Math.max(1, currentPage);
+      let bestPage = Math.max(1, currentPage);
+      let bestDist = Number.POSITIVE_INFINITY;
+      for (const rec of pageRecords) {
+        const rect = rec.element.getBoundingClientRect();
+        const dist = Math.abs((rect.top + rect.bottom) / 2 - viewportCenter);
+        if (dist < bestDist) {
+          bestDist = dist;
+          bestPage = rec.pageNumber;
+        }
+      }
+      return bestPage;
+    }
+
+    function reportScrollProgress(force) {
+      const scroller = getPdfScroller();
+      if (!scroller || !pageRecords.length) return;
+      if (!isResizingLayout) {
+        lastKnownScrollAnchor = captureScrollAnchor();
+      }
+      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      const progress = maxScroll > 0 ? Math.min(1, Math.max(0, scroller.scrollTop / maxScroll)) : 0;
+      const activePage = findMostVisiblePage(null);
+      if (activePage !== currentPage || force) {
+        currentPage = activePage;
+        bridgeCall('onPdfPageChanged', currentPage, pageRecords.length);
+      }
+      bridgeCall('onPdfScrollProgress', progress, Math.max(1, currentPage), pageRecords.length);
+    }
+
+    function attachScrollerListener() {
+      if (scrollListenerAttached) return;
+      const scroller = document.getElementById('pdf-scroller');
+      if (!scroller) return;
+      scrollListenerAttached = true;
+      scroller.addEventListener('scroll', function () {
+        if (scrollReportFrame) return;
+        scrollReportFrame = requestAnimationFrame(function () {
+          scrollReportFrame = 0;
+          reportScrollProgress(false);
+        });
+      }, { passive: true });
+    }
+
     function reportVisiblePage(entries) {
-      const visible = entries.filter(function (entry) { return entry.isIntersecting; });
-      if (!visible.length) return;
-      visible.sort(function (a, b) { return b.intersectionRatio - a.intersectionRatio; });
-      const viewportCenter = (window.innerHeight || 0) / 2;
-      visible.sort(function (a, b) {
-        const rectA = a.boundingClientRect;
-        const rectB = b.boundingClientRect;
-        const distanceA = Math.abs((rectA.top + rectA.bottom) / 2 - viewportCenter);
-        const distanceB = Math.abs((rectB.top + rectB.bottom) / 2 - viewportCenter);
-        return distanceA - distanceB;
-      });
-      const record = pageRecords[Number(visible[0].target.dataset.pageNumber) - 1];
-      if (record && currentPage !== record.pageNumber) {
-        currentPage = record.pageNumber;
+      const nextPage = findMostVisiblePage(entries);
+      if (nextPage && currentPage !== nextPage) {
+        currentPage = nextPage;
         bridgeCall('onPdfPageChanged', currentPage, pageRecords.length);
       }
     }
@@ -655,12 +753,23 @@
         record.canvas.height = 0;
         if (record.page) { try { record.page.cleanup(); } catch (_) {} }
       });
+      const scroller = document.getElementById('pdf-scroller');
+      if (scroller) {
+        scroller.classList.remove('zoom-anchor-space');
+        scroller.scrollLeft = 0;
+        scroller.scrollTop = 0;
+        lastLayoutWidth = scroller.clientWidth || window.innerWidth || 0;
+      } else {
+        lastLayoutWidth = window.innerWidth || 0;
+      }
+      attachScrollerListener();
       const root = document.getElementById('pdf-document');
       root.replaceChildren();
       pageRecords = [];
       indexedPages.clear();
       indexedLruOrder.length = 0;
       currentPage = 0;
+      lastKnownScrollAnchor = { page: 1, fraction: 0, top: 0 };
 
       // Loop 12 (Bug C): fetch only page 1 up front and use its geometry for every
       // placeholder (the official pdf.js viewer does the same). A 1000-page document
@@ -727,7 +836,7 @@
               releaseRecord(record);
             }
           });
-        }, { root: null, rootMargin: '900px 0px', threshold: [0, .15, .5, .85] });
+        }, { root: document.getElementById('pdf-scroller') || null, rootMargin: '900px 0px', threshold: [0, .15, .5, .85] });
         pageRecords.forEach(function (record) { pageObserver.observe(record.element); });
       } else {
         // No IntersectionObserver: render the first pages and keep them marked
@@ -741,6 +850,7 @@
       if (pageRecords.length) {
         currentPage = 1;
         bridgeCall('onPdfPageChanged', currentPage, pageRecords.length);
+        bridgeCall('onPdfScrollProgress', 0, currentPage, pageRecords.length);
       }
     }
 
@@ -828,13 +938,15 @@
       };
 
       if (useRangeTransport) {
-        documentOptions.range = createPdfRangeTransport(pdfByteLength, function (error) {
+        activeRangeTransport = createPdfRangeTransport(pdfByteLength, function (error) {
           reportFatalError(error);
           if (loadingTask) {
             try { loadingTask.destroy(); } catch (_) {}
           }
         });
+        documentOptions.range = activeRangeTransport;
         documentOptions.length = pdfByteLength;
+        documentOptions.rangeChunkSize = pdfByteLength > 4 * 1024 * 1024 ? 262144 : 65536;
         documentOptions.disableRange = false;
         documentOptions.disableStream = true;
         documentOptions.disableAutoFetch = true;
@@ -846,6 +958,7 @@
       }
 
       loadingTask = pdfjsLib.getDocument(documentOptions);
+      activeLoadingTask = loadingTask;
       loadingTask.onPassword = function (updatePassword, reason) {
         passwordUpdater = updatePassword;
         bridgeCall('onPdfPasswordRequired', Number(reason) || 1);
@@ -937,6 +1050,14 @@
       }
     }
 
+    function scrollRecordToTop(record, behavior) {
+      if (!record || !record.element) return;
+      const scroller = getPdfScroller();
+      if (!scroller) return;
+      const top = scroller.scrollTop + record.element.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12;
+      scroller.scrollTo({ top: Math.max(0, top), behavior: behavior || 'smooth' });
+    }
+
     function showPdfSearchMatch(index) {
       if (!searchMatches.length) {
         activeMatchIndex = -1;
@@ -948,7 +1069,7 @@
       const match = searchMatches[activeMatchIndex];
       const record = pageRecords[match.pageNumber - 1];
       if (record) {
-        record.element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        scrollRecordToTop(record, 'smooth');
         renderRecord(record);
       }
       return activeMatchIndex;
@@ -957,29 +1078,63 @@
     function goToPdfPage(pageNumber) {
       const record = pageRecords[Math.max(0, Math.min(pageRecords.length - 1, Number(pageNumber) - 1))];
       if (record) {
-        record.element.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        scrollRecordToTop(record, 'smooth');
         renderRecord(record);
+      }
+    }
+
+    function scrollToPdfFraction(fraction) {
+      const scroller = getPdfScroller();
+      if (!scroller || !pageRecords.length) return;
+      const clamped = Math.min(1, Math.max(0, Number(fraction) || 0));
+      const maxScroll = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      scroller.scrollTo({ top: clamped * maxScroll, behavior: 'instant' });
+      lastKnownScrollAnchor = captureScrollAnchor();
+      reportScrollProgress(true);
+    }
+
+    function syncPdfZoomAnchorSpace() {
+      const scroller = document.getElementById('pdf-scroller');
+      const doc = document.getElementById('pdf-document');
+      const v = window.visualViewport;
+      if (window.__pdfZoomSettling || !scroller || !doc || !v) return;
+      if (scroller.classList.contains('zoom-anchor-space') && v.scale <= 1.05) {
+        const b = doc.getBoundingClientRect();
+        scroller.classList.remove('zoom-anchor-space');
+        void scroller.offsetWidth;
+        const a = doc.getBoundingClientRect();
+        scroller.scrollLeft = 0;
+        scroller.scrollTop = Math.max(0, scroller.scrollTop + (a.top - b.top));
+        lastKnownScrollAnchor = captureScrollAnchor();
       }
     }
 
     // Loop 14: PDF night mode was removed — the bridge entry point is gone. PDFs
     // always display in light mode.
 
-    function setPdfZoom(factor) {
+    function setPdfZoom(factor, keepCanvas) {
       // Loop 14: the logical zoom cap follows the viewport's maximum-scale (8x).
       // Memory stays bounded: renderPixelRatio() clamps every canvas by the total
       // RGBA budget, the ratio cap and the 8192px dimension ceiling regardless of
       // how far the user pinches.
       currentZoom = Math.max(.25, Math.min(8, Number(factor) || 1));
-      const anchor = captureScrollAnchor();
+      const anchor = keepCanvas ? (lastKnownScrollAnchor || captureScrollAnchor()) : captureScrollAnchor();
       pageRecords.forEach(function (record) {
-        if (record.page) updateRecordGeometry(record, false);
+        if (record.page) updateRecordGeometry(record, Boolean(keepCanvas));
         else updatePlaceholderGeometry(record);
         if (pageObserver) pageObserver.unobserve(record.element);
       });
       if (pageObserver) pageRecords.forEach(function (record) { pageObserver.observe(record.element); });
       else pageRecords.slice(0, 4).forEach(renderRecord);
       restoreScrollAnchor(anchor);
+      if (keepCanvas) {
+        pageRecords.forEach(function (record) {
+          if (record.visible && record.canvas && record.canvas.width > 0 && !record.renderTask) {
+            record.rendered = false;
+            renderRecord(record);
+          }
+        });
+      }
     }
 
     // ---------------------------------------------------------------------------
@@ -995,19 +1150,22 @@
     // The authenticated document session is untouched: no reload, no password prompt.
     // ---------------------------------------------------------------------------
     function captureScrollAnchor() {
-      const scroller = document.scrollingElement || document.documentElement || document.body;
+      const scroller = getPdfScroller();
       if (!scroller || !pageRecords.length) return { page: Math.max(1, currentPage), fraction: 0, top: 0 };
+      const scrollerRect = scroller.getBoundingClientRect ? scroller.getBoundingClientRect() : { top: 0 };
       const scrollTop = scroller.scrollTop;
       let targetRecord = pageRecords[0];
       for (const rec of pageRecords) {
-        if (rec.element && (rec.element.offsetTop + rec.element.offsetHeight) > scrollTop) {
+        const rect = rec.element.getBoundingClientRect();
+        if ((rect.bottom - scrollerRect.top) > 4) {
           targetRecord = rec;
           break;
         }
       }
-      const elementTop = targetRecord.element.offsetTop;
-      const elementHeight = Math.max(1, targetRecord.element.offsetHeight);
-      const within = Math.max(0, scrollTop - elementTop);
+      const rect = targetRecord.element.getBoundingClientRect();
+      const docRelativeTop = scrollTop + rect.top - scrollerRect.top;
+      const elementHeight = Math.max(1, rect.height || targetRecord.element.offsetHeight);
+      const within = Math.max(0, scrollTop - docRelativeTop);
       return {
         page: targetRecord.pageNumber,
         fraction: Math.min(1, Math.max(0, within / elementHeight)),
@@ -1017,15 +1175,19 @@
 
     function restoreScrollAnchor(anchor) {
       if (!anchor) return;
-      const scroller = document.scrollingElement || document.documentElement || document.body;
+      const scroller = getPdfScroller();
       const record = pageRecords[anchor.page - 1];
       if (!scroller || !record || !record.element) {
         if (scroller && anchor.top != null) scroller.scrollTop = anchor.top;
         return;
       }
-      // Mirrors PdfRotationPolicy.scrollTopForAnchor (clamped 0..1).
+      const scrollerRect = scroller.getBoundingClientRect ? scroller.getBoundingClientRect() : { top: 0 };
+      const rect = record.element.getBoundingClientRect();
+      const docRelativeTop = scroller.scrollTop + rect.top - scrollerRect.top;
       const fraction = Math.min(1, Math.max(0, Number(anchor.fraction) || 0));
-      scroller.scrollTop = record.element.offsetTop + fraction * Math.max(1, record.element.offsetHeight);
+      const nextTop = docRelativeTop + fraction * Math.max(1, rect.height || record.element.offsetHeight);
+      scroller.scrollTop = Math.max(0, nextTop);
+      lastKnownScrollAnchor = captureScrollAnchor();
     }
 
     function setPageRotation(degrees) {
@@ -1065,26 +1227,70 @@
       }
     }
 
+    function disposePdfReader() {
+      latestRequestId++;
+      if (scrollReportFrame) {
+        cancelAnimationFrame(scrollReportFrame);
+        scrollReportFrame = 0;
+      }
+      if (pageObserver) {
+        try { pageObserver.disconnect(); } catch (_) {}
+        pageObserver = null;
+      }
+      pageRecords.forEach(function (record) {
+        record.disposed = true;
+        if (record.renderTask) { try { record.renderTask.cancel(); } catch (_) {} }
+        record.canvas.width = 0;
+        record.canvas.height = 0;
+        if (record.page) { try { record.page.cleanup(); } catch (_) {} }
+      });
+      pageRecords = [];
+      indexedPages.clear();
+      indexedLruOrder.length = 0;
+      if (activeRangeTransport) { try { activeRangeTransport.abort(); } catch (_) {} activeRangeTransport = null; }
+      if (activeLoadingTask) { try { activeLoadingTask.destroy(); } catch (_) {} activeLoadingTask = null; }
+      if (pdfDocument) { try { pdfDocument.destroy(); } catch (_) {} pdfDocument = null; }
+    }
+
     // Single-tap Focus Mode and 60fps double-tap zoom are owned by Android GestureDetector
     // in PdfWebViewGestures so Chromium pinch/zoom and tap timing never conflict.
     let resizeTimer = null;
     window.addEventListener('resize', function () {
       if (!pdfDocument || !pageRecords.length) return;
+      const scroller = getPdfScroller();
+      const nextWidth = (scroller && scroller.clientWidth) || window.innerWidth || 0;
+      // Height-only changes (Focus Mode bars hiding/showing) must never re-layout or flash canvases.
+      if (Math.abs(nextWidth - lastLayoutWidth) < 2) {
+        restoreScrollAnchor(lastKnownScrollAnchor);
+        return;
+      }
+      isResizingLayout = true;
+      const preservedAnchor = lastKnownScrollAnchor || captureScrollAnchor();
       clearTimeout(resizeTimer);
-      // Debounced: resizing the WebView (focus mode, rotation) used to cancel and
-      // re-render every page per frame, flashing blank canvases mid-transition.
-      resizeTimer = setTimeout(function () { setPdfZoom(currentZoom); }, 180);
+      resizeTimer = setTimeout(function () {
+        lastLayoutWidth = (scroller && scroller.clientWidth) || window.innerWidth || 0;
+        setPdfZoom(currentZoom, true);
+        restoreScrollAnchor(preservedAnchor);
+        requestAnimationFrame(function () {
+          restoreScrollAnchor(preservedAnchor);
+          isResizingLayout = false;
+          reportScrollProgress(true);
+        });
+      }, 90);
     });
 
     window.searchPdf = searchPdf;
     window.showPdfSearchMatch = showPdfSearchMatch;
     window.gotoPdfPage = goToPdfPage;
+    window.scrollToPdfFraction = scrollToPdfFraction;
+    window.syncPdfZoomAnchorSpace = syncPdfZoomAnchorSpace;
     window.setPdfZoom = setPdfZoom;
     window.setPageRotation = setPageRotation;
     window.setPdfRenderScale = setPdfRenderScale;
     window.setPdfQualityBudget = setPdfQualityBudget;
     window.retryPdfPage = retryPage;
     window.submitPdfPassword = submitPdfPassword;
+    window.disposePdfReader = disposePdfReader;
     window.clearPdfSearch = function () {
       latestRequestId++;
       clearHighlights();

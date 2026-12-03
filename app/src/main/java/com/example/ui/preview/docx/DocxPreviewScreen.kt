@@ -1,5 +1,8 @@
 package com.example.ui.preview.docx
 
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.webkit.WebView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -10,6 +13,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -23,7 +27,9 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -34,19 +40,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.platform.testTag
 import com.example.core.format.DocxExtractor
 import com.example.data.RecentFileEntity
-import com.example.ui.theme.ClaudeAlabaster
+import com.example.ui.preview.chrome.DocumentFastScroller
 import com.example.ui.theme.ClaudeCharcoal
 import com.example.ui.theme.ClaudeDarkBorder
 import com.example.ui.theme.ClaudeDarkSurface
 import com.example.ui.theme.ClaudeDarkText
 import com.example.ui.theme.ClaudeOnyx
 import com.example.ui.theme.ClaudeSandBorder
-import com.example.ui.theme.ClaudeWhite
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -86,11 +91,41 @@ fun DocxPreviewScreen(
     var extracted by remember(fileEntity.path) { mutableStateOf<DocxExtractor.ExtractedDocx?>(null) }
     var recoveringText by remember(fileEntity.path) { mutableStateOf(false) }
     var dismissLargeFileBanner by remember(fileEntity.path) { mutableStateOf(false) }
+    var docxWebView by remember(fileEntity.path) { mutableStateOf<WebView?>(null) }
+    var scrollProgress by remember(fileEntity.path) { mutableFloatStateOf(0f) }
+
+    val scrubHandler = remember(fileEntity.path) { Handler(Looper.getMainLooper()) }
+    var lastScrubDispatchMs by remember(fileEntity.path) { mutableLongStateOf(0L) }
+    var pendingScrubRunnable by remember(fileEntity.path) { mutableStateOf<Runnable?>(null) }
 
     DisposableEffect(viewModel) {
         onDispose {
+            pendingScrubRunnable?.let(scrubHandler::removeCallbacks)
+            pendingScrubRunnable = null
+            docxWebView = null
             viewModel.invalidate()
             onWebViewCreated(null)
+        }
+    }
+
+    val dispatchLiveScrub: (Float) -> Unit = { fraction ->
+        val safe = fraction.coerceIn(0f, 1f)
+        scrollProgress = safe
+        pendingScrubRunnable?.let(scrubHandler::removeCallbacks)
+        val elapsed = SystemClock.uptimeMillis() - lastScrubDispatchMs
+        val task = Runnable {
+            lastScrubDispatchMs = SystemClock.uptimeMillis()
+            pendingScrubRunnable = null
+            docxWebView?.evaluateJavascript(
+                "if (window.DocxViewer && DocxViewer.scrollToFraction) DocxViewer.scrollToFraction($safe);",
+                null
+            )
+        }
+        if (elapsed >= 16L) {
+            task.run()
+        } else {
+            pendingScrubRunnable = task
+            scrubHandler.postDelayed(task, (16L - elapsed).coerceAtLeast(1L))
         }
     }
 
@@ -192,7 +227,17 @@ fun DocxPreviewScreen(
                         },
                         onZoom = viewerState::updateZoom,
                         onTap = onSingleTap,
-                        onCreated = onWebViewCreated,
+                        onCreated = { web ->
+                            docxWebView = web
+                            onWebViewCreated(web)
+                        },
+                        onScrollProgress = { progress, page, pages ->
+                            scrollProgress = progress
+                            if (pages > 0) {
+                                viewerState.setPage(page, pages)
+                                onPageChanged(page, pages)
+                            }
+                        },
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -258,6 +303,21 @@ fun DocxPreviewScreen(
                         }
                     }
                 }
+            }
+
+            if (extracted == null && previewState.stage == DocxPreviewStage.READY && viewerState.pageCount > 1) {
+                DocumentFastScroller(
+                    scrollFraction = scrollProgress,
+                    currentPage = viewerState.currentPage,
+                    pageCount = viewerState.pageCount,
+                    onScrubFraction = dispatchLiveScrub,
+                    testTag = "docx_page_scrubber",
+                    showApproximateTotal = true,
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .navigationBarsPadding()
+                        .padding(end = 2.dp)
+                )
             }
         }
 

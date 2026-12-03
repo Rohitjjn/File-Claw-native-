@@ -104,7 +104,9 @@ fun FilePreviewScreen(
     var htmlScriptsEnabled by remember(activeFile) { mutableStateOf(false) }
 
     val canBeRenderedInWeb = remember(activeFile) {
-        activeFile?.extension?.lowercase() in setOf("html", "htm", "js", "ts", "css", "xml", "txt", "json", "md")
+        val ext = activeFile?.extension?.lowercase().orEmpty()
+        ext in setOf("html", "htm", "js", "ts", "css", "xml", "txt", "json") ||
+            ext in com.example.core.io.EditCopyStorage.MARKDOWN_EXTENSIONS
     }
 
 
@@ -114,7 +116,7 @@ fun FilePreviewScreen(
     // light mode now, so the night-mode state is DOCX-only and keeps its
     // system-theme seed for documents that still support dark mode.
 
-    val isDocxPreview = activeFile?.extension?.lowercase() == "docx"
+    val isDocxPreview = activeFile?.extension?.lowercase() in setOf("docx", "docm", "dotx", "dotm", "doc")
     val isPdfPreview = activeFile?.extension?.lowercase() == "pdf"
     val previewCanvasColor = if (isDocxPreview || isPdfPreview) Color.White else MaterialTheme.colorScheme.background
     // Loop 14: bumped on every explicit jump (scrubber release, Go-to-Page dialog) so
@@ -210,7 +212,7 @@ fun FilePreviewScreen(
         }
     }
 
-    val isLargeTextSearchable = activeFile?.extension?.lowercase() in setOf("txt", "md") &&
+    val isLargeTextSearchable = activeFile?.extension?.lowercase() in (com.example.core.io.EditCopyStorage.MARKDOWN_EXTENSIONS + com.example.core.io.EditCopyStorage.COPY_MANAGED_TEXT_EXTENSIONS) &&
         (fileState as? MainViewModel.FileContentState.TextSuccess)?.truncated == true
 
     PreviewLargeTextSearchEffects(

@@ -17,6 +17,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
+import com.example.core.io.EditCopyStorage
 import com.example.data.RecentFileEntity
 import com.example.data.SettingEntity
 import com.example.ui.component.DocumentOutlineParser
@@ -106,7 +107,8 @@ internal fun PreviewScreenSurface(
         )
         val animatedHeaderOffsetPx = effectiveHeaderHeightPx * focusChromeProgress
         val contentTopPaddingDp = if (!usesTopTranslationOffset) with(density) { animatedHeaderOffsetPx.roundToInt().toDp() } else 0.dp
-        val usesReaderGestures = (activeFile?.extension?.lowercase() in setOf("pdf", "docx", "txt", "md", "png", "jpg", "jpeg", "webp", "gif", "bmp")) ||
+        val usesReaderGestures = (activeFile?.extension?.lowercase() in setOf("pdf", "docx", "docm", "dotx", "dotm", "doc", "txt", "png", "jpg", "jpeg", "webp", "gif", "bmp") ||
+            activeFile?.extension?.lowercase() in EditCopyStorage.MARKDOWN_EXTENSIONS) ||
             fileState is MainViewModel.FileContentState.PdfSuccess ||
             fileState is MainViewModel.FileContentState.DocxSuccess ||
             fileState is MainViewModel.FileContentState.ImageSuccess
@@ -213,11 +215,11 @@ internal fun PreviewScreenSurface(
 
             val isPdf = fileState is MainViewModel.FileContentState.PdfSuccess
             val isDocx = fileState is MainViewModel.FileContentState.DocxSuccess
-            // Gate on the real state: legacy .doc files open in the hex viewer and must not
-            // show the DOCX-specific reading tray.
             val isImage = fileState is MainViewModel.FileContentState.ImageSuccess
+            val activeExt = activeFile?.extension?.lowercase().orEmpty()
+            val isMarkdown = activeExt in EditCopyStorage.MARKDOWN_EXTENSIONS
             val isText = fileState is MainViewModel.FileContentState.TextSuccess ||
-                (activeFile?.extension?.lowercase() in setOf("txt", "md", "json", "xml", "html", "htm", "js", "ts", "css", "log", "yaml", "yml", "ini", "conf", "sh", "py", "java", "kt", "c", "cpp", "h", "sql", "csv", "tsv"))
+                (activeExt in setOf("txt", "md", "markdown", "json", "xml", "html", "htm", "js", "ts", "css", "log", "yaml", "yml", "ini", "conf", "sh", "py", "java", "kt", "c", "cpp", "h", "sql", "csv", "tsv"))
 
             val showFloatingBar = isPdf || isDocx || isImage || isText
 
@@ -226,6 +228,7 @@ internal fun PreviewScreenSurface(
                     isPdf -> PreviewTrayKind.PDF
                     isDocx -> PreviewTrayKind.DOCX
                     isImage -> PreviewTrayKind.IMAGE
+                    isMarkdown -> PreviewTrayKind.MARKDOWN
                     else -> PreviewTrayKind.TEXT
                 }
                 val trayTextState = fileState as? MainViewModel.FileContentState.TextSuccess
@@ -257,13 +260,13 @@ internal fun PreviewScreenSurface(
                                 PreviewTrayKind.PDF -> activeFile?.let { com.example.utils.FilePrintHelper.printPdf(context, File(it.path), it.name) }
                                 PreviewTrayKind.DOCX -> docxViewerState.print()
                                 PreviewTrayKind.IMAGE -> activeFile?.let { com.example.utils.FilePrintHelper.printImage(context, File(it.path), it.name) }
-                                PreviewTrayKind.TEXT -> activeFile?.let { entity ->
+                                PreviewTrayKind.MARKDOWN, PreviewTrayKind.TEXT -> activeFile?.let { entity ->
                                     val ext = entity.extension.lowercase()
                                     printScope.launch {
                                         val result = if (trayTextState != null && !trayTextState.truncated) Result.success(trayTextState.content)
                                         else readBoundedPreviewText(File(entity.path), trayTextState?.charsetName ?: "UTF-8")
                                         result.onSuccess { content ->
-                                            if (ext == "md") com.example.utils.FilePrintHelper.printMarkdown(context, content, entity.name)
+                                            if (ext in EditCopyStorage.MARKDOWN_EXTENSIONS) com.example.utils.FilePrintHelper.printMarkdown(context, content, entity.name)
                                             else com.example.utils.FilePrintHelper.printTextOrMarkdown(context, content, entity.name)
                                         }.onFailure { showPreviewTextOperationError(context, it) }
                                     }
@@ -297,6 +300,7 @@ internal fun PreviewScreenSurface(
                             PreviewTrayAction.HISTORY -> screenState.showEditHistoryDialog = true
                             PreviewTrayAction.SAVE -> if (hasUnsavedEdits) screenState.showSaveConfirmDialog = true else viewModel.exitEditMode()
                             PreviewTrayAction.JUMP_LINE -> screenState.showJumpToLineDialog = true
+                            PreviewTrayAction.OUTLINE -> screenState.showOutlineBottomSheet = true
                             PreviewTrayAction.COPY -> activeFile?.let { entity ->
                                 if (trayTextState != null && !trayTextState.truncated) copyPreviewTextToClipboard(context, entity.name, trayTextState.content)
                                 else if (trayTextState != null) printScope.launch {
@@ -387,8 +391,7 @@ internal fun PreviewScreenSurface(
                                 val ext = entity.extension.lowercase()
                                 when {
                                     ext == "pdf" -> com.example.utils.FilePrintHelper.printPdf(context, File(entity.path), entity.name)
-                                    fileState is MainViewModel.FileContentState.DocxSuccess || fileState is MainViewModel.FileContentState.DocxPreviewLimitExceeded || ext in setOf("docx", "docm", "dotx", "dotm") -> docxViewerState.print()
-                                    ext == "doc" -> com.example.utils.FilePrintHelper.printDocx(context, File(entity.path), entity.name)
+                                    fileState is MainViewModel.FileContentState.DocxSuccess || fileState is MainViewModel.FileContentState.DocxPreviewLimitExceeded || ext in setOf("docx", "docm", "dotx", "dotm", "doc") -> docxViewerState.print()
                                     ext in setOf("png", "jpg", "jpeg", "webp", "gif") -> com.example.utils.FilePrintHelper.printImage(context, File(entity.path), entity.name)
                                     else -> {
                                         val textState = fileState as? MainViewModel.FileContentState.TextSuccess
@@ -396,7 +399,7 @@ internal fun PreviewScreenSurface(
                                             val result = if (textState != null && !textState.truncated) Result.success(textState.content)
                                             else readBoundedPreviewText(File(entity.path), textState?.charsetName ?: "UTF-8")
                                             result.onSuccess { text ->
-                                                if (ext == "md") com.example.utils.FilePrintHelper.printMarkdown(context, text, entity.name)
+                                                if (ext in EditCopyStorage.MARKDOWN_EXTENSIONS) com.example.utils.FilePrintHelper.printMarkdown(context, text, entity.name)
                                                 else com.example.utils.FilePrintHelper.printTextOrMarkdown(context, text, entity.name)
                                             }.onFailure { showPreviewTextOperationError(context, it) }
                                         }
@@ -410,8 +413,8 @@ internal fun PreviewScreenSurface(
                 ),
                 isPdf = fileState is MainViewModel.FileContentState.PdfSuccess,
                 isDocx = fileState is MainViewModel.FileContentState.DocxSuccess,
-                hasOutline = activeFile?.extension?.lowercase() in setOf("md", "markdown", "txt") && !isEditMode,
-                isTextFile = activeFile?.extension?.lowercase() in setOf("txt", "md", "json", "xml", "html", "htm", "js", "ts", "css", "log", "yaml", "yml", "ini", "conf", "sh", "py", "java", "kt", "c", "cpp", "h", "sql", "csv", "tsv"),
+                hasOutline = activeFile?.extension?.lowercase() in EditCopyStorage.MARKDOWN_EXTENSIONS && !isEditMode,
+                isTextFile = activeFile?.extension?.lowercase() in setOf("txt", "md", "markdown", "json", "xml", "html", "htm", "js", "ts", "css", "log", "yaml", "yml", "ini", "conf", "sh", "py", "java", "kt", "c", "cpp", "h", "sql", "csv", "tsv"),
                 focusRequester = searchFieldFocusRequester,
                 modifier = Modifier.align(Alignment.TopCenter),
                 onExpandedHeightPx = { measuredHeaderHeightPx = it }
@@ -450,7 +453,7 @@ internal fun PreviewScreenSurface(
             goToLine = { line ->
                 val ext = activeFile?.extension?.lowercase().orEmpty()
                 val content = (fileState as? MainViewModel.FileContentState.TextSuccess)?.let { screenState.fullPreviewText ?: it.content }.orEmpty()
-                val headingIndex = if (ext in setOf("md", "markdown")) {
+                val headingIndex = if (ext in EditCopyStorage.MARKDOWN_EXTENSIONS) {
                     DocumentOutlineParser.parseHeadings(content).indexOfFirst { it.lineNumber == line }.takeIf { it >= 0 }
                 } else null
                 screenState.pendingScrollRequest = ViewerScrollRequest(lineNumber = line, headingIndex = headingIndex)
@@ -466,7 +469,7 @@ internal fun PreviewScreenSurface(
             dismissAppearance = { screenState.showAppearanceBottomSheet = false },
             selectOutlineLine = { line ->
                 val content = (fileState as? MainViewModel.FileContentState.TextSuccess)?.let { screenState.fullPreviewText ?: it.content }.orEmpty()
-                val markdown = activeFile?.extension?.lowercase() in setOf("md", "markdown")
+                val markdown = activeFile?.extension?.lowercase() in EditCopyStorage.MARKDOWN_EXTENSIONS
                 val headingIndex = if (markdown) DocumentOutlineParser.parseHeadings(content).indexOfFirst { it.lineNumber == line }.takeIf { it >= 0 } else null
                 screenState.pendingScrollRequest = ViewerScrollRequest(lineNumber = line, headingIndex = headingIndex)
             },
@@ -478,7 +481,10 @@ internal fun PreviewScreenSurface(
             dismissSave = { screenState.showSaveConfirmDialog = false },
             saveDraft = {
                 screenState.showSaveConfirmDialog = false
-                activeFile?.let { viewModel.saveTextFile(it, screenState.editTextValue.text); screenState.editOriginalContent = screenState.editTextValue.text; viewModel.exitEditMode() }
+                activeFile?.let {
+                    viewModel.saveTextFile(it, screenState.editTextValue.text, exitEditOnSave = true)
+                    screenState.editOriginalContent = screenState.editTextValue.text
+                }
             },
             dismissHistory = { screenState.showEditHistoryDialog = false },
             restoreHistory = { restored ->

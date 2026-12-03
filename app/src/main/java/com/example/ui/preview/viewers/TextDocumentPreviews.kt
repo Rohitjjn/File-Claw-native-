@@ -1,6 +1,7 @@
 package com.example.ui.preview.viewers
 
 import com.example.ui.screens.buildPlainTextPreviewHtml
+import com.example.ui.preview.chrome.DocumentFastScroller
 
 import android.app.Activity
 import android.content.Context
@@ -496,79 +497,175 @@ private fun SearchableDocumentWebView(
     onScrollRequestHandled: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
-    val latestSearchResultCallback = androidx.compose.runtime.rememberUpdatedState(onSearchResultCount)
-    val latestSingleTapCallback = androidx.compose.runtime.rememberUpdatedState(onSingleTap)
+    val latestSearchResultCallback = rememberUpdatedState(onSearchResultCount)
+    val latestSingleTapCallback = rememberUpdatedState(onSingleTap)
     var webViewRef by remember { mutableStateOf<android.webkit.WebView?>(null) }
     var isPageReady by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
-    // Ledger of what the generated document's search engine has already been told.
-    // Loop 12 (Bug B): this used to be two ints plus an implicit "always search first"
-    // rule, so every arrow press re-ran searchWord(), reset the renderer's index to 0
-    // and advanced one step — the counter could never walk past 2 of N matches.
+    var scrollFraction by remember(html) { mutableFloatStateOf(0f) }
+    var currentVirtualPage by remember(html) { mutableIntStateOf(1) }
+    var totalVirtualPages by remember(html) { mutableIntStateOf(1) }
     var issuedSearch by remember { mutableStateOf(InViewerSearchCommandPolicy.Issued()) }
 
-    androidx.compose.ui.viewinterop.AndroidView(
-        factory = { viewContext ->
-            android.webkit.WebView(viewContext).apply {
-                webViewRef = this
-                setBackgroundColor(backgroundColor)
-                settings.apply {
-                    javaScriptEnabled = true
-                    domStorageEnabled = false
-                    allowFileAccess = false
-                    allowContentAccess = false
-                    builtInZoomControls = true
-                    displayZoomControls = false
-                    setSupportZoom(true)
-                    useWideViewPort = true
-                    loadWithOverviewMode = true
-                }
-                addJavascriptInterface(
-                    WebAppInterface(
-                        viewContext,
-                        onSearchResultsChanged = { count, index, truncated -> latestSearchResultCallback.value(count, index, truncated) },
-                        onTapRequested = { latestSingleTapCallback.value() }
-                    ),
-                    "Android"
+    val scrubHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
+    val pendingScrubFraction = remember { floatArrayOf(-1f) }
+    val lastScrubDispatchMs = remember { longArrayOf(0L) }
+    val scrubRunnable = remember {
+        Runnable {
+            val fraction = pendingScrubFraction[0]
+            if (fraction >= 0f) {
+                pendingScrubFraction[0] = -1f
+                lastScrubDispatchMs[0] = android.os.SystemClock.uptimeMillis()
+                val safe = fraction.coerceIn(0f, 1f)
+                webViewRef?.evaluateJavascript(
+                    "if(window.scrollToDocumentFraction) scrollToDocumentFraction($safe);",
+                    null
                 )
-                webViewClient = object : android.webkit.WebViewClient() {
-                    override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
-                        super.onPageFinished(view, url)
-                        view?.post {
-                            isPageReady = true
-                            isLoading = false
+            }
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose { scrubHandler.removeCallbacksAndMessages(null) }
+    }
+
+    val dispatchLiveScrub: (Float) -> Unit = remember {
+        { targetFraction ->
+            val safe = targetFraction.coerceIn(0f, 1f)
+            scrollFraction = safe
+            val webView = webViewRef
+            if (webView != null && isPageReady && !isLoading) {
+                val now = android.os.SystemClock.uptimeMillis()
+                val elapsed = now - lastScrubDispatchMs[0]
+                if (elapsed >= 16L || safe == 0f || safe == 1f) {
+                    scrubHandler.removeCallbacks(scrubRunnable)
+                    pendingScrubFraction[0] = -1f
+                    lastScrubDispatchMs[0] = now
+                    webView.evaluateJavascript(
+                        "if(window.scrollToDocumentFraction) scrollToDocumentFraction($safe);",
+                        null
+                    )
+                } else {
+                    pendingScrubFraction[0] = safe
+                    scrubHandler.removeCallbacks(scrubRunnable)
+                    scrubHandler.postDelayed(scrubRunnable, (16L - elapsed).coerceAtLeast(1L))
+                }
+            }
+        }
+    }
+
+    Box(modifier = modifier.fillMaxSize()) {
+        androidx.compose.ui.viewinterop.AndroidView(
+            factory = { viewContext ->
+                android.webkit.WebView(viewContext).apply {
+                    webViewRef = this
+                    setBackgroundColor(backgroundColor)
+                    settings.apply {
+                        javaScriptEnabled = true
+                        domStorageEnabled = false
+                        allowFileAccess = false
+                        allowContentAccess = false
+                        builtInZoomControls = true
+                        displayZoomControls = false
+                        setSupportZoom(true)
+                        useWideViewPort = true
+                        loadWithOverviewMode = true
+                    }
+                    addJavascriptInterface(
+                        WebAppInterface(
+                            viewContext,
+                            onSearchResultsChanged = { count, index, truncated ->
+                                latestSearchResultCallback.value(count, index, truncated)
+                            },
+                            onTapRequested = { latestSingleTapCallback.value() },
+                            onScrollProgressChanged = { fraction, page, total ->
+                                scrollFraction = fraction
+                                currentVirtualPage = page
+                                totalVirtualPages = total
+                            }
+                        ),
+                        "Android"
+                    )
+                    installTextGestureListeners(
+                        isActive = { isPageReady && !isLoading },
+                        onSingleTapConfirmed = { event ->
+                            dispatchTextSingleTapIfNotInteractive(
+                                event = event,
+                                onTap = { latestSingleTapCallback.value() },
+                                isActive = { isPageReady && !isLoading }
+                            )
+                        },
+                        onDoubleTap = { event ->
+                            animateTextDoubleTapZoom(
+                                event = event,
+                                isActive = { isPageReady && !isLoading }
+                            )
+                        }
+                    )
+                    webViewClient = object : android.webkit.WebViewClient() {
+                        override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
+                            super.onPageFinished(view, url)
+                            view?.post {
+                                isPageReady = true
+                                isLoading = false
+                                view.evaluateJavascript(
+                                    "if(window.reportDocumentScrollProgress) reportDocumentScrollProgress();",
+                                    null
+                                )
+                            }
+                        }
+
+                        override fun shouldOverrideUrlLoading(
+                            view: android.webkit.WebView?,
+                            request: android.webkit.WebResourceRequest?
+                        ): Boolean {
+                            val url = request?.url?.toString().orEmpty()
+                            return !(url.startsWith("about:") || url.startsWith("data:"))
                         }
                     }
-
-                    override fun shouldOverrideUrlLoading(
-                        view: android.webkit.WebView?,
-                        request: android.webkit.WebResourceRequest?
-                    ): Boolean {
-                        val url = request?.url?.toString().orEmpty()
-                        return !(url.startsWith("about:") || url.startsWith("data:"))
-                    }
                 }
+            },
+            update = { webView ->
+                if (html != null && webView.tag != html) {
+                    webView.tag = html
+                    isPageReady = false
+                    isLoading = true
+                    webView.setBackgroundColor(backgroundColor)
+                    webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+                }
+            },
+            // Loop 12 (Bug E): regenerated HTML used to leak the previous WebView (and its
+            // renderer process) until finalizer GC. Destroy it deterministically when the
+            // node leaves composition (file switch / screen exit).
+            onRelease = { webView ->
+                webView.setOnTouchListener(null)
+                webView.stopLoading()
+                webView.tag = null
+                webView.destroy()
+            },
+            modifier = Modifier.fillMaxSize()
+        )
+
+        if (isPageReady && !isLoading && totalVirtualPages > 1) {
+            DocumentFastScroller(
+                scrollFraction = scrollFraction,
+                currentPage = currentVirtualPage,
+                pageCount = totalVirtualPages,
+                onScrubFraction = dispatchLiveScrub,
+                testTag = "text_page_scrubber",
+                showApproximateTotal = true,
+                modifier = Modifier.align(Alignment.CenterEnd)
+            )
+        }
+
+        if (html == null || isLoading) {
+            Box(
+                modifier = Modifier.fillMaxSize().background(Color(backgroundColor)),
+                contentAlignment = Alignment.Center
+            ) {
+                com.example.ui.component.PremiumLoadingIndicator(text = loadingMessage)
             }
-        },
-        update = { webView ->
-            if (html != null && webView.tag != html) {
-                webView.tag = html
-                isPageReady = false
-                isLoading = true
-                webView.setBackgroundColor(backgroundColor)
-                webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
-            }
-        },
-        // Loop 12 (Bug E): regenerated HTML used to leak the previous WebView (and its
-        // renderer process) until finalizer GC. Destroy it deterministically when the
-        // node leaves composition (file switch / screen exit).
-        onRelease = { webView ->
-            webView.tag = null
-            webView.destroy()
-        },
-        modifier = Modifier.fillMaxSize()
-    )
+        }
+    }
 
     // Loop 12 (Bug B): the query step and the navigation step are now planned by
     // InViewerSearchCommandPolicy. Arrow presses issue ONLY next/prev deltas, so the
@@ -621,21 +718,13 @@ private fun SearchableDocumentWebView(
             onScrollRequestHandled()
         }
     }
-
-    if (html == null || isLoading) {
-        Box(
-            modifier = modifier.fillMaxSize().background(Color(backgroundColor)),
-            contentAlignment = Alignment.Center
-        ) {
-            com.example.ui.component.PremiumLoadingIndicator(text = loadingMessage)
-        }
-    }
 }
 
 class WebAppInterface(
     private val context: android.content.Context,
     private val onSearchResultsChanged: (Int, Int, Boolean) -> Unit = { _, _, _ -> },
-    private val onTapRequested: () -> Unit = {}
+    private val onTapRequested: () -> Unit = {},
+    private val onScrollProgressChanged: (Float, Int, Int) -> Unit = { _, _, _ -> }
 ) {
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
@@ -656,5 +745,16 @@ class WebAppInterface(
     @android.webkit.JavascriptInterface
     fun onDocumentTap() {
         mainHandler.post { onTapRequested() }
+    }
+
+    @android.webkit.JavascriptInterface
+    fun onDocumentScrollProgress(fraction: Float, currentPage: Int, totalPages: Int) {
+        mainHandler.post {
+            onScrollProgressChanged(
+                if (fraction.isNaN()) 0f else fraction.coerceIn(0f, 1f),
+                currentPage.coerceAtLeast(1),
+                totalPages.coerceAtLeast(1)
+            )
+        }
     }
 }

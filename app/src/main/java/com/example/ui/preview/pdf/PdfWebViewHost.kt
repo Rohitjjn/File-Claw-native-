@@ -59,6 +59,7 @@ internal fun PdfWebViewHost(
     onPasswordRequired: (Int) -> Unit,
     onError: (String) -> Unit,
     onSingleTap: () -> Unit,
+    onScrollProgress: (Float, Int, Int) -> Unit = { _, _, _ -> },
     onRendererGone: () -> Unit,
     onResetFlagsForReload: () -> Unit,
     modifier: Modifier = Modifier
@@ -123,6 +124,7 @@ internal fun PdfWebViewHost(
     val latestRendererGone = rememberUpdatedState(onRendererGone)
     val latestResetFlags = rememberUpdatedState(onResetFlagsForReload)
     val latestWebViewChanged = rememberUpdatedState(onWebViewChanged)
+    val latestScrollProgress = rememberUpdatedState(onScrollProgress)
 
     LaunchedEffect(webViewRef, isJavascriptReady, isPdfReady, searchQuery) {
         val webView = webViewRef ?: return@LaunchedEffect
@@ -253,6 +255,9 @@ internal fun PdfWebViewHost(
                             onSingleTap = {
                                 latestSingleTap.value()
                             },
+                            onScrollProgress = { progress, page, pageCount ->
+                                latestScrollProgress.value(progress, page, pageCount)
+                            },
                             getPdfByteLength = {
                                 if (pdfFile.isFile) pdfFile.length() else 0L
                             }
@@ -299,7 +304,9 @@ internal fun PdfWebViewHost(
                 zoomSettleHandler.removeCallbacksAndMessages(null)
                 webViewRef = null
                 latestWebViewChanged.value(null)
+                webView.evaluateJavascript("if (window.disposePdfReader) disposePdfReader();", null)
                 webView.stopLoading()
+                webView.clearHistory()
                 webView.removeJavascriptInterface("Android")
                 webView.destroy()
             }

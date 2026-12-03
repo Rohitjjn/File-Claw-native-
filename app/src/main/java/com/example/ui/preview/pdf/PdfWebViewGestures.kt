@@ -76,7 +76,7 @@ internal fun WebView.dispatchPdfSingleTapIfNotInteractive(
     val x = event.x.toString()
     val y = event.y.toString()
     evaluateJavascript(
-        "(function(){var node=document.elementFromPoint($x/$density,$y/$density);return !!(node&&node.closest&&node.closest('a[href],button,input,textarea,select,.page-failure'));})()"
+        "(function(){var v=window.visualViewport,scale=v&&v.scale>0?v.scale:1;var node=document.elementFromPoint($x/($density*scale),$y/($density*scale));return !!(node&&node.closest&&node.closest('a[href],button,input,textarea,select,.page-failure'));})()"
     ) { result ->
         if (isActive() && result != "true") {
             onTap()
@@ -182,8 +182,8 @@ private fun capturePdfWindowPixelCopyOverlay(
 
 /**
  * Smooth 60fps double-tap zoom matching the DOCX reader: GPU RenderNode animation with
- * PixelCopy visual handoff into native Chromium zoomBy() + focal scroll anchoring and
- * crisp offscreen tile re-rasterization afterwards.
+ * PixelCopy visual handoff into native Chromium zoomBy() + `.zoom-anchor-space` focal pinning
+ * against `#pdf-scroller` / `#pdf-document`, keeping the tapped point pinned under the finger.
  */
 internal fun WebView.animatePdfDoubleTapZoom(
     event: MotionEvent,
@@ -207,7 +207,7 @@ internal fun WebView.animatePdfDoubleTapZoom(
     }.getOrNull()
 
     fun metricsScript(): String =
-        "(function(){var v=window.visualViewport,scale=v&&v.scale>0?v.scale:1,pageLeft=v?v.pageLeft:(window.scrollX||0),pageTop=v?v.pageTop:(window.scrollY||0);return JSON.stringify({scale:scale,anchorX:pageLeft+$tapX/($density*scale),anchorY:pageTop+$tapY/($density*scale)});})()"
+        "(function(){var s=document.getElementById('pdf-scroller'),d=document.getElementById('pdf-document'),v=window.visualViewport,scale=v&&v.scale>0?v.scale:1,r=d&&d.getBoundingClientRect(),sr=s&&s.getBoundingClientRect();if(s&&d&&v&&r&&sr){return JSON.stringify({scale:scale,anchorX:$tapX/($density*scale)+v.offsetLeft-(r.left-sr.left),anchorY:$tapY/($density*scale)+v.offsetTop-(r.top-sr.top)});}var pageLeft=v?v.pageLeft:(window.scrollX||0),pageTop=v?v.pageTop:(window.scrollY||0);return JSON.stringify({scale:scale,anchorX:pageLeft+$tapX/($density*scale),anchorY:pageTop+$tapY/($density*scale)});})()"
 
     fun launchScaleAnimator(
         startDesiredScale: Float,
@@ -255,6 +255,7 @@ internal fun WebView.animatePdfDoubleTapZoom(
                     scaleY = 1f
                     pivotX = width / 2f
                     pivotY = height / 2f
+                    evaluateJavascript("window.__pdfZoomSettling=false;", null)
                 }
             })
         }
@@ -295,7 +296,7 @@ internal fun WebView.animatePdfDoubleTapZoom(
                     zoomBy(target / current)
 
                     evaluateJavascript(
-                        "(function(){var v=window.visualViewport;if(!v){window.__pdfZoomSettling=false;return;}window.__pdfZoomSettling=true;var stable=0,tries=0;function settle(){var scale=v.scale>0?v.scale:1,curX=v.pageLeft+$tapX/($density*scale),curY=v.pageTop+$tapY/($density*scale),dx=$anchorX-curX,dy=$anchorY-curY;if(Math.abs(scale-$target)>Math.max(0.05,$target*0.03)){stable=0;}else if(Math.abs(dx)>0.5||Math.abs(dy)>0.5){window.scrollBy({left:dx,top:dy,behavior:'instant'});stable=0;}else{stable++;}if(stable<3&&tries++<40){requestAnimationFrame(settle);return;}window.__pdfZoomSettling=false;}requestAnimationFrame(settle);})()",
+                        "(function(){window.__pdfZoomSettling=true;var s=document.getElementById('pdf-scroller'),d=document.getElementById('pdf-document'),v=window.visualViewport;if(!v){window.__pdfZoomSettling=false;return;}if(s&&d){if(!s.classList.contains('zoom-anchor-space')){var b=d.getBoundingClientRect();s.classList.add('zoom-anchor-space');void s.offsetWidth;var a=d.getBoundingClientRect();s.scrollLeft=Math.max(0,s.scrollLeft+(a.left-b.left));s.scrollTop=Math.max(0,s.scrollTop+(a.top-b.top));}var stable=0,tries=0;function settle(){var r=d.getBoundingClientRect(),sr=s.getBoundingClientRect(),scale=v.scale>0?v.scale:1,x=$tapX/($density*scale)+v.offsetLeft-(r.left-sr.left),y=$tapY/($density*scale)+v.offsetTop-(r.top-sr.top),dx=$anchorX-x,dy=$anchorY-y;if(Math.abs(scale-$target)>Math.max(0.05,$target*0.03)){stable=0;}else if(Math.abs(dx)>0.5||Math.abs(dy)>0.5){s.scrollLeft+=dx;s.scrollTop+=dy;stable=0;}else{stable++;}if(stable<3&&tries++<40){requestAnimationFrame(settle);return;}window.__pdfZoomSettling=false;}requestAnimationFrame(settle);}else{var stable2=0,tries2=0;function settleWin(){var scale=v.scale>0?v.scale:1,curX=v.pageLeft+$tapX/($density*scale),curY=v.pageTop+$tapY/($density*scale),dx=$anchorX-curX,dy=$anchorY-curY;if(Math.abs(scale-$target)>Math.max(0.05,$target*0.03)){stable2=0;}else if(Math.abs(dx)>0.5||Math.abs(dy)>0.5){window.scrollBy({left:dx,top:dy,behavior:'instant'});stable2=0;}else{stable2++;}if(stable2<3&&tries2++<40){requestAnimationFrame(settleWin);return;}window.__pdfZoomSettling=false;}requestAnimationFrame(settleWin);}})()",
                         null
                     )
 
@@ -343,7 +344,7 @@ internal fun WebView.animatePdfDoubleTapZoom(
                         return
                     }
                     evaluateJavascript(
-                        "(function(){var v=window.visualViewport,scale=v&&v.scale>0?v.scale:1;if(Math.abs(scale-$target)>Math.max(0.05,$target*0.05)&&$attempt<16){return JSON.stringify({ready:false});}var desiredTop=Math.max(0,$anchorY-$tapY/($density*scale));window.scrollTo({left:0,top:desiredTop,behavior:'instant'});var pL=v?v.pageLeft:(window.scrollX||0),pT=v?v.pageTop:(window.scrollY||0);return JSON.stringify({ready:true,sx1:($anchorX-pL)*($density*scale),sy1:($anchorY-pT)*($density*scale)});})()"
+                        "(function(){var v=window.visualViewport,scale=v&&v.scale>0?v.scale:1;if(Math.abs(scale-$target)>Math.max(0.05,$target*0.05)&&$attempt<16){return JSON.stringify({ready:false});}var s=document.getElementById('pdf-scroller'),d=document.getElementById('pdf-document');if(!s||!d||!v){var desiredTop=Math.max(0,$anchorY-$tapY/($density*scale));window.scrollTo({left:0,top:desiredTop,behavior:'instant'});var pL=v?v.pageLeft:(window.scrollX||0),pT=v?v.pageTop:(window.scrollY||0);return JSON.stringify({ready:true,sx1:($anchorX-pL)*($density*scale),sy1:($anchorY-pT)*($density*scale)});}if(s.classList.contains('zoom-anchor-space')){var b=d.getBoundingClientRect();s.classList.remove('zoom-anchor-space');void s.offsetWidth;var a=d.getBoundingClientRect();s.scrollLeft=0;s.scrollTop=Math.max(0,s.scrollTop+(a.top-b.top));}else{s.scrollLeft=0;}var r=d.getBoundingClientRect(),sr=s.getBoundingClientRect(),curY=$tapY/($density*scale)+v.offsetTop-(r.top-sr.top);s.scrollTop=Math.max(0,s.scrollTop+($anchorY-curY));var r1=d.getBoundingClientRect(),sr1=s.getBoundingClientRect();return JSON.stringify({ready:true,sx1:((r1.left-sr1.left)+$anchorX-v.offsetLeft)*($density*scale),sy1:((r1.top-sr1.top)+$anchorY-v.offsetTop)*($density*scale)});})()"
                     ) { json ->
                         if (!isSessionValid()) {
                             clearOverlay?.invoke()

@@ -12,6 +12,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.io.EditCopyStorage
 import com.example.data.RecentFileEntity
 import com.example.ui.component.AppearanceBottomSheet
 import com.example.ui.component.DocumentOutlineBottomSheet
@@ -20,6 +21,7 @@ import com.example.ui.component.FilePropertiesBottomSheet
 import com.example.ui.component.ViewerSyntaxTheme
 import com.example.ui.component.EditHistoryDialog
 import com.example.ui.preview.viewers.ViewerScrollRequest
+import java.io.File
 
 /** Snapshot of screen-owned dialog state, rendered without a ViewModel dependency. */
 data class PreviewDialogState(
@@ -106,13 +108,14 @@ fun PreviewDialogHost(state: PreviewDialogState, actions: PreviewDialogActions) 
     }
     if (state.showJumpToPage) {
         var value by remember { mutableStateOf("") }
+        val isWordPaged = file?.extension?.lowercase() in setOf("docx", "docm", "dotx", "dotm", "doc")
         AlertDialog(
             onDismissRequest = actions.dismissJumpToPage,
-            title = { Text(if (file?.extension?.lowercase() == "docx") "Go to Approximate Page" else "Go to Page") },
+            title = { Text(if (isWordPaged) "Go to Approximate Page" else "Go to Page") },
             text = {
                 Column {
-                    if (file?.extension?.lowercase() == "docx") {
-                        Text("DOCX page positions are renderer estimates, not verified Microsoft Word pagination.")
+                    if (isWordPaged) {
+                        Text("Word page positions are renderer estimates, not verified Microsoft Word pagination.")
                         Spacer(Modifier.height(8.dp))
                     }
                     Text("Enter page number (1 to ${state.totalPages}):")
@@ -177,10 +180,24 @@ fun PreviewDialogHost(state: PreviewDialogState, actions: PreviewDialogActions) 
         )
     }
     if (state.showSave) {
+        val saveExt = file?.extension?.lowercase().orEmpty()
+        val isCopyFlow = EditCopyStorage.isNonDestructiveCopyExtension(saveExt)
+        val folderName = EditCopyStorage.folderNameForExtension(saveExt)
+        val isManagedCopy = file != null && EditCopyStorage.isInsideManagedFolder(File(file.path), emptyList())
+        val saveTitle = when {
+            isCopyFlow && !isManagedCopy -> "Save Edited Copy?"
+            isCopyFlow -> "Save Changes to Copy?"
+            else -> "Save changes?"
+        }
+        val saveBody = when {
+            isCopyFlow && !isManagedCopy -> "Your edits will be saved as an editable copy in File Claw/$folderName/ and opened automatically. The original \"${file?.name ?: "file"}\" remains unchanged."
+            isCopyFlow -> "Update your working copy \"${file?.name ?: "this file"}\" inside File Claw/$folderName/?"
+            else -> "Save your edits to \"${file?.name ?: "this file"}\"? A .bak backup of the original is kept automatically."
+        }
         AlertDialog(
             onDismissRequest = actions.dismissSave,
-            title = { Text("Save changes?", fontWeight = FontWeight.Bold) },
-            text = { Text("Save your edits to \"${file?.name ?: "this file"}\"? A .bak backup of the original is kept automatically.") },
+            title = { Text(saveTitle, fontWeight = FontWeight.Bold) },
+            text = { Text(saveBody) },
             dismissButton = { TextButton(actions.dismissSave) { Text("Cancel") } },
             confirmButton = { Button(onClick = actions.saveDraft) { Text("Save") } },
             shape = MaterialTheme.shapes.large

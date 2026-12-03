@@ -28,14 +28,22 @@ fun PreviewWindowEffects(activity: Activity?, extension: String?, isDarkTheme: B
     val originalCutoutMode = remember(activity) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) activity?.window?.attributes?.layoutInDisplayCutoutMode else null
     }
+    val originalRotationAnimation = remember(activity) {
+        activity?.window?.attributes?.rotationAnimation
+    }
     SideEffect {
         val window = activity?.window ?: return@SideEffect
         WindowCompat.setDecorFitsSystemWindows(window, false)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
+        val needsCutoutUpdate = Build.VERSION.SDK_INT >= Build.VERSION_CODES.P &&
             window.attributes.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
-        ) {
+        val needsRotationAnimUpdate =
+            window.attributes.rotationAnimation != WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE
+        if (needsCutoutUpdate || needsRotationAnimUpdate) {
             window.attributes = window.attributes.apply {
-                layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+                }
+                rotationAnimation = WindowManager.LayoutParams.ROTATION_ANIMATION_CROSSFADE
             }
         }
         window.statusBarColor = android.graphics.Color.TRANSPARENT
@@ -43,11 +51,11 @@ fun PreviewWindowEffects(activity: Activity?, extension: String?, isDarkTheme: B
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
         insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         val normalizedExtension = extension?.lowercase()
-        val isDarkCanvas = normalizedExtension != "docx" && isDarkTheme
-        val canvasColor = when (normalizedExtension) {
-            "pdf" -> android.graphics.Color.rgb(240, 240, 240)
-            "docx" -> android.graphics.Color.WHITE
-            "doc" -> if (isDarkTheme) android.graphics.Color.rgb(21, 21, 20) else android.graphics.Color.rgb(250, 249, 245)
+        val isWordDocument = normalizedExtension in setOf("docx", "docm", "dotx", "dotm", "doc")
+        val isDarkCanvas = !isWordDocument && isDarkTheme
+        val canvasColor = when {
+            normalizedExtension == "pdf" -> android.graphics.Color.rgb(240, 240, 240)
+            isWordDocument -> android.graphics.Color.WHITE
             else -> if (isDarkTheme) android.graphics.Color.rgb(24, 23, 21) else android.graphics.Color.rgb(250, 249, 245)
         }
         window.decorView.setBackgroundColor(canvasColor)
@@ -75,8 +83,15 @@ fun PreviewWindowEffects(activity: Activity?, extension: String?, isDarkTheme: B
                 insetsController.isAppearanceLightNavigationBars = appearance.second
             }
             originalSystemBarsBehavior?.let { insetsController.systemBarsBehavior = it }
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && originalCutoutMode != null) {
-                window.attributes = window.attributes.apply { layoutInDisplayCutoutMode = originalCutoutMode }
+            if ((Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && originalCutoutMode != null) || originalRotationAnimation != null) {
+                window.attributes = window.attributes.apply {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P && originalCutoutMode != null) {
+                        layoutInDisplayCutoutMode = originalCutoutMode
+                    }
+                    if (originalRotationAnimation != null) {
+                        rotationAnimation = originalRotationAnimation
+                    }
+                }
             }
             window.decorView.background = originalDecorBackground
         }

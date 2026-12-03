@@ -74,7 +74,9 @@ test('DOCX pinch and pan are delegated to native Chromium WebView zoom', () => {
   assert.match(gestures.slice(updateStart, listenerEnd), /scaleX = renderScale/);
   assert.match(gestures.slice(updateStart, listenerEnd), /scaleY = renderScale/);
   assert.doesNotMatch(gestures.slice(updateStart, listenerEnd), /zoomBy\(/);
-  assert.match(gestures, /window\.DocxViewer\.startZoomAnchorCorrection/);
+  assert.doesNotMatch(gestures, /window\.DocxViewer\.startZoomAnchorCorrection/);
+  assert.doesNotMatch(gestures, /__docxDoubleTapReleaseTimer/);
+  assert.match(gestures, /window\.__docxZoomCorrectionFrames=/);
   assert.match(html, /#scaled-document\.docx-zooming\s*\{\s*will-change:\s*transform/);
   assert.match(viewer, /startZoomAnchorCorrection\(anchorX, anchorY, tapX, tapY, density\)/);
   assert.match(viewer, /window\.__docxZoomCorrectionStop = \{[\s\S]*?durationMs: performance\.now\(\) - window\.__docxZoomCorrectionStartedAt/);

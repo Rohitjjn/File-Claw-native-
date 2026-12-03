@@ -24,6 +24,7 @@ internal class PdfJsBridge(
     private val onError: (String) -> Unit,
     private val onSingleTap: () -> Unit,
     private val onDoubleTap: () -> Unit = {},
+    private val onScrollProgress: (Float, Int, Int) -> Unit = { _, _, _ -> },
     private val getPdfByteLength: () -> Long = { 0L }
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -51,6 +52,12 @@ internal class PdfJsBridge(
     @JavascriptInterface
     fun onPdfPageChanged(page: Int, pageCount: Int) = postIfCurrent {
         onPageChanged(page, pageCount)
+    }
+
+    @JavascriptInterface
+    fun onPdfScrollProgress(progress: Float, page: Int, pageCount: Int) = postIfCurrent {
+        val safe = if (progress.isNaN()) 0f else progress.coerceIn(0f, 1f)
+        onScrollProgress(safe, page, pageCount)
     }
 
     @JavascriptInterface

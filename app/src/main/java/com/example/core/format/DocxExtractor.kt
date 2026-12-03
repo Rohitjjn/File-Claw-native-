@@ -33,6 +33,23 @@ object DocxExtractor {
         if (!file.exists() || !file.canRead()) {
             return ExtractedDocx(null, emptyList(), "", 0, 0)
         }
+        if (LegacyDocToDocxConverter.isLegacyWordBinary(file)) {
+            val legacy = LegacyDocExtractor.extract(file)
+            if (legacy.isEncrypted) {
+                return ExtractedDocx(file.name, emptyList(), "", 0, 0)
+            }
+            val plainText = legacy.text
+            val wordCount = if (plainText.isBlank()) 0 else plainText.split(Regex("\\s+")).count { it.isNotBlank() }
+            val title = legacy.paragraphs.firstOrNull { it.isNotBlank() } ?: file.name
+            return ExtractedDocx(
+                title = title,
+                paragraphs = legacy.paragraphs,
+                plainText = plainText,
+                wordCount = wordCount,
+                paragraphCount = legacy.paragraphs.size,
+                truncated = legacy.truncated
+            )
+        }
         return file.inputStream().use { extractText(it, file.name) }
     }
 

@@ -13,6 +13,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import android.webkit.WebView
+import com.example.core.io.EditCopyStorage
 import com.example.data.RecentFileEntity
 import com.example.data.SettingEntity
 import com.example.services.FileManager
@@ -187,7 +188,8 @@ fun PreviewContent(state: PreviewContentState, actions: PreviewContentActions, m
                         is MainViewModel.FileContentState.TextSuccess -> {
                             Column(modifier = Modifier.fillMaxSize()) {
                                 val completeContent = state.fullPreviewText ?: routedState.content
-                                val supportsFullFileSearch = routedState.file.extension.lowercase() in setOf("txt", "md")
+                                val activeExt = routedState.file.extension.lowercase()
+                                val supportsFullFileSearch = activeExt in (EditCopyStorage.MARKDOWN_EXTENSIONS + EditCopyStorage.COPY_MANAGED_TEXT_EXTENSIONS)
                                 val notice = routedState.readOnlyReason ?: when {
                                     routedState.truncated && supportsFullFileSearch && state.isFullTextLoading -> "Searching the complete ${formatFileSize(routedState.totalBytes)} file…"
                                     routedState.truncated && supportsFullFileSearch && state.largeTextSearchError != null -> "Full-file search failed: ${state.largeTextSearchError.orEmpty()}"
@@ -223,8 +225,8 @@ fun PreviewContent(state: PreviewContentState, actions: PreviewContentActions, m
                                             settings = state.settings,
                                             modifier = Modifier.fillMaxSize()
                                         )
-                                    } else when (routedState.file.extension.lowercase()) {
-                                        "md" -> MarkdownPreview(
+                                    } else when (activeExt) {
+                                        in EditCopyStorage.MARKDOWN_EXTENSIONS -> MarkdownPreview(
                                             markdownText = completeContent,
                                             fileEntity = routedState.file,
                                             fontSizeSetting = state.settings.fontSize,

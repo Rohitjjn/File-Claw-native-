@@ -6,6 +6,7 @@ import coil.Coil
 import coil.ImageLoader
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
+import com.example.ui.preview.docx.DocxCacheManager
 import java.io.File
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -36,6 +37,7 @@ class CacheManager private constructor(private val context: Context) {
     private val tempDir get() = File(context.cacheDir, "temp")
     private val zipDir get() = File(context.cacheDir, "zip_extracts")
     private val imgDir get() = File(context.cacheDir, "img_cache")
+    private val docxCacheDir get() = File(context.cacheDir, "docx_cache")
     private val indexFile get() = File(context.cacheDir, "device_files_cache.txt")
 
     /** Directories created by older versions that nothing reads any more. */
@@ -68,17 +70,23 @@ class CacheManager private constructor(private val context: Context) {
         // Stale scratch files are always safe to remove; recent ones may still be open in a viewer.
         deleteOlderThan(tempDir, HOUR_MS)
         deleteOlderThan(zipDir, DAY_MS)
+        DocxCacheManager(docxCacheDir).prune()
         legacyDirs.forEach { it.deleteRecursively() }
-        context.cacheDir.listFiles()?.filter { it.isDirectory && it.name.startsWith("docx_media_") }?.forEach { it.deleteRecursively() }
+        context.cacheDir.listFiles()?.filter {
+            (it.isDirectory && it.name.startsWith("docx_media_")) ||
+                (it.isFile && it.name.endsWith(".tmp") && it.lastModified() < System.currentTimeMillis() - HOUR_MS)
+        }?.forEach { it.deleteRecursively() }
 
         // Over budget: drop the oldest extracted entries first.
         val limit = TOTAL_CACHE_MB * 1024L * 1024L
-        if (getTotalSizeBytes() > limit) {
-            val files = zipDir.listFiles()?.sortedBy { it.lastModified() }.orEmpty()
-            var size = getTotalSizeBytes()
+        var size = getTotalSizeBytes()
+        if (size > limit) {
+            val files = (zipDir.listFiles()?.toList().orEmpty() + docxCacheDir.listFiles()?.toList().orEmpty())
+                .sortedBy { it.lastModified() }
             for (f in files) {
                 if (size <= limit * 0.6) break
-                size -= f.length()
+                val removed = if (f.isDirectory) sizeOf(f) else f.length()
+                size -= removed
                 f.deleteRecursively()
             }
         }
@@ -97,12 +105,13 @@ class CacheManager private constructor(private val context: Context) {
     }
 
     fun getTotalSizeBytes(): Long = sizeOf(tempDir) + sizeOf(zipDir) + sizeOf(imgDir) +
-        (if (indexFile.exists()) indexFile.length() else 0L)
+        sizeOf(docxCacheDir) + (if (indexFile.exists()) indexFile.length() else 0L)
 
     fun getTotalSize(): String = formatSize(getTotalSizeBytes())
 
     fun getBreakdown(): Map<String, String> = mapOf(
         "Images" to formatSize(sizeOf(imgDir)),
+        "Documents" to formatSize(sizeOf(docxCacheDir)),
         "Archives" to formatSize(sizeOf(zipDir)),
         "Temp" to formatSize(sizeOf(tempDir)),
         "Index" to formatSize(if (indexFile.exists()) indexFile.length() else 0L)
@@ -112,6 +121,7 @@ class CacheManager private constructor(private val context: Context) {
         tempDir.deleteRecursively()
         zipDir.deleteRecursively()
         imgDir.deleteRecursively()
+        docxCacheDir.deleteRecursively()
         indexFile.delete()
         legacyDirs.forEach { it.deleteRecursively() }
         context.cacheDir.listFiles()?.filter { it.isDirectory && it.name.startsWith("docx_media_") }?.forEach { it.deleteRecursively() }

@@ -1,6 +1,8 @@
 package com.example.ui.preview.docx
 
 import com.example.core.format.DocxPreviewPolicy
+import com.example.core.format.LegacyDocExtractor
+import com.example.core.format.LegacyDocToDocxConverter
 import java.io.File
 import java.io.IOException
 import java.util.zip.ZipFile
@@ -20,16 +22,36 @@ class DocxDocumentLoader(private val cacheManager: DocxCacheManager) {
 
     fun prepare(source: File): PreparedDocument {
         if (!source.isFile || !source.canRead()) {
-            throw LoadException(FailureCode.MISSING_FILE, "The DOCX file is missing or cannot be read.")
+            throw LoadException(FailureCode.MISSING_FILE, "The Word document is missing or cannot be read.")
         }
         val sourceBytes = source.length()
-        if (sourceBytes <= 0L) throw LoadException(FailureCode.EMPTY_FILE, "The DOCX file is empty.")
+        if (sourceBytes <= 0L) throw LoadException(FailureCode.EMPTY_FILE, "The Word document is empty.")
         if (DocxPreviewPolicy.route(sourceBytes) is DocxPreviewPolicy.Route.LimitExceeded) {
-            throw LoadException(FailureCode.FILE_TOO_LARGE, "This DOCX exceeds the 25 MiB formatted-preview limit.")
+            throw LoadException(FailureCode.FILE_TOO_LARGE, "This Word document exceeds the 25 MiB formatted-preview limit.")
         }
 
-        val cached = runCatching { cacheManager.getOrCopy(source) }
-            .getOrElse { DocxCacheManager.CachedDocument(source, cacheHit = false) }
+        val isLegacyDoc = source.extension.equals("doc", ignoreCase = true) && !hasZipMagic(source)
+        val cached = if (isLegacyDoc || LegacyDocToDocxConverter.isLegacyWordBinary(source)) {
+            try {
+                cacheManager.getOrConvertLegacyDoc(source) { src, targetDocx ->
+                    LegacyDocToDocxConverter.convertToDocx(src, targetDocx)
+                }
+            } catch (encrypted: LegacyDocExtractor.EncryptedDocException) {
+                throw LoadException(
+                    FailureCode.INVALID_OR_ENCRYPTED_PACKAGE,
+                    encrypted.message ?: "This legacy .doc file is encrypted or password protected."
+                )
+            } catch (error: Exception) {
+                throw LoadException(
+                    FailureCode.INVALID_OR_ENCRYPTED_PACKAGE,
+                    error.message ?: "This legacy .doc file is damaged or cannot be parsed."
+                )
+            }
+        } else {
+            runCatching { cacheManager.getOrCopy(source) }
+                .getOrElse { DocxCacheManager.CachedDocument(source, cacheHit = false) }
+        }
+
         try {
             validatePackage(cached.file)
         } catch (error: LoadException) {
@@ -43,6 +65,13 @@ class DocxDocumentLoader(private val cacheManager: DocxCacheManager) {
             largeFileWarning = hasLargeFileWarning(sourceBytes)
         )
     }
+
+    private fun hasZipMagic(file: File): Boolean = runCatching {
+        if (!file.isFile || file.length() < 4L) return false
+        val head = ByteArray(4)
+        file.inputStream().use { it.read(head) } == 4 &&
+            head[0] == 0x50.toByte() && head[1] == 0x4B.toByte()
+    }.getOrDefault(false)
 
     private fun validatePackage(file: File) {
         try {

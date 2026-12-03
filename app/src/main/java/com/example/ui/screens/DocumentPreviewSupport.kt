@@ -231,6 +231,56 @@ internal val DocumentPreviewScript = """
         return p;
       }
 
+      // ---- Live continuous scroller synchronization ---------------------------------
+      var lastReportedScrollAt = 0;
+      var pendingScrollReportTimer = null;
+
+      function getScrollMetrics() {
+        var se = document.scrollingElement || document.documentElement || document.body;
+        var scrollTop = Math.max(window.scrollY || 0, se ? se.scrollTop : 0);
+        var docH = Math.max(
+          se ? se.scrollHeight : 0,
+          document.body ? document.body.scrollHeight : 0
+        );
+        var viewH = Math.max(1, window.innerHeight || (se ? se.clientHeight : 1) || 1);
+        var maxScroll = Math.max(0, docH - viewH);
+        var fraction = maxScroll > 0 ? Math.max(0, Math.min(1, scrollTop / maxScroll)) : 0;
+        var totalPages = Math.max(1, Math.ceil(docH / viewH));
+        var currentPage = Math.max(1, Math.min(totalPages, Math.floor(fraction * (totalPages - 1) + 1.0001)));
+        return { fraction: fraction, currentPage: currentPage, totalPages: totalPages, maxScroll: maxScroll };
+      }
+
+      function reportDocumentScrollProgress() {
+        if (!window.Android || !window.Android.onDocumentScrollProgress) return;
+        var m = getScrollMetrics();
+        window.Android.onDocumentScrollProgress(m.fraction, m.currentPage, m.totalPages);
+      }
+
+      function scheduleScrollReport() {
+        var now = Date.now();
+        if (now - lastReportedScrollAt >= 16) {
+          lastReportedScrollAt = now;
+          reportDocumentScrollProgress();
+          return;
+        }
+        if (pendingScrollReportTimer) return;
+        pendingScrollReportTimer = window.setTimeout(function () {
+          pendingScrollReportTimer = null;
+          lastReportedScrollAt = Date.now();
+          reportDocumentScrollProgress();
+        }, 16);
+      }
+
+      function scrollToDocumentFraction(fraction) {
+        var f = Math.max(0, Math.min(1, Number(fraction) || 0));
+        var m = getScrollMetrics();
+        if (m.maxScroll > 0) {
+          window.scrollTo({ left: window.scrollX || 0, top: m.maxScroll * f, behavior: 'instant' });
+        }
+        reportDocumentScrollProgress();
+        return f;
+      }
+
       function copyCode(button, codeElement) {
         var codeText = codeElement ? (codeElement.textContent || '') : '';
         if (window.Android && window.Android.copyToClipboard) {
@@ -281,26 +331,10 @@ internal val DocumentPreviewScript = """
 
       document.addEventListener('DOMContentLoaded', function () {
         decorateCodeBlocks();
-        var lastTapTime = 0;
-        var singleTapTimer = null;
-        document.addEventListener('click', function (event) {
-          var target = event.target && event.target.closest ? event.target.closest('button, a, input, textarea, select') : null;
-          if (target || !window.Android) return;
-          var now = Date.now();
-          if (now - lastTapTime < 280) {
-            lastTapTime = 0;
-            if (singleTapTimer) { clearTimeout(singleTapTimer); singleTapTimer = null; }
-            if (window.Android.onDocumentDoubleTap) window.Android.onDocumentDoubleTap();
-          } else {
-            lastTapTime = now;
-            if (singleTapTimer) clearTimeout(singleTapTimer);
-            singleTapTimer = setTimeout(function () {
-              singleTapTimer = null;
-              if (window.Android.onDocumentTap) window.Android.onDocumentTap();
-            }, 250);
-          }
-        });
+        reportDocumentScrollProgress();
       });
+      window.addEventListener('scroll', scheduleScrollReport, { passive: true });
+      window.addEventListener('resize', scheduleScrollReport, { passive: true });
     </script>
 """.trimIndent()
 

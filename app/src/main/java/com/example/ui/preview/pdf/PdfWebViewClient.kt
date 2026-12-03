@@ -68,7 +68,7 @@ internal class PdfWebViewClient(
         zoomSettleHandler.postDelayed({
             if (isActive()) {
                 view.evaluateJavascript(
-                    "if (window.setPdfRenderScale) setPdfRenderScale($newScale);",
+                    "if (window.syncPdfZoomAnchorSpace) syncPdfZoomAnchorSpace(); if (window.setPdfRenderScale) setPdfRenderScale($newScale);",
                     null
                 )
             }

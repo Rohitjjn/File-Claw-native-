@@ -12,7 +12,8 @@ internal class DocxJsBridge(
     private val onPageChanged: (page: Int, pages: Int) -> Unit,
     private val onProgress: (generation: Long, loadedBytes: Long, totalBytes: Long) -> Unit,
     private val onFailure: (generation: Long, code: String) -> Unit,
-    private val onSearch: (total: Int, current: Int, truncated: Boolean) -> Unit
+    private val onSearch: (total: Int, current: Int, truncated: Boolean) -> Unit,
+    private val onScrollProgress: (progress: Float, page: Int, pages: Int) -> Unit = { _, _, _ -> }
 ) {
     private val main = Handler(Looper.getMainLooper())
     private fun post(action: () -> Unit) = main.post { if (isCurrent()) action() }
@@ -51,6 +52,13 @@ internal class DocxJsBridge(
     @JavascriptInterface fun onSearchResults(payload: String) = post {
         val json = runCatching { JSONObject(payload) }.getOrNull() ?: return@post
         onSearch(json.optInt("total"), json.optInt("current"), json.optBoolean("truncated"))
+    }
+
+    @JavascriptInterface fun onScrollProgress(payload: String) = post {
+        val json = runCatching { JSONObject(payload) }.getOrNull() ?: return@post
+        val rawProgress = json.optDouble("progress", 0.0).toFloat()
+        val safeProgress = if (rawProgress.isNaN()) 0f else rawProgress.coerceIn(0f, 1f)
+        onScrollProgress(safeProgress, json.optInt("page", 1), json.optInt("pages", 1))
     }
 
 }

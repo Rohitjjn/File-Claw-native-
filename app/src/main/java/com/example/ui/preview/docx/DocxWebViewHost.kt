@@ -42,6 +42,7 @@ internal fun DocxWebViewHost(
     onZoom: (Float) -> Unit,
     onTap: () -> Unit,
     onCreated: (WebView?) -> Unit,
+    onScrollProgress: (Float, Int, Int) -> Unit = { _, _, _ -> },
     modifier: Modifier = Modifier
 ) {
     var searchCursor by remember(generation) { mutableStateOf(DocxSearchController.Cursor()) }
@@ -132,7 +133,8 @@ internal fun DocxWebViewHost(
                     onPageChanged = onPageChanged,
                     onProgress = { id, loaded, total -> if (id == generation) onProgress(id, loaded, total) },
                     onFailure = { id, code -> if (id == generation) onFailure(id, code) },
-                    onSearch = onSearch
+                    onSearch = onSearch,
+                    onScrollProgress = onScrollProgress
                 )
                 addJavascriptInterface(bridge, "DocxBridge")
                 webViewClient = DocxWebViewClient(
@@ -202,6 +204,7 @@ internal fun DocxWebViewHost(
             alive.set(false)
             onCreated(null)
             web.stopLoading()
+            web.clearHistory()
             web.removeJavascriptInterface("DocxBridge")
             web.destroy()
         }
