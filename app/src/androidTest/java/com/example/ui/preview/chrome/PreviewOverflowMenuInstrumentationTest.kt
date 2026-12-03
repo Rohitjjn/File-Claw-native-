@@ -34,7 +34,6 @@ class PreviewOverflowMenuInstrumentationTest {
                     actions = PreviewOverflowMenuActions(
                         share = {},
                         saveChanges = {},
-                        exportCopy = {},
                         jumpToPage = {},
                         openSystemViewer = {},
                         openOutline = {},

@@ -37,7 +37,6 @@ class PreviewScreenState {
     var showEditHistoryDialog by mutableStateOf(false)
     var showDiscardEditsDialog by mutableStateOf(false)
     var showSaveConfirmDialog by mutableStateOf(false)
-    var showEditSaveAsDialog by mutableStateOf(false)
     var viewerSyntaxTheme by mutableStateOf(ViewerSyntaxTheme.AUTO)
     var viewerFontSizeSp by mutableIntStateOf(16)
     var viewerZoomPercent by mutableIntStateOf(100)

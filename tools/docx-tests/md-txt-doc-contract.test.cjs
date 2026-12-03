@@ -59,3 +59,47 @@ test('Markdown and TXT previews wire 60fps double-tap zoom, live DocumentFastScr
   assert.match(vm, /EditCopyStorage\.resolveSaveDestination/);
   assert.match(dialogs, /EditCopyStorage\.isNonDestructiveCopyExtension/);
 });
+
+test('TXT edit tray excludes Bold and Italic while keeping Undo/Redo/Indent/History/Save', () => {
+  const tray = read('app/src/main/java/com/example/ui/preview/chrome/PreviewFloatingTray.kt');
+  const editBlockStart = tray.indexOf('PreviewTrayKind.MARKDOWN, PreviewTrayKind.TEXT -> if (state.isEditMode)');
+  const editBlockEnd = tray.indexOf('} else {', editBlockStart);
+  const editBlock = tray.slice(editBlockStart, editBlockEnd);
+
+  assert.match(editBlock, /if \(state\.kind == PreviewTrayKind\.MARKDOWN\)/);
+  assert.match(editBlock, /PreviewTrayAction\.BOLD/);
+  assert.match(editBlock, /PreviewTrayAction\.ITALIC/);
+  assert.match(editBlock, /PreviewTrayAction\.UNDO/);
+  assert.match(editBlock, /PreviewTrayAction\.REDO/);
+  assert.match(editBlock, /PreviewTrayAction\.INDENT/);
+  assert.match(editBlock, /PreviewTrayAction\.HISTORY/);
+  assert.match(editBlock, /PreviewTrayAction\.SAVE/);
+});
+
+test('overflow menu drops Export modified copy, hides Print on ZIP/archives, and deleteRecentFile resets all open aliases', () => {
+  const menu = read('app/src/main/java/com/example/ui/preview/chrome/PreviewOverflowMenu.kt');
+  const surface = read('app/src/main/java/com/example/ui/preview/viewers/PreviewScreenSurface.kt');
+  const vm = read('app/src/main/java/com/example/viewmodel/MainViewModel.kt');
+  const outline = read('app/src/main/java/com/example/ui/component/DocumentOutlineBottomSheet.kt');
+  const props = read('app/src/main/java/com/example/ui/component/FilePropertiesBottomSheet.kt');
+  const zip = read('app/src/main/java/com/example/ui/preview/viewers/ArchiveAndImagePreviews.kt');
+
+  assert.doesNotMatch(menu, /Export modified copy/);
+  assert.match(menu, /isPrintable: Boolean = true/);
+  assert.match(menu, /if \(isPrintable\)\s*\{\s*add\(MenuItemSpec\("Print \/ Export as PDF"/);
+  assert.match(surface, /isPrintable = fileState !is MainViewModel\.FileContentState\.ZipSuccess/);
+  assert.match(surface, /activeExt !in setOf\("zip"/);
+
+  assert.match(vm, /fun deleteRecentFile\(fileEntity: RecentFileEntity\)/);
+  assert.match(vm, /openFileJob\?\.cancel\(\)/);
+  assert.match(vm, /remove\("last_previewed_file_path"\)/);
+  assert.match(vm, /getAllRecentFilesDirect\(\)/);
+
+  assert.match(outline, /DocumentOutlineParser/);
+  assert.match(outline, /OutlineFilterPill/);
+  assert.match(props, /SectionLabel\("FORMAT DETAILS"\)/);
+  assert.match(props, /SectionLabel\("INTEGRITY & CHECKSUMS"\)/);
+  assert.match(zip, /summarizeArchive\(zipRoot\)/);
+  assert.match(zip, /UnfoldMore/);
+});
+

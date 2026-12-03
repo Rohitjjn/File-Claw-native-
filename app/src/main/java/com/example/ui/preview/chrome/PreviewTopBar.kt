@@ -77,6 +77,7 @@ fun PreviewHeader(
     isTextFile: Boolean,
     focusRequester: FocusRequester,
     modifier: Modifier = Modifier,
+    isPrintable: Boolean = true,
     onExpandedHeightPx: (Int) -> Unit = {}
 ) {
     val density = LocalDensity.current
@@ -146,6 +147,7 @@ fun PreviewHeader(
                                 isEditMode = state.isEditMode,
                                 hasOutline = hasOutline,
                                 isTextFile = isTextFile,
+                                isPrintable = isPrintable,
                                 actions = actions.menu
                             )
                         }

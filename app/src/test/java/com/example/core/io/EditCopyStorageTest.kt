@@ -129,4 +129,25 @@ class EditCopyStorageTest {
         assertFalse(target.isCopyFlow)
         assertEquals(jsonFile.canonicalPath, target.file.canonicalPath)
     }
+
+    @Test
+    fun workspaceRegistry_exposesFutureFormatSpecsWhenIncludedAndBuildsSourceLinkKeys() {
+        assertEquals(null, EditCopyStorage.workspaceSpecFor("docx", includeDisabled = false))
+        val futureWord = EditCopyStorage.workspaceSpecFor("docx", includeDisabled = true)
+        assertEquals(EditCopyStorage.WORD_FOLDER_NAME, futureWord?.folderName)
+        assertFalse(futureWord?.copyOnSaveEnabled == true)
+
+        val futureSpreadsheet = EditCopyStorage.workspaceSpecFor(".CSV", includeDisabled = true)
+        assertEquals(EditCopyStorage.SPREADSHEET_FOLDER_NAME, futureSpreadsheet?.folderName)
+
+        val activeMarkdown = EditCopyStorage.workspaceSpecFor("md")
+        assertEquals(EditCopyStorage.MD_FOLDER_NAME, activeMarkdown?.folderName)
+        assertTrue(activeMarkdown?.copyOnSaveEnabled == true)
+
+        val sampleFile = tempFolder.newFile("draft.md")
+        val keys = EditCopyStorage.sourceLinkKeys(sampleFile, "content://docs/123")
+        assertTrue(keys.contains("path:${sampleFile.canonicalPath}"))
+        assertTrue(keys.contains(sampleFile.canonicalPath))
+        assertTrue(keys.contains("uri:content://docs/123"))
+    }
 }

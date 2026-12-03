@@ -4,20 +4,47 @@ import com.example.core.security.PathGuard
 import java.io.File
 
 /**
- * Resolves non-destructive copy destinations for user-edited Markdown and TXT files.
+ * Future-proof non-destructive edit workspace coordinator.
  *
- * Edits from an external/original `.md` or `.txt` file never overwrite the original; instead, they
- * materialize a working copy inside `File Claw/Md Files` or `File Claw/Txt Files` and route
- * subsequent edits to that single working copy in place.
+ * Original files opened from user storage or content URIs are never overwritten when edited.
+ * Instead, each editable format family maps to an organized working-copy folder under
+ * `File Claw/` (`Md Files`, `Txt Files`, and pre-registered folders for future Word, Spreadsheet,
+ * and Code editors). Repeated edits against either the copy or the original always resolve to
+ * that single canonical working copy so folders stay clean and clutter-free.
  */
 object EditCopyStorage {
 
     val MARKDOWN_EXTENSIONS: Set<String> = setOf("md", "markdown", "mdown", "mkd", "mdx", "rmd")
     val COPY_MANAGED_TEXT_EXTENSIONS: Set<String> = setOf("txt")
+    val FUTURE_WORD_EXTENSIONS: Set<String> = setOf("docx", "docm", "dotx", "dotm", "doc")
+    val FUTURE_SPREADSHEET_EXTENSIONS: Set<String> = setOf("csv", "tsv", "psv")
+    val FUTURE_CODE_EXTENSIONS: Set<String> = setOf(
+        "json", "xml", "html", "htm", "js", "ts", "css", "yaml", "yml",
+        "ini", "conf", "sh", "py", "java", "kt", "c", "cpp", "h", "sql", "log"
+    )
 
     const val ROOT_FOLDER_NAME = "File Claw"
     const val MD_FOLDER_NAME = "Md Files"
     const val TXT_FOLDER_NAME = "Txt Files"
+    const val WORD_FOLDER_NAME = "Word Files"
+    const val SPREADSHEET_FOLDER_NAME = "Spreadsheets"
+    const val CODE_FOLDER_NAME = "Code & Data"
+
+    /** Declarative format policy so future editable formats plug in with zero per-screen branching. */
+    data class WorkspaceFormatSpec(
+        val id: String,
+        val folderName: String,
+        val extensions: Set<String>,
+        val copyOnSaveEnabled: Boolean
+    )
+
+    val REGISTERED_WORKSPACES: List<WorkspaceFormatSpec> = listOf(
+        WorkspaceFormatSpec("markdown", MD_FOLDER_NAME, MARKDOWN_EXTENSIONS, copyOnSaveEnabled = true),
+        WorkspaceFormatSpec("text", TXT_FOLDER_NAME, COPY_MANAGED_TEXT_EXTENSIONS, copyOnSaveEnabled = true),
+        WorkspaceFormatSpec("word", WORD_FOLDER_NAME, FUTURE_WORD_EXTENSIONS, copyOnSaveEnabled = false),
+        WorkspaceFormatSpec("spreadsheet", SPREADSHEET_FOLDER_NAME, FUTURE_SPREADSHEET_EXTENSIONS, copyOnSaveEnabled = false),
+        WorkspaceFormatSpec("code", CODE_FOLDER_NAME, FUTURE_CODE_EXTENSIONS, copyOnSaveEnabled = false)
+    )
 
     data class SaveTarget(
         val file: File,
@@ -26,37 +53,49 @@ object EditCopyStorage {
         val folderName: String?
     )
 
-    fun isNonDestructiveCopyExtension(extension: String): Boolean {
+    fun workspaceSpecFor(extension: String, includeDisabled: Boolean = false): WorkspaceFormatSpec? {
         val ext = extension.lowercase().trimStart('.')
-        return ext in MARKDOWN_EXTENSIONS || ext in COPY_MANAGED_TEXT_EXTENSIONS
-    }
-
-    fun folderNameForExtension(extension: String): String? {
-        val ext = extension.lowercase().trimStart('.')
-        return when {
-            ext in MARKDOWN_EXTENSIONS -> MD_FOLDER_NAME
-            ext in COPY_MANAGED_TEXT_EXTENSIONS -> TXT_FOLDER_NAME
-            else -> null
+        return REGISTERED_WORKSPACES.firstOrNull { spec ->
+            ext in spec.extensions && (includeDisabled || spec.copyOnSaveEnabled)
         }
     }
+
+    fun isNonDestructiveCopyExtension(extension: String): Boolean =
+        workspaceSpecFor(extension, includeDisabled = false) != null
+
+    fun folderNameForExtension(extension: String): String? =
+        workspaceSpecFor(extension, includeDisabled = false)?.folderName
 
     fun managedFolder(rootDir: File, extension: String): File? {
         val folderName = folderNameForExtension(extension) ?: return null
         return File(File(rootDir, ROOT_FOLDER_NAME), folderName)
     }
 
+    /** Stable preference lookup key combining canonical file path and optional content URI. */
+    fun sourceLinkKeys(file: File, sourceUri: String? = null): List<String> = buildList {
+        val canonical = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+        add("path:$canonical")
+        add(canonical)
+        if (!sourceUri.isNullOrBlank()) {
+            add("uri:$sourceUri")
+        }
+    }.distinct()
+
     fun isInsideManagedFolder(file: File, candidateRoots: List<File>): Boolean {
         val canonicalPath = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
+        val knownFolders = REGISTERED_WORKSPACES.map { it.folderName }.distinct()
         for (root in candidateRoots) {
-            val mdFolder = File(File(root, ROOT_FOLDER_NAME), MD_FOLDER_NAME)
-            val txtFolder = File(File(root, ROOT_FOLDER_NAME), TXT_FOLDER_NAME)
-            if (PathGuard.isInside(mdFolder, file) || PathGuard.isInside(txtFolder, file)) {
-                return true
+            val workspaceRoot = File(root, ROOT_FOLDER_NAME)
+            for (folderName in knownFolders) {
+                if (PathGuard.isInside(File(workspaceRoot, folderName), file)) {
+                    return true
+                }
             }
         }
         val normalized = canonicalPath.replace('\\', '/')
-        return normalized.contains("/$ROOT_FOLDER_NAME/$MD_FOLDER_NAME/") ||
-            normalized.contains("/$ROOT_FOLDER_NAME/$TXT_FOLDER_NAME/")
+        return knownFolders.any { folderName ->
+            normalized.contains("/$ROOT_FOLDER_NAME/$folderName/")
+        }
     }
 
     fun resolveSaveDestination(
@@ -70,7 +109,7 @@ object EditCopyStorage {
         val folderName = folderNameForExtension(normalizedExt)
             ?: return SaveTarget(sourceFile, isCopyFlow = false, createdNewCopy = false, folderName = null)
 
-        // Already editing a working copy inside File Claw/{Md Files, Txt Files}: update it in place.
+        // Already editing a working copy inside File Claw/<Format Folder>: update it in place.
         if (isInsideManagedFolder(sourceFile, preferredRoots)) {
             return SaveTarget(
                 file = sourceFile,

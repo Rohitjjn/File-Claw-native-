@@ -80,7 +80,6 @@ import androidx.compose.ui.semantics.contentDescription
 fun FilePreviewScreen(
     viewModel: MainViewModel,
     onBackClick: () -> Unit,
-    onNavigateToEditor: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val fileState by viewModel.currentFileState.collectAsState()
@@ -102,12 +101,6 @@ fun FilePreviewScreen(
 
     // HTML files are untrusted input: scripts stay off until the user opts in for this file.
     var htmlScriptsEnabled by remember(activeFile) { mutableStateOf(false) }
-
-    val canBeRenderedInWeb = remember(activeFile) {
-        val ext = activeFile?.extension?.lowercase().orEmpty()
-        ext in setOf("html", "htm", "js", "ts", "css", "xml", "txt", "json") ||
-            ext in com.example.core.io.EditCopyStorage.MARKDOWN_EXTENSIONS
-    }
 
 
     // Loop 14: PDF view rotation in 90-degree steps (toolbar Rotate button). Pure

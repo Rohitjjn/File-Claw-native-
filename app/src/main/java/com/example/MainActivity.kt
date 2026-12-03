@@ -99,7 +99,7 @@ class MainActivity : ComponentActivity() {
 
         val requestPermissionLauncher = registerForActivityResult(
             androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
-        ) { results ->
+        ) { _ ->
             _permissionCheckState.value = hasRequiredPermissions(this)
         }
 
@@ -378,10 +378,12 @@ class MainActivity : ComponentActivity() {
                             FilePreviewScreen(
                                 viewModel = mainViewModel,
                                 onBackClick = {
-                                    navController.popBackStack()
-                                },
-                                onNavigateToEditor = {
-                                    navController.navigate("editor")
+                                    if (!navController.popBackStack()) {
+                                        navController.navigate("home") {
+                                            popUpTo(navController.graph.id) { inclusive = true }
+                                            launchSingleTop = true
+                                        }
+                                    }
                                 }
                             )
                         }

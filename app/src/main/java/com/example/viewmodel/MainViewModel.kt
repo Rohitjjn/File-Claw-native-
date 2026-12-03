@@ -431,6 +431,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     private val _loadingFilePath = MutableStateFlow<String?>(null)
     val loadingFilePath: StateFlow<String?> = _loadingFilePath.asStateFlow()
+    private var openFileJob: kotlinx.coroutines.Job? = null
 
     // Navigation trigger event (prevents race conditions)
     sealed class NavigationEvent {
@@ -524,6 +525,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openFile(fileEntity: RecentFileEntity, archivePassword: String = "") {
+        openFileJob?.cancel()
         val loading = FileContentState.Loading(fileEntity)
         _currentFileState.value = loading
         _loadingFilePath.value = fileEntity.path
@@ -534,7 +536,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _navigationEvent.send(NavigationEvent.NavigateToPreview(loading))
         }
 
-        viewModelScope.launch(Dispatchers.IO) {
+        openFileJob = viewModelScope.launch(Dispatchers.IO) {
             try {
                 // Update last opened timestamp in database and retrieve stable DB ID
                 val existing = repository.getRecentFileByPath(fileEntity.path)
@@ -569,13 +571,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 }
                 val detection = FormatDetector.detect(file, file.name, sourceMime)
                 _currentFileState.value = buildContentState(file, finalEntity, detection, archivePassword, settingsState.value.defaultEncoding)
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: OutOfMemoryError) {
                 _currentFileState.value = FileContentState.Error("This file is too large to open in memory on this device.")
+                _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
             } catch (e: Exception) {
                 _currentFileState.value = FileContentState.Error("Failed to open file: ${e.message}")
-            } finally {
-                _loadingFilePath.value = null
                 _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
+            } finally {
+                if (_loadingFilePath.value == fileEntity.path) {
+                    _loadingFilePath.value = null
+                }
+                if (_currentFileState.value !is FileContentState.Idle &&
+                    _currentFileState.value !is FileContentState.Loading
+                ) {
+                    _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
+                }
             }
         }
     }
@@ -920,8 +932,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     ).distinctBy { it.absolutePath }
 
                     val linkPrefs = appContext.getSharedPreferences("edit_copy_links", android.content.Context.MODE_PRIVATE)
-                    val originalCanonical = runCatching { diskFile.canonicalPath }.getOrElse { diskFile.absolutePath }
-                    val linkedCopyPath = linkPrefs.getString(originalCanonical, null)
+                    val linkKeys = EditCopyStorage.sourceLinkKeys(diskFile, fileEntity.sourceUri)
+                    val linkedCopyPath = linkKeys.firstNotNullOfOrNull { key -> linkPrefs.getString(key, null) }
 
                     val target = EditCopyStorage.resolveSaveDestination(
                         sourceFile = diskFile,
@@ -933,7 +945,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
                     if (!EditCopyStorage.isInsideManagedFolder(diskFile, preferredRoots)) {
                         val copyCanonical = runCatching { target.file.canonicalPath }.getOrElse { target.file.absolutePath }
-                        linkPrefs.edit().putString(originalCanonical, copyCanonical).apply()
+                        linkPrefs.edit().apply {
+                            linkKeys.forEach { key -> putString(key, copyCanonical) }
+                            putString("copy_origin:$copyCanonical", fileEntity.path)
+                        }.apply()
                     }
 
                     val existingTarget = repository.getRecentFileByPath(target.file.absolutePath)
@@ -1081,15 +1096,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteRecentFile(fileEntity: RecentFileEntity) {
-        viewModelScope.launch(Dispatchers.IO) {
-            repository.removeRecentFileById(fileEntity.id)
-            // If the deleted file is currently open, reset to Idle
-            val currentState = _currentFileState.value
-            if (currentState is FileContentState.TextSuccess && currentState.file.id == fileEntity.id ||
-                currentState is FileContentState.CsvSuccess && currentState.file.id == fileEntity.id ||
-                currentState is FileContentState.ZipSuccess && currentState.file.id == fileEntity.id) {
-                _currentFileState.value = FileContentState.Idle
+        val targetCanonical = runCatching { File(fileEntity.path).canonicalPath }.getOrElse { fileEntity.path }
+        val activeFile = _currentFileState.value.fileOrNull
+        val activeCanonical = activeFile?.let { active ->
+            runCatching { File(active.path).canonicalPath }.getOrElse { active.path }
+        }
+        val matchesActive = activeFile != null && (
+            (fileEntity.id > 0 && activeFile.id == fileEntity.id) ||
+                activeFile.path == fileEntity.path ||
+                activeCanonical == targetCanonical ||
+                (!fileEntity.sourceUri.isNullOrBlank() && activeFile.sourceUri == fileEntity.sourceUri)
+            )
+        if (matchesActive) {
+            openFileJob?.cancel()
+            _isEditMode.value = false
+            _loadingFilePath.value = null
+            _currentFileState.value = FileContentState.Idle
+        }
+
+        val appPrefs = getApplication<Application>().getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+        val lastPath = appPrefs.getString("last_previewed_file_path", null)
+        if (lastPath != null) {
+            val lastCanonical = runCatching { File(lastPath).canonicalPath }.getOrElse { lastPath }
+            if (lastPath == fileEntity.path || lastCanonical == targetCanonical) {
+                appPrefs.edit().remove("last_previewed_file_path").apply()
             }
+        }
+
+        viewModelScope.launch(Dispatchers.IO) {
+            if (fileEntity.id > 0) {
+                repository.removeRecentFileById(fileEntity.id)
+            }
+            repository.removeRecentFileByPath(fileEntity.path)
+            if (targetCanonical != fileEntity.path) {
+                repository.removeRecentFileByPath(targetCanonical)
+            }
+            // Remove duplicate/alias entries stored via symlink paths (/sdcard vs /storage/emulated/0) or same sourceUri
+            val aliasRows = repository.getAllRecentFilesDirect().filter { row ->
+                val rowCanonical = runCatching { File(row.path).canonicalPath }.getOrElse { row.path }
+                (fileEntity.id > 0 && row.id == fileEntity.id) ||
+                    row.path == fileEntity.path ||
+                    rowCanonical == targetCanonical ||
+                    (!fileEntity.sourceUri.isNullOrBlank() && row.sourceUri == fileEntity.sourceUri)
+            }
+            aliasRows.forEach { row ->
+                repository.removeRecentFileById(row.id)
+                repository.removeRecentFileByPath(row.path)
+            }
+            _fileEvent.value = "Removed from history"
         }
     }
 
@@ -1177,12 +1231,41 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun deleteRecentFilesBatch(entities: List<RecentFileEntity>, deleteFromDisk: Boolean = false) {
+        val targetCanonicals = entities.map { entity ->
+            runCatching { File(entity.path).canonicalPath }.getOrElse { entity.path }
+        }.toSet()
+        val targetPaths = entities.map { it.path }.toSet()
+        val targetIds = entities.mapNotNull { it.id.takeIf { id -> id > 0 } }.toSet()
+
+        val activeFile = _currentFileState.value.fileOrNull
+        val activeCanonical = activeFile?.let { active ->
+            runCatching { File(active.path).canonicalPath }.getOrElse { active.path }
+        }
+        if (activeFile != null && (
+                (activeFile.id > 0 && activeFile.id in targetIds) ||
+                    activeFile.path in targetPaths ||
+                    activeCanonical in targetCanonicals
+                )
+        ) {
+            openFileJob?.cancel()
+            _isEditMode.value = false
+            _loadingFilePath.value = null
+            _currentFileState.value = FileContentState.Idle
+        }
+
+        val appPrefs = getApplication<Application>().getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+        val lastPath = appPrefs.getString("last_previewed_file_path", null)
+        if (lastPath != null) {
+            val lastCanonical = runCatching { File(lastPath).canonicalPath }.getOrElse { lastPath }
+            if (lastPath in targetPaths || lastCanonical in targetCanonicals) {
+                appPrefs.edit().remove("last_previewed_file_path").apply()
+            }
+        }
+
         viewModelScope.launch(Dispatchers.IO) {
-            val openFileId = _currentFileState.value.fileOrNull?.id
-            var resetOpen = false
             for (entity in entities) {
-                repository.removeRecentFileById(entity.id)
-                if (openFileId == entity.id) resetOpen = true
+                if (entity.id > 0) repository.removeRecentFileById(entity.id)
+                repository.removeRecentFileByPath(entity.path)
                 if (deleteFromDisk) {
                     val f = File(entity.path)
                     if (f.exists()) f.delete()
@@ -1191,8 +1274,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }
                 }
             }
-            if (resetOpen) {
-                _currentFileState.value = FileContentState.Idle
+            val aliasRows = repository.getAllRecentFilesDirect().filter { row ->
+                val rowCanonical = runCatching { File(row.path).canonicalPath }.getOrElse { row.path }
+                row.path in targetPaths || rowCanonical in targetCanonicals || row.id in targetIds
+            }
+            aliasRows.forEach { row ->
+                repository.removeRecentFileById(row.id)
+                repository.removeRecentFileByPath(row.path)
             }
             _fileEvent.value = if (deleteFromDisk) {
                 "Deleted ${entities.size} file(s) from device"

@@ -386,7 +386,7 @@ object FilePrintHelper {
                                     )
                                 }
                         }
-                        if (released) return@launch
+                        if (!released) {
                         val paragraphsHtml = if (extracted.paragraphs.isEmpty()) {
                             "<p>No text could be recovered within the DOCX recovery safety limits.</p>"
                         } else {
@@ -431,12 +431,11 @@ object FilePrintHelper {
                             }
                         }
                         tempWebView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
-                        if (!released) {
-                            android.widget.Toast.makeText(
-                                uiContext,
-                                "Printed with bounded text recovery ($reason)",
-                                android.widget.Toast.LENGTH_SHORT
-                            ).show()
+                        android.widget.Toast.makeText(
+                            uiContext,
+                            "Printed with bounded text recovery ($reason)",
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
                         }
                     }
                 }
@@ -605,10 +604,10 @@ object FilePrintHelper {
                     override fun onConsoleMessage(message: android.webkit.ConsoleMessage?): Boolean {
                         val level = message?.messageLevel()
                         if (level == android.webkit.ConsoleMessage.MessageLevel.ERROR) {
-                            val source = message?.sourceId()?.substringAfterLast('/')?.take(100).orEmpty()
+                            val source = message.sourceId()?.substringAfterLast('/')?.take(100).orEmpty()
                             android.util.Log.e(
                                 DocxPreviewDiagnostics.TAG,
-                                "mode=print javascript_console_error source=$source line=${message?.lineNumber()}"
+                                "mode=print javascript_console_error source=$source line=${message.lineNumber()}"
                             )
                         }
                         return true

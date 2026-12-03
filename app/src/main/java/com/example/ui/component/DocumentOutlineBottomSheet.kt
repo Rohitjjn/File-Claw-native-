@@ -3,20 +3,27 @@ package com.example.ui.component
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.Toc
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -29,27 +36,41 @@ data class HeadingItem(
 
 object DocumentOutlineParser {
     /**
-     * Parses document headings from markdown/text lines.
-     * Recognizes #, ##, ###, ####, etc., or standard title underlines (===, ---).
+     * Parses document headings from Markdown lines while skipping fenced code blocks so
+     * `# comments` inside code snippets do not pollute the outline.
      */
     fun parseHeadings(content: String): List<HeadingItem> {
         val lines = content.lines()
         val headings = mutableListOf<HeadingItem>()
+        var inFence = false
+        var fenceChar: Char? = null
 
         for (i in lines.indices) {
-            val line = lines[i].trim()
-            if (line.isEmpty()) continue
+            val raw = lines[i]
+            val line = raw.trim()
+
+            if (line.startsWith("```") || line.startsWith("~~~")) {
+                val marker = line[0]
+                if (!inFence) {
+                    inFence = true
+                    fenceChar = marker
+                } else if (fenceChar == marker) {
+                    inFence = false
+                    fenceChar = null
+                }
+                continue
+            }
+            if (inFence || line.isEmpty()) continue
 
             if (line.startsWith("#")) {
                 val level = line.takeWhile { it == '#' }.length
                 if (level in 1..6 && line.length > level && line[level] == ' ') {
-                    val title = line.substring(level).trim()
+                    val title = line.substring(level).replace(Regex("""\s+#+\s*$"""), "").trim()
                     if (title.isNotEmpty()) {
                         headings.add(HeadingItem(level = level, title = title, lineNumber = i + 1))
                     }
                 }
-            } else if (i + 1 < lines.size) {
-                // Check setext-style underline
+            } else if (i + 1 < lines.size && !line.startsWith(">") && !line.startsWith("-") && !line.startsWith("*")) {
                 val nextLine = lines[i + 1].trim()
                 if (nextLine.length >= 3 && nextLine.all { it == '=' }) {
                     headings.add(HeadingItem(level = 1, title = line, lineNumber = i + 1))
@@ -75,183 +96,430 @@ fun DocumentOutlineBottomSheet(
     val headings = remember(documentContent) {
         DocumentOutlineParser.parseHeadings(documentContent)
     }
+    var searchQuery by remember(documentContent) { mutableStateOf("") }
+    var selectedLevelFilter by remember(documentContent) { mutableStateOf<Int?>(null) }
+
+    val availableLevels = remember(headings) {
+        headings.map { it.level.coerceAtMost(3) }.distinct().sorted()
+    }
+
+    val filteredHeadings = remember(headings, searchQuery, selectedLevelFilter) {
+        headings.filter { item ->
+            val matchesLevel = when (selectedLevelFilter) {
+                null -> true
+                3 -> item.level >= 3
+                else -> item.level == selectedLevelFilter
+            }
+            val matchesQuery = searchQuery.isBlank() ||
+                item.title.contains(searchQuery.trim(), ignoreCase = true)
+            matchesLevel && matchesQuery
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
         dragHandle = {
-            BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
+            BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f))
         },
-        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+        containerColor = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
         modifier = modifier.testTag("document_outline_bottom_sheet")
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 24.dp)
+                .padding(bottom = 20.dp)
         ) {
-            // Header
+            // Editorial Header
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.Toc,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(24.dp)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Column {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                        modifier = Modifier.size(44.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.Toc,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Table of Contents",
-                            fontSize = 18.sp,
+                            text = "Document Outline",
+                            style = MaterialTheme.typography.titleMedium,
                             fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = documentTitle,
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
 
+                if (headings.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.padding(end = 4.dp)
+                    ) {
+                        Text(
+                            text = "${headings.size} sections",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        )
+                    }
+                }
+
                 IconButton(
                     onClick = onDismissRequest,
-                    modifier = Modifier.size(32.dp)
+                    modifier = Modifier.minimumInteractiveComponentSize()
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,
                         contentDescription = "Close outline",
-                        modifier = Modifier.size(18.dp)
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
-
             if (headings.isEmpty()) {
+                Spacer(modifier = Modifier.height(16.dp))
                 Surface(
-                    shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)),
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp)
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 12.dp)
                 ) {
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
                         modifier = Modifier.padding(24.dp)
                     ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Outlined.Toc,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
                         Text(
                             text = "No Headings Found",
                             fontSize = 15.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Add markdown headings (# Heading 1, ## Heading 2) to generate an interactive outline.",
-                            fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                            textAlign = androidx.compose.ui.text.style.TextAlign.Center
+                            text = "Add Markdown headings (# Title, ## Section) to navigate sections here.",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                            textAlign = TextAlign.Center
                         )
                     }
                 }
             } else {
-                Text(
-                    text = "${headings.size} sections in document",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(bottom = 8.dp)
-                )
+                Spacer(modifier = Modifier.height(14.dp))
 
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 420.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(headings) { item ->
-                        val indentDp = ((item.level - 1) * 16).dp
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = if (item.level == 1) 0.5f else 0.25f),
-                            border = BorderStroke(
-                                1.dp,
-                                MaterialTheme.colorScheme.outline.copy(alpha = if (item.level == 1) 0.35f else 0.15f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(start = indentDp)
-                                .clickable {
-                                    onSelectHeading(item.lineNumber)
-                                    onDismissRequest()
-                                }
+                // Filter bar for quick navigation in large Markdown files
+                if (headings.size >= 4) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(44.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 12.dp)
                         ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        text = "Jump to section...",
+                                        fontSize = 13.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                                    )
+                                }
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = { searchQuery = it },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontSize = 13.sp
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
+                            if (searchQuery.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { searchQuery = "" },
+                                    modifier = Modifier.size(32.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Clear,
+                                        contentDescription = "Clear filter",
+                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+                }
+
+                // Level filter pills when document uses multiple heading tiers
+                if (availableLevels.size > 1) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlineFilterPill(
+                            label = "All (${headings.size})",
+                            selected = selectedLevelFilter == null,
+                            onClick = { selectedLevelFilter = null }
+                        )
+                        availableLevels.forEach { tier ->
+                            val count = if (tier == 3) {
+                                headings.count { it.level >= 3 }
+                            } else {
+                                headings.count { it.level == tier }
+                            }
+                            val tierLabel = if (tier == 3) "H3+ ($count)" else "H$tier ($count)"
+                            OutlineFilterPill(
+                                label = tierLabel,
+                                selected = selectedLevelFilter == tier,
+                                onClick = {
+                                    selectedLevelFilter = if (selectedLevelFilter == tier) null else tier
+                                }
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                }
+
+                if (filteredHeadings.isEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = "No matching headings for \"${searchQuery.trim()}\".",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.padding(20.dp)
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        items(filteredHeadings, key = { "${it.lineNumber}_${it.level}_${it.title}" }) { item ->
+                            val effectiveIndentTier = (item.level - 1).coerceIn(0, 3)
+                            val indentDp = (effectiveIndentTier * 14).dp
+                            val isPrimaryHeading = item.level == 1
+                            val badgeContainer = when (item.level) {
+                                1 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                2 -> MaterialTheme.colorScheme.secondary.copy(alpha = 0.18f)
+                                else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+                            }
+                            val badgeContent = when (item.level) {
+                                1 -> MaterialTheme.colorScheme.primary
+                                2 -> MaterialTheme.colorScheme.secondary
+                                else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                            }
+
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .padding(start = indentDp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Surface(
-                                        shape = RoundedCornerShape(4.dp),
-                                        color = when (item.level) {
-                                            1 -> MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
-                                            2 -> Color(0xFFE5A93C).copy(alpha = 0.2f)
-                                            else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f)
-                                        }
-                                    ) {
-                                        Text(
-                                            text = "H${item.level}",
-                                            fontSize = 10.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = when (item.level) {
-                                                1 -> MaterialTheme.colorScheme.primary
-                                                2 -> Color(0xFFE5A93C)
-                                                else -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f)
-                                            },
-                                            modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                        )
-                                    }
-
-                                    Spacer(modifier = Modifier.width(8.dp))
-
-                                    Text(
-                                        text = item.title,
-                                        fontSize = if (item.level == 1) 14.sp else 13.sp,
-                                        fontWeight = if (item.level == 1) FontWeight.Bold else FontWeight.Normal,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
+                                if (effectiveIndentTier > 0) {
+                                    Box(
+                                        modifier = Modifier
+                                            .width(2.dp)
+                                            .height(30.dp)
+                                            .background(
+                                                MaterialTheme.colorScheme.outline,
+                                                RoundedCornerShape(1.dp)
+                                            )
                                     )
+                                    Spacer(modifier = Modifier.width(8.dp))
                                 }
 
-                                Text(
-                                    text = "L${item.lineNumber}",
-                                    fontSize = 11.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-                                    fontWeight = FontWeight.Medium,
-                                    modifier = Modifier.padding(start = 8.dp)
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isPrimaryHeading) {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f)
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.34f)
+                                    },
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isPrimaryHeading) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                        } else {
+                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                        }
+                                    ),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .defaultMinSize(minHeight = 48.dp)
+                                        .clickable {
+                                            onSelectHeading(item.lineNumber)
+                                            onDismissRequest()
+                                        }
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(6.dp),
+                                            color = badgeContainer
+                                        ) {
+                                            Text(
+                                                text = "H${item.level}",
+                                                fontSize = 10.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = badgeContent,
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                                            )
+                                        }
+
+                                        Spacer(modifier = Modifier.width(10.dp))
+
+                                        Text(
+                                            text = item.title,
+                                            fontSize = when (item.level) {
+                                                1 -> 14.sp
+                                                2 -> 13.5.sp
+                                                else -> 13.sp
+                                            },
+                                            fontWeight = when (item.level) {
+                                                1 -> FontWeight.Bold
+                                                2 -> FontWeight.SemiBold
+                                                else -> FontWeight.Normal
+                                            },
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.weight(1f)
+                                        )
+
+                                        Spacer(modifier = Modifier.width(8.dp))
+
+                                        Surface(
+                                            shape = RoundedCornerShape(8.dp),
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.7f)
+                                        ) {
+                                            Text(
+                                                text = "Ln ${item.lineNumber}",
+                                                fontSize = 10.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                                modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                            )
+                                        }
+
+                                        Spacer(modifier = Modifier.width(4.dp))
+
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
                 }
             }
+        }
+    }
+}
+
+@Composable
+private fun OutlineFilterPill(
+    label: String,
+    selected: Boolean,
+    onClick: () -> Unit
+) {
+    Surface(
+        shape = RoundedCornerShape(18.dp),
+        color = if (selected) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        },
+        border = BorderStroke(
+            1.dp,
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+        ),
+        modifier = Modifier
+            .defaultMinSize(minHeight = 34.dp)
+            .clickable(onClick = onClick)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+        ) {
+            Text(
+                text = label,
+                fontSize = 12.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+            )
         }
     }
 }

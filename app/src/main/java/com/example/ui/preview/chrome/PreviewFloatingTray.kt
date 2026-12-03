@@ -13,20 +13,21 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.outlined.FormatIndentIncrease
+import androidx.compose.material.icons.automirrored.outlined.RotateRight
+import androidx.compose.material.icons.automirrored.outlined.Toc
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.filled.History
-import androidx.compose.material.icons.filled.MenuBook
-import androidx.compose.material.icons.filled.Redo
-import androidx.compose.material.icons.filled.Undo
+import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.FormatLineSpacing
-import androidx.compose.material.icons.outlined.FormatIndentIncrease
 import androidx.compose.material.icons.outlined.Image
-import androidx.compose.material.icons.automirrored.outlined.Toc
 import androidx.compose.material.icons.outlined.Print
-import androidx.compose.material.icons.outlined.RotateRight
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.*
@@ -107,14 +108,14 @@ fun PreviewFloatingTray(
                     when (state.kind) {
                         PreviewTrayKind.PDF -> {
                             PagePill(state, onAction)
-                            TrayIcon(Icons.Outlined.RotateRight, "Switch portrait/landscape", PreviewTrayAction.ROTATE, onAction)
+                            TrayIcon(Icons.AutoMirrored.Outlined.RotateRight, "Switch portrait/landscape", PreviewTrayAction.ROTATE, onAction)
                             TrayIcon(Icons.Outlined.Search, "Find in document", PreviewTrayAction.FIND, onAction, state.isSearchOpen)
                             TrayIcon(Icons.Outlined.Print, "Print or Save as PDF", PreviewTrayAction.PRINT, onAction)
                             TrayIcon(Icons.Outlined.Share, "Share PDF", PreviewTrayAction.SHARE, onAction)
                         }
                         PreviewTrayKind.DOCX -> {
                             PagePill(state, onAction)
-                            TrayIcon(Icons.Outlined.RotateRight, "Switch portrait/landscape", PreviewTrayAction.ROTATE, onAction)
+                            TrayIcon(Icons.AutoMirrored.Outlined.RotateRight, "Switch portrait/landscape", PreviewTrayAction.ROTATE, onAction)
                             TrayIcon(Icons.Outlined.Search, "Find in document", PreviewTrayAction.FIND, onAction, state.isSearchOpen)
                             TrayIcon(Icons.Outlined.Print, "Print document", PreviewTrayAction.PRINT, onAction)
                             TrayIcon(Icons.Default.Edit, "Edit", PreviewTrayAction.EDIT_DOCUMENT, onAction)
@@ -131,14 +132,16 @@ fun PreviewFloatingTray(
                             TrayIcon(Icons.Outlined.Share, "Share image", PreviewTrayAction.SHARE, onAction)
                         }
                         PreviewTrayKind.MARKDOWN, PreviewTrayKind.TEXT -> if (state.isEditMode) {
-                            TrayIcon(Icons.Default.Undo, "Undo", PreviewTrayAction.UNDO, onAction, enabled = state.hasUndo)
-                            TrayIcon(Icons.Default.Redo, "Redo", PreviewTrayAction.REDO, onAction, enabled = state.hasRedo)
-                            TrayIcon(Icons.Outlined.FormatIndentIncrease, "Indent", PreviewTrayAction.INDENT, onAction)
-                            TrayIcon(Icons.Default.FormatBold, "Bold", PreviewTrayAction.BOLD, onAction)
-                            TrayIcon(Icons.Default.FormatItalic, "Italic", PreviewTrayAction.ITALIC, onAction)
+                            TrayIcon(Icons.AutoMirrored.Filled.Undo, "Undo", PreviewTrayAction.UNDO, onAction, enabled = state.hasUndo)
+                            TrayIcon(Icons.AutoMirrored.Filled.Redo, "Redo", PreviewTrayAction.REDO, onAction, enabled = state.hasRedo)
+                            TrayIcon(Icons.AutoMirrored.Outlined.FormatIndentIncrease, "Indent", PreviewTrayAction.INDENT, onAction)
+                            if (state.kind == PreviewTrayKind.MARKDOWN) {
+                                TrayIcon(Icons.Default.FormatBold, "Bold", PreviewTrayAction.BOLD, onAction)
+                                TrayIcon(Icons.Default.FormatItalic, "Italic", PreviewTrayAction.ITALIC, onAction)
+                            }
                             TrayIcon(Icons.Default.History, "Edit history", PreviewTrayAction.HISTORY, onAction, enabled = state.hasUndo)
                             ClaudeActionPill(
-                                icon = Icons.Default.MenuBook,
+                                icon = Icons.Default.Save,
                                 label = "Save",
                                 action = PreviewTrayAction.SAVE,
                                 onAction = onAction,
@@ -208,7 +211,7 @@ private fun PagePill(state: PreviewTrayState, onAction: (PreviewTrayAction) -> U
         modifier = Modifier.clickable { onAction(PreviewTrayAction.JUMP_PAGE) }
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
-            Icon(Icons.Default.MenuBook, "Page indicator", modifier = Modifier.size(16.dp), tint = Color.Black)
+            Icon(Icons.Outlined.Description, "Page indicator", modifier = Modifier.size(16.dp), tint = Color.Black)
             Spacer(Modifier.width(6.dp))
             Text("${state.currentPage} / ${if (state.kind == PreviewTrayKind.DOCX) "≈" else ""}${state.pageCount.coerceAtLeast(1)}", fontSize = 12.sp, color = Color.Black)
         }

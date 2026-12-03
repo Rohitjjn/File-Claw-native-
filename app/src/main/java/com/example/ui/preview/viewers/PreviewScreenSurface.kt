@@ -380,7 +380,6 @@ internal fun PreviewScreenSurface(
                     menu = PreviewOverflowMenuActions(
                         share = { if (!isEditMode) activeFile?.let { shareFile(context, File(it.path), if (fileState is MainViewModel.FileContentState.DocxSuccess) "docx" else it.extension) } },
                         saveChanges = { if (hasUnsavedEdits) screenState.showSaveConfirmDialog = true else viewModel.exitEditMode() },
-                        exportCopy = { screenState.showEditSaveAsDialog = true },
                         jumpToPage = { screenState.showJumpDialog = true },
                         openSystemViewer = { activeFile?.let { openPdfInBrowser(context, File(it.path)) } },
                         openOutline = { screenState.showOutlineBottomSheet = true },
@@ -415,6 +414,13 @@ internal fun PreviewScreenSurface(
                 isDocx = fileState is MainViewModel.FileContentState.DocxSuccess,
                 hasOutline = activeFile?.extension?.lowercase() in EditCopyStorage.MARKDOWN_EXTENSIONS && !isEditMode,
                 isTextFile = activeFile?.extension?.lowercase() in setOf("txt", "md", "markdown", "json", "xml", "html", "htm", "js", "ts", "css", "log", "yaml", "yml", "ini", "conf", "sh", "py", "java", "kt", "c", "cpp", "h", "sql", "csv", "tsv"),
+                isPrintable = fileState !is MainViewModel.FileContentState.ZipSuccess &&
+                    fileState !is MainViewModel.FileContentState.ArchivePasswordRequired &&
+                    fileState !is MainViewModel.FileContentState.MediaSuccess &&
+                    fileState !is MainViewModel.FileContentState.SqliteSuccess &&
+                    fileState !is MainViewModel.FileContentState.FontSuccess &&
+                    fileState !is MainViewModel.FileContentState.Model3dSuccess &&
+                    activeExt !in setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "cbz", "jar", "apk", "aab"),
                 focusRequester = searchFieldFocusRequester,
                 modifier = Modifier.align(Alignment.TopCenter),
                 onExpandedHeightPx = { measuredHeaderHeightPx = it }
@@ -438,7 +444,6 @@ internal fun PreviewScreenSurface(
             showDiscard = screenState.showDiscardEditsDialog,
             showSave = screenState.showSaveConfirmDialog,
             showHistory = screenState.showEditHistoryDialog,
-            showExport = screenState.showEditSaveAsDialog,
             viewerTheme = screenState.viewerSyntaxTheme,
             viewerFontSizeSp = screenState.viewerFontSizeSp,
             viewerZoomPercent = screenState.viewerZoomPercent,
@@ -491,9 +496,7 @@ internal fun PreviewScreenSurface(
                 editUndoStack.push(screenState.editTextValue)
                 editRedoStack.clear()
                 screenState.editTextValue = restored
-            },
-            dismissExport = { screenState.showEditSaveAsDialog = false },
-            exportCopy = { name -> activeFile?.let { viewModel.exportCopy(it, name, screenState.editTextValue.text); screenState.showEditSaveAsDialog = false } }
+            }
         )
     )
 }

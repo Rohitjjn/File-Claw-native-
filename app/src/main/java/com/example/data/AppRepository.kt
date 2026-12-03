@@ -42,6 +42,10 @@ class AppRepository(
         return recentFileDao.getRecentFileByPath(path)
     }
 
+    suspend fun getAllRecentFilesDirect(): List<RecentFileEntity> {
+        return recentFileDao.getAllRecentFilesDirect()
+    }
+
     suspend fun removeRecentFileById(id: Int) {
         recentFileDao.deleteRecentFileById(id)
     }

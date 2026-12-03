@@ -152,6 +152,15 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.FolderZip
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.UnfoldLess
+import androidx.compose.material.icons.filled.UnfoldMore
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Search
+import androidx.compose.material.icons.outlined.WarningAmber
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -167,186 +176,412 @@ fun ZipPreview(
     onZipEntryClick: (FileManager.ZipNode, String) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    // Keep list state
     val listState = rememberSaveable(saver = LazyListState.Saver) {
         LazyListState()
     }
+    var entryFilter by remember(zipRoot) { mutableStateOf("") }
+    var expandAllOverride by remember(zipRoot) { mutableStateOf<Boolean?>(null) }
 
-    // Automatically expand the root ZIP node if not expanded
     LaunchedEffect(zipRoot) {
         if (!expandedPaths.contains("")) {
             onToggleExpand("")
         }
     }
 
-    Column(modifier = modifier) {
-        // ZIP info row banner
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)
-        ) {
-            Surface(
-                shape = RoundedCornerShape(4.dp),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                modifier = Modifier.padding(end = 12.dp)
-            ) {
-                Text(
-                    text = fileEntity.extension.uppercase(),
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-                )
-            }
-            Text(
-                text = "${formatFileSize(fileEntity.size)} • Modified ${formatElapsedTime(fileEntity.lastOpened)}",
-                fontSize = 12.sp,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f)
-            )
-            Spacer(modifier = Modifier.weight(1f))
-            Text(
-                text = "Read-only",
-                fontSize = 11.sp,
-                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f),
-                fontWeight = FontWeight.Bold
-            )
+    val archiveStats = remember(zipRoot) { summarizeArchive(zipRoot) }
+    val effectiveExpandedPaths = remember(zipRoot, expandedPaths, expandAllOverride) {
+        when (expandAllOverride) {
+            true -> collectAllDirectoryPaths(zipRoot)
+            false -> setOf("")
+            null -> expandedPaths
         }
+    }
 
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
+    val nodesList = remember(zipRoot, effectiveExpandedPaths, entryFilter) {
+        val out = mutableListOf<NodeWithDepth>()
+        val trimmed = entryFilter.trim()
+        if (trimmed.isNotEmpty()) {
+            collectMatchingFiles(zipRoot, trimmed, out)
+        } else {
+            buildNodesList(zipRoot, 0, effectiveExpandedPaths, out)
+        }
+        out
+    }
 
+    Column(modifier = modifier.fillMaxSize()) {
         LazyColumn(
             state = listState,
             modifier = Modifier
                 .weight(1f)
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(4.dp)
+                .fillMaxWidth(),
+            contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 28.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            // Nested Header card
-            item(contentType = "ZipHeader") {
-                ClaudeCard {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            shape = RoundedCornerShape(8.dp),
-                            color = Color(0xFFFBF0EC),
-                            modifier = Modifier.size(45.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.Folder,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
+            item(contentType = "ZipSummaryCard") {
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(modifier = Modifier.padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Default.FolderZip,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = zipRoot.name,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "${archiveStats.fileCount} files · ${archiveStats.folderCount} folders · ${formatFileSize(archiveStats.totalUncompressedBytes)} extracted",
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                                )
+                            }
+                            Surface(
+                                shape = RoundedCornerShape(8.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            ) {
+                                Text(
+                                    text = fileEntity.extension.uppercase().ifEmpty { "ARCHIVE" },
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
                         }
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column {
-                            Text(
-                                text = zipRoot.name,
-                                fontSize = 15.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            val totalFilesCount = countTotalFiles(zipRoot)
-                            Text(
-                                text = "$totalFilesCount files • ${formatFileSize(fileEntity.size)} uncompressed",
-                                fontSize = 12.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                            )
+
+                        Spacer(modifier = Modifier.height(12.dp))
+
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(42.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.padding(horizontal = 12.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Search,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                        if (entryFilter.isEmpty()) {
+                                            Text(
+                                                text = "Filter entries...",
+                                                fontSize = 12.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                                            )
+                                        }
+                                        androidx.compose.foundation.text.BasicTextField(
+                                            value = entryFilter,
+                                            onValueChange = { entryFilter = it },
+                                            singleLine = true,
+                                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                fontSize = 12.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            ),
+                                            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                    }
+                                    if (entryFilter.isNotEmpty()) {
+                                        IconButton(
+                                            onClick = { entryFilter = "" },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Clear,
+                                                contentDescription = "Clear filter",
+                                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                                modifier = Modifier.size(15.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (archiveStats.folderCount > 0 && entryFilter.isBlank()) {
+                                val allExpanded = expandAllOverride == true
+                                Surface(
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                    modifier = Modifier
+                                        .height(42.dp)
+                                        .clickable { expandAllOverride = !allExpanded }
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.padding(horizontal = 10.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (allExpanded) Icons.Default.UnfoldLess else Icons.Default.UnfoldMore,
+                                            contentDescription = if (allExpanded) "Collapse all folders" else "Expand all folders",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text(
+                                            text = if (allExpanded) "Collapse" else "Expand",
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
-                Spacer(modifier = Modifier.height(16.dp))
             }
 
-            // Recursive flat structure listing to handle animations correctly in LazyColumn
-            val nodesList = mutableListOf<NodeWithDepth>()
-            buildNodesList(zipRoot, 0, expandedPaths, nodesList)
-
-            items(nodesList, key = { it.node.path + "_" + it.depth }, contentType = { "ZipNode" }) { (node, depth) ->
-                val isExpanded = expandedPaths.contains(node.path)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .animateItemPlacement()
-                        .clickable {
-                            if (node.isDirectory) {
-                                onToggleExpand(node.path)
-                            } else {
-                                onZipEntryClick(node, "")
-                            }
-                        }
-                        .padding(start = (depth * 20).dp, top = 6.dp, bottom = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (node.isDirectory) {
-                        Icon(
-                            imageVector = if (isExpanded) Icons.Default.KeyboardArrowDown else Icons.Default.KeyboardArrowRight,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Icon(
-                            imageVector = Icons.Outlined.Folder,
-                            contentDescription = "Folder",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
+            if (nodesList.isEmpty()) {
+                item(contentType = "ZipEmptyState") {
+                    Surface(
+                        shape = RoundedCornerShape(16.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
                         Text(
-                            text = node.name,
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            text = if (entryFilter.isNotBlank()) {
+                                "No files inside archive match \"${entryFilter.trim()}\"."
+                            } else {
+                                "This archive is empty."
+                            },
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            modifier = Modifier.padding(20.dp)
                         )
-                    } else {
-                        Spacer(modifier = Modifier.width(24.dp)) // indentation padding
-                        Icon(
-                            imageVector = Icons.Outlined.InsertDriveFile,
-                            contentDescription = "File",
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
+                    }
+                }
+            } else {
+                items(nodesList, key = { it.node.path + "_" + it.depth }, contentType = { "ZipNode" }) { (node, depth) ->
+                    val isExpanded = effectiveExpandedPaths.contains(node.path)
+                    val indentDp = (depth.coerceAtMost(5) * 16).dp
+                    val entryExt = node.name.substringAfterLast('.', "").lowercase()
+
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = if (node.isDirectory) {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
+                        border = BorderStroke(
+                            1.dp,
+                            MaterialTheme.colorScheme.outline.copy(alpha = if (node.isDirectory) 0.7f else 0.5f)
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = indentDp)
+                            .animateItemPlacement()
+                            .defaultMinSize(minHeight = 48.dp)
+                            .clickable {
+                                if (node.isDirectory) {
+                                    expandAllOverride = null
+                                    onToggleExpand(node.path)
+                                } else {
+                                    onZipEntryClick(node, "")
+                                }
+                            }
+                    ) {
                         Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(
-                                text = node.name,
-                                fontSize = 13.sp,
-                                color = MaterialTheme.colorScheme.onSurface,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = formatFileSize(node.size),
-                                fontSize = 11.sp,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                            )
+                            if (node.isDirectory) {
+                                Icon(
+                                    imageVector = if (isExpanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                    contentDescription = if (isExpanded) "Collapse folder" else "Expand folder",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Icon(
+                                    imageVector = Icons.Outlined.Folder,
+                                    contentDescription = "Folder",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Text(
+                                    text = node.name,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.surface
+                                ) {
+                                    Text(
+                                        text = "${node.children.size}",
+                                        fontSize = 11.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                                        modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                    )
+                                }
+                            } else {
+                                FileIcon(extension = entryExt, size = 28)
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = node.name,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val subLabel = if (entryFilter.isNotBlank() && node.path.contains('/')) {
+                                        node.path.substringBeforeLast('/')
+                                    } else {
+                                        "${entryExt.uppercase().ifEmpty { "FILE" }} · ${formatFileSize(node.size)}"
+                                    }
+                                    Text(
+                                        text = subLabel,
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (node.unsafe) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.WarningAmber,
+                                        contentDescription = "Unsafe entry",
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                } else {
+                                    Surface(
+                                        shape = RoundedCornerShape(8.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                    ) {
+                                        Text(
+                                            text = formatFileSize(node.size),
+                                            fontSize = 10.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+                                            modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                                        contentDescription = "Open entry",
+                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
             }
         }
+        Spacer(modifier = Modifier.navigationBarsPadding())
     }
 }
 
 data class NodeWithDepth(val node: FileManager.ZipNode, val depth: Int)
 
-fun countTotalFiles(root: FileManager.ZipNode): Int {
-    var count = 0
-    fun traverse(node: FileManager.ZipNode) {
-        if (!node.isDirectory) {
-            count++
+private data class ArchiveSummary(
+    val fileCount: Int,
+    val folderCount: Int,
+    val totalUncompressedBytes: Long
+)
+
+private fun summarizeArchive(root: FileManager.ZipNode): ArchiveSummary {
+    var files = 0
+    var folders = 0
+    var bytes = 0L
+    val stack = ArrayDeque<FileManager.ZipNode>()
+    root.children.forEach { stack.addLast(it) }
+    while (stack.isNotEmpty()) {
+        val current = stack.removeLast()
+        if (current.isDirectory) {
+            folders++
+            current.children.forEach { stack.addLast(it) }
+        } else {
+            files++
+            bytes += current.size.coerceAtLeast(0L)
         }
-        node.children.forEach { traverse(it) }
     }
-    traverse(root)
-    return count
+    return ArchiveSummary(files, folders, bytes)
 }
+
+private fun collectAllDirectoryPaths(root: FileManager.ZipNode): Set<String> {
+    val result = mutableSetOf("")
+    val stack = ArrayDeque<FileManager.ZipNode>()
+    stack.addLast(root)
+    while (stack.isNotEmpty()) {
+        val current = stack.removeLast()
+        if (current.isDirectory) {
+            result.add(current.path)
+            current.children.forEach { stack.addLast(it) }
+        }
+    }
+    return result
+}
+
+private fun collectMatchingFiles(
+    root: FileManager.ZipNode,
+    query: String,
+    result: MutableList<NodeWithDepth>
+) {
+    val stack = ArrayDeque<FileManager.ZipNode>()
+    root.children.asReversed().forEach { stack.addLast(it) }
+    while (stack.isNotEmpty()) {
+        val current = stack.removeLast()
+        if (current.isDirectory) {
+            current.children.asReversed().forEach { stack.addLast(it) }
+        } else if (current.name.contains(query, ignoreCase = true) || current.path.contains(query, ignoreCase = true)) {
+            result.add(NodeWithDepth(current, 0))
+        }
+    }
+}
+
+fun countTotalFiles(root: FileManager.ZipNode): Int = summarizeArchive(root).fileCount
 
 fun buildNodesList(
     node: FileManager.ZipNode,
@@ -354,7 +589,6 @@ fun buildNodesList(
     expandedPaths: Set<String>,
     result: MutableList<NodeWithDepth>
 ) {
-    // We omit the root node itself since it is already rendered in the beautiful header card!
     if (node.path.isNotEmpty()) {
         result.add(NodeWithDepth(node, currentDepth))
     }
@@ -392,13 +626,6 @@ fun ImagePreview(
         pageCount = { imageFiles.size }
     )
 
-    val currentFile = imageFiles.getOrNull(pagerState.currentPage) ?: java.io.File(fileEntity.path)
-
-    // The history save requirement "history me sirf folder save kro or path me last previewed pictures jis per click krne per us folder ki last dekhi hue image lload ho"
-    // Since MainViewModel automatically saves the file when openFile is called, we don't need to save every swipe to the history,
-    // but the user says "path me last previewed pictures jis per click krne per us folder ki last dekhi hue image lload ho"
-    // So maybe we can trigger a history update when the page settles, updating the same DB record?
-    // For now, let's just show the images. We can use a LaunchedEffect to update history silently if needed.
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(pagerState.currentPage) {
         if (pagerState.currentPage != initialIndex) {

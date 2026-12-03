@@ -38,7 +38,6 @@ data class PreviewDialogState(
     val showDiscard: Boolean,
     val showSave: Boolean,
     val showHistory: Boolean,
-    val showExport: Boolean,
     val viewerTheme: ViewerSyntaxTheme,
     val viewerFontSizeSp: Int,
     val viewerZoomPercent: Int,
@@ -66,9 +65,7 @@ data class PreviewDialogActions(
     val dismissSave: () -> Unit,
     val saveDraft: () -> Unit,
     val dismissHistory: () -> Unit,
-    val restoreHistory: (TextFieldValue) -> Unit,
-    val dismissExport: () -> Unit,
-    val exportCopy: (String) -> Unit
+    val restoreHistory: (TextFieldValue) -> Unit
 )
 
 /** Callback-driven preview dialog host; all navigation and persistence stay in the route. */
@@ -205,27 +202,6 @@ fun PreviewDialogHost(state: PreviewDialogState, actions: PreviewDialogActions) 
     }
     if (state.showHistory) {
         EditHistoryDialog(entries = state.history, onDismissRequest = actions.dismissHistory, onRestore = actions.restoreHistory)
-    }
-    if (state.showExport && file != null) {
-        val defaultName = remember(file.name) {
-            val dot = file.name.lastIndexOf('.')
-            if (dot > 0) file.name.substring(0, dot) + "_copy." + file.extension else file.name + "_copy"
-        }
-        var name by remember(file.path) { mutableStateOf(defaultName) }
-        AlertDialog(
-            onDismissRequest = actions.dismissExport,
-            title = { Text("Export Modified Copy", fontWeight = FontWeight.Bold) },
-            text = {
-                Column {
-                    Text("Atomically save your edits into a new copy without overwriting the original:", fontSize = 13.sp)
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(name, { name = it }, singleLine = true, label = { Text("File Name") }, modifier = Modifier.fillMaxWidth())
-                }
-            },
-            dismissButton = { TextButton(actions.dismissExport) { Text("Cancel") } },
-            confirmButton = { Button(onClick = { if (name.isNotBlank()) actions.exportCopy(name.trim()) }) { Text("Export Copy") } },
-            shape = MaterialTheme.shapes.large
-        )
     }
 }
 

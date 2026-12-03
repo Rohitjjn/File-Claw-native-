@@ -19,14 +19,13 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.platform.testTag
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.automirrored.outlined.Toc
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.filled.Share
-import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material.icons.outlined.FormatLineSpacing
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Palette
 import androidx.compose.material.icons.outlined.Print
@@ -55,7 +54,6 @@ const val PREVIEW_OVERFLOW_MENU_TEST_TAG = "preview_overflow_menu"
 data class PreviewOverflowMenuActions(
     val share: () -> Unit,
     val saveChanges: () -> Unit,
-    val exportCopy: () -> Unit,
     val jumpToPage: () -> Unit,
     val openSystemViewer: () -> Unit,
     val openOutline: () -> Unit,
@@ -104,7 +102,8 @@ fun PreviewOverflowMenu(
     isEditMode: Boolean,
     hasOutline: Boolean,
     isTextFile: Boolean,
-    actions: PreviewOverflowMenuActions
+    actions: PreviewOverflowMenuActions,
+    isPrintable: Boolean = true
 ) {
     if (!expanded) return
     val typography = MaterialTheme.typography
@@ -113,10 +112,9 @@ fun PreviewOverflowMenu(
         add(MenuItemSpec("Share file", Icons.Default.Share, actions.share))
         if (isEditMode) {
             add(MenuItemSpec("Save changes", Icons.Default.Save, actions.saveChanges, emphasized = true))
-            add(MenuItemSpec("Export modified copy…", Icons.Outlined.DriveFileMove, actions.exportCopy))
         }
         if (isPdf || isDocx) {
-            add(MenuItemSpec("Go to Page", Icons.Outlined.InsertDriveFile, actions.jumpToPage))
+            add(MenuItemSpec("Go to Page", Icons.AutoMirrored.Outlined.InsertDriveFile, actions.jumpToPage))
             if (isPdf) add(MenuItemSpec("Open in System Viewer", Icons.Outlined.Language, actions.openSystemViewer))
         }
         if (hasOutline) add(MenuItemSpec("Document Outline", Icons.AutoMirrored.Outlined.Toc, actions.openOutline))
@@ -124,7 +122,9 @@ fun PreviewOverflowMenu(
             add(MenuItemSpec("Viewer Appearance", Icons.Outlined.Palette, actions.openAppearance))
             add(MenuItemSpec("Go to Line...", Icons.Outlined.FormatLineSpacing, actions.goToLine))
         }
-        add(MenuItemSpec("Print / Export as PDF", Icons.Outlined.Print, actions.printOrExport))
+        if (isPrintable) {
+            add(MenuItemSpec("Print / Export as PDF", Icons.Outlined.Print, actions.printOrExport))
+        }
         add(MenuItemSpec("Properties", Icons.Outlined.Info, actions.properties))
         add(MenuItemSpec("Remove from history", Icons.Default.Delete, actions.removeFromHistory))
     }

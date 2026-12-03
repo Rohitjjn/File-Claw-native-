@@ -24,6 +24,9 @@ interface RecentFileDao {
     @Query("SELECT * FROM recent_files WHERE path = :path LIMIT 1")
     suspend fun getRecentFileByPath(path: String): RecentFileEntity?
 
+    @Query("SELECT * FROM recent_files")
+    suspend fun getAllRecentFilesDirect(): List<RecentFileEntity>
+
     @Query("DELETE FROM recent_files")
     suspend fun clearAllRecentFiles()
 
