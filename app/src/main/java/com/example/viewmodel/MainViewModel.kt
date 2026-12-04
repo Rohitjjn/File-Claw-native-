@@ -85,6 +85,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         return _favoritePaths.value.contains(path)
     }
 
+    private fun loadFileManagerMaximized(): Boolean {
+        val prefs = getApplication<Application>().getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_FILE_MANAGER_MAXIMIZED, false)
+    }
+
+    private val _isFileManagerMaximized = MutableStateFlow(loadFileManagerMaximized())
+    val isFileManagerMaximized: StateFlow<Boolean> = _isFileManagerMaximized.asStateFlow()
+
+    fun setFileManagerMaximized(maximized: Boolean) {
+        _isFileManagerMaximized.value = maximized
+        val prefs = getApplication<Application>().getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+        prefs.edit().putBoolean(KEY_FILE_MANAGER_MAXIMIZED, maximized).apply()
+    }
+
+    private val _fileManagerRouteStack = MutableStateFlow<List<com.example.ui.filemanager.FileManagerRoute>>(
+        listOf(com.example.ui.filemanager.FileManagerRoute.Dashboard)
+    )
+    val fileManagerRouteStack: StateFlow<List<com.example.ui.filemanager.FileManagerRoute>> =
+        _fileManagerRouteStack.asStateFlow()
+
+    fun updateFileManagerRouteStack(stack: List<com.example.ui.filemanager.FileManagerRoute>) {
+        _fileManagerRouteStack.value = stack.ifEmpty {
+            listOf(com.example.ui.filemanager.FileManagerRoute.Dashboard)
+        }
+    }
+
     private fun loadSearchTermsHistory() {
         val prefs = getApplication<Application>().getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
         val historyStr = prefs.getString("search_terms_history", "") ?: ""
@@ -1516,5 +1542,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         /** Existing PPTX base64 transport cap. DOCX has its own explicit preview policy. */
         const val MAX_WEB_DOCUMENT_BYTES = 25L * 1024 * 1024
+
+        const val KEY_FILE_MANAGER_MAXIMIZED = "file_manager_maximized"
     }
 }

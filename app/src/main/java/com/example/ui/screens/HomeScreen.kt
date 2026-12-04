@@ -1,8 +1,12 @@
 package com.example.ui.screens
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -80,10 +84,13 @@ fun HomeScreen(
     val isInitialized by viewModel.isInitialized.collectAsState()
     val loadingFilePathState = viewModel.loadingFilePath.collectAsState()
     val settings by viewModel.settingsState.collectAsState()
+    val isFileManagerMaximized by viewModel.isFileManagerMaximized.collectAsState()
+    val fileManagerRouteStack by viewModel.fileManagerRouteStack.collectAsState()
 
     var isSearchActive by rememberSaveable { mutableStateOf(false) }
     var isGridView by rememberSaveable { mutableStateOf(false) }
     var showFavoritesOnly by rememberSaveable { mutableStateOf(false) }
+    var selectedDrawerTab by rememberSaveable { mutableIntStateOf(0) }
     val searchFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(isSearchActive) {
@@ -106,52 +113,73 @@ fun HomeScreen(
         }
     }
 
-    ModalNavigationDrawer(
-        drawerState = drawerState,
-        modifier = modifier.testTag("home_screen"),
-        drawerContent = {
-            HomeSidebarDrawer(
-                files = files,
-                historyLimit = settings.historyLimit,
-                loadingFilePath = loadingFilePathState.value,
-                onOpenFile = { file ->
-                    coroutineScope.launch {
-                        drawerState.close()
-                        viewModel.openFile(file)
-                    }
-                },
-                onOpenDiskFile = { diskFile ->
-                    coroutineScope.launch {
-                        drawerState.close()
-                        viewModel.openFile(
-                            RecentFileEntity(
-                                name = diskFile.name,
-                                path = diskFile.absolutePath,
-                                extension = diskFile.extension,
-                                size = diskFile.length(),
-                                lastOpened = System.currentTimeMillis()
-                            )
-                        )
-                    }
-                },
-                onRemoveRecent = { viewModel.deleteRecentFile(it) },
-                onImportClick = { pickerLauncher.launch(arrayOf("*/*")) },
-                onSearchClick = {
-                    coroutineScope.launch {
-                        drawerState.close()
-                        onNavigateToSearch()
-                    }
-                },
-                onSettingsClick = {
-                    coroutineScope.launch {
-                        drawerState.close()
-                        onNavigateToSettings()
-                    }
-                },
-                viewModel = viewModel
-            )
+    val maxProgress by animateFloatAsState(
+        targetValue = if (isFileManagerMaximized) 1f else 0f,
+        animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
+        label = "fm_maximize_progress"
+    )
+
+    val minimizeToOpenSidebar: () -> Unit = {
+        coroutineScope.launch {
+            selectedDrawerTab = 1
+            drawerState.snapTo(DrawerValue.Open)
+            viewModel.setFileManagerMaximized(false)
         }
+    }
+
+    BackHandler(enabled = isFileManagerMaximized) {
+        minimizeToOpenSidebar()
+    }
+
+    BoxWithConstraints(
+        modifier = modifier
+            .fillMaxSize()
+            .testTag("home_screen")
     ) {
+        val fullWidth = maxWidth
+        val drawerTargetWidth = minOf(316.dp, fullWidth)
+
+        ModalNavigationDrawer(
+            drawerState = drawerState,
+            gesturesEnabled = !isFileManagerMaximized && maxProgress == 0f,
+            drawerContent = {
+                HomeSidebarDrawer(
+                    selectedDrawerTab = selectedDrawerTab,
+                    onSelectDrawerTab = { selectedDrawerTab = it },
+                    files = files,
+                    historyLimit = settings.historyLimit,
+                    loadingFilePath = loadingFilePathState.value,
+                    onOpenFile = { file ->
+                        coroutineScope.launch {
+                            if (!isFileManagerMaximized) {
+                                drawerState.close()
+                            }
+                            viewModel.openFile(file)
+                        }
+                    },
+                    onRemoveRecent = { viewModel.deleteRecentFile(it) },
+                    onImportClick = { pickerLauncher.launch(arrayOf("*/*")) },
+                    onSearchClick = {
+                        coroutineScope.launch {
+                            drawerState.close()
+                            onNavigateToSearch()
+                        }
+                    },
+                    onSettingsClick = {
+                        coroutineScope.launch {
+                            drawerState.close()
+                            onNavigateToSettings()
+                        }
+                    },
+                    onMaximizeFileManager = {
+                        selectedDrawerTab = 1
+                        viewModel.setFileManagerMaximized(true)
+                    },
+                    fileManagerRouteStack = fileManagerRouteStack,
+                    onFileManagerRouteStackChange = { viewModel.updateFileManagerRouteStack(it) }
+                )
+            }
+        ) {
         Scaffold(
             topBar = {
                 if (isSearchActive) {
@@ -622,23 +650,55 @@ fun HomeScreen(
                 }
             }
         }
+        }
+
+        if (maxProgress > 0.005f) {
+            val currentWidth = androidx.compose.ui.unit.lerp(drawerTargetWidth, fullWidth, maxProgress)
+            val endCorner = androidx.compose.ui.unit.lerp(18.dp, 0.dp, maxProgress)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = 0.24f * maxProgress))
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(topEnd = endCorner, bottomEnd = endCorner),
+                    color = MaterialTheme.colorScheme.background,
+                    shadowElevation = (6f * (1f - maxProgress * 0.5f)).dp,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .width(currentWidth)
+                        .fillMaxHeight()
+                ) {
+                    com.example.ui.filemanager.FileManagerWorkspace(
+                        routeStack = fileManagerRouteStack,
+                        onRouteStackChange = { viewModel.updateFileManagerRouteStack(it) },
+                        isMaximized = true,
+                        onToggleMaximize = minimizeToOpenSidebar,
+                        onOpenFileEntity = { entity -> viewModel.openFile(entity) },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+        }
     }
 }
 
 @Composable
 private fun HomeSidebarDrawer(
+    selectedDrawerTab: Int,
+    onSelectDrawerTab: (Int) -> Unit,
     files: List<RecentFileEntity>,
     historyLimit: Int,
     loadingFilePath: String?,
     onOpenFile: (RecentFileEntity) -> Unit,
-    onOpenDiskFile: (java.io.File) -> Unit,
     onRemoveRecent: (RecentFileEntity) -> Unit,
     onImportClick: () -> Unit,
     onSearchClick: () -> Unit,
     onSettingsClick: () -> Unit,
-    viewModel: MainViewModel
+    onMaximizeFileManager: () -> Unit,
+    fileManagerRouteStack: List<com.example.ui.filemanager.FileManagerRoute>,
+    onFileManagerRouteStackChange: (List<com.example.ui.filemanager.FileManagerRoute>) -> Unit
 ) {
-    var selectedDrawerTab by remember { mutableIntStateOf(0) }
 
     ModalDrawerSheet(
         drawerContainerColor = MaterialTheme.colorScheme.surface,
@@ -725,10 +785,10 @@ private fun HomeSidebarDrawer(
                         .padding(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    listOf("Recent", "Device Files").forEachIndexed { index, label ->
+                    listOf("Recent", "File System").forEachIndexed { index, label ->
                         val selected = selectedDrawerTab == index
                         Surface(
-                            onClick = { selectedDrawerTab = index },
+                            onClick = { onSelectDrawerTab(index) },
                             shape = RoundedCornerShape(9.dp),
                             color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
                             shadowElevation = if (selected) 1.dp else 0.dp,
@@ -834,50 +894,53 @@ private fun HomeSidebarDrawer(
                     }
                 }
             } else {
-                val rootDir = android.os.Environment.getExternalStorageDirectory()
-                FileTreeComponent(
-                    rootDir = rootDir,
-                    onFileClick = onOpenDiskFile,
-                    viewModel = viewModel,
+                com.example.ui.filemanager.FileManagerWorkspace(
+                    routeStack = fileManagerRouteStack,
+                    onRouteStackChange = onFileManagerRouteStackChange,
+                    isMaximized = false,
+                    onToggleMaximize = onMaximizeFileManager,
+                    onOpenFileEntity = { entity -> onOpenFile(entity) },
                     modifier = Modifier.weight(1f)
                 )
             }
 
-            HorizontalDivider(
-                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
-                modifier = Modifier.padding(vertical = 10.dp)
-            )
+            if (selectedDrawerTab == 0) {
+                HorizontalDivider(
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(vertical = 10.dp)
+                )
 
-            // Clean Footer Row with Settings shortcut
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
-                    .clickable(onClick = onSettingsClick)
-                    .padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Outlined.Settings,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                        modifier = Modifier.size(18.dp)
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+                // Clean Footer Row with Settings shortcut (only shown on Recent tab)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .clickable(onClick = onSettingsClick)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            imageVector = Icons.Outlined.Settings,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = "Settings",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
                     Text(
-                        text = "Settings",
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = "v1.4.0",
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
                     )
                 }
-                Text(
-                    text = "v1.4.0",
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-                )
             }
         }
     }

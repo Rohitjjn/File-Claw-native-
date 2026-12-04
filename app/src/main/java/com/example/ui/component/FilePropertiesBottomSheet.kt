@@ -24,6 +24,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material3.*
@@ -59,7 +60,8 @@ import java.util.zip.ZipFile
 internal data class MinimalFileMeta(
     val primaryFactLabel: String,
     val primaryFactValue: String,
-    val isWorkingCopy: Boolean
+    val isWorkingCopy: Boolean,
+    val computedSizeBytes: Long? = null
 )
 
 /**
@@ -205,11 +207,28 @@ fun FilePropertiesBottomSheet(
                             verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            FileIcon(
-                                extension = ext,
-                                size = 38,
-                                isSample = fileEntity.isSample
-                            )
+                            if (file.isDirectory) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(38.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Folder,
+                                        contentDescription = "Folder",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            } else {
+                                FileIcon(
+                                    extension = ext,
+                                    size = 38,
+                                    isSample = fileEntity.isSample
+                                )
+                            }
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -226,7 +245,11 @@ fun FilePropertiesBottomSheet(
                                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                                 ) {
                                     Text(
-                                        text = spec?.displayName ?: "${ext.uppercase().ifEmpty { "File" }} Document",
+                                        text = if (file.isDirectory) {
+                                            "Folder"
+                                        } else {
+                                            spec?.displayName ?: "${ext.uppercase().ifEmpty { "File" }} Document"
+                                        },
                                         fontSize = 12.sp,
                                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
                                         maxLines = 1,
@@ -291,7 +314,7 @@ fun FilePropertiesBottomSheet(
                             ) {
                                 MinimalMetricColumn(
                                     label = "Size",
-                                    value = formatFileSize(fileEntity.size),
+                                    value = formatFileSize(meta.computedSizeBytes ?: fileEntity.size),
                                     modifier = Modifier.weight(1f)
                                 )
                                 Box(
@@ -433,8 +456,22 @@ private fun loadMinimalFileMeta(
     val isWorkingCopy = EditCopyStorage.isInsideManagedFolder(file, emptyList())
     var factLabel = "Format"
     var factValue = ext.uppercase().ifEmpty { "FILE" }
+    var computedSize: Long? = null
 
-    if (file.exists() && file.isFile) {
+    if (file.exists() && file.isDirectory) {
+        val children = file.listFiles()?.filter { !it.name.startsWith(".") }.orEmpty()
+        factLabel = "Contains"
+        factValue = "${children.size} ${if (children.size == 1) "item" else "items"}"
+        computedSize = runCatching {
+            var sum = 0L
+            var scanned = 0
+            file.walkTopDown().maxDepth(4).forEach { node ->
+                if (scanned++ > 4000) return@forEach
+                if (node.isFile) sum += node.length()
+            }
+            sum
+        }.getOrNull()
+    } else if (file.exists() && file.isFile) {
         when {
             ext == "pdf" || kind == FileKind.PDF -> {
                 val pages = runCatching {
@@ -491,7 +528,8 @@ private fun loadMinimalFileMeta(
     return MinimalFileMeta(
         primaryFactLabel = factLabel,
         primaryFactValue = factValue,
-        isWorkingCopy = isWorkingCopy
+        isWorkingCopy = isWorkingCopy,
+        computedSizeBytes = computedSize
     )
 }
 

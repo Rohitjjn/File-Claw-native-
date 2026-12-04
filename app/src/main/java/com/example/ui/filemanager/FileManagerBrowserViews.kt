@@ -1,0 +1,909 @@
+package com.example.ui.filemanager
+
+import android.graphics.Bitmap
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.grid.GridCells
+import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
+import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.Sort
+import androidx.compose.material.icons.automirrored.outlined.ViewList
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.Collections
+import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.DeleteSweep
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Key
+import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.Photo
+import androidx.compose.material.icons.outlined.Refresh
+import androidx.compose.material.icons.outlined.SelectAll
+import androidx.compose.material.icons.outlined.Videocam
+import androidx.compose.material.icons.outlined.Visibility
+import androidx.compose.material.icons.outlined.VisibilityOff
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
+import com.example.core.filemanager.FileManagerRepository
+import com.example.ui.component.formatFileSize
+import java.io.File
+
+@Composable
+fun FileManagerSubHeader(
+    title: String,
+    subtitle: String? = null,
+    onBack: () -> Unit,
+    isMaximized: Boolean,
+    isSelectionMode: Boolean = false,
+    selectedCount: Int = 0,
+    onClearSelection: (() -> Unit)? = null,
+    onSelectAll: (() -> Unit)? = null,
+    sortOption: FileSortOption? = null,
+    onSortChange: ((FileSortOption) -> Unit)? = null,
+    isGridView: Boolean? = null,
+    onToggleGrid: (() -> Unit)? = null,
+    showHiddenFiles: Boolean? = null,
+    onToggleHidden: (() -> Unit)? = null,
+    onNewFolder: (() -> Unit)? = null,
+    onEmptyTrash: (() -> Unit)? = null,
+    onBrowseToAddSafe: (() -> Unit)? = null,
+    onOpenSafeShortcut: (() -> Unit)? = null,
+    onLockSafe: (() -> Unit)? = null,
+    onChangeSafePin: (() -> Unit)? = null,
+    onRefresh: (() -> Unit)? = null
+) {
+    var headerMenuExpanded by remember { mutableStateOf(false) }
+    val showSelectionHeader = isSelectionMode && selectedCount > 0
+
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (isMaximized) 4.dp else 0.dp, vertical = 2.dp)
+        ) {
+            // Left: Back or Clear Selection
+            IconButton(
+                onClick = {
+                    if (showSelectionHeader && onClearSelection != null) {
+                        onClearSelection()
+                    } else {
+                        onBack()
+                    }
+                },
+                modifier = Modifier
+                    .align(Alignment.CenterStart)
+                    .size(48.dp)
+                    .testTag("fm_sub_back_button")
+            ) {
+                Icon(
+                    imageVector = if (showSelectionHeader) Icons.Default.Close else Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = if (showSelectionHeader) "Clear selection" else "Back",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+
+            // Center: File/Folder Title + Subtitle
+            Column(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 54.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
+            ) {
+                Text(
+                    text = if (showSelectionHeader) "$selectedCount selected" else title,
+                    fontSize = if (isMaximized) 16.5.sp else 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                if (!showSelectionHeader && !subtitle.isNullOrBlank()) {
+                    Text(
+                        text = subtitle,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                        textAlign = TextAlign.Center,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            // Right: Select All ONLY when >=1 item selected; otherwise single 3-dot menu containing all options
+            Box(modifier = Modifier.align(Alignment.CenterEnd)) {
+                if (showSelectionHeader) {
+                    if (onSelectAll != null) {
+                        IconButton(
+                            onClick = onSelectAll,
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("fm_select_all_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.SelectAll,
+                                contentDescription = "Select all",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(21.dp)
+                            )
+                        }
+                    }
+                } else {
+                    val hasAnyMenuAction = onNewFolder != null ||
+                        onToggleGrid != null ||
+                        onToggleHidden != null ||
+                        onSortChange != null ||
+                        onEmptyTrash != null ||
+                        onBrowseToAddSafe != null ||
+                        onOpenSafeShortcut != null ||
+                        onLockSafe != null ||
+                        onChangeSafePin != null ||
+                        onRefresh != null
+                    if (hasAnyMenuAction) {
+                        IconButton(
+                            onClick = { headerMenuExpanded = true },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("fm_header_more_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.MoreVert,
+                                contentDescription = "Folder options",
+                                tint = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        DropdownMenu(
+                            expanded = headerMenuExpanded,
+                            onDismissRequest = { headerMenuExpanded = false }
+                        ) {
+                            if (onNewFolder != null) {
+                                DropdownMenuItem(
+                                    text = { Text("New folder") },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        headerMenuExpanded = false
+                                        onNewFolder()
+                                    }
+                                )
+                            }
+                            if (onToggleGrid != null && isGridView != null) {
+                                DropdownMenuItem(
+                                    text = { Text(if (isGridView) "List view" else "Grid view") },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (isGridView) Icons.AutoMirrored.Outlined.ViewList else Icons.Outlined.GridView,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        headerMenuExpanded = false
+                                        onToggleGrid()
+                                    }
+                                )
+                            }
+                            if (onToggleHidden != null && showHiddenFiles != null) {
+                                DropdownMenuItem(
+                                    text = { Text(if (showHiddenFiles) "Hide hidden files" else "Show hidden files") },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (showHiddenFiles) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
+                                            contentDescription = null,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        headerMenuExpanded = false
+                                        onToggleHidden()
+                                    }
+                                )
+                            }
+                            if (onBrowseToAddSafe != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Add files to Safe") },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        headerMenuExpanded = false
+                                        onBrowseToAddSafe()
+                                    }
+                                )
+                            }
+                            if (onChangeSafePin != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Change Safe PIN") },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        headerMenuExpanded = false
+                                        onChangeSafePin()
+                                    }
+                                )
+                            }
+                            if (onLockSafe != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Lock Private Safe") },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        headerMenuExpanded = false
+                                        onLockSafe()
+                                    }
+                                )
+                            }
+                            if (onOpenSafeShortcut != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Private Safe") },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        headerMenuExpanded = false
+                                        onOpenSafeShortcut()
+                                    }
+                                )
+                            }
+                            if (onEmptyTrash != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Empty Trash", color = Color(0xFFC62828)) },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = Color(0xFFC62828), modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        headerMenuExpanded = false
+                                        onEmptyTrash()
+                                    }
+                                )
+                            }
+                            if (onRefresh != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Refresh") },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    },
+                                    onClick = {
+                                        headerMenuExpanded = false
+                                        onRefresh()
+                                    }
+                                )
+                            }
+                            if (onSortChange != null && sortOption != null) {
+                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                FileSortOption.entries.forEach { option ->
+                                    val selected = option == sortOption
+                                    DropdownMenuItem(
+                                        text = {
+                                            Text(
+                                                text = "Sort: ${option.label}",
+                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                            )
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = if (selected) Icons.Default.Check else Icons.AutoMirrored.Outlined.Sort,
+                                                contentDescription = null,
+                                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        },
+                                        onClick = {
+                                            headerMenuExpanded = false
+                                            onSortChange(option)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalDivider(
+            thickness = 0.8.dp,
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+        )
+    }
+}
+
+@Composable
+fun PhotoAlbumsView(
+    albums: List<PhotoAlbum>,
+    totalPhotos: Int,
+    isLoading: Boolean,
+    isMaximized: Boolean,
+    onBack: () -> Unit,
+    onRefresh: () -> Unit,
+    onOpenAllPhotos: () -> Unit,
+    onOpenAlbum: (PhotoAlbum) -> Unit
+) {
+    val context = LocalContext.current
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        FileManagerSubHeader(
+            title = "Photo Albums",
+            subtitle = "${albums.size} albums · $totalPhotos photos",
+            onBack = onBack,
+            isMaximized = isMaximized,
+            onRefresh = onRefresh
+        )
+
+        when {
+            isLoading -> LoadingFileManagerState("Loading photo albums…")
+            albums.isEmpty() -> EmptyFileManagerState(
+                icon = Icons.Outlined.Photo,
+                title = "No photos found",
+                subtitle = "Grant media access or save images on your device to see them organized into albums."
+            )
+            else -> {
+                val columns = if (isMaximized) 3 else 2
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(columns),
+                    contentPadding = PaddingValues(if (isMaximized) 14.dp else 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxSize()
+                ) {
+                    item(key = "all_photos_shortcut") {
+                        val firstCover = albums.first()
+                        Surface(
+                            onClick = onOpenAllPhotos,
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                        ) {
+                            Column {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1.1f)
+                                        .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    AsyncImage(
+                                        model = ImageRequest.Builder(context)
+                                            .data(firstCover.coverUri ?: File(firstCover.coverPath))
+                                            .crossfade(true)
+                                            .build(),
+                                        contentDescription = "All Photos",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(Color.Black.copy(alpha = 0.25f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Collections,
+                                            contentDescription = null,
+                                            tint = Color.White,
+                                            modifier = Modifier.size(30.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(
+                                        text = "All Photos",
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "$totalPhotos items",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    items(albums, key = { it.id }) { album ->
+                        Surface(
+                            onClick = { onOpenAlbum(album) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                            modifier = Modifier.testTag("fm_album_${album.name}")
+                        ) {
+                            Column {
+                                AsyncImage(
+                                    model = ImageRequest.Builder(context)
+                                        .data(album.coverUri ?: File(album.coverPath))
+                                        .crossfade(true)
+                                        .build(),
+                                    contentDescription = album.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1.1f)
+                                        .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
+                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                )
+                                Column(modifier = Modifier.padding(10.dp)) {
+                                    Text(
+                                        text = album.name,
+                                        fontSize = 13.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = "${album.count} ${if (album.count == 1) "photo" else "photos"}",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun AlbumPhotosGridView(
+    title: String,
+    photos: List<MediaEntry>,
+    isLoading: Boolean,
+    isMaximized: Boolean,
+    selectedPaths: Set<String>,
+    isSelectionMode: Boolean,
+    onBack: () -> Unit,
+    onClearSelection: () -> Unit,
+    onSelectAll: (List<File>) -> Unit,
+    onRefresh: () -> Unit,
+    onToggleSelect: (File) -> Unit,
+    onOpenMedia: (MediaEntry) -> Unit,
+    onFileAction: (File, BrowserFileAction) -> Unit
+) {
+    val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        FileManagerSubHeader(
+            title = title,
+            subtitle = "${photos.size} photos",
+            onBack = onBack,
+            isMaximized = isMaximized,
+            isSelectionMode = isSelectionMode,
+            selectedCount = selectedPaths.size,
+            onClearSelection = onClearSelection,
+            onSelectAll = { onSelectAll(photos.map { it.toFile() }) },
+            onRefresh = onRefresh
+        )
+
+        when {
+            isLoading -> LoadingFileManagerState("Loading photos…")
+            photos.isEmpty() -> EmptyFileManagerState(
+                icon = Icons.Outlined.Photo,
+                title = "No photos in $title",
+                subtitle = "Images saved in this folder will appear here."
+            )
+            else -> {
+                LazyVerticalGrid(
+                    columns = GridCells.Fixed(3),
+                    contentPadding = PaddingValues(if (isMaximized) 10.dp else 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    items(photos, key = { it.path }) { photo ->
+                        val file = remember(photo.path) { photo.toFile() }
+                        val isSelected = selectedPaths.contains(photo.path)
+                        var menuOpen by remember { mutableStateOf(false) }
+
+                        Box(
+                            modifier = Modifier
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colorScheme.surfaceVariant)
+                                .combinedClickable(
+                                    onClick = {
+                                        if (isSelectionMode) onToggleSelect(file) else onOpenMedia(photo)
+                                    },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onToggleSelect(file)
+                                    }
+                                )
+                        ) {
+                            AsyncImage(
+                                model = ImageRequest.Builder(context)
+                                    .data(photo.contentUri ?: file)
+                                    .crossfade(true)
+                                    .build(),
+                                contentDescription = photo.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+
+                            if (isSelectionMode) {
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = if (isSelected) "Selected" else "Not selected",
+                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.72f),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(6.dp)
+                                        .size(22.dp)
+                                )
+                            } else {
+                                Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                                    IconButton(
+                                        onClick = { menuOpen = true },
+                                        modifier = Modifier.size(30.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.MoreVert,
+                                            contentDescription = "Photo actions",
+                                            tint = Color.White,
+                                            modifier = Modifier
+                                                .background(Color.Black.copy(alpha = 0.42f), CircleShape)
+                                                .padding(3.dp)
+                                                .size(14.dp)
+                                        )
+                                    }
+                                    FileItemDropdownMenu(
+                                        expanded = menuOpen,
+                                        onDismiss = { menuOpen = false },
+                                        isDirectory = false,
+                                        canOpenParentFolder = true,
+                                        onAction = { action ->
+                                            menuOpen = false
+                                            onFileAction(file, action)
+                                        }
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun VideosBrowserView(
+    videos: List<MediaEntry>,
+    repository: FileManagerRepository,
+    isLoading: Boolean,
+    isMaximized: Boolean,
+    sortOption: FileSortOption,
+    selectedPaths: Set<String>,
+    isSelectionMode: Boolean,
+    onBack: () -> Unit,
+    onSortChange: (FileSortOption) -> Unit,
+    onClearSelection: () -> Unit,
+    onSelectAll: (List<File>) -> Unit,
+    onRefresh: () -> Unit,
+    onToggleSelect: (File) -> Unit,
+    onOpenMedia: (MediaEntry) -> Unit,
+    onFileAction: (File, BrowserFileAction) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    val sortedVideos = remember(videos, sortOption) {
+        when (sortOption) {
+            FileSortOption.NAME_ASC -> videos.sortedBy { it.name.lowercase() }
+            FileSortOption.DATE_DESC -> videos.sortedByDescending { it.dateModified }
+            FileSortOption.SIZE_DESC -> videos.sortedByDescending { it.size }
+            FileSortOption.TYPE -> videos.sortedWith(compareBy({ it.extension }, { it.name.lowercase() }))
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        FileManagerSubHeader(
+            title = "Videos",
+            subtitle = "${sortedVideos.size} videos",
+            onBack = onBack,
+            isMaximized = isMaximized,
+            isSelectionMode = isSelectionMode,
+            selectedCount = selectedPaths.size,
+            onClearSelection = onClearSelection,
+            onSelectAll = { onSelectAll(sortedVideos.map { it.toFile() }) },
+            sortOption = sortOption,
+            onSortChange = onSortChange,
+            onRefresh = onRefresh
+        )
+
+        when {
+            isLoading -> LoadingFileManagerState("Scanning videos…")
+            sortedVideos.isEmpty() -> EmptyFileManagerState(
+                icon = Icons.Outlined.Videocam,
+                title = "No videos found",
+                subtitle = "Grant video permission or add video files to browse them here."
+            )
+            else -> {
+                LazyColumn(
+                    contentPadding = PaddingValues(vertical = 8.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    items(sortedVideos, key = { it.path }) { video ->
+                        val file = remember(video.path) { video.toFile() }
+                        val isSelected = selectedPaths.contains(video.path)
+                        var thumb by remember(video.path) { mutableStateOf<Bitmap?>(null) }
+                        var menuOpen by remember { mutableStateOf(false) }
+
+                        LaunchedEffect(video.path) {
+                            thumb = repository.loadVideoThumbnail(video)
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .combinedClickable(
+                                    onClick = {
+                                        if (isSelectionMode) onToggleSelect(file) else onOpenMedia(video)
+                                    },
+                                    onLongClick = {
+                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                        onToggleSelect(file)
+                                    }
+                                )
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(if (isMaximized) 88.dp else 68.dp)
+                                        .height(if (isMaximized) 58.dp else 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(Color(0xFF1F1D1B)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (thumb != null) {
+                                        Image(
+                                            bitmap = thumb!!.asImageBitmap(),
+                                            contentDescription = video.name,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else {
+                                        Icon(
+                                            imageVector = Icons.Filled.PlayArrow,
+                                            contentDescription = null,
+                                            tint = Color.White.copy(alpha = 0.78f),
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                    }
+
+                                    if (video.durationMs > 0L) {
+                                        Surface(
+                                            shape = RoundedCornerShape(5.dp),
+                                            color = Color.Black.copy(alpha = 0.68f),
+                                            modifier = Modifier
+                                                .align(Alignment.BottomEnd)
+                                                .padding(4.dp)
+                                        ) {
+                                            Text(
+                                                text = formatMediaDuration(video.durationMs),
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Medium,
+                                                color = Color.White,
+                                                modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.width(10.dp))
+
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = video.name,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(3.dp))
+                                    Text(
+                                        text = buildString {
+                                            append(formatFileSize(video.size))
+                                            if (video.albumName.isNotBlank()) {
+                                                append(" · ")
+                                                append(video.albumName)
+                                            }
+                                        },
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+
+                                if (isSelectionMode) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = null,
+                                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                } else {
+                                    Box {
+                                        IconButton(
+                                            onClick = { menuOpen = true },
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.MoreVert,
+                                                contentDescription = "More actions",
+                                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        FileItemDropdownMenu(
+                                            expanded = menuOpen,
+                                            onDismiss = { menuOpen = false },
+                                            isDirectory = false,
+                                            canOpenParentFolder = true,
+                                            onAction = { action ->
+                                                menuOpen = false
+                                                onFileAction(file, action)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LoadingFileManagerState(message: String) {
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            CircularProgressIndicator(
+                color = MaterialTheme.colorScheme.primary,
+                strokeWidth = 3.dp,
+                modifier = Modifier.size(34.dp)
+            )
+            Spacer(modifier = Modifier.height(12.dp))
+            Text(
+                text = message,
+                fontSize = 13.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
+            )
+        }
+    }
+}
+
+@Composable
+fun EmptyFileManagerState(
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String
+) {
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(24.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Surface(
+                shape = RoundedCornerShape(18.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
+                modifier = Modifier.size(64.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(30.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(14.dp))
+            Text(
+                text = title,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center
+            )
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = subtitle,
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}

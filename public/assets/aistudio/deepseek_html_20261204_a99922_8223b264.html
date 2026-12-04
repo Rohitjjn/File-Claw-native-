@@ -1,0 +1,553 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Claude-Style File Manager</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+    <style>
+        :root {
+            /* Claude / Anthropic Inspired Palette with Orange Theme */
+            --bg-app: #F9F6F0; /* Warm oatmeal background */
+            --bg-card: #FFFFFF;
+            --text-main: #2D2A26; /* Soft black */
+            --text-muted: #8C8882;
+            
+            /* Orange Theme Accents */
+            --accent-orange: #D97757; /* Anthropic's signature terracotta/orange */
+            --accent-orange-light: #F4EAE6;
+            --accent-orange-hover: #C56546;
+            
+            /* Functional Colors */
+            --blue-icon: #4A7C9D;
+            --blue-icon-bg: #E8F0F6;
+            --green-icon: #5B8A72;
+            --green-icon-bg: #E9F2EE;
+            --purple-icon: #8B7EB5;
+            --purple-icon-bg: #F0EDF7;
+            
+            --border-radius-lg: 24px;
+            --border-radius-md: 16px;
+            --border-radius-sm: 12px;
+            
+            --shadow-soft: 0 4px 20px rgba(0, 0, 0, 0.03);
+            --shadow-hover: 0 8px 24px rgba(0, 0, 0, 0.06);
+        }
+
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+            font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+            -webkit-font-smoothing: antialiased;
+        }
+
+        body {
+            background-color: var(--bg-app);
+            color: var(--text-main);
+            display: flex;
+            justify-content: center;
+            padding: 40px 20px;
+            min-height: 100vh;
+        }
+
+        .app-container {
+            width: 100%;
+            max-width: 420px;
+            display: flex;
+            flex-direction: column;
+            gap: 24px;
+        }
+
+        /* --- Top Bar: Search & Max Button --- */
+        .top-bar {
+            display: flex;
+            gap: 12px;
+            align-items: center;
+        }
+
+        .search-wrapper {
+            flex: 1;
+            position: relative;
+            display: flex;
+            align-items: center;
+        }
+
+        .search-icon {
+            position: absolute;
+            left: 16px;
+            color: var(--text-muted);
+            width: 20px;
+            height: 20px;
+        }
+
+        .search-input {
+            width: 100%;
+            padding: 16px 16px 16px 48px;
+            border: 1px solid #EBE6DD;
+            border-radius: var(--border-radius-md);
+            background-color: var(--bg-card);
+            font-size: 15px;
+            color: var(--text-main);
+            outline: none;
+            transition: all 0.2s ease;
+            box-shadow: var(--shadow-soft);
+        }
+
+        .search-input:focus {
+            border-color: var(--accent-orange);
+            box-shadow: 0 0 0 3px var(--accent-orange-light);
+        }
+
+        .search-input::placeholder {
+            color: var(--text-muted);
+        }
+
+        .max-btn {
+            background-color: var(--accent-orange);
+            color: white;
+            border: none;
+            padding: 16px 20px;
+            border-radius: var(--border-radius-md);
+            font-size: 15px;
+            font-weight: 600;
+            cursor: pointer;
+            transition: background-color 0.2s ease, transform 0.1s ease;
+            box-shadow: 0 4px 12px rgba(217, 119, 87, 0.2);
+            white-space: nowrap;
+        }
+
+        .max-btn:hover {
+            background-color: var(--accent-orange-hover);
+        }
+
+        .max-btn:active {
+            transform: scale(0.96);
+        }
+
+        /* --- Main Category Grid --- */
+        .category-grid {
+            display: grid;
+            grid-template-columns: repeat(3, 1fr);
+            gap: 12px;
+        }
+
+        .category-card {
+            background-color: var(--bg-card);
+            padding: 20px 12px;
+            border-radius: var(--border-radius-md);
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            box-shadow: var(--shadow-soft);
+            transition: transform 0.2s ease, box-shadow 0.2s ease;
+            cursor: pointer;
+        }
+
+        .category-card:hover {
+            transform: translateY(-2px);
+            box-shadow: var(--shadow-hover);
+        }
+
+        .icon-box {
+            width: 48px;
+            height: 48px;
+            border-radius: 14px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            margin-bottom: 12px;
+        }
+
+        .icon-box svg {
+            width: 24px;
+            height: 24px;
+        }
+
+        .cat-title {
+            font-size: 14px;
+            font-weight: 600;
+            color: var(--text-main);
+            margin-bottom: 4px;
+        }
+
+        .cat-count {
+            font-size: 12px;
+            color: var(--text-muted);
+            font-weight: 500;
+        }
+
+        /* Specific Icon Colors */
+        .bg-photos { background-color: var(--blue-icon-bg); color: var(--blue-icon); }
+        .bg-videos { background-color: var(--purple-icon-bg); color: var(--purple-icon); }
+        .bg-audio { background-color: var(--accent-orange-light); color: var(--accent-orange); }
+        .bg-docs { background-color: #FDF3E7; color: #D4A373; }
+        .bg-apks { background-color: var(--green-icon-bg); color: var(--green-icon); }
+        .bg-archives { background-color: #F0EBE1; color: #A68A64; }
+
+        /* --- Quick Actions (Small Rounded Boxes) --- */
+        .quick-actions-row {
+            display: flex;
+            gap: 12px;
+            overflow-x: auto;
+            padding-bottom: 4px;
+            /* Hide scrollbar for cleaner look */
+            -ms-overflow-style: none;
+            scrollbar-width: none; 
+        }
+        
+        .quick-actions-row::-webkit-scrollbar {
+            display: none;
+        }
+
+        .action-pill {
+            background-color: var(--bg-card);
+            padding: 12px 20px;
+            border-radius: 100px; /* Pill shape */
+            display: flex;
+            align-items: center;
+            gap: 10px;
+            box-shadow: var(--shadow-soft);
+            cursor: pointer;
+            transition: background-color 0.2s ease;
+            border: 1px solid transparent;
+            white-space: nowrap;
+        }
+
+        .action-pill:hover {
+            background-color: var(--accent-orange-light);
+            border-color: #F0D5CC;
+        }
+
+        .action-pill svg {
+            width: 18px;
+            height: 18px;
+            color: var(--accent-orange);
+        }
+
+        .action-pill span {
+            font-size: 14px;
+            font-weight: 500;
+            color: var(--text-main);
+        }
+
+        /* --- Storage Dashboard --- */
+        .dashboard-card {
+            background-color: var(--bg-card);
+            border-radius: var(--border-radius-lg);
+            padding: 24px;
+            box-shadow: var(--shadow-soft);
+            margin-top: 8px;
+        }
+
+        .dash-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: flex-end;
+            margin-bottom: 20px;
+        }
+
+        .dash-title {
+            font-size: 16px;
+            font-weight: 600;
+            color: var(--text-main);
+        }
+
+        .storage-stats {
+            display: flex;
+            align-items: baseline;
+            gap: 6px;
+        }
+
+        .storage-used {
+            font-size: 32px;
+            font-weight: 700;
+            color: var(--text-main);
+            letter-spacing: -1px;
+        }
+
+        .storage-total {
+            font-size: 14px;
+            color: var(--text-muted);
+            font-weight: 500;
+        }
+
+        /* Progress Bar */
+        .progress-container {
+            width: 100%;
+            height: 12px;
+            background-color: #F0EBE1;
+            border-radius: 100px;
+            overflow: hidden;
+            margin-bottom: 24px;
+        }
+
+        .progress-bar {
+            height: 100%;
+            background-color: var(--accent-orange);
+            border-radius: 100px;
+            width: 90.6%; /* 58/64 */
+            position: relative;
+        }
+
+        .progress-bar::after {
+            content: '';
+            position: absolute;
+            right: 0;
+            top: 0;
+            bottom: 0;
+            width: 20px;
+            background: linear-gradient(to right, transparent, rgba(255,255,255,0.3));
+        }
+
+        /* Dashboard List */
+        .dash-list {
+            display: flex;
+            flex-direction: column;
+            gap: 16px;
+        }
+
+        .dash-item {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            cursor: pointer;
+        }
+
+        .dash-item-left {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+        }
+
+        .dash-icon {
+            width: 36px;
+            height: 36px;
+            border-radius: 10px;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+        }
+
+        .dash-icon svg {
+            width: 18px;
+            height: 18px;
+        }
+
+        .dash-label {
+            font-size: 15px;
+            font-weight: 500;
+            color: var(--text-main);
+        }
+
+        .dash-arrow {
+            color: #C0BAB1;
+            width: 20px;
+            height: 20px;
+        }
+
+        /* Divider */
+        .divider {
+            height: 1px;
+            background-color: #F4F0E8;
+            margin: 4px 0;
+        }
+
+        /* Utility classes for specific icons inside pills */
+        .wa-bg { background-color: #E8F5E9; color: #4CAF50; }
+        .dl-bg { background-color: var(--blue-icon-bg); color: var(--blue-icon); }
+        .bt-bg { background-color: #E3F2FD; color: #1E88E5; }
+        .safe-bg { background-color: var(--accent-orange-light); color: var(--accent-orange); }
+        .trash-bg { background-color: #F5F5F5; color: #757575; }
+
+    </style>
+</head>
+<body>
+
+    <div class="app-container">
+        
+        <!-- 1. Search Bar & Max Button -->
+        <div class="top-bar">
+            <div class="search-wrapper">
+                <svg class="search-icon" fill="none" stroke="currentColor" viewBox="0 0 24 24" xmlns="http://www.w3.org/2000/svg"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"></path></svg>
+                <input type="text" class="search-input" placeholder="Search files, photos...">
+            </div>
+            <button class="max-btn">Max</button>
+        </div>
+
+        <!-- 2. Main Categories (Photos, Videos, Audio, etc.) -->
+        <div class="category-grid">
+            <div class="category-card">
+                <div class="icon-box bg-photos">
+                    <svg fill="currentColor" viewBox="0 0 24 24"><path d="M19 3H5c-1.1 0-2 .9-2 2v14c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H5V5h14v14zm-5.04-6.71l-2.75 3.54-1.96-2.36L6.5 17h11l-3.54-4.71z"/></svg>
+                </div>
+                <span class="cat-title">Photos</span>
+                <span class="cat-count">3524</span>
+            </div>
+            
+            <div class="category-card">
+                <div class="icon-box bg-videos">
+                    <svg fill="currentColor" viewBox="0 0 24 24"><path d="M17 10.5V7c0-.55-.45-1-1-1H4c-.55 0-1 .45-1 1v10c0 .55.45 1 1 1h12c.55 0 1-.45 1-1v-3.5l4 4v-11l-4 4z"/></svg>
+                </div>
+                <span class="cat-title">Videos</span>
+                <span class="cat-count">109</span>
+            </div>
+            
+            <div class="category-card">
+                <div class="icon-box bg-audio">
+                    <svg fill="currentColor" viewBox="0 0 24 24"><path d="M12 3v10.55c-.59-.34-1.27-.55-2-.55-2.21 0-4 1.79-4 4s1.79 4 4 4 4-1.79 4-4V7h4V3h-6z"/></svg>
+                </div>
+                <span class="cat-title">Audio</span>
+                <span class="cat-count">317</span>
+            </div>
+
+            <div class="category-card">
+                <div class="icon-box bg-docs">
+                    <svg fill="currentColor" viewBox="0 0 24 24"><path d="M14 2H6c-1.1 0-1.99.9-1.99 2L4 20c0 1.1.89 2 1.99 2H18c1.1 0 2-.9 2-2V8l-6-6zm2 16H8v-2h8v2zm0-4H8v-2h8v2zm-3-5V3.5L18.5 9H13z"/></svg>
+                </div>
+                <span class="cat-title">Documents</span>
+                <span class="cat-count">1253</span>
+            </div>
+
+            <div class="category-card">
+                <div class="icon-box bg-apks">
+                    <svg fill="currentColor" viewBox="0 0 24 24"><path d="M17.6 9.48l1.84-3.18c.16-.31.04-.69-.26-.85-.29-.15-.65-.06-.83.22l-1.88 3.24c-2.86-1.21-6.08-1.21-8.94 0L5.65 5.67c-.19-.29-.58-.38-.87-.2-.28.18-.37.54-.22.83L6.4 9.48C3.3 11.25 1.28 14.44 1 18h22c-.28-3.56-2.3-6.75-5.4-8.52zM7 15.25c-.69 0-1.25-.56-1.25-1.25s.56-1.25 1.25-1.25 1.25.56 1.25 1.25-.56 1.25-1.25 1.25zm10 0c-.69 0-1.25-.56-1.25-1.25s.56-1.25 1.25-1.25 1.25.56 1.25 1.25-.56 1.25-1.25 1.25z"/></svg>
+                </div>
+                <span class="cat-title">APKs</span>
+                <span class="cat-count">4</span>
+            </div>
+
+            <div class="category-card">
+                <div class="icon-box bg-archives">
+                    <svg fill="currentColor" viewBox="0 0 24 24"><path d="M20.54 5.23l-1.39-1.68C18.88 3.21 18.47 3 18 3H6c-.47 0-.88.21-1.16.55L3.46 5.23C3.17 5.57 3 6.02 3 6.5V19c0 1.1.9 2 2 2h14c1.1 0 2-.9 2-2V6.5c0-.48-.17-.93-.46-1.27zM12 17.5L6.5 12H10v-2h4v2h3.5L12 17.5zM5.12 5l.81-1h12l.94 1H5.12z"/></svg>
+                </div>
+                <span class="cat-title">Archives</span>
+                <span class="cat-count">82</span>
+            </div>
+        </div>
+
+        <!-- 3. Quick Actions (Small Rounded Boxes) -->
+        <div class="quick-actions-row">
+            <div class="action-pill">
+                <div class="dash-icon wa-bg" style="width: 24px; height: 24px; border-radius: 6px;">
+                    <svg fill="currentColor" viewBox="0 0 24 24" style="width: 14px; height: 14px;"><path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0012.04 2z"/></svg>
+                </div>
+                <span>WhatsApp</span>
+            </div>
+            
+            <div class="action-pill">
+                <div class="dash-icon dl-bg" style="width: 24px; height: 24px; border-radius: 6px;">
+                    <svg fill="currentColor" viewBox="0 0 24 24" style="width: 14px; height: 14px;"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
+                </div>
+                <span>Downloads</span>
+            </div>
+
+            <div class="action-pill">
+                <div class="dash-icon bt-bg" style="width: 24px; height: 24px; border-radius: 6px;">
+                    <svg fill="currentColor" viewBox="0 0 24 24" style="width: 14px; height: 14px;"><path d="M17.71 7.71L12 2h-1v7.59L6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 11 14.41V22h1l5.71-5.71-4.3-4.29 4.3-4.29zM13 5.83l1.88 1.88L13 9.59V5.83zm1.88 10.46L13 18.17v-3.76l1.88 1.88z"/></svg>
+                </div>
+                <span>Bluetooth</span>
+            </div>
+
+            <div class="action-pill">
+                <div class="dash-icon safe-bg" style="width: 24px; height: 24px; border-radius: 6px;">
+                    <svg fill="currentColor" viewBox="0 0 24 24" style="width: 14px; height: 14px;"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/></svg>
+                </div>
+                <span>Safe</span>
+            </div>
+            
+            <div class="action-pill">
+                <div class="dash-icon trash-bg" style="width: 24px; height: 24px; border-radius: 6px;">
+                    <svg fill="currentColor" viewBox="0 0 24 24" style="width: 14px; height: 14px;"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+                </div>
+                <span>Trash</span>
+            </div>
+        </div>
+
+        <!-- 4. Bottom Dashboard (Storage Statistics & File Sources) -->
+        <div class="dashboard-card">
+            <div class="dash-header">
+                <div class="dash-title">Device Storage</div>
+                <div class="storage-stats">
+                    <span class="storage-used">58 GB</span>
+                    <span class="storage-total">/ 64 GB</span>
+                </div>
+            </div>
+            
+            <div class="progress-container">
+                <div class="progress-bar"></div>
+            </div>
+
+            <div class="dash-list">
+                <!-- Item 1 -->
+                <div class="dash-item">
+                    <div class="dash-item-left">
+                        <div class="dash-icon wa-bg">
+                            <svg fill="currentColor" viewBox="0 0 24 24"><path d="M12.04 2c-5.46 0-9.91 4.45-9.91 9.91 0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91 0-2.65-1.03-5.14-2.9-7.01A9.816 9.816 0 0012.04 2z"/></svg>
+                        </div>
+                        <span class="dash-label">WhatsApp</span>
+                    </div>
+                    <svg class="dash-arrow" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
+                </div>
+                
+                <div class="divider"></div>
+                
+                <!-- Item 2 -->
+                <div class="dash-item">
+                    <div class="dash-item-left">
+                        <div class="dash-icon dl-bg">
+                            <svg fill="currentColor" viewBox="0 0 24 24"><path d="M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"/></svg>
+                        </div>
+                        <span class="dash-label">Downloads</span>
+                    </div>
+                    <svg class="dash-arrow" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
+                </div>
+
+                <div class="divider"></div>
+
+                <!-- Item 3 -->
+                <div class="dash-item">
+                    <div class="dash-item-left">
+                        <div class="dash-icon bt-bg">
+                            <svg fill="currentColor" viewBox="0 0 24 24"><path d="M17.71 7.71L12 2h-1v7.59L6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 11 14.41V22h1l5.71-5.71-4.3-4.29 4.3-4.29zM13 5.83l1.88 1.88L13 9.59V5.83zm1.88 10.46L13 18.17v-3.76l1.88 1.88z"/></svg>
+                        </div>
+                        <span class="dash-label">Bluetooth</span>
+                    </div>
+                    <svg class="dash-arrow" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
+                </div>
+                
+                <div class="divider"></div>
+
+                <!-- Item 4 -->
+                <div class="dash-item">
+                    <div class="dash-item-left">
+                        <div class="dash-icon safe-bg">
+                            <svg fill="currentColor" viewBox="0 0 24 24"><path d="M18 8h-1V6c0-2.76-2.24-5-5-5S7 3.24 7 6v2H6c-1.1 0-2 .9-2 2v10c0 1.1.9 2 2 2h12c1.1 0 2-.9 2-2V10c0-1.1-.9-2-2-2zm-6 9c-1.1 0-2-.9-2-2s.9-2 2-2 2 .9 2 2-.9 2-2 2zm3.1-9H8.9V6c0-1.71 1.39-3.1 3.1-3.1 1.71 0 3.1 1.39 3.1 3.1v2z"/></svg>
+                        </div>
+                        <span class="dash-label">Private Safe</span>
+                    </div>
+                    <svg class="dash-arrow" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M9 5l7 7-7 7"></path></svg>
+                </div>
+                
+                <div class="divider"></div>
+                
+                <!-- Item 5 -->
+                <div class="dash-item">
+                    <div class="dash-item-left">
+                        <div class="dash-icon trash-bg">
+                            <svg fill="currentColor" viewBox="0 0 24 24"><path d="M6 19c0 1.1.9 2 2 2h8c1.1 0 2-.9 2-2V7H6v12zM19 4h-3.5l-1-1h-5l-1 1H5v2h14V4z"/></svg>
+                        </div>
+                        <span class="dash-label">Recently deleted</span>
+                    </div>
+                    <span style="font-size: 13px; color: var(--text-muted);">0 items</span>
+                </div>
+            </div>
+        </div>
+
+    </div>
+
+</body>
+</html>
