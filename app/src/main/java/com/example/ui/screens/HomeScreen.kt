@@ -3,39 +3,46 @@ package com.example.ui.screens
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.animation.*
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Clear
+import androidx.compose.material.icons.filled.Description
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.Close
-import androidx.compose.material.icons.outlined.LibraryBooks
-import androidx.compose.material.icons.outlined.MenuOpen
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.History
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.GridView
-import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material.icons.outlined.StarOutline
-import androidx.compose.material.icons.filled.Star
-import com.example.ui.component.FileExtensionBadge
-import com.example.ui.component.StaggeredAnimatedItem
+import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -45,13 +52,14 @@ import com.example.data.RecentFileEntity
 import com.example.ui.component.ClaudeAppBar
 import com.example.ui.component.ClaudeButton
 import com.example.ui.component.ClaudeCard
+import com.example.ui.component.FileExtensionBadge
 import com.example.ui.component.FileIcon
+import com.example.ui.component.StaggeredAnimatedItem
 import com.example.ui.component.premiumLoadingPulse
+import com.example.ui.theme.ClaudeOnyx
 import com.example.viewmodel.MainViewModel
 import kotlinx.coroutines.launch
 import java.util.Calendar
-
-import androidx.compose.foundation.lazy.rememberLazyListState
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -65,18 +73,17 @@ fun HomeScreen(
 ) {
     val coroutineScope = rememberCoroutineScope()
     val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
-    
+
     val files by viewModel.recentFilesState.collectAsState()
     val favoritePaths by viewModel.favoritePaths.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
-    val currentFileState by viewModel.currentFileState.collectAsState()
     val isInitialized by viewModel.isInitialized.collectAsState()
     val loadingFilePathState = viewModel.loadingFilePath.collectAsState()
-    
-    val context = LocalContext.current
-    var isSearchActive by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    var isGridView by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
-    var showFavoritesOnly by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val settings by viewModel.settingsState.collectAsState()
+
+    var isSearchActive by rememberSaveable { mutableStateOf(false) }
+    var isGridView by rememberSaveable { mutableStateOf(false) }
+    var showFavoritesOnly by rememberSaveable { mutableStateOf(false) }
     val searchFocusRequester = remember { FocusRequester() }
 
     LaunchedEffect(isSearchActive) {
@@ -85,16 +92,12 @@ fun HomeScreen(
         }
     }
 
-    // Launcher for Android Document Picker
     val pickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
-        uri?.let {
-            viewModel.importFileFromUri(it)
-        }
+        uri?.let { viewModel.importFileFromUri(it) }
     }
 
-    // Dynamic greeting based on system hour
     val greeting = remember {
         when (Calendar.getInstance().get(Calendar.HOUR_OF_DAY)) {
             in 0..11 -> "Good morning"
@@ -107,237 +110,53 @@ fun HomeScreen(
         drawerState = drawerState,
         modifier = modifier.testTag("home_screen"),
         drawerContent = {
-            ModalDrawerSheet(
-                drawerContainerColor = MaterialTheme.colorScheme.surface,
-                modifier = Modifier.width(310.dp)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxHeight()
-                        .padding(16.dp)
-                ) {
-                    // Drawer Header with Version details
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(45.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.Description,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(24.dp)
-                                    )
-                                }
-                            }
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = "Files Claw",
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                                Text(
-                                    text = "Your Files",
-                                    fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                                )
-                            }
-                        }
-
-                        Row {
-                            IconButton(onClick = {
-                                coroutineScope.launch {
-                                    drawerState.close()
-                                    onNavigateToSearch()
-                                }
-                            }) {
-                                Icon(
-                                    imageVector = Icons.Default.Search,
-                                    contentDescription = "Search Files",
-                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                                )
-                            }
-                            IconButton(onClick = { pickerLauncher.launch(arrayOf("*/*")) }) {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = "Import File",
-                                    tint = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
+            HomeSidebarDrawer(
+                files = files,
+                historyLimit = settings.historyLimit,
+                loadingFilePath = loadingFilePathState.value,
+                onOpenFile = { file ->
+                    coroutineScope.launch {
+                        drawerState.close()
+                        viewModel.openFile(file)
                     }
-
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.padding(vertical = 16.dp)
-                    )
-
-                    var selectedDrawerTab by remember { mutableStateOf(0) }
-                    TabRow(
-                        selectedTabIndex = selectedDrawerTab,
-                        containerColor = Color.Transparent,
-                        divider = {}
-                    ) {
-                        Tab(
-                            selected = selectedDrawerTab == 0,
-                            onClick = { selectedDrawerTab = 0 },
-                            text = { Text("RECENT", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp) }
-                        )
-                        Tab(
-                            selected = selectedDrawerTab == 1,
-                            onClick = { selectedDrawerTab = 1 },
-                            text = { Text("FILE SYSTEM", fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp) }
+                },
+                onOpenDiskFile = { diskFile ->
+                    coroutineScope.launch {
+                        drawerState.close()
+                        viewModel.openFile(
+                            RecentFileEntity(
+                                name = diskFile.name,
+                                path = diskFile.absolutePath,
+                                extension = diskFile.extension,
+                                size = diskFile.length(),
+                                lastOpened = System.currentTimeMillis()
+                            )
                         )
                     }
-
-                    Spacer(modifier = Modifier.height(12.dp))
-
-                    if (selectedDrawerTab == 0) {
-                        val settings by viewModel.settingsState.collectAsState()
-                        val drawerFiles by remember(files, settings.historyLimit) { 
-                            derivedStateOf { files.take(settings.historyLimit) }
-                        }
-                        LazyColumn(
-                            state = rememberLazyListState(),
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            items(drawerFiles, key = { it.id }, contentType = { "DrawerFile" }) { file ->
-                                Surface(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .clickable {
-                                            coroutineScope.launch {
-                                                drawerState.close()
-                                                viewModel.openFile(file)
-                                            }
-                                        },
-                                    shape = RoundedCornerShape(8.dp),
-                                    color = Color.Transparent
-                                ) {
-                                    Row(
-                                        modifier = Modifier.padding(8.dp),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Row(
-                                            modifier = Modifier.weight(1f),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            val isLoading by remember(file.path) { androidx.compose.runtime.derivedStateOf { loadingFilePathState.value == file.path } }
-                                            FileIcon(
-                                                extension = file.extension, 
-                                                size = 32, 
-                                                isSample = file.isSample,
-                                                modifier = Modifier.premiumLoadingPulse(isLoading)
-                                            )
-                                            Spacer(modifier = Modifier.width(12.dp))
-                                            Column {
-                                                Text(
-                                                    text = file.name,
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
-                                                val elapsedText = remember(file.lastOpened) { formatElapsedTime(file.lastOpened) }
-                                                Text(
-                                                    text = elapsedText,
-                                                    fontSize = 11.sp,
-                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                                                )
-                                            }
-                                        }
-
-                                        IconButton(
-                                            onClick = { viewModel.deleteRecentFile(file) },
-                                            modifier = Modifier.size(28.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Close,
-                                                contentDescription = "Remove from history",
-                                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-
-                            if (files.isEmpty()) {
-                                item {
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .padding(24.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "No files tracked yet",
-                                            fontSize = 13.sp,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                                        )
-                                    }
-                                }
-                            }
-                        }
-                    } else {
-                        val rootDir = android.os.Environment.getExternalStorageDirectory()
-                        FileTreeComponent(
-                            rootDir = rootDir,
-                            onFileClick = { f ->
-                                coroutineScope.launch {
-                                    drawerState.close()
-                                    viewModel.openFile(
-                                        com.example.data.RecentFileEntity(
-                                            name = f.name,
-                                            path = f.absolutePath,
-                                            extension = f.extension,
-                                            size = f.length(),
-                                            lastOpened = System.currentTimeMillis()
-                                        )
-                                    )
-                                }
-                            },
-                            viewModel = viewModel,
-                            modifier = Modifier.weight(1f)
-                        )
+                },
+                onRemoveRecent = { viewModel.deleteRecentFile(it) },
+                onImportClick = { pickerLauncher.launch(arrayOf("*/*")) },
+                onSearchClick = {
+                    coroutineScope.launch {
+                        drawerState.close()
+                        onNavigateToSearch()
                     }
-
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outline,
-                        modifier = Modifier.padding(vertical = 12.dp)
-                    )
-
-                    Text(
-                        text = "v1.0.0",
-                        fontSize = 12.sp,
-                        textAlign = TextAlign.Center,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(vertical = 8.dp)
-                    )
-                }
-            }
+                },
+                onSettingsClick = {
+                    coroutineScope.launch {
+                        drawerState.close()
+                        onNavigateToSettings()
+                    }
+                },
+                viewModel = viewModel
+            )
         }
     ) {
         Scaffold(
             topBar = {
                 if (isSearchActive) {
-                    // Inline beautiful search bar
                     Surface(
-                        color = MaterialTheme.colorScheme.surface,
+                        color = MaterialTheme.colorScheme.background,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -349,17 +168,22 @@ fun HomeScreen(
                         ) {
                             IconButton(
                                 onClick = { isSearchActive = false; viewModel.updateSearchQuery("") },
-                                modifier = Modifier.size(40.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
-                                Icon(Icons.Default.ArrowBack, contentDescription = "Close Search", modifier = Modifier.size(20.dp))
+                                Icon(
+                                    Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = "Close Search",
+                                    modifier = Modifier.size(20.dp)
+                                )
                             }
                             Spacer(modifier = Modifier.width(4.dp))
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
-                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(40.dp)
+                                    .height(42.dp)
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -380,12 +204,14 @@ fun HomeScreen(
                                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
                                             )
                                         }
-                                        androidx.compose.foundation.text.BasicTextField(
+                                        BasicTextField(
                                             value = searchQuery,
                                             onValueChange = { viewModel.updateSearchQuery(it) },
                                             singleLine = true,
-                                            textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                                            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                                            textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            ),
+                                            cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                                             modifier = Modifier
                                                 .fillMaxWidth()
                                                 .focusRequester(searchFocusRequester)
@@ -394,7 +220,7 @@ fun HomeScreen(
                                     if (searchQuery.isNotEmpty()) {
                                         IconButton(
                                             onClick = { viewModel.updateSearchQuery("") },
-                                            modifier = Modifier.size(28.dp)
+                                            modifier = Modifier.size(32.dp)
                                         ) {
                                             Icon(
                                                 Icons.Default.Clear,
@@ -444,390 +270,354 @@ fun HomeScreen(
             ) {
                 if (!isInitialized) {
                     Box(modifier = Modifier.fillMaxSize())
+                } else if (files.isEmpty()) {
+                    HomeEmptyWorkspace(
+                        onSelectFile = { pickerLauncher.launch(arrayOf("*/*")) }
+                    )
                 } else {
-                    val isEmpty = files.isEmpty()
-                    if (isEmpty) {
-                        // Minimal, striking empty state centered exactly like screenshots 3 and 4
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                                Column(
-                                    horizontalAlignment = Alignment.CenterHorizontally,
-                                    verticalArrangement = Arrangement.Center,
-                                    modifier = Modifier.padding(horizontal = 24.dp)
-                                ) {
-                                    val isDark = MaterialTheme.colorScheme.background == com.example.ui.theme.ClaudeOnyx
-                                    val containerColor = if (isDark) Color(0xFF261D1A) else Color(0xFFFBECE5)
-                                    val iconColor = Color(0xFFD97757)
+                    val targetFiles by remember(files, showFavoritesOnly, favoritePaths) {
+                        derivedStateOf {
+                            if (showFavoritesOnly) files.filter { favoritePaths.contains(it.path) } else files
+                        }
+                    }
+                    val displayedFiles by remember(targetFiles, isGridView) {
+                        derivedStateOf { targetFiles.take(if (isGridView) 6 else 6) }
+                    }
+                    val favCount by remember(files, favoritePaths) {
+                        derivedStateOf { files.count { favoritePaths.contains(it.path) } }
+                    }
 
-                                    Surface(
-                                        shape = RoundedCornerShape(28.dp),
-                                        color = containerColor,
-                                        modifier = Modifier.size(126.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Default.Description,
-                                                contentDescription = null,
-                                                tint = iconColor,
-                                                modifier = Modifier.size(56.dp)
-                                            )
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.height(24.dp))
-
-                                    Text(
-                                        text = "Open a file to begin",
-                                        fontSize = 20.sp,
-                                        fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.onBackground,
-                                        textAlign = TextAlign.Center
-                                    )
-
-                                    Spacer(modifier = Modifier.height(8.dp))
-
-                                    Text(
-                                        text = "Select any file from your device to preview or edit.",
-                                        fontSize = 14.sp,
-                                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f),
-                                        textAlign = TextAlign.Center,
-                                        modifier = Modifier.padding(horizontal = 16.dp)
-                                    )
-
-                                    Spacer(modifier = Modifier.height(28.dp))
-
-                                    ClaudeButton(
-                                        text = "Select File",
-                                        onClick = { pickerLauncher.launch(arrayOf("*/*")) },
-                                        icon = Icons.Default.Add,
-                                        testTag = "empty_select_file_button"
-                                    )
-
-                                    Spacer(modifier = Modifier.height(24.dp))
-
-                                    Text(
-                                        text = "Recent files appear here",
-                                        fontSize = 13.sp,
-                                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f),
-                                        textAlign = TextAlign.Center
-                                    )
-                                }
-                            }
-                        } else {
-                            val targetFiles by remember(files, showFavoritesOnly, favoritePaths) {
-                                derivedStateOf {
-                                    if (showFavoritesOnly) files.filter { favoritePaths.contains(it.path) } else files
-                                }
-                            }
-                            val displayedFiles by remember(targetFiles, isGridView) {
-                                derivedStateOf { targetFiles.take(if (isGridView) 6 else 5) }
-                            }
-                            val favCount by remember(files, favoritePaths) {
-                                derivedStateOf { files.count { favoritePaths.contains(it.path) } }
-                            }
-
-                            // Striking filled list state with custom header and view all button
-                            LazyColumn(
-                                state = rememberLazyListState(),
-                                modifier = Modifier.fillMaxSize(),
-                                verticalArrangement = Arrangement.spacedBy(16.dp),
-                                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 24.dp, bottom = 100.dp)
+                    LazyColumn(
+                        state = rememberLazyListState(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .widthIn(max = 680.dp)
+                            .align(Alignment.TopCenter),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        contentPadding = PaddingValues(start = 18.dp, end = 18.dp, top = 20.dp, bottom = 108.dp)
+                    ) {
+                        // Editorial Claude Greeting Hero + Quick Action Pills
+                        item(contentType = "HeroHeader") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(bottom = 8.dp)
                             ) {
-                                // Header greeting exactly matching screen
-                                item(contentType = "Header") {
-                                    Column {
-                                        Spacer(modifier = Modifier.height(16.dp)) // Safe top margin buffer to prevent overlapping under header bar
-                                        Text(
-                                            text = greeting,
-                                            fontSize = 28.sp,
-                                            fontWeight = FontWeight.Bold,
-                                            color = MaterialTheme.colorScheme.onBackground
+                                Text(
+                                    text = greeting,
+                                    fontFamily = FontFamily.Serif,
+                                    fontSize = 31.sp,
+                                    lineHeight = 36.sp,
+                                    fontWeight = FontWeight.Normal,
+                                    letterSpacing = (-0.5).sp,
+                                    color = MaterialTheme.colorScheme.onBackground
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Text(
+                                    text = "Your local documents, ready to read and edit.",
+                                    fontSize = 14.sp,
+                                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.62f)
+                                )
+                                Spacer(modifier = Modifier.height(16.dp))
+
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    HomeQuickActionPill(
+                                        label = "Open File",
+                                        icon = Icons.Outlined.FolderOpen,
+                                        primary = true,
+                                        onClick = { pickerLauncher.launch(arrayOf("*/*")) },
+                                        modifier = Modifier.weight(1.1f)
+                                    )
+                                    HomeQuickActionPill(
+                                        label = "Search",
+                                        icon = Icons.Outlined.Search,
+                                        primary = false,
+                                        onClick = onNavigateToSearch,
+                                        modifier = Modifier.weight(0.95f)
+                                    )
+                                    HomeQuickActionPill(
+                                        label = "History",
+                                        icon = Icons.Outlined.History,
+                                        primary = false,
+                                        onClick = onNavigateToAllFiles,
+                                        modifier = Modifier.weight(0.95f)
+                                    )
+                                }
+                            }
+                        }
+
+                        // Section Header + Filter Segmented Pills
+                        item(contentType = "RecentFilesHeader") {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Recent Documents",
+                                        fontFamily = FontFamily.Serif,
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onBackground
+                                    )
+
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        IconButton(
+                                            onClick = { isGridView = !isGridView },
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = if (isGridView) Icons.Outlined.ViewList else Icons.Outlined.GridView,
+                                                contentDescription = "Toggle Grid or List View",
+                                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.width(2.dp))
+                                        TextButton(
+                                            onClick = onNavigateToAllFiles,
+                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                            modifier = Modifier.testTag("view_all_button")
+                                        ) {
+                                            Text(
+                                                text = "View all",
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+
+                                Spacer(modifier = Modifier.height(6.dp))
+
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    HomeFilterChip(
+                                        selected = !showFavoritesOnly,
+                                        label = "All · ${files.size}",
+                                        onClick = { showFavoritesOnly = false }
+                                    )
+                                    HomeFilterChip(
+                                        selected = showFavoritesOnly,
+                                        label = "★ Favorites · $favCount",
+                                        accentGold = true,
+                                        onClick = { showFavoritesOnly = true }
+                                    )
+                                }
+                            }
+                        }
+
+                        if (displayedFiles.isEmpty() && showFavoritesOnly) {
+                            item(contentType = "EmptyFavorites") {
+                                ClaudeCard(modifier = Modifier.fillMaxWidth()) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(vertical = 12.dp),
+                                        horizontalAlignment = Alignment.CenterHorizontally
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.StarOutline,
+                                            contentDescription = null,
+                                            tint = Color(0xFFE5A93C),
+                                            modifier = Modifier.size(34.dp)
                                         )
+                                        Spacer(modifier = Modifier.height(8.dp))
                                         Text(
-                                            text = "What would you like to open today?",
+                                            text = "No starred documents yet",
                                             fontSize = 14.sp,
-                                            color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                        Spacer(modifier = Modifier.height(4.dp))
+                                        Text(
+                                            text = "Tap the star on any document to keep it pinned here.",
+                                            fontSize = 12.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+                                            textAlign = TextAlign.Center
                                         )
                                     }
                                 }
-
-                                item(contentType = "RecentFilesHeader") {
-                                    Spacer(modifier = Modifier.height(12.dp))
-                                    Column(modifier = Modifier.fillMaxWidth()) {
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.SpaceBetween,
-                                            modifier = Modifier.fillMaxWidth()
-                                        ) {
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                Icon(
-                                                    imageVector = Icons.Default.History,
-                                                    contentDescription = null,
-                                                    tint = MaterialTheme.colorScheme.primary,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(
-                                                    text = "Recent Files",
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.7f)
-                                                )
+                            }
+                        } else if (isGridView) {
+                            val rows = displayedFiles.chunked(2)
+                            itemsIndexed(
+                                rows,
+                                key = { _, row -> row.joinToString("-") { it.id.toString() } },
+                                contentType = { _, _ -> "GridRow" }
+                            ) { rowIndex, rowFiles ->
+                                StaggeredAnimatedItem(index = rowIndex) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                    ) {
+                                        for (file in rowFiles) {
+                                            val isFav = favoritePaths.contains(file.path)
+                                            val isLoading by remember(file.path) {
+                                                derivedStateOf { loadingFilePathState.value == file.path }
                                             }
-
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                                // Grid / List Toggle
-                                                IconButton(
-                                                    onClick = { isGridView = !isGridView },
-                                                    modifier = Modifier.size(32.dp)
-                                                ) {
-                                                    Icon(
-                                                        imageVector = if (isGridView) Icons.Outlined.ViewList else Icons.Outlined.GridView,
-                                                        contentDescription = "Toggle Grid or List View",
-                                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                                                        modifier = Modifier.size(18.dp)
-                                                    )
-                                                }
-
-                                                Spacer(modifier = Modifier.width(4.dp))
-
-                                                if (files.isNotEmpty()) {
-                                                    Text(
-                                                        text = "View All",
-                                                        fontSize = 14.sp,
-                                                        fontWeight = FontWeight.Bold,
-                                                        color = MaterialTheme.colorScheme.primary,
-                                                        modifier = Modifier
-                                                            .clickable { onNavigateToAllFiles() }
-                                                            .padding(horizontal = 6.dp, vertical = 4.dp)
-                                                            .testTag("view_all_button")
-                                                    )
-                                                }
-                                            }
-                                        }
-
-                                        Spacer(modifier = Modifier.height(10.dp))
-
-                                        // Filter Chips: All vs Favorites
-                                        Row(
-                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            FilterChip(
-                                                selected = !showFavoritesOnly,
-                                                onClick = { showFavoritesOnly = false },
-                                                label = { Text("All (${files.size})", fontSize = 12.sp) },
-                                                shape = RoundedCornerShape(16.dp),
-                                                colors = FilterChipDefaults.filterChipColors(
-                                                    selectedContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.15f),
-                                                    selectedLabelColor = MaterialTheme.colorScheme.primary
-                                                )
-                                            )
-                                            FilterChip(
-                                                selected = showFavoritesOnly,
-                                                onClick = { showFavoritesOnly = true },
-                                                label = { Text("★ Favorites ($favCount)", fontSize = 12.sp) },
-                                                shape = RoundedCornerShape(16.dp),
-                                                colors = FilterChipDefaults.filterChipColors(
-                                                    selectedContainerColor = Color(0xFFE5A93C).copy(alpha = 0.18f),
-                                                    selectedLabelColor = Color(0xFFD49228)
-                                                )
-                                            )
-                                        }
-                                    }
-                                }
-
-                                if (displayedFiles.isEmpty() && showFavoritesOnly) {
-                                    item(contentType = "EmptyFavorites") {
-                                        ClaudeCard(modifier = Modifier.fillMaxWidth()) {
-                                            Column(
-                                                modifier = Modifier.fillMaxWidth().padding(16.dp),
-                                                horizontalAlignment = Alignment.CenterHorizontally
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.StarOutline,
-                                                    contentDescription = null,
-                                                    tint = Color(0xFFE5A93C),
-                                                    modifier = Modifier.size(36.dp)
-                                                )
-                                                Spacer(modifier = Modifier.height(8.dp))
-                                                Text(
-                                                    text = "No favorites starred yet",
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                                Spacer(modifier = Modifier.height(4.dp))
-                                                Text(
-                                                    text = "Tap the star icon on any file item to add it to your favorites.",
-                                                    fontSize = 12.sp,
-                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f),
-                                                    textAlign = TextAlign.Center
-                                                )
-                                            }
-                                        }
-                                    }
-                                } else if (isGridView) {
-                                    // 2-Column Grid Layout with Staggered Spring Animation
-                                    val rows = displayedFiles.chunked(2)
-                                    itemsIndexed(rows, key = { _, row -> row.joinToString("-") { it.id.toString() } }, contentType = { _, _ -> "GridRow" }) { rowIndex, rowFiles ->
-                                        StaggeredAnimatedItem(index = rowIndex) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.spacedBy(12.dp)
-                                            ) {
-                                                for (file in rowFiles) {
-                                                    val isFav = favoritePaths.contains(file.path)
-                                                    Box(modifier = Modifier.weight(1f)) {
-                                                        ClaudeCard(
-                                                            onClick = { viewModel.openFile(file) }
+                                            Box(modifier = Modifier.weight(1f)) {
+                                                ClaudeCard(onClick = { viewModel.openFile(file) }) {
+                                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                                        Row(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                                            verticalAlignment = Alignment.CenterVertically
                                                         ) {
-                                                            Column(modifier = Modifier.fillMaxWidth()) {
-                                                                Row(
-                                                                    modifier = Modifier.fillMaxWidth(),
-                                                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                                                    verticalAlignment = Alignment.CenterVertically
-                                                                ) {
-                                                                    FileExtensionBadge(extension = file.extension)
-                                                                    IconButton(
-                                                                        onClick = { viewModel.toggleFavorite(file.path) },
-                                                                        modifier = Modifier.size(28.dp)
-                                                                    ) {
-                                                                        Icon(
-                                                                            imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                                                                            contentDescription = "Toggle favorite",
-                                                                            tint = if (isFav) Color(0xFFE5A93C) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
-                                                                            modifier = Modifier.size(18.dp)
-                                                                        )
-                                                                    }
-                                                                }
-                                                                Spacer(modifier = Modifier.height(8.dp))
-                                                                Box(
-                                                                    modifier = Modifier.fillMaxWidth(),
-                                                                    contentAlignment = Alignment.Center
-                                                                ) {
-                                                                    val isLoading by remember(file.path) { androidx.compose.runtime.derivedStateOf { loadingFilePathState.value == file.path } }
-                                                                    FileIcon(
-                                                                        extension = file.extension,
-                                                                        size = 46,
-                                                                        isSample = file.isSample,
-                                                                        modifier = Modifier.premiumLoadingPulse(isLoading)
-                                                                    )
-                                                                }
-                                                                Spacer(modifier = Modifier.height(10.dp))
-                                                                Text(
-                                                                    text = file.name,
-                                                                    fontSize = 14.sp,
-                                                                    fontWeight = FontWeight.Bold,
-                                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                                    maxLines = 1,
-                                                                    overflow = TextOverflow.Ellipsis
-                                                                )
-                                                                Spacer(modifier = Modifier.height(2.dp))
-                                                                val formattedSize = remember(file.size) { formatFileSize(file.size) }
-                                                                Text(
-                                                                    text = formattedSize,
-                                                                    fontSize = 11.sp,
-                                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                                                            FileExtensionBadge(extension = file.extension)
+                                                            IconButton(
+                                                                onClick = { viewModel.toggleFavorite(file.path) },
+                                                                modifier = Modifier.size(36.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                                                                    contentDescription = "Toggle favorite",
+                                                                    tint = if (isFav) Color(0xFFE5A93C) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                                                                    modifier = Modifier.size(18.dp)
                                                                 )
                                                             }
                                                         }
+                                                        Spacer(modifier = Modifier.height(6.dp))
+                                                        Box(
+                                                            modifier = Modifier.fillMaxWidth(),
+                                                            contentAlignment = Alignment.Center
+                                                        ) {
+                                                            FileIcon(
+                                                                extension = file.extension,
+                                                                size = 50,
+                                                                isSample = file.isSample,
+                                                                modifier = Modifier.premiumLoadingPulse(isLoading)
+                                                            )
+                                                        }
+                                                        Spacer(modifier = Modifier.height(10.dp))
+                                                        Text(
+                                                            text = file.name,
+                                                            fontSize = 14.sp,
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            color = MaterialTheme.colorScheme.onSurface,
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
+                                                        Spacer(modifier = Modifier.height(2.dp))
+                                                        val formattedSize = remember(file.size) { formatFileSize(file.size) }
+                                                        val formattedTime = remember(file.lastOpened) { formatElapsedTime(file.lastOpened) }
+                                                        Text(
+                                                            text = "$formattedSize · $formattedTime",
+                                                            fontSize = 11.5.sp,
+                                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                                                            maxLines = 1,
+                                                            overflow = TextOverflow.Ellipsis
+                                                        )
                                                     }
-                                                }
-                                                if (rowFiles.size == 1) {
-                                                    Spacer(modifier = Modifier.weight(1f))
                                                 }
                                             }
                                         }
+                                        if (rowFiles.size == 1) {
+                                            Spacer(modifier = Modifier.weight(1f))
+                                        }
                                     }
-                                } else {
-                                    // List Layout
-                                    itemsIndexed(displayedFiles, key = { _, it -> it.id }, contentType = { _, _ -> "RecentFile" }) { fileIndex, file ->
-                                        val isFav = favoritePaths.contains(file.path)
-                                        StaggeredAnimatedItem(index = fileIndex) {
-                                            ClaudeCard(
-                                                onClick = { viewModel.openFile(file) }
-                                            ) {
+                                }
+                            }
+                        } else {
+                            itemsIndexed(
+                                displayedFiles,
+                                key = { _, it -> it.id },
+                                contentType = { _, _ -> "RecentFile" }
+                            ) { fileIndex, file ->
+                                val isFav = favoritePaths.contains(file.path)
+                                val isLoading by remember(file.path) {
+                                    derivedStateOf { loadingFilePathState.value == file.path }
+                                }
+                                StaggeredAnimatedItem(index = fileIndex) {
+                                    ClaudeCard(onClick = { viewModel.openFile(file) }) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                        ) {
+                                            FileIcon(
+                                                extension = file.extension,
+                                                size = 44,
+                                                isSample = file.isSample,
+                                                modifier = Modifier.premiumLoadingPulse(isLoading)
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = file.name,
+                                                    fontSize = 15.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Spacer(modifier = Modifier.height(4.dp))
+                                                val formattedSize = remember(file.size) { formatFileSize(file.size) }
+                                                val formattedTime = remember(file.lastOpened) { formatElapsedTime(file.lastOpened) }
                                                 Row(
-                                                    modifier = Modifier.fillMaxWidth(),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.SpaceBetween
+                                                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                                                 ) {
-                                                    Row(
-                                                        verticalAlignment = Alignment.CenterVertically,
-                                                        modifier = Modifier.weight(1f)
-                                                    ) {
-                                                        val isLoading by remember(file.path) { androidx.compose.runtime.derivedStateOf { loadingFilePathState.value == file.path } }
-                                                        FileIcon(
-                                                            extension = file.extension, 
-                                                            size = 42, 
-                                                            isSample = file.isSample,
-                                                            modifier = Modifier.premiumLoadingPulse(isLoading)
-                                                        )
-                                                        Spacer(modifier = Modifier.width(16.dp))
-                                                        Column {
-                                                            Text(
-                                                                text = file.name,
-                                                                fontSize = 16.sp,
-                                                                fontWeight = FontWeight.Bold,
-                                                                color = MaterialTheme.colorScheme.onSurface,
-                                                                maxLines = 1,
-                                                                overflow = TextOverflow.Ellipsis
-                                                            )
-                                                            Spacer(modifier = Modifier.height(2.dp))
-                                                            val formattedSize = remember(file.size) { formatFileSize(file.size) }
-                                                            val formattedTime = remember(file.lastOpened) { formatElapsedTime(file.lastOpened) }
-                                                            Text(
-                                                                text = "${file.extension.uppercase()}  •  $formattedSize  •  $formattedTime",
-                                                                fontSize = 12.sp,
-                                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                                                            )
-                                                        }
-                                                    }
-
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        IconButton(
-                                                            onClick = { viewModel.toggleFavorite(file.path) },
-                                                            modifier = Modifier.size(36.dp)
-                                                        ) {
-                                                            Icon(
-                                                                imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                                                                contentDescription = "Toggle favorite",
-                                                                tint = if (isFav) Color(0xFFE5A93C) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
-                                                                modifier = Modifier.size(20.dp)
-                                                            )
-                                                        }
-                                                        Icon(
-                                                            imageVector = Icons.Default.ChevronRight,
-                                                            contentDescription = "Open Preview",
-                                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
-                                                            modifier = Modifier.size(22.dp)
-                                                        )
-                                                    }
+                                                    FileExtensionBadge(extension = file.extension.ifEmpty { "file" })
+                                                    Text(
+                                                        text = "$formattedSize · $formattedTime",
+                                                        fontSize = 12.sp,
+                                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
                                                 }
+                                            }
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                IconButton(
+                                                    onClick = { viewModel.toggleFavorite(file.path) },
+                                                    modifier = Modifier.size(40.dp)
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                                                        contentDescription = "Toggle favorite",
+                                                        tint = if (isFav) Color(0xFFE5A93C) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                                Icon(
+                                                    imageVector = Icons.Default.ChevronRight,
+                                                    contentDescription = "Open Preview",
+                                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f),
+                                                    modifier = Modifier.size(20.dp)
+                                                )
                                             }
                                         }
                                     }
                                 }
                             }
                         }
+                    }
 
-                    // FIXED bottom layout Open New File button
-                    if (files.isNotEmpty()) {
-                        Box(
-                            modifier = Modifier
-                                .align(Alignment.BottomCenter)
-                                .padding(bottom = 32.dp)
-                        ) {
-                            ClaudeButton(
-                                text = "Open New File",
-                                onClick = { pickerLauncher.launch(arrayOf("*/*")) },
-                                icon = Icons.Default.Add,
-                                testTag = "open_new_file_button"
-                            )
-                        }
+                    // Bottom primary pill CTA
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .navigationBarsPadding()
+                            .padding(bottom = 20.dp)
+                    ) {
+                        ClaudeButton(
+                            text = "Open New File",
+                            onClick = { pickerLauncher.launch(arrayOf("*/*")) },
+                            icon = Icons.Default.Add,
+                            testTag = "open_new_file_button"
+                        )
                     }
                 }
             }
@@ -835,7 +625,404 @@ fun HomeScreen(
     }
 }
 
-// Helpers for formatted visual indicators
+@Composable
+private fun HomeSidebarDrawer(
+    files: List<RecentFileEntity>,
+    historyLimit: Int,
+    loadingFilePath: String?,
+    onOpenFile: (RecentFileEntity) -> Unit,
+    onOpenDiskFile: (java.io.File) -> Unit,
+    onRemoveRecent: (RecentFileEntity) -> Unit,
+    onImportClick: () -> Unit,
+    onSearchClick: () -> Unit,
+    onSettingsClick: () -> Unit,
+    viewModel: MainViewModel
+) {
+    var selectedDrawerTab by remember { mutableIntStateOf(0) }
+
+    ModalDrawerSheet(
+        drawerContainerColor = MaterialTheme.colorScheme.surface,
+        drawerContentColor = MaterialTheme.colorScheme.onSurface,
+        modifier = Modifier.width(316.dp)
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxHeight()
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp)
+        ) {
+            // Drawer Brand Header
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(40.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Default.Description,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = "Files Claw",
+                            fontFamily = FontFamily.Serif,
+                            fontSize = 19.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Local workspace",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                        )
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(onClick = onSearchClick, modifier = Modifier.size(40.dp)) {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = "Search Files",
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    IconButton(onClick = onImportClick, modifier = Modifier.size(40.dp)) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Import File",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            // Claude-style Segmented Pill Switcher
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    listOf("Recent", "Device Files").forEachIndexed { index, label ->
+                        val selected = selectedDrawerTab == index
+                        Surface(
+                            onClick = { selectedDrawerTab = index },
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                            shadowElevation = if (selected) 1.dp else 0.dp,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = label,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(12.dp))
+
+            if (selectedDrawerTab == 0) {
+                val drawerFiles by remember(files, historyLimit) {
+                    derivedStateOf { files.take(historyLimit) }
+                }
+                LazyColumn(
+                    state = rememberLazyListState(),
+                    modifier = Modifier.weight(1f),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    items(drawerFiles, key = { it.id }, contentType = { "DrawerFile" }) { file ->
+                        val isLoading = loadingFilePath == file.path
+                        Surface(
+                            onClick = { onOpenFile(file) },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                FileIcon(
+                                    extension = file.extension,
+                                    size = 34,
+                                    isSample = file.isSample,
+                                    modifier = Modifier.premiumLoadingPulse(isLoading)
+                                )
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = file.name,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    val elapsedText = remember(file.lastOpened) { formatElapsedTime(file.lastOpened) }
+                                    val sizeText = remember(file.size) { formatFileSize(file.size) }
+                                    Text(
+                                        text = "${file.extension.uppercase().ifEmpty { "FILE" }} · $sizeText · $elapsedText",
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                IconButton(
+                                    onClick = { onRemoveRecent(file) },
+                                    modifier = Modifier.size(36.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Close,
+                                        contentDescription = "Remove from history",
+                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f),
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    if (files.isEmpty()) {
+                        item {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = "No recent files yet",
+                                    fontSize = 13.sp,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                val rootDir = android.os.Environment.getExternalStorageDirectory()
+                FileTreeComponent(
+                    rootDir = rootDir,
+                    onFileClick = onOpenDiskFile,
+                    viewModel = viewModel,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                modifier = Modifier.padding(vertical = 10.dp)
+            )
+
+            // Clean Footer Row with Settings shortcut
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onSettingsClick)
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Outlined.Settings,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = "Settings",
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+                Text(
+                    text = "v1.4.0",
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun HomeQuickActionPill(
+    label: String,
+    icon: ImageVector,
+    primary: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = if (primary) MaterialTheme.colorScheme.primary.copy(alpha = 0.13f) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = 1.dp,
+            color = if (primary) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline
+        ),
+        modifier = modifier.heightIn(min = 44.dp)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.Center
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                modifier = Modifier.size(16.dp)
+            )
+            Spacer(modifier = Modifier.width(6.dp))
+            Text(
+                text = label,
+                fontSize = 12.5.sp,
+                fontWeight = if (primary) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (primary) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeFilterChip(
+    selected: Boolean,
+    label: String,
+    accentGold: Boolean = false,
+    onClick: () -> Unit
+) {
+    val activeBg = if (accentGold) Color(0xFFE5A93C).copy(alpha = 0.18f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+    val activeFg = if (accentGold) Color(0xFFC5841A) else MaterialTheme.colorScheme.primary
+    val activeBorder = if (accentGold) Color(0xFFE5A93C).copy(alpha = 0.45f) else MaterialTheme.colorScheme.primary.copy(alpha = 0.4f)
+
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) activeBg else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, if (selected) activeBorder else MaterialTheme.colorScheme.outline.copy(alpha = 0.8f)),
+        modifier = Modifier.heightIn(min = 34.dp)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+        ) {
+            Text(
+                text = label,
+                fontSize = 12.5.sp,
+                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                color = if (selected) activeFg else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+@Composable
+private fun HomeEmptyWorkspace(
+    onSelectFile: () -> Unit
+) {
+    val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
+    Box(
+        modifier = Modifier.fillMaxSize(),
+        contentAlignment = Alignment.Center
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
+            modifier = Modifier.padding(horizontal = 28.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = if (isDark) Color(0xFF261F1C) else Color(0xFFF6EDE6),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.size(124.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Row(horizontalArrangement = Arrangement.spacedBy((-14).dp)) {
+                        FileIcon(extension = "pdf", size = 48)
+                        FileIcon(extension = "docx", size = 54)
+                        FileIcon(extension = "md", size = 48)
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(24.dp))
+
+            Text(
+                text = "Your workspace is ready",
+                fontFamily = FontFamily.Serif,
+                fontSize = 24.sp,
+                fontWeight = FontWeight.Normal,
+                color = MaterialTheme.colorScheme.onBackground,
+                textAlign = TextAlign.Center
+            )
+
+            Spacer(modifier = Modifier.height(8.dp))
+
+            Text(
+                text = "Open any PDF, Word document, Markdown note, archive, or code file directly on your device.",
+                fontSize = 14.sp,
+                lineHeight = 20.sp,
+                color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.62f),
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 12.dp)
+            )
+
+            Spacer(modifier = Modifier.height(28.dp))
+
+            ClaudeButton(
+                text = "Select File",
+                onClick = onSelectFile,
+                icon = Icons.Default.Add,
+                testTag = "empty_select_file_button"
+            )
+        }
+    }
+}
+
 fun formatFileSize(bytes: Long): String {
     if (bytes < 1024) return "$bytes B"
     val kb = bytes / 1024.0

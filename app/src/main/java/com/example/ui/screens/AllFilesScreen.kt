@@ -453,29 +453,37 @@ fun AllFilesScreen(
 
                                     val isLoading by remember(file.path) { androidx.compose.runtime.derivedStateOf { loadingFilePathState.value == file.path } }
                                     FileIcon(
-                                        extension = file.extension, 
-                                        size = 42, 
+                                        extension = file.extension,
+                                        size = 44,
                                         isSample = file.isSample,
                                         modifier = Modifier.premiumLoadingPulse(isLoading)
                                     )
-                                    Spacer(modifier = Modifier.width(16.dp))
+                                    Spacer(modifier = Modifier.width(14.dp))
                                     Column {
                                         Text(
                                             text = file.name,
                                             fontSize = 15.sp,
-                                            fontWeight = FontWeight.Bold,
+                                            fontWeight = FontWeight.SemiBold,
                                             color = MaterialTheme.colorScheme.onSurface,
                                             maxLines = 1,
                                             overflow = TextOverflow.Ellipsis
                                         )
-                                        Spacer(modifier = Modifier.height(2.dp))
+                                        Spacer(modifier = Modifier.height(4.dp))
                                         val formattedSize = remember(file.size) { formatLocalFileSize(file.size) }
                                         val formattedTime = remember(file.lastOpened) { formatLocalElapsedTime(file.lastOpened) }
-                                        Text(
-                                            text = "${file.extension.uppercase()}  •  $formattedSize  •  $formattedTime",
-                                            fontSize = 12.sp,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
-                                        )
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            FileExtensionBadge(extension = file.extension.ifEmpty { "file" })
+                                            Text(
+                                                text = "$formattedSize  •  $formattedTime",
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
                                     }
                                 }
 
@@ -483,7 +491,7 @@ fun AllFilesScreen(
                                     if (!isBatchMode) {
                                         IconButton(
                                             onClick = { viewModel.toggleFavorite(file.path) },
-                                            modifier = Modifier.size(36.dp)
+                                            modifier = Modifier.size(40.dp)
                                         ) {
                                             Icon(
                                                 imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarOutline,
@@ -493,13 +501,14 @@ fun AllFilesScreen(
                                             )
                                         }
                                         IconButton(
-                                            onClick = { viewModel.deleteRecentFile(file) }
+                                            onClick = { viewModel.deleteRecentFile(file) },
+                                            modifier = Modifier.size(40.dp)
                                         ) {
                                             Icon(
                                                 imageVector = Icons.Outlined.Close,
                                                 contentDescription = "Remove from history",
                                                 tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
-                                                modifier = Modifier.size(20.dp)
+                                                modifier = Modifier.size(18.dp)
                                             )
                                         }
                                     }

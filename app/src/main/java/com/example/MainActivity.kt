@@ -155,6 +155,10 @@ class MainActivity : ComponentActivity() {
             }
 
             FilesClawTheme(themeSetting = settings.theme) {
+                Surface(
+                    color = MaterialTheme.colorScheme.background,
+                    modifier = Modifier.fillMaxSize()
+                ) {
                 if (!hasPermissions) {
                     val isManageAllFilesRequired = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R
                     PermissionGateScreen(
@@ -302,30 +306,20 @@ class MainActivity : ComponentActivity() {
                     NavHost(
                         navController = navController,
                         startDestination = "splash",
-                        modifier = Modifier.fillMaxSize(),
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .background(MaterialTheme.colorScheme.background),
                         enterTransition = {
-                            scaleIn(
-                                initialScale = 0.97f,
-                                animationSpec = tween(80, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                            ) + fadeIn(animationSpec = tween(80))
+                            fadeIn(animationSpec = tween(160, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                         },
                         exitTransition = {
-                            scaleOut(
-                                targetScale = 1.03f,
-                                animationSpec = tween(60, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                            ) + fadeOut(animationSpec = tween(60))
+                            fadeOut(animationSpec = tween(140, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                         },
                         popEnterTransition = {
-                            scaleIn(
-                                initialScale = 1.03f,
-                                animationSpec = tween(80, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                            ) + fadeIn(animationSpec = tween(80))
+                            fadeIn(animationSpec = tween(160, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                         },
                         popExitTransition = {
-                            scaleOut(
-                                targetScale = 0.97f,
-                                animationSpec = tween(60, easing = androidx.compose.animation.core.FastOutSlowInEasing)
-                            ) + fadeOut(animationSpec = tween(60))
+                            fadeOut(animationSpec = tween(140, easing = androidx.compose.animation.core.FastOutSlowInEasing))
                         }
                     ) {
                         composable("splash") {
@@ -406,6 +400,7 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+                }
                 }
             }
         }

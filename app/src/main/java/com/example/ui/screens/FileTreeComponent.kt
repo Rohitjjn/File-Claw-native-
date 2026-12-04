@@ -27,6 +27,7 @@ import androidx.compose.ui.unit.sp
 import com.example.core.io.BatchFileOperations
 import com.example.core.security.PathGuard
 import com.example.ui.component.ClaudeCard
+import com.example.ui.component.FileIcon
 import com.example.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -279,23 +280,19 @@ fun FileTreeComponent(
                                         expandedPaths + node.file.absolutePath
                                     }
                                 },
-                                modifier = Modifier.size(28.dp)
+                                modifier = Modifier.size(30.dp)
                             ) {
                                 Icon(
                                     imageVector = if (node.isExpanded || searchQuery.isNotEmpty()) Icons.Default.FolderOpen else Icons.Default.Folder,
                                     contentDescription = if (node.isExpanded) "Collapse" else "Expand",
                                     tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(20.dp)
+                                    modifier = Modifier.size(22.dp)
                                 )
                             }
                         } else {
-                            Icon(
-                                imageVector = Icons.Default.InsertDriveFile,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier
-                                    .size(28.dp)
-                                    .padding(4.dp)
+                            FileIcon(
+                                extension = node.file.extension,
+                                size = 28
                             )
                         }
 

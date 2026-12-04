@@ -329,7 +329,7 @@ fun PreviewContent(state: PreviewContentState, actions: PreviewContentActions, m
                             DocxPreviewScreen(
                                 fileEntity = routedState.file,
                                 viewerState = state.docxViewerState,
-                                isNightMode = state.isDarkTheme,
+                                isNightMode = false,
                                 modifier = Modifier.fillMaxSize(),
                                 onPageChanged = actions.onPdfPageChanged,
                                 scrollToPage = state.scrollToPage,

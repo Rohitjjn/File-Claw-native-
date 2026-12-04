@@ -48,9 +48,8 @@ fun ClaudeAppBar(
     surfaceColor: Color? = null,
     windowInsets: WindowInsets = WindowInsets.statusBars
 ) {
-    val glass = com.example.ui.theme.LocalGlass.current
     Surface(
-        color = surfaceColor ?: glass.fillStrong,
+        color = surfaceColor ?: MaterialTheme.colorScheme.background,
         modifier = modifier
             .testTag("claude_app_bar")
             .fillMaxWidth()
@@ -60,7 +59,11 @@ fun ClaudeAppBar(
                 title = {
                     Text(
                         text = title,
-                        style = MaterialTheme.typography.titleLarge,
+                        style = MaterialTheme.typography.titleLarge.copy(
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                            fontWeight = FontWeight.SemiBold,
+                            letterSpacing = (-0.2).sp
+                        ),
                         color = MaterialTheme.colorScheme.onSurface,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
@@ -86,7 +89,10 @@ fun ClaudeAppBar(
                 ),
                 windowInsets = windowInsets
             )
-            androidx.compose.material3.HorizontalDivider(color = glass.strokeEnd)
+            HorizontalDivider(
+                thickness = 0.8.dp,
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+            )
         }
     }
 }
@@ -104,7 +110,11 @@ fun ClaudeButton(
     Button(
         onClick = onClick,
         enabled = enabled,
-        shape = RoundedCornerShape(8.dp), // Premium crisp Claude styling (rounded.md)
+        shape = RoundedCornerShape(14.dp),
+        elevation = ButtonDefaults.buttonElevation(
+            defaultElevation = 2.dp,
+            pressedElevation = 0.dp
+        ),
         colors = ButtonDefaults.buttonColors(
             containerColor = containerColor ?: MaterialTheme.colorScheme.primary,
             contentColor = MaterialTheme.colorScheme.onPrimary,
@@ -129,7 +139,7 @@ fun ClaudeButton(
             }
             Text(
                 text = text,
-                style = MaterialTheme.typography.labelLarge
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold)
             )
         }
     }
@@ -198,34 +208,33 @@ fun ClaudeCard(
     val borderColor = if (isSelected) {
         MaterialTheme.colorScheme.primary
     } else {
-        MaterialTheme.colorScheme.outline
+        MaterialTheme.colorScheme.outline.copy(alpha = 0.85f)
     }
 
     val containerColor = if (isSelected) {
-        MaterialTheme.colorScheme.surfaceVariant
+        MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
     } else {
         MaterialTheme.colorScheme.surface
     }
 
     val cardShape = RoundedCornerShape(16.dp)
-    androidx.compose.material3.Surface(
+    Surface(
         shape = cardShape,
-        color = androidx.compose.ui.graphics.Color.Transparent,
-        border = if (isSelected) BorderStroke(1.dp, borderColor) else null,
-        modifier = modifier
-            .glass(cardShape, strong = isSelected)
-            .let {
-                if (onClick != null) {
-                    it.clickable(onClick = onClick)
-                } else {
-                    it
-                }
+        color = containerColor,
+        border = BorderStroke(if (isSelected) 1.5.dp else 1.dp, borderColor),
+        shadowElevation = 0.5.dp,
+        modifier = modifier.let {
+            if (onClick != null) {
+                it.clickable(onClick = onClick)
+            } else {
+                it
             }
+        }
     ) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(16.dp),
+                .padding(14.dp),
             content = content
         )
     }
@@ -239,54 +248,11 @@ fun FileIcon(
     isSample: Boolean = false,
     isRecent: Boolean = true
 ) {
-    val isDark = MaterialTheme.colorScheme.background == com.example.ui.theme.ClaudeOnyx
-    
-    val iconBgColor = if (isRecent) {
-        if (isDark) Color(0xFF3B2520) else Color(0xFFFBECE5)
-    } else {
-        if (isDark) Color(0xFF1F2E2B) else Color(0xFFE6F5F2)
-    }
-
-    val iconColor = if (isRecent) {
-        Color(0xFFCC785C)
-    } else {
-        Color(0xFF5DB8A6)
-    }
-
-    val iconVector = when (extension.lowercase()) {
-        "md" -> Icons.Outlined.Book
-        "zip" -> Icons.Outlined.FolderZip
-        "csv" -> Icons.Outlined.TableChart
-        "kt" -> Icons.Outlined.Code
-        "txt" -> Icons.Outlined.Description
-        "pdf" -> Icons.Outlined.PictureAsPdf
-        "docx" -> Icons.Outlined.InsertDriveFile
-        "pptx" -> Icons.Outlined.BackupTable
-        "ppt" -> Icons.Outlined.BackupTable
-        "mp3" -> Icons.Outlined.MusicNote
-        "wav" -> Icons.Outlined.MusicNote
-        "m4a" -> Icons.Outlined.MusicNote
-        "mp4" -> Icons.Outlined.PlayCircle
-        "mkv" -> Icons.Outlined.PlayCircle
-        "webm" -> Icons.Outlined.PlayCircle
-        else -> Icons.Outlined.InsertDriveFile
-    }
-
-    Surface(
-        shape = RoundedCornerShape(8.dp),
-        color = iconBgColor,
-        border = BorderStroke(1.dp, iconColor.copy(alpha = 0.2f)),
-        modifier = modifier.size(size.dp)
-    ) {
-        Box(contentAlignment = Alignment.Center) {
-            Icon(
-                imageVector = iconVector,
-                contentDescription = "$extension icon",
-                tint = iconColor,
-                modifier = Modifier.size((size * 0.55).dp)
-            )
-        }
-    }
+    RealisticFileIcon(
+        extension = extension,
+        modifier = modifier,
+        sizeDp = size
+    )
 }
 
 fun formatFileSize(bytes: Long): String {

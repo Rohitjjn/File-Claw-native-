@@ -97,9 +97,33 @@ test('overflow menu drops Export modified copy, hides Print on ZIP/archives, and
 
   assert.match(outline, /DocumentOutlineParser/);
   assert.match(outline, /OutlineFilterPill/);
-  assert.match(props, /SectionLabel\("FORMAT DETAILS"\)/);
-  assert.match(props, /SectionLabel\("INTEGRITY & CHECKSUMS"\)/);
+  assert.match(props, /Alignment\.TopCenter/);
+  assert.match(props, /slideInVertically/);
+  assert.match(props, /MinimalMetricColumn/);
+  assert.doesNotMatch(props, /INTEGRITY & CHECKSUMS/);
   assert.match(zip, /summarizeArchive\(zipRoot\)/);
   assert.match(zip, /UnfoldMore/);
+});
+
+test('DOCX stays light in dark mode with visible status bar icons, dark transitions avoid white blink, and Settings/FileIcon align', () => {
+  const content = read('app/src/main/java/com/example/ui/preview/viewers/PreviewContent.kt');
+  const surface = read('app/src/main/java/com/example/ui/preview/viewers/PreviewScreenSurface.kt');
+  const topBar = read('app/src/main/java/com/example/ui/preview/chrome/PreviewTopBar.kt');
+  const winEffects = read('app/src/main/java/com/example/ui/preview/chrome/PreviewWindowEffects.kt');
+  const nightTheme = read('app/src/main/res/values-night/themes.xml');
+  const themeKt = read('app/src/main/java/com/example/ui/theme/Theme.kt');
+  const mainAct = read('app/src/main/java/com/example/MainActivity.kt');
+  const settings = read('app/src/main/java/com/example/ui/screens/SettingsScreen.kt');
+  const realisticIcon = read('app/src/main/java/com/example/ui/component/RealisticFileIcon.kt');
+
+  assert.match(content, /DocxPreviewScreen\([\s\S]*?isNightMode = false/);
+  assert.match(surface, /useLightChrome = isPdf \|\| isDocx \|\| activeExt in setOf\("docx"/);
+  assert.match(topBar, /useLightChrome: Boolean = false/);
+  assert.match(winEffects, /LaunchedEffect\(activity, extension, isDarkTheme, barsVisible\)/);
+  assert.match(nightTheme, /claude_onyx/);
+  assert.match(themeKt, /window\.setBackgroundDrawable\(ColorDrawable\(/);
+  assert.match(mainAct, /NavHost\([\s\S]*?\.background\(MaterialTheme\.colorScheme\.background\)/);
+  assert.match(settings, /FlowRow\(/);
+  assert.match(realisticIcon, /buildDogEarPagePath/);
 });
 

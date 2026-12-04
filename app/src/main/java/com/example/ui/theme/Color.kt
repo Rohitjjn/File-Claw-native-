@@ -10,14 +10,14 @@ val ClaudeCharcoal = Color(0xFF141413) // Earthy Ink text
 val ClaudeMutedText = Color(0xFF6C6A64) // Muted editorial text
 val ClaudeSandBorder = Color(0xFFE6DFD8) // Elegant hairline border
 val ClaudeSelectedBg = Color(0xFFEFE9DE) // Light cream card surface
-val ClaudeWhite = Color(0xFFFAF9F5) // Warm cream layout background
+val ClaudeWhite = Color(0xFFFFFFFF) // Crisp paper card & bar surface over Alabaster canvas
 
 // Dark Palette
 val ClaudeOnyx = Color(0xFF181715) // Surface Dark
-val ClaudeDarkSurface = Color(0xFF252320) // Surface Dark Elevated
-val ClaudeDarkBorder = Color(0xFF2D2C2A) // Dark hairline border
+val ClaudeDarkSurface = Color(0xFF24221F) // Surface Dark Elevated
+val ClaudeDarkBorder = Color(0xFF33312D) // Dark hairline border
 val ClaudeDarkText = Color(0xFFFAF9F5) // On Dark text
 val ClaudeDarkMutedText = Color(0xFFA09D96) // On Dark soft text
-val ClaudeDarkSelectedBg = Color(0xFF1F1E1B) // Surface Dark Soft
+val ClaudeDarkSelectedBg = Color(0xFF2D2A26) // Surface Dark Soft
 val ClaudeOrangeAccent = Color(0xFFE8A55A) // Accent Amber
 

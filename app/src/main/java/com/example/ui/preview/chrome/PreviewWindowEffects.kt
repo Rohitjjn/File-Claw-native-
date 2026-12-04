@@ -50,21 +50,29 @@ fun PreviewWindowEffects(activity: Activity?, extension: String?, isDarkTheme: B
         window.navigationBarColor = android.graphics.Color.TRANSPARENT
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
         insetsController.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        val normalizedExtension = extension?.lowercase()
-        val isWordDocument = normalizedExtension in setOf("docx", "docm", "dotx", "dotm", "doc")
-        val isDarkCanvas = !isWordDocument && isDarkTheme
-        val canvasColor = when {
-            normalizedExtension == "pdf" -> android.graphics.Color.rgb(240, 240, 240)
-            isWordDocument -> android.graphics.Color.WHITE
-            else -> if (isDarkTheme) android.graphics.Color.rgb(24, 23, 21) else android.graphics.Color.rgb(250, 249, 245)
+        val applyWindowStyling: () -> Unit = {
+            val normalizedExtension = extension?.lowercase()
+            val isLightDocument = normalizedExtension in setOf("docx", "docm", "dotx", "dotm", "doc", "pdf")
+            val isDarkCanvas = !isLightDocument && isDarkTheme
+            val canvasColor = when {
+                normalizedExtension == "pdf" -> android.graphics.Color.rgb(240, 240, 240)
+                normalizedExtension in setOf("docx", "docm", "dotx", "dotm", "doc") -> android.graphics.Color.WHITE
+                else -> if (isDarkTheme) android.graphics.Color.rgb(24, 23, 21) else android.graphics.Color.rgb(250, 249, 245)
+            }
+            window.decorView.setBackgroundColor(canvasColor)
+            insetsController.isAppearanceLightStatusBars = !isDarkCanvas
+            insetsController.isAppearanceLightNavigationBars = !isDarkCanvas
         }
-        window.decorView.setBackgroundColor(canvasColor)
-        insetsController.isAppearanceLightStatusBars = !isDarkCanvas
-        insetsController.isAppearanceLightNavigationBars = !isDarkCanvas
+        applyWindowStyling()
     }
-    LaunchedEffect(activity, barsVisible) {
+    LaunchedEffect(activity, extension, isDarkTheme, barsVisible) {
         val window = activity?.window ?: return@LaunchedEffect
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+        val normalizedExtension = extension?.lowercase()
+        val isLightDocument = normalizedExtension in setOf("docx", "docm", "dotx", "dotm", "doc", "pdf")
+        val isDarkCanvas = !isLightDocument && isDarkTheme
+        insetsController.isAppearanceLightStatusBars = !isDarkCanvas
+        insetsController.isAppearanceLightNavigationBars = !isDarkCanvas
         if (!barsVisible) {
             insetsController.hide(WindowInsetsCompat.Type.systemBars())
         } else {

@@ -104,7 +104,7 @@ test('PDF rotation avoids black blink via light window background, crossfade rot
   const effects = read('app/src/main/java/com/example/ui/preview/chrome/PreviewWindowEffects.kt');
   const html = read('app/src/main/assets/pdfjs/search.html');
 
-  assert.match(themes, /android:windowBackground">@android:color\/white</);
+  assert.match(themes, /android:windowBackground">@color\/claude_alabaster</);
   assert.match(effects, /ROTATION_ANIMATION_CROSSFADE/);
   assert.match(html, /Math\.abs\(nextWidth - lastLayoutWidth\) < 2/);
   assert.match(html, /setPdfZoom\(currentZoom, true\)/);

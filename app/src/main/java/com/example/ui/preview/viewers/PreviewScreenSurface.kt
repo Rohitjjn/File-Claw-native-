@@ -421,6 +421,7 @@ internal fun PreviewScreenSurface(
                     fileState !is MainViewModel.FileContentState.FontSuccess &&
                     fileState !is MainViewModel.FileContentState.Model3dSuccess &&
                     activeExt !in setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "cbz", "jar", "apk", "aab"),
+                useLightChrome = isPdf || isDocx || activeExt in setOf("docx", "docm", "dotx", "dotm", "doc", "pdf"),
                 focusRequester = searchFieldFocusRequester,
                 modifier = Modifier.align(Alignment.TopCenter),
                 onExpandedHeightPx = { measuredHeaderHeightPx = it }
