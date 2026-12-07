@@ -6,6 +6,7 @@ import android.net.Uri
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,6 +21,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
@@ -28,25 +30,45 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -69,6 +91,8 @@ import androidx.compose.ui.window.Dialog
 import androidx.core.content.FileProvider
 import com.example.core.filemanager.FileManagerRepository
 import com.example.data.RecentFileEntity
+import com.example.ui.component.MediaThumbnailOrIcon
+import com.example.ui.component.formatFileSize
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -78,6 +102,7 @@ import java.util.Locale
 sealed interface PendingFolderAction {
     data class Copy(val files: List<File>) : PendingFolderAction
     data class Move(val files: List<File>) : PendingFolderAction
+    data class Compress(val files: List<File>) : PendingFolderAction
 }
 
 fun File.toRecentFileEntity(): RecentFileEntity = RecentFileEntity(
@@ -118,6 +143,28 @@ fun formatShortDate(timeMs: Long): String {
 
 fun shareFileItem(context: Context, file: File) {
     shareMultipleFiles(context, listOf(file))
+}
+
+fun openFileWithSystem(context: Context, file: File) {
+    if (!file.exists() || !file.isFile) {
+        Toast.makeText(context, "Select a single file to open with another app", Toast.LENGTH_SHORT).show()
+        return
+    }
+    runCatching {
+        val uri: Uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        val ext = file.extension.lowercase()
+        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "*/*"
+        val viewIntent = Intent(Intent.ACTION_VIEW).apply {
+            setDataAndType(uri, mime)
+            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val chooser = Intent.createChooser(viewIntent, "Open ${file.name} with").apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        context.startActivity(chooser)
+    }.onFailure {
+        Toast.makeText(context, "No compatible app found for ${file.name}", Toast.LENGTH_SHORT).show()
+    }
 }
 
 fun shareMultipleFiles(context: Context, files: List<File>) {
@@ -161,122 +208,795 @@ fun shareMultipleFiles(context: Context, files: List<File>) {
 
 @Composable
 fun FileManagerBatchActionBar(
-    selectedCount: Int,
-    canShare: Boolean,
+    selectedFiles: List<File>,
     inTrash: Boolean,
     inSafe: Boolean,
     onShare: () -> Unit,
+    onTag: () -> Unit,
     onCopy: () -> Unit,
     onMove: () -> Unit,
-    onMoveToSafe: () -> Unit,
+    onRename: () -> Unit,
+    onCompress: () -> Unit,
+    onOpenWith: () -> Unit,
+    onProperties: () -> Unit,
     onRestore: () -> Unit,
     onDelete: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val selectedCount = selectedFiles.size
+    val canShare = selectedFiles.any { it.isFile }
+    val menuPolicy = remember(selectedFiles) { computeSelectionMoreMenuPolicy(selectedFiles) }
+    var moreExpanded by remember { mutableStateOf(false) }
+
+    val activeBlack = Color(0xFF141413)
+    val mutedBlack = Color(0xFF141413).copy(alpha = 0.35f)
+
     Surface(
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 4.dp,
-        shadowElevation = 6.dp,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
-        shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp),
+        color = Color.White,
+        tonalElevation = 0.dp,
+        shadowElevation = 14.dp,
+        border = BorderStroke(1.dp, Color(0xFFE6E4DF)),
+        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
         modifier = modifier
             .fillMaxWidth()
             .navigationBarsPadding()
             .testTag("fm_batch_action_bar")
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.SpaceEvenly,
-            verticalAlignment = Alignment.CenterVertically
+                .padding(top = 6.dp, bottom = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+            Box(
+                modifier = Modifier
+                    .width(34.dp)
+                    .height(3.5.dp)
+                    .clip(CircleShape)
+                    .background(Color(0xFFE0DDD7))
+            )
+            Spacer(modifier = Modifier.height(4.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = "$selectedCount",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                )
-            }
-            if (inTrash || inSafe) {
-                BatchActionButton(
-                    icon = Icons.Outlined.RestoreFromTrash,
-                    label = "Restore",
-                    tint = MaterialTheme.colorScheme.primary,
-                    onClick = onRestore
-                )
-                BatchActionButton(
-                    icon = Icons.Outlined.DeleteOutline,
-                    label = "Delete",
-                    tint = Color(0xFFC62828),
-                    onClick = onDelete
-                )
-            } else {
-                BatchActionButton(
-                    icon = Icons.Outlined.ContentCopy,
-                    label = "Copy",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    onClick = onCopy
-                )
-                BatchActionButton(
-                    icon = Icons.AutoMirrored.Outlined.DriveFileMove,
-                    label = "Move",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    onClick = onMove
-                )
-                if (canShare) {
+                if (inTrash || inSafe) {
+                    BatchActionButton(
+                        icon = Icons.Outlined.RestoreFromTrash,
+                        label = "Restore",
+                        tooltipText = if (inSafe) "Decrypt and restore selected items" else "Restore selected items",
+                        tint = activeBlack,
+                        testTag = "fm_batch_restore",
+                        onClick = onRestore
+                    )
+                    BatchActionButton(
+                        icon = Icons.Outlined.DeleteOutline,
+                        label = "Delete",
+                        tooltipText = "Permanently delete selected items",
+                        tint = activeBlack,
+                        testTag = "fm_batch_delete",
+                        onClick = onDelete
+                    )
+                    if (selectedCount == 1) {
+                        BatchActionButton(
+                            icon = Icons.Outlined.Info,
+                            label = "Properties",
+                            tooltipText = "Inspect file size, path & details",
+                            tint = activeBlack,
+                            testTag = "fm_batch_properties",
+                            onClick = onProperties
+                        )
+                    }
+                } else {
                     BatchActionButton(
                         icon = Icons.Outlined.Share,
                         label = "Share",
-                        tint = MaterialTheme.colorScheme.onSurface,
+                        tooltipText = if (canShare) "Share selected files" else "Select files to share",
+                        tint = if (canShare) activeBlack else mutedBlack,
+                        testTag = "fm_batch_share",
+                        enabled = canShare,
                         onClick = onShare
                     )
+                    BatchActionButton(
+                        icon = Icons.AutoMirrored.Outlined.Label,
+                        label = "Tag",
+                        tooltipText = "Assign tags (Important, Work, Study)",
+                        tint = activeBlack,
+                        testTag = "fm_batch_tag",
+                        onClick = onTag
+                    )
+                    BatchActionButton(
+                        icon = Icons.AutoMirrored.Outlined.DriveFileMove,
+                        label = "Move",
+                        tooltipText = "Move selection to another folder",
+                        tint = activeBlack,
+                        testTag = "fm_batch_move",
+                        onClick = onMove
+                    )
+                    BatchActionButton(
+                        icon = Icons.Outlined.DeleteOutline,
+                        label = "Delete",
+                        tooltipText = "Move selection to Trash or delete",
+                        tint = activeBlack,
+                        testTag = "fm_batch_delete",
+                        onClick = onDelete
+                    )
+                    Box {
+                        BatchActionButton(
+                            icon = Icons.Default.MoreVert,
+                            label = "More",
+                            tooltipText = "Copy, rename, compress, open with & info",
+                            tint = activeBlack,
+                            testTag = "fm_batch_more",
+                            onClick = { moreExpanded = true }
+                        )
+                        DropdownMenu(
+                            expanded = moreExpanded,
+                            onDismissRequest = { moreExpanded = false },
+                            modifier = Modifier.background(Color.White)
+                        ) {
+                            if (menuPolicy.showCopy) {
+                                DropdownMenuItem(
+                                    text = { Text("Copy", color = activeBlack, fontWeight = FontWeight.Medium) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Outlined.ContentCopy,
+                                            contentDescription = null,
+                                            tint = activeBlack,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        moreExpanded = false
+                                        onCopy()
+                                    }
+                                )
+                            }
+                            if (menuPolicy.showRename) {
+                                DropdownMenuItem(
+                                    text = { Text("Rename", color = activeBlack, fontWeight = FontWeight.Medium) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Outlined.DriveFileRenameOutline,
+                                            contentDescription = null,
+                                            tint = activeBlack,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        moreExpanded = false
+                                        onRename()
+                                    }
+                                )
+                            }
+                            if (menuPolicy.showCompress) {
+                                DropdownMenuItem(
+                                    text = { Text("Compress", color = activeBlack, fontWeight = FontWeight.Medium) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Outlined.Archive,
+                                            contentDescription = null,
+                                            tint = activeBlack,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        moreExpanded = false
+                                        onCompress()
+                                    }
+                                )
+                            }
+                            if (menuPolicy.showOpenWith) {
+                                DropdownMenuItem(
+                                    text = { Text("Open with", color = activeBlack, fontWeight = FontWeight.Medium) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.AutoMirrored.Outlined.OpenInNew,
+                                            contentDescription = null,
+                                            tint = activeBlack,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        moreExpanded = false
+                                        onOpenWith()
+                                    }
+                                )
+                            }
+                            if (menuPolicy.showProperties) {
+                                DropdownMenuItem(
+                                    text = { Text("Properties", color = activeBlack, fontWeight = FontWeight.Medium) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Outlined.Info,
+                                            contentDescription = null,
+                                            tint = activeBlack,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        moreExpanded = false
+                                        onProperties()
+                                    }
+                                )
+                            }
+                        }
+                    }
                 }
-                BatchActionButton(
-                    icon = Icons.Outlined.Lock,
-                    label = "Safe",
-                    tint = MaterialTheme.colorScheme.primary,
-                    onClick = onMoveToSafe
-                )
-                BatchActionButton(
-                    icon = Icons.Outlined.DeleteOutline,
-                    label = "Delete",
-                    tint = Color(0xFFC62828),
-                    onClick = onDelete
-                )
             }
         }
     }
 }
 
+@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun BatchActionButton(
     icon: ImageVector,
     label: String,
+    tooltipText: String,
     tint: Color,
+    testTag: String,
+    enabled: Boolean = true,
     onClick: () -> Unit
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp)
+    val tooltipState = rememberTooltipState()
+    TooltipBox(
+        positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+        tooltip = {
+            PlainTooltip(
+                containerColor = Color(0xFF141413),
+                contentColor = Color.White,
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Text(
+                    text = tooltipText,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        },
+        state = tooltipState
     ) {
-        Icon(imageVector = icon, contentDescription = label, tint = tint, modifier = Modifier.size(20.dp))
-        Spacer(modifier = Modifier.height(2.dp))
-        Text(
-            text = label,
-            fontSize = 11.sp,
-            fontWeight = FontWeight.Medium,
-            color = tint,
-            maxLines = 1
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier
+                .widthIn(min = 56.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .clickable(enabled = enabled, onClick = onClick)
+                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .testTag(testTag)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(34.dp)
+                    .clip(RoundedCornerShape(11.dp))
+                    .background(if (enabled) Color(0xFFF3F2EE) else Color(0xFFF8F7F4)),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = tooltipText,
+                    tint = tint,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
+            Spacer(modifier = Modifier.height(4.dp))
+            Text(
+                text = label,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = tint,
+                maxLines = 1
+            )
+        }
+    }
+}
+
+@Composable
+fun CompressDestinationChoiceDialog(
+    selectedCount: Int,
+    onDismiss: () -> Unit,
+    onCompressToParentFolder: () -> Unit,
+    onSelectFolder: () -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        icon = {
+            Icon(
+                imageVector = Icons.Outlined.Archive,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary
+            )
+        },
+        title = {
+            Text(
+                text = "Compress $selectedCount ${if (selectedCount == 1) "item" else "items"}",
+                fontWeight = FontWeight.SemiBold
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Choose where to save the ZIP archive:",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Button(
+                    onClick = onCompressToParentFolder,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("fm_compress_parent_button")
+                ) {
+                    Text("Compress to parent folder")
+                }
+                OutlinedButton(
+                    onClick = onSelectFolder,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("fm_compress_select_folder_button")
+                ) {
+                    Text("Select folder")
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("fm_compress_cancel_button")
+            ) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+@Composable
+fun TagAssignmentDialog(
+    selectedFiles: List<File>,
+    repository: FileManagerRepository,
+    onDismiss: () -> Unit,
+    onTagsChanged: () -> Unit
+) {
+    val selectedPaths = remember(selectedFiles) { selectedFiles.map { it.absolutePath } }
+    var tags by remember { mutableStateOf(repository.loadTags()) }
+    var assignedTagIds by remember(selectedPaths) { mutableStateOf(repository.getTagsForPaths(selectedPaths)) }
+    var newTagName by remember { mutableStateOf("") }
+    var tagToRename by remember { mutableStateOf<FileTag?>(null) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("fm_tag_assignment_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                Text(
+                    text = "Tag ${selectedFiles.size} ${if (selectedFiles.size == 1) "item" else "items"}",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "Tap a tag to apply or tap pencil to rename.",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f)
+                )
+
+                Spacer(modifier = Modifier.height(10.dp))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 260.dp),
+                    contentPadding = PaddingValues(vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    items(tags, key = { it.id }) { tag ->
+                        val isChecked = assignedTagIds.contains(tag.id)
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .clickable {
+                                    val nextChecked = !isChecked
+                                    repository.setTagForPaths(selectedPaths, tag.id, nextChecked)
+                                    assignedTagIds = repository.getTagsForPaths(selectedPaths)
+                                    onTagsChanged()
+                                }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Checkbox(
+                                checked = isChecked,
+                                onCheckedChange = { checked ->
+                                    repository.setTagForPaths(selectedPaths, tag.id, checked)
+                                    assignedTagIds = repository.getTagsForPaths(selectedPaths)
+                                    onTagsChanged()
+                                }
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(10.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(tag.colorArgb))
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Text(
+                                text = tag.name,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                            IconButton(
+                                onClick = { tagToRename = tag },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Edit,
+                                    contentDescription = "Edit tag ${tag.name}",
+                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    OutlinedTextField(
+                        value = newTagName,
+                        onValueChange = { newTagName = it },
+                        label = { Text("New tag name") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            val clean = newTagName.trim()
+                            if (clean.isNotEmpty()) {
+                                val updated = repository.createTag(clean)
+                                val created = updated.firstOrNull { it.name.equals(clean, ignoreCase = true) }
+                                if (created != null) {
+                                    repository.setTagForPaths(selectedPaths, created.id, true)
+                                }
+                                tags = updated
+                                assignedTagIds = repository.getTagsForPaths(selectedPaths)
+                                newTagName = ""
+                                onTagsChanged()
+                            }
+                        },
+                        enabled = newTagName.isNotBlank(),
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = "Add tag", modifier = Modifier.size(18.dp))
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    Button(onClick = onDismiss) {
+                        Text("Done")
+                    }
+                }
+            }
+        }
+    }
+
+    tagToRename?.let { targetTag ->
+        RenameTagDialog(
+            currentName = targetTag.name,
+            onDismiss = { tagToRename = null },
+            onConfirm = { newName ->
+                tagToRename = null
+                tags = repository.renameTag(targetTag.id, newName)
+                onTagsChanged()
+            }
         )
+    }
+}
+
+@Composable
+fun RenameTagDialog(
+    currentName: String,
+    onDismiss: () -> Unit,
+    onConfirm: (String) -> Unit
+) {
+    var edited by remember(currentName) { mutableStateOf(currentName) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Rename tag", fontWeight = FontWeight.SemiBold) },
+        text = {
+            OutlinedTextField(
+                value = edited,
+                onValueChange = { edited = it },
+                label = { Text("Tag name") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth()
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(edited.trim()) },
+                enabled = edited.isNotBlank() && edited.trim() != currentName
+            ) {
+                Text("Save")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+fun AddToSafePickerDialog(
+    repository: FileManagerRepository,
+    onDismiss: () -> Unit,
+    onLockSelectedFiles: (List<File>) -> Unit
+) {
+    val root = remember { repository.rootStorageDir }
+    val quickRoots = remember {
+        listOf(
+            "Internal" to root,
+            "Downloads" to repository.resolveDownloadsDir(),
+            "Documents" to File(root, "Documents"),
+            "Pictures" to File(root, "Pictures"),
+            "DCIM" to File(root, "DCIM")
+        ).filter { it.second.exists() && it.second.isDirectory }
+    }
+
+    var currentDir by remember { mutableStateOf(root) }
+    var items by remember { mutableStateOf<List<File>>(emptyList()) }
+    var pickedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+
+    LaunchedEffect(currentDir.absolutePath) {
+        items = repository.listDirectory(currentDir, repository.loadSortOption(), showHidden = false)
+    }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("fm_add_to_safe_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(16.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (currentDir.absolutePath != root.absolutePath && currentDir.parentFile != null) {
+                        IconButton(
+                            onClick = { currentDir = currentDir.parentFile ?: root },
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Parent folder"
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Encrypt into Private Safe",
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 15.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = if (currentDir.absolutePath == root.absolutePath) "Internal Storage" else currentDir.name,
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+
+                if (quickRoots.isNotEmpty()) {
+                    LazyRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        contentPadding = PaddingValues(top = 8.dp, bottom = 4.dp)
+                    ) {
+                        items(quickRoots, key = { it.second.absolutePath }) { (label, dir) ->
+                            val selected = currentDir.absolutePath == dir.absolutePath
+                            Surface(
+                                onClick = { currentDir = dir },
+                                shape = CircleShape,
+                                color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)
+                                )
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 11.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(
+                    modifier = Modifier.padding(vertical = 8.dp),
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                )
+
+                if (items.isEmpty()) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(170.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (!repository.hasFullFileAccess()) {
+                                "Grant All Files Access to browse device folders"
+                            } else {
+                                "No files or folders here"
+                            },
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                        )
+                    }
+                } else {
+                    LazyColumn(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 160.dp, max = 290.dp),
+                        contentPadding = PaddingValues(vertical = 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        items(items, key = { it.absolutePath }) { item ->
+                            val isPicked = pickedPaths.contains(item.absolutePath)
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        if (isPicked) MaterialTheme.colorScheme.primary.copy(alpha = 0.08f) else Color.Transparent
+                                    )
+                                    .clickable {
+                                        if (item.isDirectory) {
+                                            currentDir = item
+                                        } else {
+                                            val next = pickedPaths.toMutableSet()
+                                            if (!next.add(item.absolutePath)) next.remove(item.absolutePath)
+                                            pickedPaths = next
+                                        }
+                                    }
+                                    .padding(horizontal = 6.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (item.isDirectory) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Folder,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(26.dp)
+                                    )
+                                } else {
+                                    MediaThumbnailOrIcon(
+                                        name = item.name,
+                                        path = item.absolutePath,
+                                        extension = item.extension,
+                                        sizeDp = 30,
+                                        cornerRadius = 8.dp
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = item.name,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (item.isDirectory) "Tap to open folder" else formatFileSize(item.length()),
+                                        fontSize = 11.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                                        maxLines = 1
+                                    )
+                                }
+                                if (item.isDirectory) {
+                                    IconButton(
+                                        onClick = {
+                                            val next = pickedPaths.toMutableSet()
+                                            if (!next.add(item.absolutePath)) next.remove(item.absolutePath)
+                                            pickedPaths = next
+                                        },
+                                        modifier = Modifier.size(36.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isPicked) Icons.Filled.CheckCircle else Icons.Outlined.CheckBoxOutlineBlank,
+                                            contentDescription = "Select folder",
+                                            tint = if (isPicked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                                            modifier = Modifier.size(19.dp)
+                                        )
+                                    }
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = "Open folder",
+                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = if (isPicked) Icons.Filled.CheckCircle else Icons.Outlined.CheckBoxOutlineBlank,
+                                        contentDescription = if (isPicked) "Selected" else "Select file",
+                                        tint = if (isPicked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                                        modifier = Modifier
+                                            .padding(end = 6.dp)
+                                            .size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    TextButton(onClick = onDismiss) {
+                        Text("Cancel")
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        enabled = pickedPaths.isNotEmpty(),
+                        onClick = { onLockSelectedFiles(pickedPaths.map { File(it) }) }
+                    ) {
+                        Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Lock (${pickedPaths.size})")
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -433,6 +1153,7 @@ fun FolderDestinationPickerDialog(
     val verb = when (action) {
         is PendingFolderAction.Copy -> "Copy here"
         is PendingFolderAction.Move -> "Move here"
+        is PendingFolderAction.Compress -> "Compress here"
     }
 
     Dialog(onDismissRequest = onDismiss) {

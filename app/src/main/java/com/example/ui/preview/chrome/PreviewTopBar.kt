@@ -83,7 +83,8 @@ fun PreviewHeader(
     modifier: Modifier = Modifier,
     isPrintable: Boolean = true,
     useLightChrome: Boolean = false,
-    onExpandedHeightPx: (Int) -> Unit = {}
+    onExpandedHeightPx: (Int) -> Unit = {},
+    isPresentation: Boolean = false
 ) {
     val density = LocalDensity.current
     val currentStatusTopPx = WindowInsets.statusBars.getTop(density)
@@ -168,6 +169,7 @@ fun PreviewHeader(
                                     hasOutline = hasOutline,
                                     isTextFile = isTextFile,
                                     isPrintable = isPrintable,
+                                    isPresentation = isPresentation,
                                     actions = actions.menu
                                 )
                             }

@@ -105,17 +105,28 @@ fun PreviewDialogHost(state: PreviewDialogState, actions: PreviewDialogActions) 
     }
     if (state.showJumpToPage) {
         var value by remember { mutableStateOf("") }
-        val isWordPaged = file?.extension?.lowercase() in setOf("docx", "docm", "dotx", "dotm", "doc")
+        val ext = file?.extension?.lowercase().orEmpty()
+        val isWordPaged = ext in setOf("docx", "docm", "dotx", "dotm", "doc")
+        val isPresentationPaged = com.example.core.format.PptxPreviewPolicy.isPresentationExtension(ext)
         AlertDialog(
             onDismissRequest = actions.dismissJumpToPage,
-            title = { Text(if (isWordPaged) "Go to Approximate Page" else "Go to Page") },
+            title = {
+                Text(
+                    when {
+                        isPresentationPaged -> "Go to Slide"
+                        isWordPaged -> "Go to Approximate Page"
+                        else -> "Go to Page"
+                    }
+                )
+            },
             text = {
                 Column {
                     if (isWordPaged) {
                         Text("Word page positions are renderer estimates, not verified Microsoft Word pagination.")
                         Spacer(Modifier.height(8.dp))
                     }
-                    Text("Enter page number (1 to ${state.totalPages}):")
+                    val unitLabel = if (isPresentationPaged) "slide" else "page"
+                    Text("Enter $unitLabel number (1 to ${state.totalPages.coerceAtLeast(1)}):")
                     Spacer(Modifier.height(8.dp))
                     OutlinedTextField(value, { value = it.filter(Char::isDigit) }, keyboardOptions = androidx.compose.foundation.text.KeyboardOptions(keyboardType = androidx.compose.ui.text.input.KeyboardType.Number), modifier = Modifier.fillMaxWidth())
                 }
@@ -123,8 +134,9 @@ fun PreviewDialogHost(state: PreviewDialogState, actions: PreviewDialogActions) 
             confirmButton = {
                 Button(onClick = {
                     val page = value.toIntOrNull()
-                    if (page != null && page in 1..state.totalPages) actions.goToPage(page)
-                    else Toast.makeText(context, "Invalid page number", Toast.LENGTH_SHORT).show()
+                    val maxPage = state.totalPages.coerceAtLeast(1)
+                    if (page != null && page in 1..maxPage) actions.goToPage(page)
+                    else Toast.makeText(context, "Invalid ${if (isPresentationPaged) "slide" else "page"} number", Toast.LENGTH_SHORT).show()
                     actions.dismissJumpToPage()
                 }) { Text("Go") }
             },

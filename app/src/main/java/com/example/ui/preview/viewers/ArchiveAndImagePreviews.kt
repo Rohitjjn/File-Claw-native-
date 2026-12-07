@@ -218,24 +218,28 @@ fun ZipPreview(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item(contentType = "ZipSummaryCard") {
+                val claudeOrange = MaterialTheme.colorScheme.primary
                 Surface(
                     shape = RoundedCornerShape(20.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                    modifier = Modifier.fillMaxWidth()
+                    color = claudeOrange,
+                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
+                    shadowElevation = 2.dp,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("zip_summary_card")
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Surface(
                                 shape = RoundedCornerShape(14.dp),
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f),
+                                color = Color.White.copy(alpha = 0.18f),
                                 modifier = Modifier.size(48.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Default.FolderZip,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = Color.White,
                                         modifier = Modifier.size(26.dp)
                                     )
                                 }
@@ -246,7 +250,7 @@ fun ZipPreview(
                                     text = zipRoot.name,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -254,18 +258,18 @@ fun ZipPreview(
                                 Text(
                                     text = "${archiveStats.fileCount} files · ${archiveStats.folderCount} folders · ${formatFileSize(archiveStats.totalUncompressedBytes)} extracted",
                                     fontSize = 12.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                                    color = Color.White.copy(alpha = 0.86f)
                                 )
                             }
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                color = Color.White.copy(alpha = 0.20f)
                             ) {
                                 Text(
                                     text = fileEntity.extension.uppercase().ifEmpty { "ARCHIVE" },
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = MaterialTheme.colorScheme.primary,
+                                    color = Color.White,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
@@ -280,8 +284,8 @@ fun ZipPreview(
                         ) {
                             Surface(
                                 shape = RoundedCornerShape(12.dp),
-                                color = MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                color = Color.White.copy(alpha = 0.16f),
+                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(42.dp)
@@ -293,7 +297,7 @@ fun ZipPreview(
                                     Icon(
                                         imageVector = Icons.Outlined.Search,
                                         contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.primary,
+                                        tint = Color.White,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
@@ -302,7 +306,7 @@ fun ZipPreview(
                                             Text(
                                                 text = "Filter entries...",
                                                 fontSize = 12.5.sp,
-                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                                                color = Color.White.copy(alpha = 0.72f)
                                             )
                                         }
                                         androidx.compose.foundation.text.BasicTextField(
@@ -311,9 +315,9 @@ fun ZipPreview(
                                             singleLine = true,
                                             textStyle = MaterialTheme.typography.bodyMedium.copy(
                                                 fontSize = 12.5.sp,
-                                                color = MaterialTheme.colorScheme.onSurface
+                                                color = Color.White
                                             ),
-                                            cursorBrush = androidx.compose.ui.graphics.SolidColor(MaterialTheme.colorScheme.primary),
+                                            cursorBrush = androidx.compose.ui.graphics.SolidColor(Color.White),
                                             modifier = Modifier.fillMaxWidth()
                                         )
                                     }
@@ -325,7 +329,7 @@ fun ZipPreview(
                                             Icon(
                                                 imageVector = Icons.Default.Clear,
                                                 contentDescription = "Clear filter",
-                                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                                tint = Color.White.copy(alpha = 0.85f),
                                                 modifier = Modifier.size(15.dp)
                                             )
                                         }
@@ -337,8 +341,8 @@ fun ZipPreview(
                                 val allExpanded = expandAllOverride == true
                                 Surface(
                                     shape = RoundedCornerShape(12.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                                    color = Color.White.copy(alpha = 0.20f),
+                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
                                     modifier = Modifier
                                         .height(42.dp)
                                         .clickable { expandAllOverride = !allExpanded }
@@ -350,7 +354,7 @@ fun ZipPreview(
                                         Icon(
                                             imageVector = if (allExpanded) Icons.Default.UnfoldLess else Icons.Default.UnfoldMore,
                                             contentDescription = if (allExpanded) "Collapse all folders" else "Expand all folders",
-                                            tint = MaterialTheme.colorScheme.primary,
+                                            tint = Color.White,
                                             modifier = Modifier.size(16.dp)
                                         )
                                         Spacer(modifier = Modifier.width(4.dp))
@@ -358,7 +362,7 @@ fun ZipPreview(
                                             text = if (allExpanded) "Collapse" else "Expand",
                                             fontSize = 11.5.sp,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface
+                                            color = Color.White
                                         )
                                     }
                                 }
@@ -372,7 +376,8 @@ fun ZipPreview(
                 item(contentType = "ZipEmptyState") {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
+                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
@@ -382,7 +387,7 @@ fun ZipPreview(
                                 "This archive is empty."
                             },
                             fontSize = 13.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            color = Color.White,
                             modifier = Modifier.padding(20.dp)
                         )
                     }
@@ -392,18 +397,16 @@ fun ZipPreview(
                     val isExpanded = effectiveExpandedPaths.contains(node.path)
                     val indentDp = (depth.coerceAtMost(5) * 16).dp
                     val entryExt = node.name.substringAfterLast('.', "").lowercase()
+                    val cardOrange = MaterialTheme.colorScheme.primary
 
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = if (node.isDirectory) {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                        } else {
-                            MaterialTheme.colorScheme.surface
-                        },
+                        color = if (node.isDirectory) cardOrange else cardOrange.copy(alpha = 0.94f),
                         border = BorderStroke(
                             1.dp,
-                            MaterialTheme.colorScheme.outline.copy(alpha = if (node.isDirectory) 0.7f else 0.5f)
+                            Color.White.copy(alpha = if (node.isDirectory) 0.28f else 0.20f)
                         ),
+                        shadowElevation = 1.dp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(start = indentDp)
@@ -428,14 +431,14 @@ fun ZipPreview(
                                 Icon(
                                     imageVector = if (isExpanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                     contentDescription = if (isExpanded) "Collapse folder" else "Expand folder",
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = Color.White,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Icon(
                                     imageVector = Icons.Outlined.Folder,
                                     contentDescription = "Folder",
-                                    tint = MaterialTheme.colorScheme.primary,
+                                    tint = Color.White,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
@@ -443,32 +446,40 @@ fun ZipPreview(
                                     text = node.name,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.onSurface,
+                                    color = Color.White,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.surface
+                                    color = Color.White.copy(alpha = 0.20f)
                                 ) {
                                     Text(
                                         text = "${node.children.size}",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                                        color = Color.White,
                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                     )
                                 }
                             } else {
-                                FileIcon(extension = entryExt, size = 28)
+                                Surface(
+                                    shape = RoundedCornerShape(9.dp),
+                                    color = Color.White.copy(alpha = 0.95f),
+                                    modifier = Modifier.size(34.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        FileIcon(extension = entryExt, size = 24)
+                                    }
+                                }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = node.name,
                                         fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.Medium,
-                                        color = MaterialTheme.colorScheme.onSurface,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -480,7 +491,7 @@ fun ZipPreview(
                                     Text(
                                         text = subLabel,
                                         fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                                        color = Color.White.copy(alpha = 0.84f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -489,19 +500,19 @@ fun ZipPreview(
                                     Icon(
                                         imageVector = Icons.Outlined.WarningAmber,
                                         contentDescription = "Unsafe entry",
-                                        tint = MaterialTheme.colorScheme.error,
+                                        tint = Color.White,
                                         modifier = Modifier.size(18.dp)
                                     )
                                 } else {
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                        color = Color.White.copy(alpha = 0.20f)
                                     ) {
                                         Text(
                                             text = formatFileSize(node.size),
                                             fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.Medium,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = Color.White,
                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                         )
                                     }
@@ -509,7 +520,7 @@ fun ZipPreview(
                                     Icon(
                                         imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                         contentDescription = "Open entry",
-                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                                        tint = Color.White.copy(alpha = 0.88f),
                                         modifier = Modifier.size(18.dp)
                                     )
                                 }

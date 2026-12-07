@@ -11,13 +11,13 @@ import androidx.compose.foundation.verticalScroll
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.FormatAlignLeft
+import androidx.compose.material.icons.automirrored.filled.Redo
+import androidx.compose.material.icons.automirrored.filled.Undo
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Save
-import androidx.compose.material.icons.filled.Undo
-import androidx.compose.material.icons.filled.Redo
-import androidx.compose.material.icons.filled.FormatAlignLeft
 import androidx.compose.material.icons.filled.CleaningServices
-import androidx.compose.material.icons.outlined.DriveFileMove
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -111,7 +111,7 @@ fun EditorScreen(
                         modifier = Modifier.testTag("save_as_button")
                     ) {
                         Icon(
-                            imageVector = Icons.Outlined.DriveFileMove,
+                            imageVector = Icons.AutoMirrored.Outlined.DriveFileMove,
                             contentDescription = "Save As / Export Copy",
                             tint = MaterialTheme.colorScheme.onSurface
                         )
@@ -206,7 +206,7 @@ fun EditorScreen(
                             enabled = undoStack.isNotEmpty,
                             leadingIcon = { 
                                 Icon(
-                                    imageVector = Icons.Default.Undo, 
+                                    imageVector = Icons.AutoMirrored.Filled.Undo,
                                     contentDescription = "Undo", 
                                     modifier = Modifier.size(13.dp)
                                 ) 
@@ -231,7 +231,7 @@ fun EditorScreen(
                             enabled = redoStack.isNotEmpty,
                             leadingIcon = { 
                                 Icon(
-                                    imageVector = Icons.Default.Redo, 
+                                    imageVector = Icons.AutoMirrored.Filled.Redo,
                                     contentDescription = "Redo", 
                                     modifier = Modifier.size(13.dp)
                                 ) 
@@ -270,7 +270,7 @@ fun EditorScreen(
                             label = { Text("Smart Auto-Indent", fontSize = 11.sp, fontWeight = FontWeight.Bold) },
                             leadingIcon = { 
                                 Icon(
-                                    imageVector = Icons.Default.FormatAlignLeft, 
+                                    imageVector = Icons.AutoMirrored.Filled.FormatAlignLeft,
                                     contentDescription = "Smart Auto-Indent", 
                                     modifier = Modifier.size(13.dp)
                                 ) 

@@ -163,7 +163,6 @@ fun AudioPlayer(
     fileEntity: RecentFileEntity,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var isPlaying by remember { mutableStateOf(false) }
     var currentPos by remember { mutableStateOf(0) }
@@ -289,7 +288,6 @@ fun VideoPlayer(
     fileEntity: RecentFileEntity,
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     Column(
         modifier = modifier.padding(16.dp),
         horizontalAlignment = Alignment.CenterHorizontally,

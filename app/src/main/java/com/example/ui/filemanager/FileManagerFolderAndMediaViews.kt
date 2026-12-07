@@ -22,18 +22,25 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.outlined.Label
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.History
@@ -42,15 +49,19 @@ import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.VerifiedUser
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -59,22 +70,29 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.filemanager.FileManagerRepository
 import com.example.core.filemanager.VaultAuthManager
 import com.example.core.filemanager.VaultEntry
 import com.example.core.search.FileSearchRanker
 import com.example.ui.component.FileIcon
+import com.example.ui.component.MediaThumbnailOrIcon
 import com.example.ui.component.formatFileSize
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import java.io.File
 
 enum class BrowserFileAction {
@@ -167,6 +185,7 @@ fun MediaCategoryListView(
     entries: List<MediaEntry>,
     isLoading: Boolean,
     isMaximized: Boolean,
+    onToggleMaximize: (() -> Unit)? = null,
     sortOption: FileSortOption,
     selectedPaths: Set<String>,
     isSelectionMode: Boolean,
@@ -176,27 +195,41 @@ fun MediaCategoryListView(
     onSelectAll: (List<File>) -> Unit,
     onRefresh: () -> Unit,
     onToggleSelect: (File) -> Unit,
-    onOpenMedia: (MediaEntry) -> Unit,
-    onFileAction: (File, BrowserFileAction) -> Unit
+    onEnsurePathsSelected: (List<String>) -> Unit,
+    onDragBannerChange: (Int?) -> Unit = {},
+    onOpenMedia: (MediaEntry) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     var docFilter by remember(category) { mutableStateOf("All") }
     val docFilters = listOf("All", "PDF", "Word", "Sheets", "Slides", "Text")
+    var apkTab by remember(category) { mutableStateOf(ApkInstallTab.NOT_INSTALLED) }
 
-    val filteredEntries = remember(entries, category, docFilter, sortOption) {
-        val base = if (category == FileManagerCategory.DOCUMENTS && docFilter != "All") {
-            entries.filter { entry ->
-                when (docFilter) {
-                    "PDF" -> entry.extension == "pdf"
-                    "Word" -> entry.extension in setOf("doc", "docx", "docm", "dotx", "dotm", "rtf", "odt")
-                    "Sheets" -> entry.extension in setOf("xls", "xlsx", "xlsm", "csv", "tsv", "ods")
-                    "Slides" -> entry.extension in setOf("ppt", "pptx", "odp")
-                    "Text" -> entry.extension in setOf("txt", "md", "markdown", "log", "json", "xml", "html", "htm")
-                    else -> true
+    val (notInstalledApks, installedApks) = remember(entries, category) {
+        if (category == FileManagerCategory.APKS) {
+            FileManagerRepository.partitionApkEntries(entries)
+        } else {
+            emptyList<MediaEntry>() to emptyList()
+        }
+    }
+
+    val filteredEntries = remember(entries, category, docFilter, apkTab, sortOption, notInstalledApks, installedApks) {
+        val base = when {
+            category == FileManagerCategory.APKS -> {
+                if (apkTab == ApkInstallTab.NOT_INSTALLED) notInstalledApks else installedApks
+            }
+            category == FileManagerCategory.DOCUMENTS && docFilter != "All" -> {
+                entries.filter { entry ->
+                    when (docFilter) {
+                        "PDF" -> entry.extension == "pdf"
+                        "Word" -> entry.extension in setOf("doc", "docx", "docm", "dotx", "dotm", "rtf", "odt")
+                        "Sheets" -> entry.extension in setOf("xls", "xlsx", "xlsm", "csv", "tsv", "ods")
+                        "Slides" -> entry.extension in setOf("ppt", "pptx", "odp")
+                        "Text" -> entry.extension in setOf("txt", "md", "markdown", "log", "json", "xml", "html", "htm")
+                        else -> true
+                    }
                 }
             }
-        } else {
-            entries
+            else -> entries
         }
         when (sortOption) {
             FileSortOption.NAME_ASC -> base.sortedBy { it.name.lowercase() }
@@ -220,6 +253,7 @@ fun MediaCategoryListView(
             subtitle = "${filteredEntries.size} ${if (filteredEntries.size == 1) "file" else "files"}",
             onBack = onBack,
             isMaximized = isMaximized,
+            onToggleMaximize = onToggleMaximize,
             isSelectionMode = isSelectionMode,
             selectedCount = selectedPaths.size,
             onClearSelection = onClearSelection,
@@ -228,6 +262,52 @@ fun MediaCategoryListView(
             onSortChange = onSortChange,
             onRefresh = onRefresh
         )
+
+        if (category == FileManagerCategory.APKS) {
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
+                border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (isMaximized) 14.dp else 4.dp, vertical = 8.dp)
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    val tabItems = listOf(
+                        Triple(ApkInstallTab.NOT_INSTALLED, notInstalledApks.size, "fm_apk_tab_not_installed"),
+                        Triple(ApkInstallTab.INSTALLED, installedApks.size, "fm_apk_tab_installed")
+                    )
+                    tabItems.forEach { (tab, count, tag) ->
+                        val selected = apkTab == tab
+                        Surface(
+                            onClick = { apkTab = tab },
+                            shape = RoundedCornerShape(9.dp),
+                            color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(34.dp)
+                                .testTag(tag)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text(
+                                    text = "${tab.label} · $count",
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
 
         if (category == FileManagerCategory.DOCUMENTS) {
             LazyRow(
@@ -261,48 +341,87 @@ fun MediaCategoryListView(
             isLoading -> LoadingFileManagerState("Scanning ${category.title.lowercase()}…")
             filteredEntries.isEmpty() -> EmptyFileManagerState(
                 icon = emptyIcon,
-                title = "No ${category.title.lowercase()} found",
-                subtitle = "Files matching this category across device storage will appear here."
+                title = if (category == FileManagerCategory.APKS) {
+                    if (apkTab == ApkInstallTab.NOT_INSTALLED) "No pending APK installers" else "No installed APKs cached"
+                } else {
+                    "No ${category.title.lowercase()} found"
+                },
+                subtitle = if (category == FileManagerCategory.APKS) {
+                    if (apkTab == ApkInstallTab.NOT_INSTALLED) {
+                        "APK installer packages on your device that are not yet installed will appear here."
+                    } else {
+                        "APK packages found in storage that match currently installed apps will appear here."
+                    }
+                } else {
+                    "Files matching this category across device storage will appear here."
+                }
             )
             else -> {
+                val listState = rememberLazyListState()
                 LazyColumn(
+                    state = listState,
                     contentPadding = PaddingValues(vertical = 8.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .dragMultiSelectAndCrossAppDrop(
+                            listState = listState,
+                            itemCount = filteredEntries.size,
+                            itemPathAt = { idx -> filteredEntries.getOrNull(idx)?.path },
+                            selectedPaths = selectedPaths,
+                            allowCrossAppDrop = true,
+                            onEnsurePathsSelected = onEnsurePathsSelected,
+                            onDragBannerChange = onDragBannerChange
+                        )
                 ) {
-                    items(filteredEntries, key = { it.path }) { entry ->
+                    items(
+                        items = filteredEntries,
+                        key = { it.path },
+                        contentType = { "media_entry" }
+                    ) { entry ->
                         val file = remember(entry.path) { entry.toFile() }
                         val isSelected = selectedPaths.contains(entry.path)
                         val subtitle = buildString {
                             append(formatFileSize(entry.size))
-                            if (category == FileManagerCategory.AUDIO && entry.durationMs > 0L) {
-                                append(" · ")
-                                append(formatMediaDuration(entry.durationMs))
-                            }
-                            if (entry.artist.isNotBlank()) {
-                                append(" · ")
-                                append(entry.artist)
-                            } else if (entry.albumName.isNotBlank()) {
-                                append(" · ")
-                                append(entry.albumName)
+                            if (category == FileManagerCategory.APKS) {
+                                if (entry.versionName.isNotBlank()) {
+                                    append(" · v")
+                                    append(entry.versionName)
+                                }
+                                if (entry.packageName.isNotBlank()) {
+                                    append(" · ")
+                                    append(entry.packageName)
+                                }
+                            } else {
+                                if (category == FileManagerCategory.AUDIO && entry.durationMs > 0L) {
+                                    append(" · ")
+                                    append(formatMediaDuration(entry.durationMs))
+                                }
+                                if (entry.artist.isNotBlank()) {
+                                    append(" · ")
+                                    append(entry.artist)
+                                } else if (entry.albumName.isNotBlank()) {
+                                    append(" · ")
+                                    append(entry.albumName)
+                                }
                             }
                         }
 
                         FileManagerFileRow(
                             file = file,
                             subtitle = subtitle,
-                            isAudioHighlight = category == FileManagerCategory.AUDIO,
+                            contentUri = entry.contentUri,
                             isSelected = isSelected,
                             isSelectionMode = isSelectionMode,
-                            canOpenParentFolder = true,
                             onClick = {
                                 if (isSelectionMode) onToggleSelect(file) else onOpenMedia(entry)
                             },
                             onLongClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onToggleSelect(file)
-                            },
-                            onAction = { action -> onFileAction(file, action) }
+                                if (!isSelected) {
+                                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                    onEnsurePathsSelected(listOf(file.absolutePath))
+                                }
+                            }
                         )
                     }
                 }
@@ -319,6 +438,7 @@ fun FolderBrowserView(
     files: List<File>,
     isLoading: Boolean,
     isMaximized: Boolean,
+    onToggleMaximize: (() -> Unit)? = null,
     sortOption: FileSortOption,
     isGridView: Boolean,
     showHiddenFiles: Boolean,
@@ -335,12 +455,31 @@ fun FolderBrowserView(
     onOpenSafeShortcut: () -> Unit,
     onRefresh: () -> Unit,
     onToggleSelect: (File) -> Unit,
-    onOpenFile: (File) -> Unit,
-    onFileAction: (File, BrowserFileAction) -> Unit
+    onEnsurePathsSelected: (List<String>) -> Unit,
+    onDragBannerChange: (Int?) -> Unit = {},
+    onOpenFile: (File) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     val breadcrumbs = remember(currentPath, rootPath) {
         buildBreadcrumbs(currentPath, rootPath)
+    }
+    var folderChildCounts by remember(currentPath, showHiddenFiles) {
+        mutableStateOf<Map<String, Int>>(emptyMap())
+    }
+    LaunchedEffect(files, currentPath, showHiddenFiles) {
+        val dirs = files.filter { it.isDirectory }
+        if (dirs.isEmpty()) {
+            folderChildCounts = emptyMap()
+        } else {
+            folderChildCounts = withContext(Dispatchers.IO) {
+                val out = HashMap<String, Int>(dirs.size)
+                for (dir in dirs) {
+                    ensureActive()
+                    out[dir.absolutePath] = dir.listFiles()?.count { showHiddenFiles || !it.name.startsWith(".") } ?: 0
+                }
+                out
+            }
+        }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -349,6 +488,7 @@ fun FolderBrowserView(
             subtitle = "${files.size} ${if (files.size == 1) "item" else "items"}",
             onBack = onBack,
             isMaximized = isMaximized,
+            onToggleMaximize = onToggleMaximize,
             isSelectionMode = isSelectionMode,
             selectedCount = selectedPaths.size,
             onClearSelection = onClearSelection,
@@ -414,17 +554,34 @@ fun FolderBrowserView(
             )
             isGridView -> {
                 val cols = if (isMaximized) 3 else 2
+                val gridState = rememberLazyGridState()
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Fixed(cols),
                     contentPadding = PaddingValues(if (isMaximized) 14.dp else 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .dragMultiSelectAndCrossAppDrop(
+                            gridState = gridState,
+                            itemCount = files.size,
+                            itemPathAt = { idx -> files.getOrNull(idx)?.absolutePath },
+                            selectedPaths = selectedPaths,
+                            allowCrossAppDrop = true,
+                            onEnsurePathsSelected = onEnsurePathsSelected,
+                            onDragBannerChange = onDragBannerChange
+                        )
                 ) {
-                    items(files, key = { it.absolutePath }) { item ->
+                    items(
+                        items = files,
+                        key = { it.absolutePath },
+                        contentType = { if (it.isDirectory) "folder_grid" else "file_grid" }
+                    ) { item ->
                         val isSelected = selectedPaths.contains(item.absolutePath)
                         FileManagerGridCard(
                             file = item,
+                            folderItemCount = if (item.isDirectory) folderChildCounts[item.absolutePath] else null,
                             isSelected = isSelected,
                             isSelectionMode = isSelectionMode,
                             onClick = {
@@ -433,25 +590,46 @@ fun FolderBrowserView(
                                 else onOpenFile(item)
                             },
                             onLongClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onToggleSelect(item)
-                            },
-                            onAction = { action -> onFileAction(item, action) }
+                                if (!isSelected) {
+                                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                    onEnsurePathsSelected(listOf(item.absolutePath))
+                                }
+                            }
                         )
                     }
                 }
             }
             else -> {
+                val listState = rememberLazyListState()
                 LazyColumn(
+                    state = listState,
                     contentPadding = PaddingValues(vertical = 6.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .dragMultiSelectAndCrossAppDrop(
+                            listState = listState,
+                            itemCount = files.size,
+                            itemPathAt = { idx -> files.getOrNull(idx)?.absolutePath },
+                            selectedPaths = selectedPaths,
+                            allowCrossAppDrop = true,
+                            onEnsurePathsSelected = onEnsurePathsSelected,
+                            onDragBannerChange = onDragBannerChange
+                        )
                 ) {
-                    items(files, key = { it.absolutePath }) { item ->
+                    items(
+                        items = files,
+                        key = { it.absolutePath },
+                        contentType = { if (it.isDirectory) "folder_row" else "file_row" }
+                    ) { item ->
                         val isSelected = selectedPaths.contains(item.absolutePath)
                         val subtitle = if (item.isDirectory) {
-                            val children = item.listFiles()?.count { showHiddenFiles || !it.name.startsWith(".") } ?: 0
-                            "$children ${if (children == 1) "item" else "items"} · ${formatShortDate(item.lastModified())}"
+                            val children = folderChildCounts[item.absolutePath]
+                            if (children != null) {
+                                "$children ${if (children == 1) "item" else "items"} · ${formatShortDate(item.lastModified())}"
+                            } else {
+                                "Folder · ${formatShortDate(item.lastModified())}"
+                            }
                         } else {
                             "${formatFileSize(item.length())} · ${formatShortDate(item.lastModified())}"
                         }
@@ -466,10 +644,11 @@ fun FolderBrowserView(
                                 else onOpenFile(item)
                             },
                             onLongClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onToggleSelect(item)
-                            },
-                            onAction = { action -> onFileAction(item, action) }
+                                if (!isSelected) {
+                                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                    onEnsurePathsSelected(listOf(item.absolutePath))
+                                }
+                            }
                         )
                     }
                 }
@@ -483,6 +662,7 @@ fun TrashVaultView(
     files: List<File>,
     isLoading: Boolean,
     isMaximized: Boolean,
+    onToggleMaximize: (() -> Unit)? = null,
     selectedPaths: Set<String>,
     isSelectionMode: Boolean,
     onBack: () -> Unit,
@@ -491,8 +671,9 @@ fun TrashVaultView(
     onEmptyTrash: () -> Unit,
     onRefresh: () -> Unit,
     onToggleSelect: (File) -> Unit,
-    onOpenFile: (File) -> Unit,
-    onFileAction: (File, BrowserFileAction) -> Unit
+    onEnsurePathsSelected: (List<String>) -> Unit,
+    onDragBannerChange: (Int?) -> Unit = {},
+    onOpenFile: (File) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
 
@@ -502,6 +683,7 @@ fun TrashVaultView(
             subtitle = "${files.size} ${if (files.size == 1) "item" else "items"}",
             onBack = onBack,
             isMaximized = isMaximized,
+            onToggleMaximize = onToggleMaximize,
             isSelectionMode = isSelectionMode,
             selectedCount = selectedPaths.size,
             onClearSelection = onClearSelection,
@@ -518,10 +700,22 @@ fun TrashVaultView(
                 subtitle = "Deleted files stay here until you restore or remove them permanently."
             )
             else -> {
+                val listState = rememberLazyListState()
                 LazyColumn(
+                    state = listState,
                     contentPadding = PaddingValues(vertical = 8.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .dragMultiSelectAndCrossAppDrop(
+                            listState = listState,
+                            itemCount = files.size,
+                            itemPathAt = { idx -> files.getOrNull(idx)?.absolutePath },
+                            selectedPaths = selectedPaths,
+                            allowCrossAppDrop = true,
+                            onEnsurePathsSelected = onEnsurePathsSelected,
+                            onDragBannerChange = onDragBannerChange
+                        )
                 ) {
                     items(files, key = { it.absolutePath }) { item ->
                         val isSelected = selectedPaths.contains(item.absolutePath)
@@ -535,21 +729,283 @@ fun TrashVaultView(
                             subtitle = subtitle,
                             isSelected = isSelected,
                             isSelectionMode = isSelectionMode,
-                            inTrashOrSafe = true,
                             onClick = {
                                 if (isSelectionMode) onToggleSelect(item)
                                 else if (!item.isDirectory) onOpenFile(item)
                             },
                             onLongClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onToggleSelect(item)
-                            },
-                            onAction = { action -> onFileAction(item, action) }
+                                if (!isSelected) {
+                                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                    onEnsurePathsSelected(listOf(item.absolutePath))
+                                }
+                            }
                         )
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+fun TagsBrowserView(
+    tags: List<FileTag>,
+    selectedTagId: String?,
+    files: List<File>,
+    tagNamesForPath: (String) -> List<String>,
+    isLoading: Boolean,
+    isMaximized: Boolean,
+    onToggleMaximize: (() -> Unit)? = null,
+    sortOption: FileSortOption,
+    selectedPaths: Set<String>,
+    isSelectionMode: Boolean,
+    onSelectTag: (String?) -> Unit,
+    onRenameTag: (FileTag, String) -> Unit,
+    onCreateTag: (String) -> Unit,
+    onBack: () -> Unit,
+    onSortChange: (FileSortOption) -> Unit,
+    onClearSelection: () -> Unit,
+    onSelectAll: (List<File>) -> Unit,
+    onRefresh: () -> Unit,
+    onToggleSelect: (File) -> Unit,
+    onEnsurePathsSelected: (List<String>) -> Unit,
+    onDragBannerChange: (Int?) -> Unit = {},
+    onOpenFolder: (File) -> Unit,
+    onOpenFile: (File) -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    var tagToRename by remember { mutableStateOf<FileTag?>(null) }
+    var showCreateTagDialog by remember { mutableStateOf(false) }
+
+    val activeTagName = remember(tags, selectedTagId) {
+        if (selectedTagId.isNullOrBlank()) "All Tags"
+        else tags.firstOrNull { it.id == selectedTagId }?.name ?: "Tags"
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        FileManagerSubHeader(
+            title = if (selectedTagId.isNullOrBlank()) "Tags" else activeTagName,
+            subtitle = "${files.size} ${if (files.size == 1) "tagged item" else "tagged items"}",
+            onBack = onBack,
+            isMaximized = isMaximized,
+            onToggleMaximize = onToggleMaximize,
+            isSelectionMode = isSelectionMode,
+            selectedCount = selectedPaths.size,
+            onClearSelection = onClearSelection,
+            onSelectAll = { onSelectAll(files) },
+            sortOption = sortOption,
+            onSortChange = onSortChange,
+            onRefresh = onRefresh
+        )
+
+        LazyRow(
+            contentPadding = PaddingValues(horizontal = if (isMaximized) 14.dp else 4.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            item(key = "tag_all") {
+                val selected = selectedTagId.isNullOrBlank()
+                Surface(
+                    onClick = { onSelectTag(null) },
+                    shape = CircleShape,
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                    ),
+                    modifier = Modifier.testTag("fm_tag_chip_all")
+                ) {
+                    Text(
+                        text = "All",
+                        fontSize = 12.sp,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
+            items(tags, key = { it.id }) { tag ->
+                val selected = selectedTagId == tag.id
+                Surface(
+                    onClick = { onSelectTag(tag.id) },
+                    shape = CircleShape,
+                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(
+                        1.dp,
+                        if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                    ),
+                    modifier = Modifier.testTag("fm_tag_chip_${tag.id}")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 5.dp, bottom = 5.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(8.dp)
+                                .clip(CircleShape)
+                                .background(if (selected) Color.White else Color(tag.colorArgb))
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = tag.name,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(22.dp)
+                                .clip(CircleShape)
+                                .clickable { tagToRename = tag }
+                                .testTag("fm_tag_edit_${tag.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Edit,
+                                contentDescription = "Rename ${tag.name}",
+                                tint = if (selected) Color.White.copy(alpha = 0.9f) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            item(key = "tag_add") {
+                Surface(
+                    onClick = { showCreateTagDialog = true },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                    modifier = Modifier.testTag("fm_tag_add_button")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "New tag",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Spacer(modifier = Modifier.width(4.dp))
+                        Text(
+                            text = "New",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+
+        when {
+            isLoading -> LoadingFileManagerState("Loading tagged files…")
+            files.isEmpty() -> EmptyFileManagerState(
+                icon = Icons.AutoMirrored.Outlined.Label,
+                title = "No tagged files yet",
+                subtitle = "Long-press any file or folder, then tap Tag in the bottom bar to organize it under Important, Work, Study, or custom tags."
+            )
+            else -> {
+                val listState = rememberLazyListState()
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(vertical = 8.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .dragMultiSelectAndCrossAppDrop(
+                            listState = listState,
+                            itemCount = files.size,
+                            itemPathAt = { idx -> files.getOrNull(idx)?.absolutePath },
+                            selectedPaths = selectedPaths,
+                            allowCrossAppDrop = true,
+                            onEnsurePathsSelected = onEnsurePathsSelected,
+                            onDragBannerChange = onDragBannerChange
+                        )
+                ) {
+                    items(files, key = { it.absolutePath }) { item ->
+                        val isSelected = selectedPaths.contains(item.absolutePath)
+                        val appliedNames = tagNamesForPath(item.absolutePath)
+                        val baseMeta = if (item.isDirectory) {
+                            "Folder · ${formatShortDate(item.lastModified())}"
+                        } else {
+                            "${formatFileSize(item.length())} · ${formatShortDate(item.lastModified())}"
+                        }
+                        val subtitle = if (appliedNames.isNotEmpty()) {
+                            "${appliedNames.joinToString(", ")} · $baseMeta"
+                        } else {
+                            baseMeta
+                        }
+                        FileManagerFileRow(
+                            file = item,
+                            subtitle = subtitle,
+                            isSelected = isSelected,
+                            isSelectionMode = isSelectionMode,
+                            onClick = {
+                                if (isSelectionMode) onToggleSelect(item)
+                                else if (item.isDirectory) onOpenFolder(item)
+                                else onOpenFile(item)
+                            },
+                            onLongClick = {
+                                if (!isSelected) {
+                                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                    onEnsurePathsSelected(listOf(item.absolutePath))
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    tagToRename?.let { target ->
+        RenameTagDialog(
+            currentName = target.name,
+            onDismiss = { tagToRename = null },
+            onConfirm = { newName ->
+                tagToRename = null
+                onRenameTag(target, newName)
+            }
+        )
+    }
+
+    if (showCreateTagDialog) {
+        var newName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showCreateTagDialog = false },
+            title = { Text("Create tag", fontWeight = FontWeight.SemiBold) },
+            text = {
+                OutlinedTextField(
+                    value = newName,
+                    onValueChange = { newName = it },
+                    label = { Text("Tag name") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val clean = newName.trim()
+                        showCreateTagDialog = false
+                        if (clean.isNotEmpty()) onCreateTag(clean)
+                    },
+                    enabled = newName.isNotBlank()
+                ) {
+                    Text("Create")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCreateTagDialog = false }) { Text("Cancel") }
+            }
+        )
     }
 }
 
@@ -562,6 +1018,7 @@ fun PrivateSafeVaultView(
     isUnlocked: Boolean,
     isLoading: Boolean,
     isMaximized: Boolean,
+    onToggleMaximize: (() -> Unit)? = null,
     selectedPaths: Set<String>,
     isSelectionMode: Boolean,
     onUnlocked: () -> Unit,
@@ -573,8 +1030,8 @@ fun PrivateSafeVaultView(
     onBrowseToAddSafe: () -> Unit,
     onRefresh: () -> Unit,
     onToggleSelect: (VaultEntry) -> Unit,
-    onOpenEntry: (VaultEntry) -> Unit,
-    onEntryAction: (VaultEntry, BrowserFileAction) -> Unit
+    onEnsurePathsSelected: (List<String>) -> Unit,
+    onOpenEntry: (VaultEntry) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
 
@@ -588,6 +1045,7 @@ fun PrivateSafeVaultView(
             },
             onBack = onBack,
             isMaximized = isMaximized,
+            onToggleMaximize = onToggleMaximize,
             isSelectionMode = isUnlocked && isSelectionMode,
             selectedCount = selectedPaths.size,
             onClearSelection = onClearSelection,
@@ -606,189 +1064,262 @@ fun PrivateSafeVaultView(
                 onUnlocked = onUnlocked,
                 modifier = Modifier.weight(1f)
             )
-            return@Column
-        }
-
-        // Security Status Strip with quick 1-tap Lock
-        Surface(
-            shape = RoundedCornerShape(12.dp),
-            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = if (isMaximized) 14.dp else 4.dp, vertical = 6.dp)
-        ) {
-            Row(
+        } else {
+            // Security Status Strip with quick 1-tap Lock
+            Surface(
+                shape = RoundedCornerShape(12.dp),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 10.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+                    .padding(horizontal = if (isMaximized) 14.dp else 4.dp, vertical = 6.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Icon(
-                        imageVector = Icons.Outlined.VerifiedUser,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "AES-256-GCM encrypted vault",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-
-                Surface(
-                    onClick = onLockSafe,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surface,
-                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
-                    modifier = Modifier.testTag("fm_lock_safe_button")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                    ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                         Icon(
-                            imageVector = Icons.Outlined.Lock,
-                            contentDescription = "Lock Safe",
+                            imageVector = Icons.Outlined.VerifiedUser,
+                            contentDescription = null,
                             tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(12.dp)
+                            modifier = Modifier.size(16.dp)
                         )
-                        Spacer(modifier = Modifier.width(4.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = "Lock",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.primary
+                            text = "AES-256-GCM encrypted vault",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
+                    }
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Surface(
+                            onClick = onBrowseToAddSafe,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.testTag("fm_add_to_safe_strip_button")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Add,
+                                    contentDescription = "Add files to Safe",
+                                    tint = Color.White,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = "Add",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = Color.White
+                                )
+                            }
+                        }
+
+                        Surface(
+                            onClick = onLockSafe,
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                            modifier = Modifier.testTag("fm_lock_safe_button")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Lock,
+                                    contentDescription = "Lock Safe",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(
+                                    text = "Lock",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
                     }
                 }
             }
-        }
 
-        when {
-            isLoading -> LoadingFileManagerState("Decrypting vault index…")
-            entries.isEmpty() -> EmptyFileManagerState(
-                icon = Icons.Outlined.Lock,
-                title = "Private Safe is empty",
-                subtitle = "Long-press or tap 3-dot on any file or folder to encrypt and store it here."
-            )
-            else -> {
-                LazyColumn(
-                    contentPadding = PaddingValues(vertical = 6.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+            when {
+                isLoading -> LoadingFileManagerState("Decrypting vault index…")
+                entries.isEmpty() -> Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    items(entries, key = { it.vaultFile.absolutePath }) { entry ->
-                        val isSelected = selectedPaths.contains(entry.vaultFile.absolutePath)
-                        var menuOpen by remember { mutableStateOf(false) }
-
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(
-                                1.dp,
-                                if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-                            ),
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .combinedClickable(
-                                    onClick = {
-                                        if (isSelectionMode) onToggleSelect(entry)
-                                        else if (!entry.isDirectory) onOpenEntry(entry)
-                                    },
-                                    onLongClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onToggleSelect(entry)
-                                    }
-                                )
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
+                            modifier = Modifier.size(64.dp)
                         ) {
-                            Row(
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Lock,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(30.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                        Text(
+                            text = "Private Safe is empty",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Select device files or folders to encrypt them with AES-256-GCM inside your PIN-protected Private Safe.",
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            textAlign = TextAlign.Center
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        Button(
+                            onClick = onBrowseToAddSafe,
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("fm_add_to_safe_button")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Add files to Safe")
+                        }
+                    }
+                }
+                else -> {
+                    val listState = rememberLazyListState()
+                    LazyColumn(
+                        state = listState,
+                        contentPadding = PaddingValues(vertical = 6.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .dragMultiSelectAndCrossAppDrop(
+                                listState = listState,
+                                itemCount = entries.size,
+                                itemPathAt = { idx -> entries.getOrNull(idx)?.vaultFile?.absolutePath },
+                                selectedPaths = selectedPaths,
+                                allowCrossAppDrop = false,
+                                onEnsurePathsSelected = onEnsurePathsSelected
+                            )
+                    ) {
+                        items(entries, key = { it.vaultFile.absolutePath }) { entry ->
+                            val isSelected = selectedPaths.contains(entry.vaultFile.absolutePath)
+
+                            Surface(
+                                shape = RoundedCornerShape(14.dp),
+                                color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                ),
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(start = 10.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (isSelectionMode) onToggleSelect(entry)
+                                            else if (!entry.isDirectory) onOpenEntry(entry)
+                                        },
+                                        onLongClick = {
+                                            if (!isSelected) {
+                                                runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                                onEnsurePathsSelected(listOf(entry.vaultFile.absolutePath))
+                                            }
+                                        }
+                                    )
                             ) {
-                                if (entry.isDirectory) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(38.dp)
-                                            .clip(RoundedCornerShape(10.dp))
-                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.Folder,
-                                            contentDescription = "Folder",
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(22.dp)
-                                        )
-                                    }
-                                } else {
-                                    FileIcon(extension = entry.extension, size = 38)
-                                }
-
-                                Spacer(modifier = Modifier.width(10.dp))
-
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = entry.displayName,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    val sizeLabel = if (entry.isDirectory) "Folder" else formatFileSize(entry.originalSize)
-                                    Text(
-                                        text = "$sizeLabel · Encrypted · ${formatShortDate(entry.encryptedAt)}",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-
-                                if (isSelectionMode) {
-                                    Icon(
-                                        imageVector = Icons.Filled.CheckCircle,
-                                        contentDescription = if (isSelected) "Selected" else "Select",
-                                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
-                                        modifier = Modifier
-                                            .padding(end = 8.dp)
-                                            .size(22.dp)
-                                    )
-                                } else {
-                                    Box {
-                                        IconButton(
-                                            onClick = { menuOpen = true },
-                                            modifier = Modifier.size(40.dp)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(start = 10.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    if (entry.isDirectory) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(38.dp)
+                                                .clip(RoundedCornerShape(10.dp))
+                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                            contentAlignment = Alignment.Center
                                         ) {
                                             Icon(
-                                                imageVector = Icons.Filled.MoreVert,
-                                                contentDescription = "Vault item options",
-                                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
-                                                modifier = Modifier.size(18.dp)
+                                                imageVector = Icons.Filled.Folder,
+                                                contentDescription = "Folder",
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(22.dp)
                                             )
                                         }
-                                        FileItemDropdownMenu(
-                                            expanded = menuOpen,
-                                            onDismiss = { menuOpen = false },
-                                            isDirectory = entry.isDirectory,
-                                            inTrashOrSafe = true,
-                                            onAction = { action ->
-                                                menuOpen = false
-                                                onEntryAction(entry, action)
-                                            }
+                                    } else {
+                                        FileIcon(extension = entry.extension, size = 38)
+                                    }
+
+                                    Spacer(modifier = Modifier.width(10.dp))
+
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = entry.displayName,
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
                                         )
+                                        Spacer(modifier = Modifier.height(2.dp))
+                                        val sizeLabel = if (entry.isDirectory) "Folder" else formatFileSize(entry.originalSize)
+                                        Text(
+                                            text = "$sizeLabel · Encrypted · ${formatShortDate(entry.encryptedAt)}",
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+
+                                    if (isSelectionMode) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CheckCircle,
+                                            contentDescription = if (isSelected) "Selected" else "Select",
+                                            tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                                            modifier = Modifier
+                                                .padding(end = 8.dp)
+                                                .size(22.dp)
+                                        )
+                                    } else {
+                                        IconButton(
+                                            onClick = { onOpenEntry(entry) },
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .testTag("fm_row_open_${entry.displayName}")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.ChevronRight,
+                                                contentDescription = "Open ${entry.displayName}",
+                                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
                                     }
                                 }
                             }
@@ -803,9 +1334,12 @@ fun PrivateSafeVaultView(
 @Composable
 fun SearchResultsView(
     query: String,
+    onQueryChange: (String) -> Unit,
+    onSubmitSearch: () -> Unit,
     results: List<File>,
     isSearching: Boolean,
     isMaximized: Boolean,
+    onToggleMaximize: (() -> Unit)? = null,
     typeFilter: SearchTypeFilter,
     onTypeFilterChange: (SearchTypeFilter) -> Unit,
     searchSort: SearchSortOption,
@@ -820,9 +1354,10 @@ fun SearchResultsView(
     onClearSelection: () -> Unit,
     onSelectAll: (List<File>) -> Unit,
     onToggleSelect: (File) -> Unit,
+    onEnsurePathsSelected: (List<String>) -> Unit,
+    onDragBannerChange: (Int?) -> Unit = {},
     onOpenFolder: (File) -> Unit,
-    onOpenFile: (File) -> Unit,
-    onFileAction: (File, BrowserFileAction) -> Unit
+    onOpenFile: (File) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     val hasActiveQueryOrFilter = query.trim().isNotEmpty() || typeFilter != SearchTypeFilter.ALL
@@ -837,11 +1372,76 @@ fun SearchResultsView(
             },
             onBack = onBack,
             isMaximized = isMaximized,
+            onToggleMaximize = onToggleMaximize,
             isSelectionMode = isSelectionMode,
             selectedCount = selectedPaths.size,
             onClearSelection = onClearSelection,
             onSelectAll = { onSelectAll(results) }
         )
+
+        // Inline Search Input inside SearchResults (Dashboard TopBar is hidden on sub-screens)
+        Surface(
+            shape = RoundedCornerShape(12.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.68f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (isMaximized) 14.dp else 4.dp, vertical = 6.dp)
+                .height(40.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 10.dp)
+            ) {
+                Icon(
+                    imageVector = Icons.Outlined.Search,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(16.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
+                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (query.isEmpty()) {
+                        Text(
+                            text = "Search files, .pdf, folders…",
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                            maxLines = 1
+                        )
+                    }
+                    BasicTextField(
+                        value = query,
+                        onValueChange = onQueryChange,
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                        keyboardActions = KeyboardActions(onSearch = { onSubmitSearch() }),
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        ),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("fm_sub_search_input")
+                    )
+                }
+                if (query.isNotEmpty()) {
+                    IconButton(
+                        onClick = { onQueryChange("") },
+                        modifier = Modifier.size(28.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Clear,
+                            contentDescription = "Clear search",
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                            modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+            }
+        }
 
         // Quick Type Filter Chips
         LazyRow(
@@ -917,10 +1517,22 @@ fun SearchResultsView(
                 subtitle = "Try another filename, extension like .pdf or .mp4, or switch type filter."
             )
             else -> {
+                val listState = rememberLazyListState()
                 LazyColumn(
+                    state = listState,
                     contentPadding = PaddingValues(vertical = 8.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .dragMultiSelectAndCrossAppDrop(
+                            listState = listState,
+                            itemCount = results.size,
+                            itemPathAt = { idx -> results.getOrNull(idx)?.absolutePath },
+                            selectedPaths = selectedPaths,
+                            allowCrossAppDrop = true,
+                            onEnsurePathsSelected = onEnsurePathsSelected,
+                            onDragBannerChange = onDragBannerChange
+                        )
                 ) {
                     items(results, key = { it.absolutePath }) { item ->
                         val isSelected = selectedPaths.contains(item.absolutePath)
@@ -935,17 +1547,17 @@ fun SearchResultsView(
                             highlightQuery = query,
                             isSelected = isSelected,
                             isSelectionMode = isSelectionMode,
-                            canOpenParentFolder = true,
                             onClick = {
                                 if (isSelectionMode) onToggleSelect(item)
                                 else if (item.isDirectory) onOpenFolder(item)
                                 else onOpenFile(item)
                             },
                             onLongClick = {
-                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                onToggleSelect(item)
-                            },
-                            onAction = { action -> onFileAction(item, action) }
+                                if (!isSelected) {
+                                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                    onEnsurePathsSelected(listOf(item.absolutePath))
+                                }
+                            }
                         )
                     }
                 }
@@ -1077,17 +1689,12 @@ private fun FileManagerFileRow(
     file: File,
     subtitle: String,
     highlightQuery: String = "",
-    isAudioHighlight: Boolean = false,
+    contentUri: String? = null,
     isSelected: Boolean,
     isSelectionMode: Boolean,
-    inTrashOrSafe: Boolean = false,
-    canOpenParentFolder: Boolean = false,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onAction: (BrowserFileAction) -> Unit
+    onLongClick: () -> Unit
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
-
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
@@ -1121,25 +1728,14 @@ private fun FileManagerFileRow(
                         modifier = Modifier.size(22.dp)
                     )
                 }
-            } else if (isAudioHighlight) {
-                Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0xFFF4EAE6)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.MusicNote,
-                        contentDescription = "Audio",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
             } else {
-                FileIcon(
+                MediaThumbnailOrIcon(
+                    name = file.name,
+                    path = file.absolutePath,
                     extension = file.extension,
-                    size = 38
+                    contentUri = contentUri,
+                    sizeDp = 38,
+                    cornerRadius = 10.dp
                 )
             }
 
@@ -1167,28 +1763,17 @@ private fun FileManagerFileRow(
                         .size(22.dp)
                 )
             } else {
-                Box {
-                    IconButton(
-                        onClick = { menuOpen = true },
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.MoreVert,
-                            contentDescription = "More options",
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
-                            modifier = Modifier.size(18.dp)
-                        )
-                    }
-                    FileItemDropdownMenu(
-                        expanded = menuOpen,
-                        onDismiss = { menuOpen = false },
-                        isDirectory = file.isDirectory,
-                        inTrashOrSafe = inTrashOrSafe,
-                        canOpenParentFolder = canOpenParentFolder,
-                        onAction = { action ->
-                            menuOpen = false
-                            onAction(action)
-                        }
+                IconButton(
+                    onClick = onClick,
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("fm_row_open_${file.name}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.ChevronRight,
+                        contentDescription = "Open ${file.name}",
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f),
+                        modifier = Modifier.size(20.dp)
                     )
                 }
             }
@@ -1228,13 +1813,12 @@ private fun HighlightedMatchName(name: String, query: String) {
 @Composable
 private fun FileManagerGridCard(
     file: File,
+    folderItemCount: Int? = null,
     isSelected: Boolean,
     isSelectionMode: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onAction: (BrowserFileAction) -> Unit
+    onLongClick: () -> Unit
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
@@ -1261,7 +1845,13 @@ private fun FileManagerGridCard(
                         modifier = Modifier.size(40.dp)
                     )
                 } else {
-                    FileIcon(extension = file.extension, size = 40)
+                    MediaThumbnailOrIcon(
+                        name = file.name,
+                        path = file.absolutePath,
+                        extension = file.extension,
+                        sizeDp = 42,
+                        cornerRadius = 10.dp
+                    )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
@@ -1274,8 +1864,13 @@ private fun FileManagerGridCard(
                     textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(2.dp))
+                val metaText = if (file.isDirectory) {
+                    if (folderItemCount != null) "$folderItemCount ${if (folderItemCount == 1) "item" else "items"}" else "Folder"
+                } else {
+                    formatFileSize(file.length())
+                }
                 Text(
-                    text = if (file.isDirectory) "Folder" else formatFileSize(file.length()),
+                    text = metaText,
                     fontSize = 10.5.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
                 )
@@ -1290,29 +1885,6 @@ private fun FileManagerGridCard(
                         .align(Alignment.TopEnd)
                         .size(20.dp)
                 )
-            } else {
-                Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                    IconButton(
-                        onClick = { menuOpen = true },
-                        modifier = Modifier.size(28.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.MoreVert,
-                            contentDescription = "More options",
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                    FileItemDropdownMenu(
-                        expanded = menuOpen,
-                        onDismiss = { menuOpen = false },
-                        isDirectory = file.isDirectory,
-                        onAction = { action ->
-                            menuOpen = false
-                            onAction(action)
-                        }
-                    )
-                }
             }
         }
     }

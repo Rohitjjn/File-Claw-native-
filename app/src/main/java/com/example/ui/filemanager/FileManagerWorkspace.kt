@@ -30,8 +30,6 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Clear
-import androidx.compose.material.icons.outlined.CloseFullscreen
-import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.AlertDialog
@@ -56,8 +54,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -71,7 +72,8 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.example.core.filemanager.FileManagerRepository
 import com.example.core.filemanager.VaultEntry
 import com.example.data.RecentFileEntity
-import com.example.ui.component.FilePropertiesBottomSheet
+import com.example.ui.component.FilePropertiesOverlayPanel
+import com.example.ui.component.dismissTextToolbarOnOutsideTap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -105,13 +107,16 @@ fun FileManagerWorkspace(
     var hasMediaPermission by remember { mutableStateOf(repository.hasStorageOrMediaPermission()) }
     var hasFullFileAccess by remember { mutableStateOf(repository.hasFullFileAccess()) }
 
-    var storageStats by remember { mutableStateOf(DeviceStorageStats()) }
-    var storageBreakdown by remember { mutableStateOf(StorageBreakdown()) }
-    var categoryCounts by remember { mutableStateOf(CategoryCounts()) }
-    var isLoadingCounts by remember { mutableStateOf(true) }
+    val cachedSnapshot = remember(repository) { repository.getCachedDashboardSnapshot() }
+    var storageStats by remember { mutableStateOf(cachedSnapshot?.storageStats ?: DeviceStorageStats()) }
+    var storageBreakdown by remember { mutableStateOf(cachedSnapshot?.storageBreakdown ?: StorageBreakdown()) }
+    var categoryCounts by remember { mutableStateOf(cachedSnapshot?.categoryCounts ?: CategoryCounts()) }
+    var isLoadingCounts by remember { mutableStateOf(cachedSnapshot == null) }
     var refreshTick by remember { mutableIntStateOf(0) }
+    var forceDashboardRefreshTick by remember { mutableIntStateOf(0) }
+    var handledForceTick by remember { mutableIntStateOf(0) }
 
-    var sortOption by remember { mutableStateOf(FileSortOption.DATE_DESC) }
+    var sortOption by remember(repository) { mutableStateOf(repository.loadSortOption()) }
     var folderGridView by remember { mutableStateOf(false) }
     var showHiddenFiles by remember { mutableStateOf(false) }
 
@@ -122,6 +127,8 @@ fun FileManagerWorkspace(
     // Selection & dialogs state
     var isSelectionMode by remember { mutableStateOf(false) }
     var selectedPaths by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var activeDragBannerCount by remember { mutableStateOf<Int?>(null) }
+    var searchBoundsInRoot by remember { mutableStateOf<Rect?>(null) }
     var renameTarget by remember { mutableStateOf<File?>(null) }
     var pendingDeleteTargets by remember { mutableStateOf<List<File>?>(null) }
     var pendingVaultDeleteTargets by remember { mutableStateOf<List<VaultEntry>?>(null) }
@@ -129,8 +136,14 @@ fun FileManagerWorkspace(
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showEmptyTrashConfirm by remember { mutableStateOf(false) }
     var propertiesEntity by remember { mutableStateOf<RecentFileEntity?>(null) }
+    var compressChoiceFiles by remember { mutableStateOf<List<File>?>(null) }
+    var tagTargetFiles by remember { mutableStateOf<List<File>?>(null) }
+    var showAddToSafePicker by remember { mutableStateOf(false) }
 
-    // Sub-screen data caches
+    // Tags & Sub-screen data caches
+    var allTags by remember { mutableStateOf(repository.loadTags()) }
+    var taggedCount by remember { mutableIntStateOf(repository.countAllTaggedFiles()) }
+    var taggedFiles by remember { mutableStateOf<List<File>>(emptyList()) }
     var photoAlbums by remember { mutableStateOf<List<PhotoAlbum>>(emptyList()) }
     var albumPhotos by remember { mutableStateOf<List<MediaEntry>>(emptyList()) }
     var categoryEntries by remember { mutableStateOf<List<MediaEntry>>(emptyList()) }
@@ -138,6 +151,16 @@ fun FileManagerWorkspace(
     var trashFiles by remember { mutableStateOf<List<File>>(emptyList()) }
     var vaultEntries by remember { mutableStateOf<List<VaultEntry>>(emptyList()) }
     var isSubLoading by remember { mutableStateOf(false) }
+
+    fun triggerDataRefresh(invalidateDashboard: Boolean = true) {
+        if (invalidateDashboard) {
+            repository.invalidateDashboardCache()
+            forceDashboardRefreshTick++
+        }
+        allTags = repository.loadTags()
+        taggedCount = repository.countAllTaggedFiles()
+        refreshTick++
+    }
 
     fun pushRoute(route: FileManagerRoute) {
         isSelectionMode = false
@@ -185,6 +208,12 @@ fun FileManagerWorkspace(
         toggleSelectPath(file.absolutePath)
     }
 
+    fun ensurePathsSelected(paths: List<String>) {
+        if (paths.isEmpty()) return
+        isSelectionMode = true
+        selectedPaths = selectedPaths + paths
+    }
+
     fun selectAllPaths(paths: List<String>) {
         val distinct = paths.toSet()
         if (distinct.isEmpty()) {
@@ -228,7 +257,7 @@ fun FileManagerWorkspace(
     ) {
         hasMediaPermission = repository.hasStorageOrMediaPermission()
         hasFullFileAccess = repository.hasFullFileAccess()
-        refreshTick++
+        triggerDataRefresh(invalidateDashboard = true)
     }
 
     val requestMediaPermissions: () -> Unit = {
@@ -287,9 +316,10 @@ fun FileManagerWorkspace(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Back press navigates inside File Manager stack first
-    BackHandler(enabled = routeStack.size > 1 || isSelectionMode || searchQuery.isNotEmpty()) {
+    // Back press closes properties overlay or navigates inside File Manager stack first
+    BackHandler(enabled = propertiesEntity != null || routeStack.size > 1 || isSelectionMode || searchQuery.isNotEmpty()) {
         when {
+            propertiesEntity != null -> propertiesEntity = null
             isSelectionMode -> clearSelection()
             searchQuery.isNotEmpty() -> {
                 searchQuery = ""
@@ -302,12 +332,15 @@ fun FileManagerWorkspace(
         }
     }
 
-    // Load dashboard storage & category counts
-    LaunchedEffect(refreshTick, hasMediaPermission, hasFullFileAccess) {
-        isLoadingCounts = true
-        storageStats = repository.getStorageStats()
-        categoryCounts = repository.getCategoryCounts()
-        storageBreakdown = repository.getStorageBreakdown()
+    // Load cached dashboard storage & category counts quickly without unnecessary full rescans
+    LaunchedEffect(refreshTick, forceDashboardRefreshTick, hasMediaPermission, hasFullFileAccess) {
+        if (storageStats.totalBytes == 0L) isLoadingCounts = true
+        val force = forceDashboardRefreshTick > handledForceTick
+        handledForceTick = forceDashboardRefreshTick
+        val snapshot = repository.refreshDashboardSnapshot(forceRefresh = force)
+        storageStats = snapshot.storageStats
+        storageBreakdown = snapshot.storageBreakdown
+        categoryCounts = snapshot.categoryCounts
         isLoadingCounts = false
     }
 
@@ -325,50 +358,76 @@ fun FileManagerWorkspace(
         isSearching = false
     }
 
-    // Load data for active sub-route
+    // Load data for active sub-route safely with cancellation cleanup
     LaunchedEffect(currentRoute, sortOption, showHiddenFiles, isVaultUnlocked, refreshTick) {
         when (val route = currentRoute) {
-            is FileManagerRoute.Dashboard -> Unit
-            is FileManagerRoute.SearchResults -> Unit
+            is FileManagerRoute.Dashboard, is FileManagerRoute.SearchResults -> {
+                isSubLoading = false
+            }
             is FileManagerRoute.PhotoAlbums -> {
                 isSubLoading = true
-                photoAlbums = repository.loadPhotoAlbums()
-                isSubLoading = false
+                try {
+                    photoAlbums = repository.loadPhotoAlbums()
+                } finally {
+                    isSubLoading = false
+                }
             }
             is FileManagerRoute.AlbumPhotos -> {
                 isSubLoading = true
-                albumPhotos = if (route.album.id == "__ALL_PHOTOS__") {
-                    repository.loadAllPhotos()
-                } else {
-                    repository.loadPhotosInAlbum(route.album)
+                try {
+                    albumPhotos = if (route.album.id == "__ALL_PHOTOS__") {
+                        repository.loadAllPhotos()
+                    } else {
+                        repository.loadPhotosInAlbum(route.album)
+                    }
+                } finally {
+                    isSubLoading = false
                 }
-                isSubLoading = false
             }
             is FileManagerRoute.CategoryList -> {
                 isSubLoading = true
-                categoryEntries = repository.loadCategoryEntries(route.category)
-                isSubLoading = false
+                try {
+                    categoryEntries = repository.loadCategoryEntries(route.category)
+                } finally {
+                    isSubLoading = false
+                }
             }
             is FileManagerRoute.FolderBrowser -> {
                 isSubLoading = true
-                val dir = File(route.path)
-                if (!dir.exists() && (
-                        route.path == repository.resolveWhatsAppDir().absolutePath ||
-                            route.path == repository.resolveDownloadsDir().absolutePath ||
-                            route.path == repository.resolveBluetoothDir().absolutePath
-                        )
-                ) {
-                    folderFiles = emptyList()
-                } else {
-                    folderFiles = repository.listDirectory(dir, sortOption, showHiddenFiles)
+                try {
+                    val dir = File(route.path)
+                    if (!dir.exists() && (
+                            route.path == repository.resolveWhatsAppDir().absolutePath ||
+                                route.path == repository.resolveDownloadsDir().absolutePath ||
+                                route.path == repository.resolveBluetoothDir().absolutePath
+                            )
+                    ) {
+                        folderFiles = emptyList()
+                    } else {
+                        folderFiles = repository.listDirectory(dir, sortOption, showHiddenFiles)
+                    }
+                } finally {
+                    isSubLoading = false
                 }
-                isSubLoading = false
+            }
+            is FileManagerRoute.Tags -> {
+                isSubLoading = true
+                try {
+                    allTags = repository.loadTags()
+                    taggedFiles = repository.getFilesForTag(route.selectedTagId, sortOption)
+                    taggedCount = repository.countAllTaggedFiles()
+                } finally {
+                    isSubLoading = false
+                }
             }
             is FileManagerRoute.PrivateSafe -> {
                 if (isVaultUnlocked) {
                     isSubLoading = true
-                    vaultEntries = repository.listVaultEntries(sortOption)
-                    isSubLoading = false
+                    try {
+                        vaultEntries = repository.listVaultEntries(sortOption)
+                    } finally {
+                        isSubLoading = false
+                    }
                 } else {
                     vaultEntries = emptyList()
                     isSubLoading = false
@@ -376,65 +435,12 @@ fun FileManagerWorkspace(
             }
             is FileManagerRoute.Trash -> {
                 isSubLoading = true
-                trashFiles = repository.listDirectory(repository.trashDir, sortOption, showHidden = true)
-                isSubLoading = false
-            }
-        }
-    }
-
-    val handleFileAction: (File, BrowserFileAction) -> Unit = { file, action ->
-        when (action) {
-            BrowserFileAction.OPEN -> {
-                if (file.isDirectory) {
-                    openFolderRoute(file, file.name)
-                } else {
-                    onOpenFileEntity(file.toRecentFileEntity())
+                try {
+                    trashFiles = repository.listDirectory(repository.trashDir, sortOption, showHidden = true)
+                } finally {
+                    isSubLoading = false
                 }
             }
-            BrowserFileAction.OPEN_FOLDER -> {
-                val targetDir = if (file.isDirectory) file else file.parentFile
-                if (targetDir != null && targetDir.exists()) {
-                    searchQuery = ""
-                    searchTypeFilter = SearchTypeFilter.ALL
-                    openFolderRoute(targetDir, targetDir.name.ifBlank { "Folder" })
-                } else {
-                    Toast.makeText(context, "Containing folder unavailable", Toast.LENGTH_SHORT).show()
-                }
-            }
-            BrowserFileAction.SHARE -> shareFileItem(context, file)
-            BrowserFileAction.RENAME -> renameTarget = file
-            BrowserFileAction.COPY -> pendingFolderAction = PendingFolderAction.Copy(listOf(file))
-            BrowserFileAction.MOVE -> pendingFolderAction = PendingFolderAction.Move(listOf(file))
-            BrowserFileAction.MOVE_TO_SAFE -> {
-                scope.launch {
-                    val res = repository.moveToPrivateSafe(listOf(file))
-                    Toast.makeText(
-                        context,
-                        if (res.successfulCount > 0) "Encrypted & moved to Private Safe" else res.errors.firstOrNull() ?: "Move to Safe failed",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    clearSelection()
-                    refreshTick++
-                }
-            }
-            BrowserFileAction.RESTORE -> {
-                scope.launch {
-                    val res = if (currentRoute is FileManagerRoute.Trash) {
-                        repository.restoreFromTrash(listOf(file))
-                    } else {
-                        repository.restoreFromPrivateSafe(listOf(file))
-                    }
-                    Toast.makeText(
-                        context,
-                        if (res.successfulCount > 0) "Restored" else res.errors.firstOrNull() ?: "Restore failed",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    clearSelection()
-                    refreshTick++
-                }
-            }
-            BrowserFileAction.PROPERTIES -> propertiesEntity = file.toRecentFileEntity()
-            BrowserFileAction.DELETE -> pendingDeleteTargets = listOf(file)
         }
     }
 
@@ -462,83 +468,60 @@ fun FileManagerWorkspace(
         }
     }
 
-    val handleVaultEntryAction: (VaultEntry, BrowserFileAction) -> Unit = { entry, action ->
-        when (action) {
-            BrowserFileAction.OPEN -> handleOpenVaultEntry(entry)
-            BrowserFileAction.RESTORE -> {
-                scope.launch {
-                    val res = repository.restoreVaultEntries(listOf(entry))
-                    Toast.makeText(
-                        context,
-                        if (res.successfulCount > 0) "Decrypted & restored ${entry.displayName}" else res.errors.firstOrNull() ?: "Restore failed",
-                        Toast.LENGTH_SHORT
-                    ).show()
-                    clearSelection()
-                    refreshTick++
-                }
-            }
-            BrowserFileAction.PROPERTIES -> {
-                propertiesEntity = RecentFileEntity(
-                    name = entry.displayName,
-                    path = entry.originalPath.ifBlank { entry.vaultFile.absolutePath },
-                    extension = entry.extension,
-                    size = entry.originalSize,
-                    lastOpened = entry.originalModified.takeIf { it > 0L } ?: entry.encryptedAt
-                )
-            }
-            BrowserFileAction.DELETE -> pendingVaultDeleteTargets = listOf(entry)
-            else -> Unit
-        }
-    }
-
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
             .background(if (isMaximized) MaterialTheme.colorScheme.background else Color.Transparent)
-            .then(if (isMaximized) Modifier.statusBarsPadding() else Modifier)
+            .dismissTextToolbarOnOutsideTap(protectedBoundsInRoot = searchBoundsInRoot)
             .testTag("file_manager_workspace")
     ) {
-        // Shared Top Bar: Enhanced Search Bar + Compact Maximize/Minimize Icon
         Column(
             modifier = Modifier
-                .fillMaxWidth()
-                .then(
-                    if (isMaximized) {
-                        Modifier
-                            .widthIn(max = 680.dp)
-                            .align(Alignment.CenterHorizontally)
-                            .padding(horizontal = 18.dp, vertical = 10.dp)
-                    } else {
-                        Modifier.padding(bottom = 8.dp)
-                    }
-                )
+                .fillMaxSize()
+                .then(if (isMaximized) Modifier.statusBarsPadding() else Modifier)
         ) {
-            FileManagerTopBar(
-                query = searchQuery,
-                onQueryChange = { newQuery ->
-                    searchQuery = newQuery
-                    if (newQuery.isNotBlank()) {
-                        openSearchHub(newQuery)
-                    } else if (currentRoute is FileManagerRoute.SearchResults && searchTypeFilter == SearchTypeFilter.ALL) {
-                        // Keep Search Hub open so user can inspect recent queries or tap filter chips
-                    }
-                },
-                onSubmitSearch = {
-                    val clean = searchQuery.trim()
-                    if (clean.isNotEmpty()) {
-                        recentSearches = repository.saveRecentSearchQuery(clean)
-                    }
-                    openSearchHub(searchQuery)
-                    keyboardController?.hide()
-                },
-                onOpenSearchFilters = {
-                    openSearchHub(searchQuery)
-                },
-                hasActiveFilter = searchTypeFilter != SearchTypeFilter.ALL,
-                isMaximized = isMaximized,
-                onToggleMaximize = onToggleMaximize
-            )
-        }
+            // Dashboard Top Bar: Search Bar + Maximize/Minimize toggle (hidden inside sub-screens)
+            if (currentRoute is FileManagerRoute.Dashboard) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .then(
+                            if (isMaximized) {
+                                Modifier
+                                    .widthIn(max = 680.dp)
+                                    .align(Alignment.CenterHorizontally)
+                                    .padding(horizontal = 18.dp, vertical = 10.dp)
+                            } else {
+                                Modifier.padding(bottom = 8.dp)
+                            }
+                        )
+                ) {
+                    FileManagerTopBar(
+                        query = searchQuery,
+                        onQueryChange = { newQuery ->
+                            searchQuery = newQuery
+                            if (newQuery.isNotBlank()) {
+                                openSearchHub(newQuery)
+                            }
+                        },
+                        onSubmitSearch = {
+                            val clean = searchQuery.trim()
+                            if (clean.isNotEmpty()) {
+                                recentSearches = repository.saveRecentSearchQuery(clean)
+                            }
+                            openSearchHub(searchQuery)
+                            keyboardController?.hide()
+                        },
+                        onOpenSearchFilters = {
+                            openSearchHub(searchQuery)
+                        },
+                        hasActiveFilter = searchTypeFilter != SearchTypeFilter.ALL,
+                        isMaximized = isMaximized,
+                        onToggleMaximize = onToggleMaximize,
+                        onSearchBoundsChanged = { searchBoundsInRoot = it }
+                    )
+                }
+            }
 
         // Main Content Area
         Box(
@@ -557,10 +540,15 @@ fun FileManagerWorkspace(
         ) {
             when (val route = currentRoute) {
                 is FileManagerRoute.Dashboard -> {
+                    val tagSummary = remember(allTags) {
+                        allTags.take(3).joinToString(" · ") { it.name }
+                    }
                     FileManagerDashboard(
                         storageStats = storageStats,
                         storageBreakdown = storageBreakdown,
                         counts = categoryCounts,
+                        taggedCount = taggedCount,
+                        tagSummary = tagSummary,
                         isLoadingCounts = isLoadingCounts,
                         isMaximized = isMaximized,
                         hasMediaPermission = hasMediaPermission,
@@ -580,8 +568,8 @@ fun FileManagerWorkspace(
                         onOpenDownloads = {
                             openFolderRoute(repository.resolveDownloadsDir(), "Downloads")
                         },
-                        onOpenBluetooth = {
-                            openFolderRoute(repository.resolveBluetoothDir(), "Bluetooth")
+                        onOpenTags = {
+                            pushRoute(FileManagerRoute.Tags())
                         },
                         onOpenPrivateSafe = {
                             pushRoute(FileManagerRoute.PrivateSafe)
@@ -601,8 +589,9 @@ fun FileManagerWorkspace(
                         totalPhotos = categoryCounts.photos,
                         isLoading = isSubLoading,
                         isMaximized = isMaximized,
+                        onToggleMaximize = onToggleMaximize,
                         onBack = ::popRoute,
-                        onRefresh = { refreshTick++ },
+                        onRefresh = { triggerDataRefresh(invalidateDashboard = true) },
                         onOpenAllPhotos = {
                             pushRoute(
                                 FileManagerRoute.AlbumPhotos(
@@ -630,15 +619,17 @@ fun FileManagerWorkspace(
                         photos = albumPhotos,
                         isLoading = isSubLoading,
                         isMaximized = isMaximized,
+                        onToggleMaximize = onToggleMaximize,
                         selectedPaths = selectedPaths,
                         isSelectionMode = isSelectionMode,
                         onBack = ::popRoute,
                         onClearSelection = ::clearSelection,
                         onSelectAll = ::selectAll,
-                        onRefresh = { refreshTick++ },
+                        onRefresh = { triggerDataRefresh(invalidateDashboard = true) },
                         onToggleSelect = ::toggleSelect,
-                        onOpenMedia = { entry -> onOpenFileEntity(entry.toRecentFileEntity()) },
-                        onFileAction = handleFileAction
+                        onEnsurePathsSelected = ::ensurePathsSelected,
+                        onDragBannerChange = { activeDragBannerCount = it },
+                        onOpenMedia = { entry -> onOpenFileEntity(entry.toRecentFileEntity()) }
                     )
                 }
 
@@ -649,17 +640,22 @@ fun FileManagerWorkspace(
                             repository = repository,
                             isLoading = isSubLoading,
                             isMaximized = isMaximized,
+                            onToggleMaximize = onToggleMaximize,
                             sortOption = sortOption,
                             selectedPaths = selectedPaths,
                             isSelectionMode = isSelectionMode,
                             onBack = ::popRoute,
-                            onSortChange = { sortOption = it },
+                            onSortChange = {
+                                sortOption = it
+                                repository.saveSortOption(it)
+                            },
                             onClearSelection = ::clearSelection,
                             onSelectAll = ::selectAll,
-                            onRefresh = { refreshTick++ },
+                            onRefresh = { triggerDataRefresh(invalidateDashboard = true) },
                             onToggleSelect = ::toggleSelect,
-                            onOpenMedia = { entry -> onOpenFileEntity(entry.toRecentFileEntity()) },
-                            onFileAction = handleFileAction
+                            onEnsurePathsSelected = ::ensurePathsSelected,
+                            onDragBannerChange = { activeDragBannerCount = it },
+                            onOpenMedia = { entry -> onOpenFileEntity(entry.toRecentFileEntity()) }
                         )
                     } else {
                         MediaCategoryListView(
@@ -667,17 +663,22 @@ fun FileManagerWorkspace(
                             entries = categoryEntries,
                             isLoading = isSubLoading,
                             isMaximized = isMaximized,
+                            onToggleMaximize = onToggleMaximize,
                             sortOption = sortOption,
                             selectedPaths = selectedPaths,
                             isSelectionMode = isSelectionMode,
                             onBack = ::popRoute,
-                            onSortChange = { sortOption = it },
+                            onSortChange = {
+                                sortOption = it
+                                repository.saveSortOption(it)
+                            },
                             onClearSelection = ::clearSelection,
                             onSelectAll = ::selectAll,
-                            onRefresh = { refreshTick++ },
+                            onRefresh = { triggerDataRefresh(invalidateDashboard = true) },
                             onToggleSelect = ::toggleSelect,
-                            onOpenMedia = { entry -> onOpenFileEntity(entry.toRecentFileEntity()) },
-                            onFileAction = handleFileAction
+                            onEnsurePathsSelected = ::ensurePathsSelected,
+                            onDragBannerChange = { activeDragBannerCount = it },
+                            onOpenMedia = { entry -> onOpenFileEntity(entry.toRecentFileEntity()) }
                         )
                     }
                 }
@@ -690,6 +691,7 @@ fun FileManagerWorkspace(
                         files = folderFiles,
                         isLoading = isSubLoading,
                         isMaximized = isMaximized,
+                        onToggleMaximize = onToggleMaximize,
                         sortOption = sortOption,
                         isGridView = folderGridView,
                         showHiddenFiles = showHiddenFiles,
@@ -697,17 +699,64 @@ fun FileManagerWorkspace(
                         isSelectionMode = isSelectionMode,
                         onBack = ::popRoute,
                         onNavigateFolder = { dir -> openFolderRoute(dir, dir.name) },
-                        onSortChange = { sortOption = it },
+                        onSortChange = {
+                            sortOption = it
+                            repository.saveSortOption(it)
+                        },
                         onToggleGrid = { folderGridView = !folderGridView },
                         onToggleHidden = { showHiddenFiles = !showHiddenFiles },
                         onClearSelection = ::clearSelection,
                         onSelectAll = ::selectAll,
                         onNewFolderClick = { showNewFolderDialog = true },
                         onOpenSafeShortcut = { pushRoute(FileManagerRoute.PrivateSafe) },
-                        onRefresh = { refreshTick++ },
+                        onRefresh = { triggerDataRefresh(invalidateDashboard = true) },
                         onToggleSelect = ::toggleSelect,
-                        onOpenFile = { file -> onOpenFileEntity(file.toRecentFileEntity()) },
-                        onFileAction = handleFileAction
+                        onEnsurePathsSelected = ::ensurePathsSelected,
+                        onDragBannerChange = { activeDragBannerCount = it },
+                        onOpenFile = { file -> onOpenFileEntity(file.toRecentFileEntity()) }
+                    )
+                }
+
+                is FileManagerRoute.Tags -> {
+                    val tagNameMap = remember(allTags) { allTags.associate { it.id to it.name } }
+                    TagsBrowserView(
+                        tags = allTags,
+                        selectedTagId = route.selectedTagId,
+                        files = taggedFiles,
+                        tagNamesForPath = { path ->
+                            repository.getTagsForPath(path).mapNotNull { tagNameMap[it] }
+                        },
+                        isLoading = isSubLoading,
+                        isMaximized = isMaximized,
+                        onToggleMaximize = onToggleMaximize,
+                        sortOption = sortOption,
+                        selectedPaths = selectedPaths,
+                        isSelectionMode = isSelectionMode,
+                        onSelectTag = { nextTagId ->
+                            val updatedStack = routeStack.dropLast(1) + FileManagerRoute.Tags(nextTagId)
+                            onRouteStackChange(updatedStack)
+                        },
+                        onRenameTag = { tag, newName ->
+                            allTags = repository.renameTag(tag.id, newName)
+                            refreshTick++
+                        },
+                        onCreateTag = { newName ->
+                            allTags = repository.createTag(newName)
+                            refreshTick++
+                        },
+                        onBack = ::popRoute,
+                        onSortChange = {
+                            sortOption = it
+                            repository.saveSortOption(it)
+                        },
+                        onClearSelection = ::clearSelection,
+                        onSelectAll = ::selectAll,
+                        onRefresh = { triggerDataRefresh(invalidateDashboard = true) },
+                        onToggleSelect = ::toggleSelect,
+                        onEnsurePathsSelected = ::ensurePathsSelected,
+                        onDragBannerChange = { activeDragBannerCount = it },
+                        onOpenFolder = { dir -> openFolderRoute(dir, dir.name) },
+                        onOpenFile = { file -> onOpenFileEntity(file.toRecentFileEntity()) }
                     )
                 }
 
@@ -719,6 +768,7 @@ fun FileManagerWorkspace(
                         isUnlocked = isVaultUnlocked,
                         isLoading = isSubLoading,
                         isMaximized = isMaximized,
+                        onToggleMaximize = onToggleMaximize,
                         selectedPaths = selectedPaths,
                         isSelectionMode = isSelectionMode,
                         onUnlocked = {
@@ -735,13 +785,11 @@ fun FileManagerWorkspace(
                         onBack = ::popRoute,
                         onClearSelection = ::clearSelection,
                         onSelectAll = { list -> selectAllPaths(list.map { it.vaultFile.absolutePath }) },
-                        onBrowseToAddSafe = {
-                            openFolderRoute(repository.rootStorageDir, "Internal Storage")
-                        },
-                        onRefresh = { refreshTick++ },
+                        onBrowseToAddSafe = { showAddToSafePicker = true },
+                        onRefresh = { triggerDataRefresh(invalidateDashboard = true) },
                         onToggleSelect = { entry -> toggleSelectPath(entry.vaultFile.absolutePath) },
-                        onOpenEntry = handleOpenVaultEntry,
-                        onEntryAction = handleVaultEntryAction
+                        onEnsurePathsSelected = ::ensurePathsSelected,
+                        onOpenEntry = handleOpenVaultEntry
                     )
                 }
 
@@ -750,25 +798,36 @@ fun FileManagerWorkspace(
                         files = trashFiles,
                         isLoading = isSubLoading,
                         isMaximized = isMaximized,
+                        onToggleMaximize = onToggleMaximize,
                         selectedPaths = selectedPaths,
                         isSelectionMode = isSelectionMode,
                         onBack = ::popRoute,
                         onClearSelection = ::clearSelection,
                         onSelectAll = ::selectAll,
                         onEmptyTrash = { showEmptyTrashConfirm = true },
-                        onRefresh = { refreshTick++ },
+                        onRefresh = { triggerDataRefresh(invalidateDashboard = true) },
                         onToggleSelect = ::toggleSelect,
-                        onOpenFile = { file -> onOpenFileEntity(file.toRecentFileEntity()) },
-                        onFileAction = handleFileAction
+                        onEnsurePathsSelected = ::ensurePathsSelected,
+                        onDragBannerChange = { activeDragBannerCount = it },
+                        onOpenFile = { file -> onOpenFileEntity(file.toRecentFileEntity()) }
                     )
                 }
 
                 is FileManagerRoute.SearchResults -> {
                     SearchResultsView(
                         query = searchQuery,
+                        onQueryChange = { searchQuery = it },
+                        onSubmitSearch = {
+                            val clean = searchQuery.trim()
+                            if (clean.isNotEmpty()) {
+                                recentSearches = repository.saveRecentSearchQuery(clean)
+                            }
+                            keyboardController?.hide()
+                        },
                         results = searchResults,
                         isSearching = isSearching,
                         isMaximized = isMaximized,
+                        onToggleMaximize = onToggleMaximize,
                         typeFilter = searchTypeFilter,
                         onTypeFilterChange = { searchTypeFilter = it },
                         searchSort = searchSortOption,
@@ -795,6 +854,8 @@ fun FileManagerWorkspace(
                         onClearSelection = ::clearSelection,
                         onSelectAll = ::selectAll,
                         onToggleSelect = ::toggleSelect,
+                        onEnsurePathsSelected = ::ensurePathsSelected,
+                        onDragBannerChange = { activeDragBannerCount = it },
                         onOpenFolder = { dir ->
                             if (searchQuery.trim().length >= 2) {
                                 recentSearches = repository.saveRecentSearchQuery(searchQuery.trim())
@@ -808,8 +869,7 @@ fun FileManagerWorkspace(
                                 recentSearches = repository.saveRecentSearchQuery(searchQuery.trim())
                             }
                             onOpenFileEntity(file.toRecentFileEntity())
-                        },
-                        onFileAction = handleFileAction
+                        }
                     )
                 }
             }
@@ -823,24 +883,29 @@ fun FileManagerWorkspace(
                 emptyList()
             }
             FileManagerBatchActionBar(
-                selectedCount = selectedFiles.size,
-                canShare = selectedFiles.any { it.isFile },
+                selectedFiles = selectedFiles,
                 inTrash = currentRoute is FileManagerRoute.Trash,
                 inSafe = currentRoute is FileManagerRoute.PrivateSafe,
                 onShare = { shareMultipleFiles(context, selectedFiles) },
+                onTag = { tagTargetFiles = selectedFiles },
                 onCopy = { pendingFolderAction = PendingFolderAction.Copy(selectedFiles) },
                 onMove = { pendingFolderAction = PendingFolderAction.Move(selectedFiles) },
-                onMoveToSafe = {
-                    scope.launch {
-                        val res = repository.moveToPrivateSafe(selectedFiles)
-                        val msg = if (res.successfulCount > 0) {
-                            "Encrypted & moved ${res.successfulCount} item(s) to Private Safe"
-                        } else {
-                            res.errors.firstOrNull() ?: "Move to Safe failed"
+                onRename = { selectedFiles.firstOrNull()?.let { renameTarget = it } },
+                onCompress = { compressChoiceFiles = selectedFiles },
+                onOpenWith = { selectedFiles.firstOrNull()?.let { openFileWithSystem(context, it) } },
+                onProperties = {
+                    if (currentRoute is FileManagerRoute.PrivateSafe) {
+                        selectedVaultEntries.firstOrNull()?.let { entry ->
+                            propertiesEntity = RecentFileEntity(
+                                name = entry.displayName,
+                                path = entry.originalPath.ifBlank { entry.vaultFile.absolutePath },
+                                extension = entry.extension,
+                                size = entry.originalSize,
+                                lastOpened = entry.originalModified.takeIf { it > 0L } ?: entry.encryptedAt
+                            )
                         }
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                        clearSelection()
-                        refreshTick++
+                    } else {
+                        selectedFiles.firstOrNull()?.let { propertiesEntity = it.toRecentFileEntity() }
                     }
                 },
                 onRestore = {
@@ -857,7 +922,7 @@ fun FileManagerWorkspace(
                         }
                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         clearSelection()
-                        refreshTick++
+                        triggerDataRefresh(invalidateDashboard = true)
                     }
                 },
                 onDelete = {
@@ -867,6 +932,23 @@ fun FileManagerWorkspace(
                         pendingDeleteTargets = selectedFiles
                     }
                 }
+            )
+        }
+        } // end workspace Column
+
+        CrossAppDragFloatingBanner(
+            fileCount = activeDragBannerCount,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 18.dp)
+        )
+
+        propertiesEntity?.let { entity ->
+            FilePropertiesOverlayPanel(
+                fileEntity = entity,
+                onDismissRequest = { propertiesEntity = null },
+                applyNavigationBarsPadding = isMaximized,
+                modifier = Modifier.align(Alignment.BottomCenter)
             )
         }
     }
@@ -893,7 +975,7 @@ fun FileManagerWorkspace(
                     repository.createFolder(currentDir, folderName)
                         .onSuccess {
                             Toast.makeText(context, "Created \"$folderName\"", Toast.LENGTH_SHORT).show()
-                            refreshTick++
+                            triggerDataRefresh(invalidateDashboard = true)
                         }
                         .onFailure { err ->
                             Toast.makeText(context, err.message ?: "Could not create folder", Toast.LENGTH_SHORT).show()
@@ -913,7 +995,8 @@ fun FileManagerWorkspace(
                     repository.renameItem(target, newName)
                         .onSuccess {
                             Toast.makeText(context, "Renamed to $newName", Toast.LENGTH_SHORT).show()
-                            refreshTick++
+                            clearSelection()
+                            triggerDataRefresh(invalidateDashboard = true)
                         }
                         .onFailure { err ->
                             Toast.makeText(context, err.message ?: "Rename failed", Toast.LENGTH_SHORT).show()
@@ -940,7 +1023,7 @@ fun FileManagerWorkspace(
                     }
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     clearSelection()
-                    refreshTick++
+                    triggerDataRefresh(invalidateDashboard = true)
                 }
             },
             onDeletePermanently = {
@@ -954,7 +1037,7 @@ fun FileManagerWorkspace(
                     }
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     clearSelection()
-                    refreshTick++
+                    triggerDataRefresh(invalidateDashboard = true)
                 }
             }
         )
@@ -977,7 +1060,7 @@ fun FileManagerWorkspace(
                     }
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     clearSelection()
-                    refreshTick++
+                    triggerDataRefresh(invalidateDashboard = true)
                 }
             }
         )
@@ -995,7 +1078,7 @@ fun FileManagerWorkspace(
                         scope.launch {
                             val res = repository.emptyTrash()
                             Toast.makeText(context, "Removed ${res.successfulCount} item(s)", Toast.LENGTH_SHORT).show()
-                            refreshTick++
+                            triggerDataRefresh(invalidateDashboard = true)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828))
@@ -1020,25 +1103,91 @@ fun FileManagerWorkspace(
                     val res = when (action) {
                         is PendingFolderAction.Copy -> repository.copyItems(action.files, destDir)
                         is PendingFolderAction.Move -> repository.moveItems(action.files, destDir)
+                        is PendingFolderAction.Compress -> repository.compressItems(action.files, destDir)
                     }
-                    val label = if (action is PendingFolderAction.Copy) "Copied" else "Moved"
-                    val msg = if (res.successfulCount > 0) {
-                        "$label ${res.successfulCount} item(s) to ${destDir.name}"
-                    } else {
-                        res.errors.firstOrNull() ?: "$label failed"
+                    val msg = when (action) {
+                        is PendingFolderAction.Copy -> if (res.successfulCount > 0) {
+                            "Copied ${res.successfulCount} item(s) to ${destDir.name}"
+                        } else {
+                            res.errors.firstOrNull() ?: "Copy failed"
+                        }
+                        is PendingFolderAction.Move -> if (res.successfulCount > 0) {
+                            "Moved ${res.successfulCount} item(s) to ${destDir.name}"
+                        } else {
+                            res.errors.firstOrNull() ?: "Move failed"
+                        }
+                        is PendingFolderAction.Compress -> if (res.successfulCount > 0) {
+                            "Compressed to ${res.affectedFiles.firstOrNull()?.name ?: "archive.zip"}"
+                        } else {
+                            res.errors.firstOrNull() ?: "Compression failed"
+                        }
                     }
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     clearSelection()
-                    refreshTick++
+                    triggerDataRefresh(invalidateDashboard = true)
                 }
             }
         )
     }
 
-    propertiesEntity?.let { entity ->
-        FilePropertiesBottomSheet(
-            fileEntity = entity,
-            onDismissRequest = { propertiesEntity = null }
+    compressChoiceFiles?.let { filesToCompress ->
+        CompressDestinationChoiceDialog(
+            selectedCount = filesToCompress.size,
+            onDismiss = { compressChoiceFiles = null },
+            onCompressToParentFolder = {
+                compressChoiceFiles = null
+                val destDir = filesToCompress.firstOrNull()?.parentFile?.takeIf { it.exists() && it.canWrite() }
+                    ?: repository.resolveDownloadsDir().apply { if (!exists()) mkdirs() }
+                scope.launch {
+                    val res = repository.compressItems(filesToCompress, destDir)
+                    val msg = if (res.successfulCount > 0) {
+                        "Created ${res.affectedFiles.firstOrNull()?.name ?: "archive.zip"} in ${destDir.name}"
+                    } else {
+                        res.errors.firstOrNull() ?: "Compression failed"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    clearSelection()
+                    triggerDataRefresh(invalidateDashboard = true)
+                }
+            },
+            onSelectFolder = {
+                val files = filesToCompress
+                compressChoiceFiles = null
+                pendingFolderAction = PendingFolderAction.Compress(files)
+            }
+        )
+    }
+
+    tagTargetFiles?.let { filesToTag ->
+        TagAssignmentDialog(
+            selectedFiles = filesToTag,
+            repository = repository,
+            onDismiss = { tagTargetFiles = null },
+            onTagsChanged = {
+                allTags = repository.loadTags()
+                taggedCount = repository.countAllTaggedFiles()
+                refreshTick++
+            }
+        )
+    }
+
+    if (showAddToSafePicker) {
+        AddToSafePickerDialog(
+            repository = repository,
+            onDismiss = { showAddToSafePicker = false },
+            onLockSelectedFiles = { pickedFiles ->
+                showAddToSafePicker = false
+                scope.launch {
+                    val res = repository.moveToPrivateSafe(pickedFiles)
+                    val msg = if (res.successfulCount > 0) {
+                        "Encrypted ${res.successfulCount} item(s) in Private Safe"
+                    } else {
+                        res.errors.firstOrNull() ?: "Encryption failed"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    triggerDataRefresh(invalidateDashboard = true)
+                }
+            }
         )
     }
 }
@@ -1051,7 +1200,8 @@ private fun FileManagerTopBar(
     onOpenSearchFilters: () -> Unit,
     hasActiveFilter: Boolean,
     isMaximized: Boolean,
-    onToggleMaximize: () -> Unit
+    onToggleMaximize: () -> Unit,
+    onSearchBoundsChanged: (Rect) -> Unit
 ) {
     var isFocused by remember { mutableStateOf(false) }
 
@@ -1075,6 +1225,7 @@ private fun FileManagerTopBar(
             modifier = Modifier
                 .weight(1f)
                 .height(if (isMaximized) 44.dp else 40.dp)
+                .onGloballyPositioned { coords -> onSearchBoundsChanged(coords.boundsInRoot()) }
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1165,28 +1316,9 @@ private fun FileManagerTopBar(
             }
         }
 
-        // Compact Claude-styled Maximize / Minimize icon with accessible 44dp hit target
-        IconButton(
-            onClick = onToggleMaximize,
-            modifier = Modifier
-                .size(44.dp)
-                .testTag("fm_maximize_button")
-        ) {
-            Surface(
-                shape = RoundedCornerShape(9.dp),
-                color = MaterialTheme.colorScheme.primary,
-                shadowElevation = 1.dp,
-                modifier = Modifier.size(if (isMaximized) 32.dp else 28.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = if (isMaximized) Icons.Outlined.CloseFullscreen else Icons.Outlined.OpenInFull,
-                        contentDescription = if (isMaximized) "Minimize File Manager" else "Maximize File Manager",
-                        tint = Color.White,
-                        modifier = Modifier.size(if (isMaximized) 16.dp else 14.dp)
-                    )
-                }
-            }
-        }
+        CompactMaximizeToggleButton(
+            isMaximized = isMaximized,
+            onToggleMaximize = onToggleMaximize
+        )
     }
 }

@@ -100,6 +100,22 @@ object SampleFilesGenerator {
             )
         )
 
+        // 6. Visually Rich PowerPoint Presentation (.pptx)
+        val pptxFile = File(sampleDir, "product_strategy.pptx")
+        if (!pptxFile.exists()) {
+            generatePptxSample(pptxFile)
+        }
+        createdEntities.add(
+            RecentFileEntity(
+                name = pptxFile.name,
+                path = pptxFile.absolutePath,
+                size = pptxFile.length(),
+                lastOpened = System.currentTimeMillis(),
+                extension = "pptx",
+                isSample = true
+            )
+        )
+
         createdEntities
     }
 
@@ -503,5 +519,178 @@ object SampleFilesGenerator {
             ================================================================================
         """.trimIndent()
         file.writeText(content, Charsets.UTF_8)
+    }
+
+    private fun generatePptxSample(file: File) {
+        val contentTypes = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">
+              <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>
+              <Default Extension="xml" ContentType="application/xml"/>
+              <Override PartName="/ppt/presentation.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.presentation.main+xml"/>
+              <Override PartName="/ppt/slides/slide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
+              <Override PartName="/ppt/slides/slide2.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
+              <Override PartName="/ppt/slides/slide3.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.slide+xml"/>
+              <Override PartName="/ppt/notesSlides/notesSlide1.xml" ContentType="application/vnd.openxmlformats-officedocument.presentationml.notesSlide+xml"/>
+              <Override PartName="/ppt/theme/theme1.xml" ContentType="application/vnd.openxmlformats-officedocument.theme+xml"/>
+            </Types>
+        """.trimIndent()
+
+        val packageRels = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="ppt/presentation.xml"/>
+            </Relationships>
+        """.trimIndent()
+
+        val presentationXml = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <p:presentation xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                            xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+                            xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <p:sldSz cx="12192000" cy="6858000"/>
+              <p:sldIdLst>
+                <p:sldId id="256" r:id="rId2"/>
+                <p:sldId id="257" r:id="rId3"/>
+                <p:sldId id="258" r:id="rId4"/>
+              </p:sldIdLst>
+            </p:presentation>
+        """.trimIndent()
+
+        val presentationRels = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">
+              <Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide1.xml"/>
+              <Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide2.xml"/>
+              <Relationship Id="rId4" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/slide" Target="slides/slide3.xml"/>
+            </Relationships>
+        """.trimIndent()
+
+        val slide1 = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                   xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <p:cSld>
+                <p:spTree>
+                  <p:sp>
+                    <p:txBody>
+                      <a:p><a:r><a:t>File Claw Product Strategy 2026</a:t></a:r></a:p>
+                      <a:p><a:r><a:t>High-Performance Offline Document Engineering</a:t></a:r></a:p>
+                      <a:p><a:r><a:t>• Zero Cloud Dependency &amp; Instant Byte-Range Streaming</a:t></a:r></a:p>
+                      <a:p><a:r><a:t>• Robust Multi-Format Support (PDF, DOCX, PPTX, MD, LOG)</a:t></a:r></a:p>
+                    </p:txBody>
+                  </p:sp>
+                </p:spTree>
+              </p:cSld>
+            </p:sld>
+        """.trimIndent()
+
+        val slide2 = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                   xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <p:cSld>
+                <p:spTree>
+                  <p:sp>
+                    <p:txBody>
+                      <a:p><a:r><a:t>Memory Budgets &amp; Performance Tiers</a:t></a:r></a:p>
+                      <a:p><a:r><a:t>• Low-RAM Mode (≤2GB): 4MB canvas budget, strict 120 slide ceiling</a:t></a:r></a:p>
+                      <a:p><a:r><a:t>• Standard Mode (4GB-6GB): 12MB canvas budget, streaming WebView</a:t></a:r></a:p>
+                      <a:p><a:r><a:t>• Heavy Decks: Automatic fallback to fast native Compose card view</a:t></a:r></a:p>
+                    </p:txBody>
+                  </p:sp>
+                </p:spTree>
+              </p:cSld>
+            </p:sld>
+        """.trimIndent()
+
+        val slide3 = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <p:sld xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                   xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <p:cSld>
+                <p:spTree>
+                  <p:sp>
+                    <p:txBody>
+                      <a:p><a:r><a:t>Summary &amp; Verification</a:t></a:r></a:p>
+                      <a:p><a:r><a:t>• Fully Offline Parsing via Zip XML Pull &amp; OLE2 Compound Walkers</a:t></a:r></a:p>
+                      <a:p><a:r><a:t>• Clean Presentation Playback &amp; Vector Printing Support</a:t></a:r></a:p>
+                    </p:txBody>
+                  </p:sp>
+                </p:spTree>
+              </p:cSld>
+            </p:sld>
+        """.trimIndent()
+
+        val notes1 = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
+                     xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main">
+              <p:cSld>
+                <p:spTree>
+                  <p:sp>
+                    <p:txBody>
+                      <a:p><a:r><a:t>Emphasize zero cloud latency and robust offline security.</a:t></a:r></a:p>
+                    </p:txBody>
+                  </p:sp>
+                </p:spTree>
+              </p:cSld>
+            </p:notes>
+        """.trimIndent()
+
+        val theme1 = """
+            <?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+            <a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="File Claw Theme">
+              <a:themeElements>
+                <a:clrScheme name="Office">
+                  <a:dk1><a:srgbClr val="141413"/></a:dk1>
+                  <a:lt1><a:srgbClr val="FAFAF5"/></a:lt1>
+                  <a:dk2><a:srgbClr val="35312D"/></a:dk2>
+                  <a:lt2><a:srgbClr val="E6DFD8"/></a:lt2>
+                  <a:accent1><a:srgbClr val="CC785C"/></a:accent1>
+                </a:clrScheme>
+              </a:themeElements>
+            </a:theme>
+        """.trimIndent()
+
+        FileOutputStream(file).use { fos ->
+            ZipOutputStream(fos).use { zos ->
+                zos.putNextEntry(ZipEntry("[Content_Types].xml"))
+                zos.write(contentTypes.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("_rels/.rels"))
+                zos.write(packageRels.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("ppt/presentation.xml"))
+                zos.write(presentationXml.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("ppt/_rels/presentation.xml.rels"))
+                zos.write(presentationRels.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("ppt/slides/slide1.xml"))
+                zos.write(slide1.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("ppt/slides/slide2.xml"))
+                zos.write(slide2.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("ppt/slides/slide3.xml"))
+                zos.write(slide3.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("ppt/notesSlides/notesSlide1.xml"))
+                zos.write(notes1.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("ppt/theme/theme1.xml"))
+                zos.write(theme1.toByteArray(Charsets.UTF_8))
+                zos.closeEntry()
+            }
+        }
     }
 }

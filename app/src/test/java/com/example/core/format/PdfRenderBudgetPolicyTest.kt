@@ -9,31 +9,31 @@ class PdfRenderBudgetPolicyTest {
 
     @Test
     fun `low ram devices get the conservative budget`() {
-        assertEquals(6_000_000L, PdfRenderBudgetPolicy.budgetPixels(isLowRamDevice = true, memoryClassMb = 512))
-        assertEquals(6_000_000L, PdfRenderBudgetPolicy.budgetPixels(isLowRamDevice = true, memoryClassMb = null))
+        assertEquals(4_000_000L, PdfRenderBudgetPolicy.budgetPixels(isLowRamDevice = true, memoryClassMb = 512))
+        assertEquals(4_000_000L, PdfRenderBudgetPolicy.budgetPixels(isLowRamDevice = true, memoryClassMb = null))
     }
 
     @Test
     fun `large heap devices get the highest budget`() {
-        assertEquals(16_000_000L, PdfRenderBudgetPolicy.budgetPixels(isLowRamDevice = false, memoryClassMb = 256))
-        assertEquals(16_000_000L, PdfRenderBudgetPolicy.budgetPixels(isLowRamDevice = false, memoryClassMb = 512))
+        assertEquals(10_000_000L, PdfRenderBudgetPolicy.budgetPixels(isLowRamDevice = false, memoryClassMb = 256))
+        assertEquals(10_000_000L, PdfRenderBudgetPolicy.budgetPixels(isLowRamDevice = false, memoryClassMb = 512))
     }
 
     @Test
     fun `mid heap devices get the default budget`() {
-        assertEquals(12_000_000L, PdfRenderBudgetPolicy.budgetPixels(isLowRamDevice = false, memoryClassMb = 128))
-        assertEquals(12_000_000L, PdfRenderBudgetPolicy.budgetPixels(isLowRamDevice = false, memoryClassMb = 255))
+        assertEquals(8_000_000L, PdfRenderBudgetPolicy.budgetPixels(isLowRamDevice = false, memoryClassMb = 128))
+        assertEquals(8_000_000L, PdfRenderBudgetPolicy.budgetPixels(isLowRamDevice = false, memoryClassMb = 255))
     }
 
     @Test
-    fun `small heap devices stay on the previous fixed budget`() {
-        assertEquals(9_000_000L, PdfRenderBudgetPolicy.budgetPixels(isLowRamDevice = false, memoryClassMb = 96))
-        assertEquals(9_000_000L, PdfRenderBudgetPolicy.budgetPixels(isLowRamDevice = false, memoryClassMb = 48))
+    fun `small heap devices stay on the conservative tier`() {
+        assertEquals(6_000_000L, PdfRenderBudgetPolicy.budgetPixels(isLowRamDevice = false, memoryClassMb = 96))
+        assertEquals(6_000_000L, PdfRenderBudgetPolicy.budgetPixels(isLowRamDevice = false, memoryClassMb = 48))
     }
 
     @Test
     fun `missing heap signal falls back to the default budget`() {
-        assertEquals(12_000_000L, PdfRenderBudgetPolicy.budgetPixels(isLowRamDevice = false, memoryClassMb = null))
+        assertEquals(8_000_000L, PdfRenderBudgetPolicy.budgetPixels(isLowRamDevice = false, memoryClassMb = null))
     }
 
     @Test
@@ -51,26 +51,22 @@ class PdfRenderBudgetPolicyTest {
     fun `coerceBudget clamps to the safe range`() {
         assertEquals(PdfRenderBudgetPolicy.MIN_BUDGET_PIXELS, PdfRenderBudgetPolicy.coerceBudget(1L))
         assertEquals(PdfRenderBudgetPolicy.MAX_BUDGET_PIXELS, PdfRenderBudgetPolicy.coerceBudget(999_000_000L))
-        assertEquals(12_000_000L, PdfRenderBudgetPolicy.coerceBudget(12_000_000L))
+        assertEquals(8_000_000L, PdfRenderBudgetPolicy.coerceBudget(8_000_000L))
     }
 
     @Test
     fun `max budget stays inside the shipped JS clamp`() {
-        // search.html derives the per-page budget with the same [4e6, 24e6] clamp;
-        // the policy must agree.
         assertTrue(PdfRenderBudgetPolicy.MAX_BUDGET_PIXELS <= 24_000_000L)
         assertTrue(PdfRenderBudgetPolicy.MIN_BUDGET_PIXELS >= 4_000_000L)
     }
 
     @Test
     fun `total budget covers the resident page window in RGBA bytes`() {
-        // Loop 12: total = perPage pixels x resident window x 4 bytes, so the reader
-        // recovers exactly the Loop 10 per-page tiers from the total it receives.
-        assertEquals(12_000_000L * 12, PdfRenderBudgetPolicy.totalCanvasBytes(false, 128))
-        assertEquals(16_000_000L * 12, PdfRenderBudgetPolicy.totalCanvasBytes(false, 256))
-        assertEquals(9_000_000L * 12, PdfRenderBudgetPolicy.totalCanvasBytes(false, 96))
-        assertEquals(6_000_000L * 12, PdfRenderBudgetPolicy.totalCanvasBytes(true, 256))
-        assertEquals(12_000_000L * 12, PdfRenderBudgetPolicy.totalCanvasBytes(false, null))
+        assertEquals(8_000_000L * 12, PdfRenderBudgetPolicy.totalCanvasBytes(false, 128))
+        assertEquals(10_000_000L * 12, PdfRenderBudgetPolicy.totalCanvasBytes(false, 256))
+        assertEquals(6_000_000L * 12, PdfRenderBudgetPolicy.totalCanvasBytes(false, 96))
+        assertEquals(4_000_000L * 12, PdfRenderBudgetPolicy.totalCanvasBytes(true, 256))
+        assertEquals(8_000_000L * 12, PdfRenderBudgetPolicy.totalCanvasBytes(false, null))
     }
 
     @Test

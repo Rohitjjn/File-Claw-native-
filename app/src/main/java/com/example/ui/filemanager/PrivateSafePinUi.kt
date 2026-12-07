@@ -63,8 +63,10 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.core.filemanager.PinVerifyResult
 import com.example.core.filemanager.VaultAuthManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlin.math.roundToInt
 
 private enum class PinStage {
@@ -90,6 +92,7 @@ fun SafePinLockView(
     var pendingNewPin by remember { mutableStateOf("") }
     var errorMessage by remember { mutableStateOf<String?>(null) }
     var lockoutSeconds by remember { mutableIntStateOf(authManager.remainingLockoutSeconds()) }
+    var isBusy by remember { mutableStateOf(false) }
 
     val shakeOffset = remember { Animatable(0f) }
 
@@ -104,7 +107,7 @@ fun SafePinLockView(
     fun triggerShake(message: String) {
         errorMessage = message
         enteredPin = ""
-        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+        runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
         scope.launch {
             listOf(-18f, 18f, -12f, 12f, -6f, 0f).forEach { target ->
                 shakeOffset.animateTo(target, tween(42))
@@ -113,9 +116,9 @@ fun SafePinLockView(
     }
 
     fun onDigitTap(digit: String) {
-        if (lockoutSeconds > 0) return
+        if (lockoutSeconds > 0 || isBusy) return
         if (enteredPin.length >= VaultAuthManager.PIN_LENGTH) return
-        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        runCatching { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove) }
         errorMessage = null
         val next = enteredPin + digit
         enteredPin = next
@@ -123,14 +126,25 @@ fun SafePinLockView(
         if (next.length == VaultAuthManager.PIN_LENGTH) {
             when (stage) {
                 PinStage.VERIFY_UNLOCK -> {
-                    when (val result = authManager.verifyPin(next)) {
-                        is PinVerifyResult.Success -> onUnlocked()
-                        is PinVerifyResult.Mismatch -> {
-                            triggerShake("Incorrect PIN (${result.remainingAttempts} left)")
+                    isBusy = true
+                    scope.launch {
+                        val result = withContext(Dispatchers.Default) {
+                            runCatching { authManager.verifyPin(next) }
                         }
-                        is PinVerifyResult.LockedOut -> {
-                            lockoutSeconds = result.remainingSeconds
-                            triggerShake("Too many attempts. Try in ${result.remainingSeconds}s")
+                        isBusy = false
+                        result.onSuccess { verifyResult ->
+                            when (verifyResult) {
+                                is PinVerifyResult.Success -> onUnlocked()
+                                is PinVerifyResult.Mismatch -> {
+                                    triggerShake("Incorrect PIN (${verifyResult.remainingAttempts} left)")
+                                }
+                                is PinVerifyResult.LockedOut -> {
+                                    lockoutSeconds = verifyResult.remainingSeconds
+                                    triggerShake("Too many attempts. Try in ${verifyResult.remainingSeconds}s")
+                                }
+                            }
+                        }.onFailure {
+                            triggerShake("Could not verify PIN. Try again")
                         }
                     }
                 }
@@ -141,8 +155,18 @@ fun SafePinLockView(
                 }
                 PinStage.CONFIRM_NEW -> {
                     if (next == pendingNewPin) {
-                        authManager.setupPin(next)
-                        onUnlocked()
+                        isBusy = true
+                        scope.launch {
+                            val ok = withContext(Dispatchers.Default) {
+                                runCatching { authManager.setupPin(next) }.getOrDefault(false)
+                            }
+                            isBusy = false
+                            if (ok) {
+                                onUnlocked()
+                            } else {
+                                triggerShake("Could not save PIN. Try again")
+                            }
+                        }
                     } else {
                         pendingNewPin = ""
                         stage = PinStage.CREATE_NEW
@@ -298,7 +322,7 @@ fun SafePinLockView(
                                 PinKeypadButton(
                                     label = key,
                                     compact = !isMaximized,
-                                    enabled = lockoutSeconds == 0,
+                                    enabled = !isBusy && lockoutSeconds == 0,
                                     onClick = {
                                         when (key) {
                                             "CLR" -> {
@@ -400,11 +424,13 @@ fun ChangeSafePinDialog(
     onDismiss: () -> Unit,
     onPinUpdated: () -> Unit
 ) {
+    val scope = rememberCoroutineScope()
     var step by remember { mutableStateOf(0) } // 0 = current, 1 = new, 2 = confirm
     var currentPin by remember { mutableStateOf("") }
     var newPin by remember { mutableStateOf("") }
     var inputPin by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var isBusy by remember { mutableStateOf(false) }
 
     val heading = when (step) {
         0 -> "Verify Current PIN"
@@ -467,8 +493,9 @@ fun ChangeSafePinDialog(
                                 PinKeypadButton(
                                     label = key,
                                     compact = true,
-                                    enabled = true,
+                                    enabled = !isBusy,
                                     onClick = {
+                                        if (isBusy) return@PinKeypadButton
                                         when (key) {
                                             "CLR" -> {
                                                 inputPin = ""
@@ -483,19 +510,30 @@ fun ChangeSafePinDialog(
                                                     if (next.length == VaultAuthManager.PIN_LENGTH) {
                                                         when (step) {
                                                             0 -> {
-                                                                when (val res = authManager.verifyPin(next)) {
-                                                                    is PinVerifyResult.Success -> {
-                                                                        currentPin = next
-                                                                        inputPin = ""
-                                                                        step = 1
+                                                                isBusy = true
+                                                                scope.launch {
+                                                                    val res = withContext(Dispatchers.Default) {
+                                                                        runCatching { authManager.verifyPin(next) }.getOrNull()
                                                                     }
-                                                                    is PinVerifyResult.Mismatch -> {
-                                                                        inputPin = ""
-                                                                        errorText = "Wrong PIN (${res.remainingAttempts} left)"
-                                                                    }
-                                                                    is PinVerifyResult.LockedOut -> {
-                                                                        inputPin = ""
-                                                                        errorText = "Try again in ${res.remainingSeconds}s"
+                                                                    isBusy = false
+                                                                    when (res) {
+                                                                        is PinVerifyResult.Success -> {
+                                                                            currentPin = next
+                                                                            inputPin = ""
+                                                                            step = 1
+                                                                        }
+                                                                        is PinVerifyResult.Mismatch -> {
+                                                                            inputPin = ""
+                                                                            errorText = "Wrong PIN (${res.remainingAttempts} left)"
+                                                                        }
+                                                                        is PinVerifyResult.LockedOut -> {
+                                                                            inputPin = ""
+                                                                            errorText = "Try again in ${res.remainingSeconds}s"
+                                                                        }
+                                                                        null -> {
+                                                                            inputPin = ""
+                                                                            errorText = "Verification error"
+                                                                        }
                                                                     }
                                                                 }
                                                             }
@@ -506,8 +544,19 @@ fun ChangeSafePinDialog(
                                                             }
                                                             else -> {
                                                                 if (next == newPin) {
-                                                                    authManager.changePin(currentPin, newPin)
-                                                                    onPinUpdated()
+                                                                    isBusy = true
+                                                                    scope.launch {
+                                                                        val res = withContext(Dispatchers.Default) {
+                                                                            runCatching { authManager.changePin(currentPin, newPin) }.getOrNull()
+                                                                        }
+                                                                        isBusy = false
+                                                                        if (res is PinVerifyResult.Success) {
+                                                                            onPinUpdated()
+                                                                        } else {
+                                                                            inputPin = ""
+                                                                            errorText = "Could not update PIN"
+                                                                        }
+                                                                    }
                                                                 } else {
                                                                     inputPin = ""
                                                                     newPin = ""

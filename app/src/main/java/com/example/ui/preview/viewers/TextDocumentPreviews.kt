@@ -177,8 +177,8 @@ fun PropertyItem(label: String, value: String) {
 @Composable
 fun MarkdownPreview(
     markdownText: String,
-    fileEntity: RecentFileEntity,
-    fontSizeSetting: String,
+    @Suppress("UNUSED_PARAMETER") fileEntity: RecentFileEntity,
+    @Suppress("UNUSED_PARAMETER") fontSizeSetting: String,
     isNightMode: Boolean,
     searchQuery: String = "",
     searchTriggerNext: Int = 0,
@@ -437,7 +437,7 @@ fun MarkdownPreview(
 internal fun PlainTextPreview(
     content: String,
     isDarkMode: Boolean,
-    fontSizeSetting: String,
+    @Suppress("UNUSED_PARAMETER") fontSizeSetting: String,
     searchQuery: String,
     searchTriggerNext: Int,
     searchTriggerPrev: Int,

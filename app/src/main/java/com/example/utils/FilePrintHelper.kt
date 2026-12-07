@@ -866,4 +866,142 @@ object FilePrintHelper {
             tempWebView.loadDataWithBaseURL("file:///", html, "text/html", "UTF-8", null)
         }
     }
+
+    fun printPresentation(
+        context: Context,
+        presentationFile: File,
+        title: String = presentationFile.nameWithoutExtension.ifBlank { "Presentation" }
+    ) {
+        val uiContext: Context = context.findActivity() ?: context
+        val printManager = uiContext.getSystemService(Context.PRINT_SERVICE) as? PrintManager
+        if (printManager == null) {
+            android.widget.Toast.makeText(uiContext, "Print service is not available on this device", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        if (!presentationFile.exists()) {
+            android.widget.Toast.makeText(uiContext, "Cannot print: presentation file missing", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+
+        kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.Dispatchers.IO).launch {
+            val deck = com.example.core.format.PresentationSlideExtractor.extract(
+                file = presentationFile,
+                maxSlides = com.example.core.format.PptxPreviewPolicy.LOW_RAM_SLIDE_LIMIT
+            )
+            val slidesHtml = if (deck.slides.isEmpty()) {
+                """<div class="slide"><div class="badge">Slide 1</div><h2>${escapeHtml(title)}</h2><p>${escapeHtml(deck.note ?: "No printable slide text extracted.")}</p></div>"""
+            } else {
+                deck.slides.joinToString("\n") { slide ->
+                    val bullets = slide.bodyParagraphs.joinToString("") { "<li>${escapeHtml(it)}</li>" }
+                    val notesHtml = if (slide.speakerNotes.isNotBlank()) {
+                        """<div class="notes"><strong>Speaker notes:</strong> ${escapeHtml(slide.speakerNotes)}</div>"""
+                    } else ""
+                    """
+                    <div class="slide">
+                        <div class="badge">Slide ${slide.slideNumber} · ${escapeHtml(deck.formatLabel)}</div>
+                        <h2>${escapeHtml(slide.title)}</h2>
+                        ${if (bullets.isNotEmpty()) "<ul>$bullets</ul>" else ""}
+                        $notesHtml
+                    </div>
+                    """.trimIndent()
+                }
+            }
+
+            val html = """
+                <!DOCTYPE html>
+                <html>
+                <head>
+                    <meta charset="utf-8">
+                    <style>
+                        @page { size: A4 landscape; margin: 14mm; }
+                        body {
+                            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+                            color: #141413;
+                            background: #ffffff;
+                            margin: 0;
+                            padding: 0;
+                        }
+                        .doc-title {
+                            font-size: 13pt;
+                            font-weight: 700;
+                            color: #6b645c;
+                            margin-bottom: 12px;
+                        }
+                        .slide {
+                            border: 1px solid #d9d2c7;
+                            border-radius: 10px;
+                            padding: 20px 24px;
+                            margin-bottom: 16px;
+                            page-break-inside: avoid;
+                            background: #fffdfb;
+                        }
+                        .badge {
+                            font-size: 9pt;
+                            font-weight: 700;
+                            text-transform: uppercase;
+                            letter-spacing: 0.6px;
+                            color: #CC785C;
+                            margin-bottom: 8px;
+                        }
+                        h2 {
+                            font-size: 16pt;
+                            margin: 0 0 10px 0;
+                            color: #141413;
+                        }
+                        ul {
+                            margin: 0;
+                            padding-left: 20px;
+                        }
+                        li {
+                            font-size: 11.5pt;
+                            line-height: 1.5;
+                            margin-bottom: 5px;
+                            color: #2f2c28;
+                        }
+                        .notes {
+                            margin-top: 12px;
+                            padding-top: 8px;
+                            border-top: 1px dashed #e2dbd0;
+                            font-size: 9.5pt;
+                            color: #6b645c;
+                        }
+                    </style>
+                </head>
+                <body>
+                    <div class="doc-title">${escapeHtml(title)}</div>
+                    $slidesHtml
+                </body>
+                </html>
+            """.trimIndent()
+
+            mainHandler.post {
+                try {
+                    val tempWebView = WebView(uiContext)
+                    tempWebView.settings.allowFileAccess = false
+                    tempWebView.settings.allowContentAccess = false
+                    activeWebViews.add(tempWebView)
+                    tempWebView.webViewClient = object : WebViewClient() {
+                        override fun onPageFinished(view: WebView?, url: String?) {
+                            val printAdapter = tempWebView.createPrintDocumentAdapter(title)
+                            printManager.print(
+                                title,
+                                printAdapter,
+                                PrintAttributes.Builder()
+                                    .setMediaSize(PrintAttributes.MediaSize.ISO_A4.asLandscape())
+                                    .setColorMode(PrintAttributes.COLOR_MODE_COLOR)
+                                    .build()
+                            )
+                            mainHandler.postDelayed({
+                                activeWebViews.remove(tempWebView)
+                                tempWebView.destroy()
+                            }, 60000)
+                        }
+                    }
+                    tempWebView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+                } catch (e: Exception) {
+                    android.widget.Toast.makeText(uiContext, "Print failed: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
+    }
 }

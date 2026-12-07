@@ -257,6 +257,19 @@ class MainActivity : ComponentActivity() {
                         }
                     }
                     
+                    // Persist current destination route so Recents/process recreation resumes the active screen
+                    DisposableEffect(navController) {
+                        val listener = androidx.navigation.NavController.OnDestinationChangedListener { _, destination, _ ->
+                            destination.route?.let { route ->
+                                mainViewModel.saveLastAppRoute(route)
+                            }
+                        }
+                        navController.addOnDestinationChangedListener(listener)
+                        onDispose {
+                            navController.removeOnDestinationChangedListener(listener)
+                        }
+                    }
+
                     val navigateToPreviewWithEditOnOpen = {
                         val fileState = mainViewModel.currentFileState.value
                         val currentRoute = navController.currentBackStackEntry?.destination?.route
@@ -325,8 +338,32 @@ class MainActivity : ComponentActivity() {
                         composable("splash") {
                             SplashScreen(
                                 onNavigateToHome = {
+                                    val hasExternalAction = intent?.action == android.content.Intent.ACTION_VIEW ||
+                                        pendingShortcutIntent.value?.action in setOf(
+                                            "com.example.action.LAST_OPENED",
+                                            "com.example.action.HISTORY",
+                                            "com.example.action.SETTINGS"
+                                        )
+                                    val restoreRoute = if (hasExternalAction) {
+                                        "home"
+                                    } else {
+                                        mainViewModel.getLastRestorableAppRoute()
+                                    }
                                     navController.navigate("home") {
                                         popUpTo("splash") { inclusive = true }
+                                    }
+                                    when (restoreRoute) {
+                                        "preview", "editor" -> {
+                                            mainViewModel.restoreLastPreviewedFileIfNeeded()
+                                            navController.navigate(restoreRoute) {
+                                                launchSingleTop = true
+                                            }
+                                        }
+                                        "all_files", "search", "settings" -> {
+                                            navController.navigate(restoreRoute) {
+                                                launchSingleTop = true
+                                            }
+                                        }
                                     }
                                 }
                             )

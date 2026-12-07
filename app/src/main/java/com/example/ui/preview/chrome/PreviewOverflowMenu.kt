@@ -28,7 +28,9 @@ import androidx.compose.material.icons.outlined.FormatLineSpacing
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Language
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.Print
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -61,7 +63,9 @@ data class PreviewOverflowMenuActions(
     val goToLine: () -> Unit,
     val printOrExport: () -> Unit,
     val properties: () -> Unit,
-    val removeFromHistory: () -> Unit
+    val removeFromHistory: () -> Unit,
+    val startSlideshow: () -> Unit = {},
+    val findInDocument: () -> Unit = {}
 )
 
 private data class MenuItemSpec(
@@ -103,7 +107,8 @@ fun PreviewOverflowMenu(
     hasOutline: Boolean,
     isTextFile: Boolean,
     actions: PreviewOverflowMenuActions,
-    isPrintable: Boolean = true
+    isPrintable: Boolean = true,
+    isPresentation: Boolean = false
 ) {
     if (!expanded) return
     val typography = MaterialTheme.typography
@@ -112,6 +117,11 @@ fun PreviewOverflowMenu(
         add(MenuItemSpec("Share file", Icons.Default.Share, actions.share))
         if (isEditMode) {
             add(MenuItemSpec("Save changes", Icons.Default.Save, actions.saveChanges, emphasized = true))
+        }
+        if (isPresentation) {
+            add(MenuItemSpec("Start Slideshow", Icons.Outlined.PlayArrow, actions.startSlideshow, emphasized = true))
+            add(MenuItemSpec("Go to Slide", Icons.AutoMirrored.Outlined.InsertDriveFile, actions.jumpToPage))
+            add(MenuItemSpec("Find in Slides", Icons.Outlined.Search, actions.findInDocument))
         }
         if (isPdf || isDocx) {
             add(MenuItemSpec("Go to Page", Icons.AutoMirrored.Outlined.InsertDriveFile, actions.jumpToPage))

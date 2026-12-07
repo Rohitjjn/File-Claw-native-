@@ -24,6 +24,7 @@ import com.example.ui.component.DocumentOutlineParser
 import com.example.ui.preview.viewers.ViewerScrollRequest
 import com.example.ui.preview.chrome.*
 import com.example.ui.preview.docx.DocxViewerState
+import com.example.ui.preview.pptx.PptxViewerState
 import com.example.ui.preview.editing.TextUndoStack
 import com.example.ui.preview.chrome.PreviewScreenState
 import com.example.ui.screens.openPdfInBrowser
@@ -71,6 +72,7 @@ internal fun PreviewScreenSurface(
     isLargeTextSearchable: Boolean,
     isFullTextLoading: Boolean,
     docxViewerState: DocxViewerState,
+    pptxViewerState: PptxViewerState,
     searchFieldFocusRequester: FocusRequester,
     goToNextMatch: () -> Unit,
     goToPrevMatch: () -> Unit,
@@ -92,7 +94,8 @@ internal fun PreviewScreenSurface(
         modifier = modifier.testTag("file_preview_screen")
     ) { innerPadding ->
         val usesTopTranslationOffset = fileState is MainViewModel.FileContentState.DocxSuccess ||
-            fileState is MainViewModel.FileContentState.PdfSuccess
+            fileState is MainViewModel.FileContentState.PdfSuccess ||
+            fileState is MainViewModel.FileContentState.PptxSuccess
         val density = LocalDensity.current
         val currentStatusTopPx = WindowInsets.statusBars.getTop(density)
         var latchedStatusTopPx by remember { mutableIntStateOf(currentStatusTopPx) }
@@ -108,16 +111,21 @@ internal fun PreviewScreenSurface(
         val animatedHeaderOffsetPx = effectiveHeaderHeightPx * focusChromeProgress
         val contentTopPaddingDp = if (!usesTopTranslationOffset) with(density) { animatedHeaderOffsetPx.roundToInt().toDp() } else 0.dp
         val usesReaderGestures = (activeFile?.extension?.lowercase() in setOf("pdf", "docx", "docm", "dotx", "dotm", "doc", "txt", "png", "jpg", "jpeg", "webp", "gif", "bmp") ||
+            activeFile?.extension?.lowercase() in com.example.core.format.PptxPreviewPolicy.ALL_PRESENTATION_EXTENSIONS ||
             activeFile?.extension?.lowercase() in EditCopyStorage.MARKDOWN_EXTENSIONS) ||
             fileState is MainViewModel.FileContentState.PdfSuccess ||
             fileState is MainViewModel.FileContentState.DocxSuccess ||
+            fileState is MainViewModel.FileContentState.PptxSuccess ||
             fileState is MainViewModel.FileContentState.ImageSuccess
+        val isArchivePreview = fileState is MainViewModel.FileContentState.ZipSuccess ||
+            fileState is MainViewModel.FileContentState.ArchivePasswordRequired ||
+            activeFile?.extension?.lowercase() in setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "cbz", "jar", "apk", "aab")
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .then(
                     if (!usesReaderGestures) {
-                        if (!isEditMode) {
+                        if (!isArchivePreview && !isEditMode) {
                             Modifier.pointerInput(activeFile?.path) {
                                 detectTapGestures(onTap = { screenState.isBarsVisible = !screenState.isBarsVisible })
                             }
@@ -156,8 +164,10 @@ internal fun PreviewScreenSurface(
                     currentPdfPage = screenState.currentPdfPage,
                     totalPdfPages = screenState.totalPdfPages,
                     docxViewerState = docxViewerState,
+                    pptxViewerState = pptxViewerState,
                     docxTopOffsetPx = animatedHeaderOffsetPx,
-                    pdfTopOffsetPx = animatedHeaderOffsetPx
+                    pdfTopOffsetPx = animatedHeaderOffsetPx,
+                    pptxTopOffsetPx = animatedHeaderOffsetPx
                 ),
                 actions = PreviewContentActions(
                     onBack = handleBack,
@@ -215,13 +225,14 @@ internal fun PreviewScreenSurface(
 
             val isPdf = fileState is MainViewModel.FileContentState.PdfSuccess
             val isDocx = fileState is MainViewModel.FileContentState.DocxSuccess
+            val isPptx = fileState is MainViewModel.FileContentState.PptxSuccess
             val isImage = fileState is MainViewModel.FileContentState.ImageSuccess
             val activeExt = activeFile?.extension?.lowercase().orEmpty()
             val isMarkdown = activeExt in EditCopyStorage.MARKDOWN_EXTENSIONS
             val isText = fileState is MainViewModel.FileContentState.TextSuccess ||
                 (activeExt in setOf("txt", "md", "markdown", "json", "xml", "html", "htm", "js", "ts", "css", "log", "yaml", "yml", "ini", "conf", "sh", "py", "java", "kt", "c", "cpp", "h", "sql", "csv", "tsv"))
 
-            val showFloatingBar = isPdf || isDocx || isImage || isText
+            val showFloatingBar = isPdf || isDocx || isPptx || isImage || isText
 
             if (showFloatingBar) {
                 val trayKind = when {
@@ -233,18 +244,19 @@ internal fun PreviewScreenSurface(
                 }
                 val trayTextState = fileState as? MainViewModel.FileContentState.TextSuccess
                 PreviewFloatingTray(
-                    visible = screenState.isBarsVisible,
+                    visible = screenState.isBarsVisible && !pptxViewerState.isSlideshowActive,
                     liftForIme = isEditMode,
                     state = PreviewTrayState(
                         kind = trayKind,
                         isEditMode = isEditMode,
                         isSearchOpen = isSearchInViewerOpen,
-                        currentPage = screenState.currentPdfPage,
-                        pageCount = screenState.totalPdfPages,
+                        currentPage = if (isPptx) pptxViewerState.currentSlide else screenState.currentPdfPage,
+                        pageCount = if (isPptx) pptxViewerState.totalSlides else screenState.totalPdfPages,
                         hasUnsavedEdits = hasUnsavedEdits,
                         hasUndo = editUndoStack.isNotEmpty,
                         hasRedo = editRedoStack.isNotEmpty,
-                        canEdit = trayTextState?.editable == true
+                        canEdit = trayTextState?.editable == true,
+                        isPresentation = isPptx
                     ),
                     modifier = Modifier.align(Alignment.BottomCenter).background(Color.Transparent),
                     onAction = { action ->
@@ -256,24 +268,26 @@ internal fun PreviewScreenSurface(
                                 )
                             }
                             PreviewTrayAction.FIND -> toggleInViewerSearch()
-                            PreviewTrayAction.PRINT -> when (trayKind) {
-                                PreviewTrayKind.PDF -> activeFile?.let { com.example.utils.FilePrintHelper.printPdf(context, File(it.path), it.name) }
-                                PreviewTrayKind.DOCX -> docxViewerState.print()
-                                PreviewTrayKind.IMAGE -> activeFile?.let { com.example.utils.FilePrintHelper.printImage(context, File(it.path), it.name) }
-                                PreviewTrayKind.MARKDOWN, PreviewTrayKind.TEXT -> activeFile?.let { entity ->
+                            PreviewTrayAction.PRINT -> when {
+                                isPptx -> activeFile?.let { FilePrintHelper.printPresentation(context, File(it.path), it.name) }
+                                trayKind == PreviewTrayKind.PDF -> activeFile?.let { FilePrintHelper.printPdf(context, File(it.path), it.name) }
+                                trayKind == PreviewTrayKind.DOCX -> docxViewerState.print()
+                                trayKind == PreviewTrayKind.IMAGE -> activeFile?.let { FilePrintHelper.printImage(context, File(it.path), it.name) }
+                                else -> activeFile?.let { entity ->
                                     val ext = entity.extension.lowercase()
                                     printScope.launch {
                                         val result = if (trayTextState != null && !trayTextState.truncated) Result.success(trayTextState.content)
                                         else readBoundedPreviewText(File(entity.path), trayTextState?.charsetName ?: "UTF-8")
                                         result.onSuccess { content ->
-                                            if (ext in EditCopyStorage.MARKDOWN_EXTENSIONS) com.example.utils.FilePrintHelper.printMarkdown(context, content, entity.name)
-                                            else com.example.utils.FilePrintHelper.printTextOrMarkdown(context, content, entity.name)
+                                            if (ext in EditCopyStorage.MARKDOWN_EXTENSIONS) FilePrintHelper.printMarkdown(context, content, entity.name)
+                                            else FilePrintHelper.printTextOrMarkdown(context, content, entity.name)
                                         }.onFailure { showPreviewTextOperationError(context, it) }
                                     }
                                 }
                             }
                             PreviewTrayAction.SHARE -> activeFile?.let { shareFile(context, File(it.path), it.extension) }
                             PreviewTrayAction.EDIT_DOCUMENT -> screenState.showDocxEditComingSoon = true
+                            PreviewTrayAction.START_SLIDESHOW -> pptxViewerState.enterSlideshow()
                             PreviewTrayAction.UNDO -> if (editUndoStack.isNotEmpty) editUndoStack.pop()?.let { previous ->
                                 editRedoStack.push(screenState.editTextValue)
                                 screenState.editTextValue = previous
@@ -321,7 +335,7 @@ internal fun PreviewScreenSurface(
             PreviewHeader(
 
                 state = PreviewHeaderState(
-                    visible = screenState.isBarsVisible,
+                    visible = screenState.isBarsVisible && !pptxViewerState.isSlideshowActive,
                     title = fileState.fileOrNull?.name ?: "Preview",
                     searchOpen = isSearchInViewerOpen,
                     query = inViewerSearchQuery,
@@ -389,17 +403,18 @@ internal fun PreviewScreenSurface(
                             activeFile?.let { entity ->
                                 val ext = entity.extension.lowercase()
                                 when {
-                                    ext == "pdf" -> com.example.utils.FilePrintHelper.printPdf(context, File(entity.path), entity.name)
+                                    ext == "pdf" -> FilePrintHelper.printPdf(context, File(entity.path), entity.name)
                                     fileState is MainViewModel.FileContentState.DocxSuccess || fileState is MainViewModel.FileContentState.DocxPreviewLimitExceeded || ext in setOf("docx", "docm", "dotx", "dotm", "doc") -> docxViewerState.print()
-                                    ext in setOf("png", "jpg", "jpeg", "webp", "gif") -> com.example.utils.FilePrintHelper.printImage(context, File(entity.path), entity.name)
+                                    fileState is MainViewModel.FileContentState.PptxSuccess || com.example.core.format.PptxPreviewPolicy.isPresentationExtension(ext) -> FilePrintHelper.printPresentation(context, File(entity.path), entity.name)
+                                    ext in setOf("png", "jpg", "jpeg", "webp", "gif") -> FilePrintHelper.printImage(context, File(entity.path), entity.name)
                                     else -> {
                                         val textState = fileState as? MainViewModel.FileContentState.TextSuccess
                                         printScope.launch {
                                             val result = if (textState != null && !textState.truncated) Result.success(textState.content)
                                             else readBoundedPreviewText(File(entity.path), textState?.charsetName ?: "UTF-8")
                                             result.onSuccess { text ->
-                                                if (ext in EditCopyStorage.MARKDOWN_EXTENSIONS) com.example.utils.FilePrintHelper.printMarkdown(context, text, entity.name)
-                                                else com.example.utils.FilePrintHelper.printTextOrMarkdown(context, text, entity.name)
+                                                if (ext in EditCopyStorage.MARKDOWN_EXTENSIONS) FilePrintHelper.printMarkdown(context, text, entity.name)
+                                                else FilePrintHelper.printTextOrMarkdown(context, text, entity.name)
                                             }.onFailure { showPreviewTextOperationError(context, it) }
                                         }
                                     }
@@ -407,7 +422,9 @@ internal fun PreviewScreenSurface(
                             }
                         },
                         properties = { screenState.showPropertiesDialog = true },
-                        removeFromHistory = { activeFile?.let { viewModel.deleteRecentFile(it); handleBack() } }
+                        removeFromHistory = { activeFile?.let { viewModel.deleteRecentFile(it); handleBack() } },
+                        startSlideshow = { pptxViewerState.enterSlideshow() },
+                        findInDocument = { toggleInViewerSearch() }
                     )
                 ),
                 isPdf = fileState is MainViewModel.FileContentState.PdfSuccess,
@@ -422,6 +439,7 @@ internal fun PreviewScreenSurface(
                     fileState !is MainViewModel.FileContentState.Model3dSuccess &&
                     activeExt !in setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "cbz", "jar", "apk", "aab"),
                 useLightChrome = isPdf || isDocx || activeExt in setOf("docx", "docm", "dotx", "dotm", "doc", "pdf"),
+                isPresentation = isPptx,
                 focusRequester = searchFieldFocusRequester,
                 modifier = Modifier.align(Alignment.TopCenter),
                 onExpandedHeightPx = { measuredHeaderHeightPx = it }
@@ -450,7 +468,7 @@ internal fun PreviewScreenSurface(
             viewerZoomPercent = screenState.viewerZoomPercent,
             draft = screenState.editTextValue,
             history = editUndoStack.snapshot(),
-            totalPages = screenState.totalPdfPages
+            totalPages = if (fileState is MainViewModel.FileContentState.PptxSuccess) pptxViewerState.totalSlides else screenState.totalPdfPages
         ),
         actions = PreviewDialogActions(
             dismissProperties = { screenState.showPropertiesDialog = false },
@@ -467,6 +485,7 @@ internal fun PreviewScreenSurface(
             dismissJumpToPage = { screenState.showJumpDialog = false },
             goToPage = { page ->
                 if (fileState is MainViewModel.FileContentState.DocxSuccess) docxViewerState.goToPage(page)
+                if (fileState is MainViewModel.FileContentState.PptxSuccess) pptxViewerState.goToSlide(page)
                 screenState.scrollToPage = page - 1
                 screenState.pageJumpToken++
             },

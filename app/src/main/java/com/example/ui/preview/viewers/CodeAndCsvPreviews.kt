@@ -168,7 +168,6 @@ fun CodePreview(
     scrollToLine: Int? = null,
     onScrollToLineHandled: () -> Unit = {}
 ) {
-    val context = androidx.compose.ui.platform.LocalContext.current
     val clipboardManager = androidx.compose.ui.platform.LocalClipboardManager.current
     var isAllCopied by remember { mutableStateOf(false) }
     val isDark = androidx.compose.foundation.isSystemInDarkTheme()

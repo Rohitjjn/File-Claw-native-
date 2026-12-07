@@ -244,9 +244,7 @@ fun ClaudeCard(
 fun FileIcon(
     extension: String,
     modifier: Modifier = Modifier,
-    size: Int = 40,
-    isSample: Boolean = false,
-    isRecent: Boolean = true
+    size: Int = 40
 ) {
     RealisticFileIcon(
         extension = extension,

@@ -99,15 +99,104 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         prefs.edit().putBoolean(KEY_FILE_MANAGER_MAXIMIZED, maximized).apply()
     }
 
+    private fun loadFileManagerRouteStack(): List<com.example.ui.filemanager.FileManagerRoute> {
+        val prefs = getApplication<Application>().getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_FILE_MANAGER_ROUTE_STACK, null)
+        return com.example.ui.filemanager.FileManagerRouteStackSerializer.fromJson(raw)
+    }
+
     private val _fileManagerRouteStack = MutableStateFlow<List<com.example.ui.filemanager.FileManagerRoute>>(
-        listOf(com.example.ui.filemanager.FileManagerRoute.Dashboard)
+        loadFileManagerRouteStack()
     )
     val fileManagerRouteStack: StateFlow<List<com.example.ui.filemanager.FileManagerRoute>> =
         _fileManagerRouteStack.asStateFlow()
 
     fun updateFileManagerRouteStack(stack: List<com.example.ui.filemanager.FileManagerRoute>) {
-        _fileManagerRouteStack.value = stack.ifEmpty {
+        val normalized = stack.ifEmpty {
             listOf(com.example.ui.filemanager.FileManagerRoute.Dashboard)
+        }
+        _fileManagerRouteStack.value = normalized
+        val prefs = getApplication<Application>().getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+        prefs.edit()
+            .putString(
+                KEY_FILE_MANAGER_ROUTE_STACK,
+                com.example.ui.filemanager.FileManagerRouteStackSerializer.toJson(normalized)
+            )
+            .apply()
+    }
+
+    private fun loadHomeDrawerTab(): Int {
+        val prefs = getApplication<Application>().getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+        return prefs.getInt(KEY_HOME_DRAWER_TAB, 0).coerceIn(0, 1)
+    }
+
+    private fun loadHomeDrawerOpen(): Boolean {
+        val prefs = getApplication<Application>().getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+        return prefs.getBoolean(KEY_HOME_DRAWER_OPEN, false)
+    }
+
+    private val _homeDrawerTab = MutableStateFlow(loadHomeDrawerTab())
+    val homeDrawerTab: StateFlow<Int> = _homeDrawerTab.asStateFlow()
+
+    private val _isHomeDrawerOpen = MutableStateFlow(loadHomeDrawerOpen())
+    val isHomeDrawerOpen: StateFlow<Boolean> = _isHomeDrawerOpen.asStateFlow()
+
+    fun setHomeDrawerTab(tab: Int) {
+        val clamped = tab.coerceIn(0, 1)
+        _homeDrawerTab.value = clamped
+        getApplication<Application>()
+            .getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putInt(KEY_HOME_DRAWER_TAB, clamped)
+            .apply()
+    }
+
+    fun setHomeDrawerOpen(isOpen: Boolean) {
+        _isHomeDrawerOpen.value = isOpen
+        getApplication<Application>()
+            .getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_HOME_DRAWER_OPEN, isOpen)
+            .apply()
+    }
+
+    fun saveLastAppRoute(route: String) {
+        if (route == "splash") return
+        val prefs = getApplication<Application>().getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_LAST_APP_ROUTE, route).apply()
+    }
+
+    fun getLastRestorableAppRoute(): String {
+        val prefs = getApplication<Application>().getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+        val saved = prefs.getString(KEY_LAST_APP_ROUTE, "home") ?: "home"
+        return when (saved) {
+            "preview", "editor" -> {
+                val path = prefs.getString("last_previewed_file_path", null)
+                if (!path.isNullOrBlank() && File(path).exists()) saved else "home"
+            }
+            "all_files", "search", "settings", "home" -> saved
+            else -> "home"
+        }
+    }
+
+    fun restoreLastPreviewedFileIfNeeded() {
+        val current = _currentFileState.value
+        if (current !is FileContentState.Idle) return
+        val prefs = getApplication<Application>().getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+        val lastPath = prefs.getString("last_previewed_file_path", null) ?: return
+        val file = File(lastPath)
+        if (!file.exists()) return
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = repository.getRecentFileByPath(file.absolutePath)
+            val entity = existing ?: RecentFileEntity(
+                path = file.absolutePath,
+                name = file.name,
+                size = file.length(),
+                extension = file.extension.lowercase(),
+                lastOpened = System.currentTimeMillis(),
+                isSample = false
+            )
+            openFile(entity)
         }
     }
 
@@ -372,7 +461,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         data class PdfSuccess(val file: RecentFileEntity) : FileContentState()
         data class DocxSuccess(val file: RecentFileEntity) : FileContentState()
         data class DocxPreviewLimitExceeded(val file: RecentFileEntity, val maxBytes: Long) : FileContentState()
-        data class PptxSuccess(val base64Data: String, val file: RecentFileEntity) : FileContentState()
+        data class PptxSuccess(val file: RecentFileEntity) : FileContentState()
         data class MediaSuccess(val file: RecentFileEntity, val isAudio: Boolean) : FileContentState()
         data class SqliteSuccess(val file: RecentFileEntity) : FileContentState()
         data class FontSuccess(val file: RecentFileEntity) : FileContentState()
@@ -629,7 +718,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val ext = FormatRegistry.extensionOf(file.name).ifEmpty { entity.extension.lowercase() }
         return when (spec.kind) {
             FileKind.DOCX -> routeWordDocument(file, entity)
-            FileKind.PPTX -> webDocument(file, entity, password) { FileContentState.PptxSuccess(it, entity) }
+            FileKind.PPTX -> FileContentState.PptxSuccess(entity)
             FileKind.PDF -> FileContentState.PdfSuccess(entity)
             FileKind.DELIMITED -> {
                 val table = fileManager.loadDelimited(file.absolutePath, ext, encoding)
@@ -671,10 +760,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     )
                 }
             }
-            FileKind.ODF -> FileContentState.TextSuccess(
-                OdfTextExtractor.extract(file), entity,
-                readOnlyReason = "Text extracted from an OpenDocument file (read-only)."
-            )
+            FileKind.ODF -> {
+                if (ext in com.example.core.format.PptxPreviewPolicy.ODF_PRESENTATION_EXTENSIONS) {
+                    FileContentState.PptxSuccess(entity)
+                } else {
+                    FileContentState.TextSuccess(
+                        OdfTextExtractor.extract(file), entity,
+                        readOnlyReason = "Text extracted from an OpenDocument file (read-only)."
+                    )
+                }
+            }
             FileKind.EPUB -> FileContentState.HtmlSuccess(EpubReader.toHtml(file), entity, entity.name)
             FileKind.LEGACY_OFFICE -> {
                 when (ext) {
@@ -693,6 +788,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         }
                     }
                     "doc" -> routeWordDocument(file, entity)
+                    "ppt" -> FileContentState.PptxSuccess(entity)
                     else -> identifyOnly(
                         file, entity, detection,
                         "Legacy binary Office format. Convert it to .docx / .xlsx / .pptx to open it here."
@@ -753,17 +849,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** PPTX keeps its existing base64 WebView transport and size fallback; DOCX uses a local file stream. */
-    private fun webDocument(
-        file: File,
-        entity: RecentFileEntity,
-        password: String,
-        make: (String) -> FileContentState
-    ): FileContentState {
-        if (file.length() > MAX_WEB_DOCUMENT_BYTES) return openArchive(file, entity, password)
-        val base64 = android.util.Base64.encodeToString(file.readBytes(), android.util.Base64.NO_WRAP)
-        return make(base64)
-    }
+
 
     private fun identifyOnly(file: File, entity: RecentFileEntity, detection: Detection, note: String?): FileContentState {
         val (hex, ascii) = generateHexDump(file)
@@ -1540,9 +1626,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         const val INDEX_MAX_DEPTH = 8
         const val INDEX_MAX_FILES = 60_000
 
-        /** Existing PPTX base64 transport cap. DOCX has its own explicit preview policy. */
-        const val MAX_WEB_DOCUMENT_BYTES = 25L * 1024 * 1024
+
 
         const val KEY_FILE_MANAGER_MAXIMIZED = "file_manager_maximized"
+        const val KEY_FILE_MANAGER_ROUTE_STACK = "file_manager_route_stack_v1"
+        const val KEY_HOME_DRAWER_TAB = "home_drawer_tab_v1"
+        const val KEY_HOME_DRAWER_OPEN = "home_drawer_open_v1"
+        const val KEY_LAST_APP_ROUTE = "last_app_route_v1"
     }
 }

@@ -21,6 +21,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.SpanStyle
@@ -34,7 +37,8 @@ import com.example.core.search.FileSearchRanker
 import com.example.data.RecentFileEntity
 import com.example.ui.component.ClaudeAppBar
 import com.example.ui.component.ClaudeCard
-import com.example.ui.component.FileIcon
+import com.example.ui.component.MediaThumbnailOrIcon
+import com.example.ui.component.dismissTextToolbarOnOutsideTap
 import com.example.ui.component.formatFileSize
 import com.example.ui.component.premiumLoadingPulse
 import com.example.ui.theme.ClaudeOrangeAccent
@@ -65,6 +69,7 @@ fun SearchScreen(
     var showAllHistory by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
+    var searchBarBounds by remember { mutableStateOf<Rect?>(null) }
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
@@ -78,6 +83,12 @@ fun SearchScreen(
         }
     }
 
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .dismissTextToolbarOnOutsideTap(protectedBoundsInRoot = searchBarBounds)
+            .testTag("search_screen")
+    ) {
     Scaffold(
         topBar = {
             Column(
@@ -114,6 +125,7 @@ fun SearchScreen(
                         modifier = Modifier
                             .weight(1f)
                             .height(44.dp)
+                            .onGloballyPositioned { searchBarBounds = it.boundsInRoot() }
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -177,8 +189,7 @@ fun SearchScreen(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
             }
         },
-        containerColor = MaterialTheme.colorScheme.background,
-        modifier = modifier.testTag("search_screen")
+        containerColor = MaterialTheme.colorScheme.background
     ) { innerPadding ->
         Box(
             modifier = Modifier
@@ -370,7 +381,14 @@ fun SearchScreen(
                                         .padding(horizontal = 12.dp, vertical = 10.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    FileIcon(extension = file.extension, size = 28, isSample = file.isSample)
+                                    MediaThumbnailOrIcon(
+                                        name = file.name,
+                                        path = file.path,
+                                        extension = file.extension,
+                                        contentUri = file.sourceUri,
+                                        sizeDp = 32,
+                                        cornerRadius = 8.dp
+                                    )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         HighlightedFileName(name = file.name, query = searchQuery)
@@ -464,8 +482,6 @@ fun SearchScreen(
                         }
                     } else {
                         items(deviceResults, key = { "dev_" + it.absolutePath }, contentType = { "DeviceItem" }) { localFile ->
-                            val isAlreadyInHistory = historyResults.any { it.path == localFile.absolutePath }
-
                             Surface(
                                 shape = RoundedCornerShape(16.dp),
                                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
@@ -487,11 +503,12 @@ fun SearchScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     val ext = localFile.name.substringAfterLast('.', "")
-                                    FileIcon(
+                                    MediaThumbnailOrIcon(
+                                        name = localFile.name,
+                                        path = localFile.absolutePath,
                                         extension = ext,
-                                        size = 28,
-                                        isSample = false,
-                                        isRecent = isAlreadyInHistory
+                                        sizeDp = 32,
+                                        cornerRadius = 8.dp
                                     )
                                     Spacer(modifier = Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
@@ -517,6 +534,7 @@ fun SearchScreen(
                 }
             }
         }
+    }
     }
 }
 

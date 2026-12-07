@@ -2,7 +2,7 @@ package com.example.ui.preview.viewers
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -21,6 +21,8 @@ import com.example.ui.component.ViewerSyntaxTheme
 import com.example.ui.component.formatFileSize
 import com.example.ui.preview.docx.DocxPreviewScreen
 import com.example.ui.preview.docx.DocxViewerState
+import com.example.ui.preview.pptx.PptxPreviewScreen
+import com.example.ui.preview.pptx.PptxViewerState
 import com.example.viewmodel.MainViewModel
 import com.example.ui.screens.InlineEditWorkspace
 
@@ -53,8 +55,10 @@ data class PreviewContentState(
     val currentPdfPage: Int,
     val totalPdfPages: Int,
     val docxViewerState: DocxViewerState,
+    val pptxViewerState: PptxViewerState,
     val docxTopOffsetPx: Float = 0f,
     val pdfTopOffsetPx: Float = 0f,
+    val pptxTopOffsetPx: Float = 0f,
 )
 
 /** Explicit effects requested by a route; the renderer never reaches into the coordinator. */
@@ -102,7 +106,7 @@ fun PreviewContent(state: PreviewContentState, actions: PreviewContentActions, m
                                     modifier = Modifier.padding(32.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.InsertDriveFile,
+                                        imageVector = Icons.AutoMirrored.Filled.InsertDriveFile,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.secondary,
                                         modifier = Modifier.size(64.dp)
@@ -130,7 +134,7 @@ fun PreviewContent(state: PreviewContentState, actions: PreviewContentActions, m
                                     modifier = Modifier.padding(32.dp)
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Default.InsertDriveFile,
+                                        imageVector = Icons.AutoMirrored.Filled.InsertDriveFile,
                                         contentDescription = null,
                                         tint = MaterialTheme.colorScheme.error,
                                         modifier = Modifier.size(64.dp)
@@ -347,12 +351,17 @@ fun PreviewContent(state: PreviewContentState, actions: PreviewContentActions, m
                             )
                         }
                         is MainViewModel.FileContentState.PptxSuccess -> {
-                            PptxPreviewWebView(
-                                base64Pptx = routedState.base64Data,
+                            PptxPreviewScreen(
                                 fileEntity = routedState.file,
+                                viewerState = state.pptxViewerState,
                                 isNightMode = state.isDarkTheme,
-                                onClose = actions.closePresentation,
+                                topOffsetPx = state.pptxTopOffsetPx,
+                                searchQuery = state.inViewerSearchQuery,
+                                searchTriggerNext = state.searchTriggerNext,
+                                searchTriggerPrev = state.searchTriggerPrev,
                                 onSingleTap = actions.toggleBars,
+                                onSlideProgressChanged = actions.onPdfPageChanged,
+                                onSearchResultCount = actions.onDocxSearchResultCount,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }

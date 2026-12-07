@@ -4,6 +4,7 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -27,15 +28,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Android
+import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.FolderZip
-import androidx.compose.material.icons.filled.Image
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Videocam
-import androidx.compose.material.icons.outlined.Bluetooth
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
@@ -59,28 +54,35 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import com.example.ui.theme.ClaudeOnyx
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 private data class CategoryTileSpec(
     val category: FileManagerCategory,
-    val subtitle: String,
     val count: Int,
-    val icon: ImageVector,
-    val lightBg: Color,
-    val lightFg: Color,
-    val darkBg: Color,
-    val darkFg: Color,
+    val accentColor: Color,
     val testTag: String
 )
 
@@ -111,10 +113,12 @@ fun FileManagerDashboard(
     onOpenCategory: (FileManagerCategory) -> Unit,
     onOpenWhatsApp: () -> Unit,
     onOpenDownloads: () -> Unit,
-    onOpenBluetooth: () -> Unit,
+    onOpenTags: () -> Unit,
     onOpenPrivateSafe: () -> Unit,
     onOpenTrash: () -> Unit,
     onOpenInternalStorage: () -> Unit,
+    tagSummary: String = "Important, Work, Study",
+    taggedCount: Int = 0,
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
@@ -123,68 +127,38 @@ fun FileManagerDashboard(
     val categories = listOf(
         CategoryTileSpec(
             category = FileManagerCategory.PHOTOS,
-            subtitle = "Albums",
             count = counts.photos,
-            icon = Icons.Filled.Image,
-            lightBg = Color(0xFFE7EFF6),
-            lightFg = Color(0xFF3E6F91),
-            darkBg = Color(0xFF1E2E3A),
-            darkFg = Color(0xFF7CB2D6),
+            accentColor = Color(0xFF1A73E8),
             testTag = "fm_category_photos"
         ),
         CategoryTileSpec(
             category = FileManagerCategory.VIDEOS,
-            subtitle = "Clips",
             count = counts.videos,
-            icon = Icons.Filled.Videocam,
-            lightBg = Color(0xFFEFEBF7),
-            lightFg = Color(0xFF7565A3),
-            darkBg = Color(0xFF2B253A),
-            darkFg = Color(0xFFB5A8DE),
+            accentColor = Color(0xFF651FFF),
             testTag = "fm_category_videos"
         ),
         CategoryTileSpec(
             category = FileManagerCategory.AUDIO,
-            subtitle = "Tracks",
             count = counts.audio,
-            icon = Icons.Filled.MusicNote,
-            lightBg = Color(0xFFF6EAE4),
-            lightFg = Color(0xFFCC785C),
-            darkBg = Color(0xFF3A241D),
-            darkFg = Color(0xFFE38E72),
+            accentColor = Color(0xFFE86C3A),
             testTag = "fm_category_audio"
         ),
         CategoryTileSpec(
             category = FileManagerCategory.DOCUMENTS,
-            subtitle = "PDF & Docs",
             count = counts.documents,
-            icon = Icons.Filled.Description,
-            lightBg = Color(0xFFFDF2E4),
-            lightFg = Color(0xFFB87A2B),
-            darkBg = Color(0xFF362A1B),
-            darkFg = Color(0xFFE8B064),
+            accentColor = Color(0xFF1E88E5),
             testTag = "fm_category_documents"
         ),
         CategoryTileSpec(
             category = FileManagerCategory.APKS,
-            subtitle = "Installers",
             count = counts.apks,
-            icon = Icons.Filled.Android,
-            lightBg = Color(0xFFE7F1EC),
-            lightFg = Color(0xFF497A62),
-            darkBg = Color(0xFF1D3228),
-            darkFg = Color(0xFF80B89C),
+            accentColor = Color(0xFF2EA44F),
             testTag = "fm_category_apks"
         ),
         CategoryTileSpec(
             category = FileManagerCategory.ARCHIVES,
-            subtitle = "ZIP & RAR",
             count = counts.archives,
-            icon = Icons.Filled.FolderZip,
-            lightBg = Color(0xFFF0EAE0),
-            lightFg = Color(0xFF826442),
-            darkBg = Color(0xFF30291F),
-            darkFg = Color(0xFFC1A682),
+            accentColor = Color(0xFF8D6E4E),
             testTag = "fm_category_archives"
         )
     )
@@ -203,16 +177,16 @@ fun FileManagerDashboard(
             onClick = onOpenWhatsApp
         ),
         QuickDestinationSpec(
-            label = "Bluetooth",
-            subtitle = "Received transfers",
-            badge = null,
-            icon = Icons.Outlined.Bluetooth,
-            lightBg = Color(0xFFE3F2FD),
-            lightFg = Color(0xFF1E88E5),
-            darkBg = Color(0xFF1C2D3D),
-            darkFg = Color(0xFF64B5F6),
-            testTag = "fm_pill_bluetooth",
-            onClick = onOpenBluetooth
+            label = "Tags",
+            subtitle = tagSummary.ifBlank { "Important, Work, Study" },
+            badge = if (taggedCount > 0) taggedCount.toString() else null,
+            icon = Icons.AutoMirrored.Outlined.Label,
+            lightBg = Color(0xFFFCEFE8),
+            lightFg = Color(0xFFCC785C),
+            darkBg = Color(0xFF3A2720),
+            darkFg = Color(0xFFE38E72),
+            testTag = "fm_pill_tags",
+            onClick = onOpenTags
         ),
         QuickDestinationSpec(
             label = "Download",
@@ -252,8 +226,7 @@ fun FileManagerDashboard(
                         Modifier
                             .widthIn(max = 680.dp)
                             .align(Alignment.TopCenter)
-                            .padding(horizontal = 18.dp, vertical = 8.dp)
-                            .navigationBarsPadding()
+                            .padding(horizontal = 18.dp, vertical = 6.dp)
                     } else {
                         Modifier.padding(horizontal = 2.dp, vertical = 2.dp)
                     }
@@ -264,7 +237,8 @@ fun FileManagerDashboard(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
+                    .verticalScroll(rememberScrollState())
+                    .then(if (isMaximized) Modifier.navigationBarsPadding().padding(bottom = 18.dp) else Modifier),
                 verticalArrangement = Arrangement.spacedBy(if (isMaximized) 14.dp else 9.dp)
             ) {
                 if (!hasMediaPermission || !hasFullFileAccess) {
@@ -277,25 +251,25 @@ fun FileManagerDashboard(
                     )
                 }
 
-                // 1. Anthropic-styled Library Showcase wrapping all 6 Categories
-                val containerBgBrush = Brush.linearGradient(
+                // 1. Anthropic Claude-styled Editorial Library Showcase wrapping the 6 Categories
+                val containerBgBrush = Brush.verticalGradient(
                     colors = if (isDark) {
-                        listOf(Color(0xFF2A211C), Color(0xFF231D1A))
+                        listOf(Color(0xFF2A221D), Color(0xFF211B17))
                     } else {
-                        listOf(Color(0xFFFBF3EE), Color(0xFFF6ECE5))
+                        listOf(Color(0xFFFCF5EF), Color(0xFFF7ECE3))
                     }
                 )
 
                 Surface(
-                    shape = RoundedCornerShape(if (isMaximized) 22.dp else 18.dp),
+                    shape = RoundedCornerShape(if (isMaximized) 24.dp else 18.dp),
                     color = Color.Transparent,
                     border = BorderStroke(
-                        width = 1.25.dp,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.42f else 0.36f)
+                        width = 1.15.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.40f else 0.34f)
                     ),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(if (isMaximized) 22.dp else 18.dp))
+                        .clip(RoundedCornerShape(if (isMaximized) 24.dp else 18.dp))
                         .background(containerBgBrush)
                         .testTag("fm_categories_orange_box")
                 ) {
@@ -304,49 +278,50 @@ fun FileManagerDashboard(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(
-                                horizontal = if (isMaximized) 12.dp else 8.dp,
-                                vertical = if (isMaximized) 12.dp else 8.dp
+                                horizontal = if (isMaximized) 13.dp else 8.dp,
+                                vertical = if (isMaximized) 13.dp else 8.dp
                             ),
                         verticalArrangement = Arrangement.spacedBy(gap)
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 4.dp),
+                                .padding(horizontal = 3.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                horizontalArrangement = Arrangement.spacedBy(7.dp)
                             ) {
                                 Box(
                                     modifier = Modifier
-                                        .size(6.dp)
+                                        .size(7.dp)
                                         .clip(CircleShape)
                                         .background(MaterialTheme.colorScheme.primary)
                                 )
                                 Text(
                                     text = "Library",
                                     fontFamily = FontFamily.Serif,
-                                    fontSize = if (isMaximized) 15.sp else 12.5.sp,
+                                    fontSize = if (isMaximized) 16.sp else 12.5.sp,
                                     fontWeight = FontWeight.SemiBold,
+                                    letterSpacing = (-0.2).sp,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )
                             }
                             Surface(
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
                                 border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
                             ) {
                                 Text(
-                                    text = if (isLoadingCounts && totalLibraryCount == 0) "Scanning…" else "$totalLibraryCount files",
+                                    text = if (isLoadingCounts && totalLibraryCount == 0) "Scanning…" else "%,d files".format(totalLibraryCount),
                                     fontSize = if (isMaximized) 11.sp else 9.5.sp,
                                     fontWeight = FontWeight.SemiBold,
                                     color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.padding(
-                                        horizontal = if (isMaximized) 9.dp else 7.dp,
-                                        vertical = 2.dp
+                                        horizontal = if (isMaximized) 10.dp else 7.dp,
+                                        vertical = if (isMaximized) 3.dp else 2.dp
                                     )
                                 )
                             }
@@ -372,7 +347,7 @@ fun FileManagerDashboard(
                     }
                 }
 
-                // 2. Quick Destinations: Top-to-Bottom Vertical List when Maximized, compact 2x2 pills in Sidebar
+                // 2. Quick Destinations: Vertical List when Maximized, compact 2x2 pills in Sidebar
                 if (isMaximized) {
                     Surface(
                         shape = RoundedCornerShape(20.dp),
@@ -399,6 +374,18 @@ fun FileManagerDashboard(
                             }
                         }
                     }
+
+                    // 3. In Maximized Mode, Device Storage scrolls cleanly directly below Trash
+                    InteractiveStorageDashboardCard(
+                        stats = storageStats,
+                        breakdown = storageBreakdown,
+                        safeCount = counts.safe,
+                        isDark = isDark,
+                        compact = false,
+                        onOpenInternalStorage = onOpenInternalStorage,
+                        onOpenStorageDetails = { showStorageDetailsDialog = true },
+                        onOpenPrivateSafe = onOpenPrivateSafe
+                    )
                 } else {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -422,17 +409,19 @@ fun FileManagerDashboard(
                 }
             }
 
-            // 3. Interactive Bottom Device Storage Dashboard (Folders + Storage Details + Safe)
-            InteractiveStorageDashboardCard(
-                stats = storageStats,
-                breakdown = storageBreakdown,
-                safeCount = counts.safe,
-                isDark = isDark,
-                compact = !isMaximized,
-                onOpenInternalStorage = onOpenInternalStorage,
-                onOpenStorageDetails = { showStorageDetailsDialog = true },
-                onOpenPrivateSafe = onOpenPrivateSafe
-            )
+            // Compact Sidebar keeps Device Storage anchored at drawer bottom for 1-tap access
+            if (!isMaximized) {
+                InteractiveStorageDashboardCard(
+                    stats = storageStats,
+                    breakdown = storageBreakdown,
+                    safeCount = counts.safe,
+                    isDark = isDark,
+                    compact = true,
+                    onOpenInternalStorage = onOpenInternalStorage,
+                    onOpenStorageDetails = { showStorageDetailsDialog = true },
+                    onOpenPrivateSafe = onOpenPrivateSafe
+                )
+            }
         }
     }
 
@@ -472,118 +461,255 @@ private fun CategoryGridCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val fg = if (isDark) spec.darkFg else spec.lightFg
-    val bg = if (isDark) spec.darkBg else spec.lightBg
     val countText = if (isLoadingCounts && spec.count == 0) "…" else spec.count.toString()
 
     Surface(
         onClick = onClick,
-        shape = RoundedCornerShape(if (compact) 13.dp else 16.dp),
+        shape = RoundedCornerShape(if (compact) 14.dp else 18.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
             width = 0.9.dp,
-            color = fg.copy(alpha = if (isDark) 0.25f else 0.18f)
+            color = if (isDark) {
+                MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+            } else {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+            }
         ),
         shadowElevation = if (compact) 0.5.dp else 1.dp,
         modifier = modifier
-            .heightIn(min = if (compact) 72.dp else 94.dp)
+            .height(if (compact) 80.dp else 108.dp)
             .testTag(spec.testTag)
     ) {
-        if (compact) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 4.dp, vertical = 7.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(28.dp)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(bg),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = spec.icon,
-                        contentDescription = spec.category.title,
-                        tint = fg,
-                        modifier = Modifier.size(16.dp)
-                    )
+        // Strict centered horizontal & vertical alignment in both compact & maximized modes
+        // so all 3 columns share exact baseline geometry without wrapping or floating numbers.
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = if (compact) 4.dp else 8.dp, vertical = if (compact) 6.dp else 10.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center
+        ) {
+            GoogleFilesCategoryIcon(
+                category = spec.category,
+                size = if (compact) 32.dp else 42.dp
+            )
+
+            Spacer(modifier = Modifier.height(if (compact) 5.dp else 8.dp))
+
+            Text(
+                text = spec.category.title,
+                fontSize = if (compact) 10.5.sp else 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = MaterialTheme.colorScheme.onSurface,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.fillMaxWidth()
+            )
+
+            Spacer(modifier = Modifier.height(if (compact) 1.dp else 2.dp))
+
+            Text(
+                text = countText,
+                fontSize = if (compact) 9.5.sp else 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+                softWrap = false
+            )
+        }
+    }
+}
+
+/**
+ * Google Files-style chamfered document badge tiles matching the 6 Library categories:
+ * Photos (#1A73E8 mountains+sun), Videos (#651FFF camcorder), Audio (#E86C3A eighth note),
+ * Documents (#1E88E5 3 left-aligned bars), APKs (#2EA44F Android dome head),
+ * Archives (#8D6E4E 3 centered zipper bars).
+ */
+@Composable
+private fun GoogleFilesCategoryIcon(
+    category: FileManagerCategory,
+    size: Dp
+) {
+    Canvas(modifier = Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val padX = w * 0.08f
+        val padY = h * 0.04f
+        val left = padX
+        val top = padY
+        val right = w - padX
+        val bottom = h - padY
+        val boxW = right - left
+        val boxH = bottom - top
+        val r = boxW * 0.18f
+        val chamfer = boxW * 0.24f
+
+        val tilePath = Path().apply {
+            moveTo(left + r, top)
+            lineTo(right - chamfer, top)
+            lineTo(right, top + chamfer)
+            lineTo(right, bottom - r)
+            quadraticBezierTo(right, bottom, right - r, bottom)
+            lineTo(left + r, bottom)
+            quadraticBezierTo(left, bottom, left, bottom - r)
+            lineTo(left, top + r)
+            quadraticBezierTo(left, top, left + r, top)
+            close()
+        }
+
+        val cx = left + boxW / 2f
+        val cy = top + boxH / 2f + boxH * 0.02f
+
+        when (category) {
+            FileManagerCategory.PHOTOS -> {
+                val bg = Color(0xFF1A73E8)
+                drawPath(tilePath, color = bg)
+                // Crisp white two-peak mountain silhouette + tiny sun dot
+                val baseY = cy + boxH * 0.22f
+                val mLeft = cx - boxW * 0.28f
+                val mRight = cx + boxW * 0.28f
+                val mountainPath = Path().apply {
+                    moveTo(mLeft, baseY)
+                    lineTo(cx - boxW * 0.07f, cy - boxH * 0.08f)
+                    lineTo(cx + boxW * 0.06f, cy + boxH * 0.08f)
+                    lineTo(cx + boxW * 0.14f, cy - boxH * 0.01f)
+                    lineTo(mRight, baseY)
+                    close()
                 }
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = spec.category.title,
-                    fontSize = 10.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    softWrap = false,
-                    overflow = TextOverflow.Ellipsis
-                )
-                Text(
-                    text = countText,
-                    fontSize = 9.5.sp,
-                    fontWeight = FontWeight.Medium,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
-                    maxLines = 1
+                drawPath(mountainPath, Color.White)
+                drawCircle(
+                    color = Color.White,
+                    radius = boxW * 0.055f,
+                    center = Offset(cx + boxW * 0.16f, cy - boxH * 0.14f)
                 )
             }
-        } else {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 11.dp),
-                verticalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(11.dp),
-                        color = bg,
-                        border = BorderStroke(0.75.dp, fg.copy(alpha = 0.24f)),
-                        modifier = Modifier.size(36.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = spec.icon,
-                                contentDescription = spec.category.title,
-                                tint = fg,
-                                modifier = Modifier.size(19.dp)
-                            )
-                        }
-                    }
 
-                    Text(
-                        text = countText,
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1
+            FileManagerCategory.VIDEOS -> {
+                val bg = Color(0xFF651FFF)
+                drawPath(tilePath, color = bg)
+                // Crisp white camcorder body + right lens cone
+                val bodyW = boxW * 0.34f
+                val bodyH = boxH * 0.28f
+                val bodyLeft = cx - boxW * 0.25f
+                val bodyTop = cy - bodyH / 2f
+                drawRoundRect(
+                    color = Color.White,
+                    topLeft = Offset(bodyLeft, bodyTop),
+                    size = Size(bodyW, bodyH),
+                    cornerRadius = CornerRadius(boxW * 0.06f, boxW * 0.06f)
+                )
+                val lensPath = Path().apply {
+                    moveTo(bodyLeft + bodyW + boxW * 0.02f, cy - bodyH * 0.18f)
+                    lineTo(bodyLeft + bodyW + boxW * 0.17f, cy - bodyH * 0.44f)
+                    lineTo(bodyLeft + bodyW + boxW * 0.17f, cy + bodyH * 0.44f)
+                    lineTo(bodyLeft + bodyW + boxW * 0.02f, cy + bodyH * 0.18f)
+                    close()
+                }
+                drawPath(lensPath, Color.White)
+            }
+
+            FileManagerCategory.AUDIO -> {
+                val bg = Color(0xFFE86C3A)
+                drawPath(tilePath, color = bg)
+                // Single crisp white eighth music note
+                val stemX = cx + boxW * 0.02f
+                val headR = boxW * 0.105f
+                val headCy = cy + boxH * 0.13f
+                val topY = cy - boxH * 0.19f
+                val stroke = (boxW * 0.09f).coerceAtLeast(1.6f)
+                drawCircle(
+                    color = Color.White,
+                    radius = headR,
+                    center = Offset(stemX - headR * 0.68f, headCy)
+                )
+                drawLine(
+                    color = Color.White,
+                    start = Offset(stemX, headCy),
+                    end = Offset(stemX, topY),
+                    strokeWidth = stroke,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = Color.White,
+                    start = Offset(stemX, topY),
+                    end = Offset(stemX + boxW * 0.15f, topY + boxH * 0.07f),
+                    strokeWidth = stroke * 1.1f,
+                    cap = StrokeCap.Round
+                )
+            }
+
+            FileManagerCategory.DOCUMENTS -> {
+                val bg = Color(0xFF1E88E5)
+                drawPath(tilePath, color = bg)
+                // 3 left-aligned white horizontal bars (short top bar, two full bars)
+                val lineStroke = (boxH * 0.078f).coerceAtLeast(1.6f)
+                val barStartX = cx - boxW * 0.25f
+                val ys = listOf(cy - boxH * 0.15f, cy + boxH * 0.01f, cy + boxH * 0.17f)
+                ys.forEachIndexed { idx, yPos ->
+                    val endX = if (idx == 0) barStartX + boxW * 0.24f else barStartX + boxW * 0.50f
+                    drawLine(
+                        color = Color.White,
+                        start = Offset(barStartX, yPos),
+                        end = Offset(endX, yPos),
+                        strokeWidth = lineStroke,
+                        cap = StrokeCap.Round
                     )
                 }
+            }
 
-                Spacer(modifier = Modifier.height(9.dp))
+            FileManagerCategory.APKS -> {
+                val bg = Color(0xFF2EA44F)
+                drawPath(tilePath, color = bg)
+                // White Android dome head with antennae and green cutout eyes
+                val domeW = boxW * 0.54f
+                val domeH = boxH * 0.28f
+                val domeLeft = cx - domeW / 2f
+                val domeTop = cy - boxH * 0.06f
+                val antStroke = (boxW * 0.055f).coerceAtLeast(1.2f)
+                drawLine(
+                    color = Color.White,
+                    start = Offset(cx - domeW * 0.24f, domeTop + domeH * 0.14f),
+                    end = Offset(cx - domeW * 0.40f, domeTop - domeH * 0.36f),
+                    strokeWidth = antStroke,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = Color.White,
+                    start = Offset(cx + domeW * 0.24f, domeTop + domeH * 0.14f),
+                    end = Offset(cx + domeW * 0.40f, domeTop - domeH * 0.36f),
+                    strokeWidth = antStroke,
+                    cap = StrokeCap.Round
+                )
+                drawArc(
+                    color = Color.White,
+                    startAngle = 180f,
+                    sweepAngle = 180f,
+                    useCenter = true,
+                    topLeft = Offset(domeLeft, domeTop),
+                    size = Size(domeW, domeH * 1.85f)
+                )
+                val eyeR = boxW * 0.036f
+                val eyeY = domeTop + domeH * 0.56f
+                drawCircle(color = bg, radius = eyeR, center = Offset(cx - domeW * 0.20f, eyeY))
+                drawCircle(color = bg, radius = eyeR, center = Offset(cx + domeW * 0.20f, eyeY))
+            }
 
-                Column {
-                    Text(
-                        text = spec.category.title,
-                        fontSize = 13.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    Text(
-                        text = spec.subtitle,
-                        fontSize = 10.5.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.54f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+            FileManagerCategory.ARCHIVES -> {
+                val bg = Color(0xFF8D6E4E)
+                drawPath(tilePath, color = bg)
+                // 3 short centered white horizontal dashes stacked vertically
+                val dashW = boxW * 0.24f
+                val dashH = (boxH * 0.085f).coerceAtLeast(1.8f)
+                listOf(-boxH * 0.16f, 0f, boxH * 0.16f).forEach { dy ->
+                    drawRoundRect(
+                        color = Color.White,
+                        topLeft = Offset(cx - dashW / 2f, cy + dy - dashH / 2f),
+                        size = Size(dashW, dashH),
+                        cornerRadius = CornerRadius(dashH * 0.3f, dashH * 0.3f)
                     )
                 }
             }
@@ -823,7 +949,7 @@ private fun InteractiveStorageDashboardCard(
                             modifier = Modifier
                                 .weight(photosFrac)
                                 .fillMaxHeight()
-                                .background(Color(0xFF3E6F91))
+                                .background(Color(0xFF007AFF))
                         )
                     }
                     if (videosFrac > 0.01f) {
@@ -831,7 +957,7 @@ private fun InteractiveStorageDashboardCard(
                             modifier = Modifier
                                 .weight(videosFrac)
                                 .fillMaxHeight()
-                                .background(Color(0xFF7565A3))
+                                .background(Color(0xFF5856D6))
                         )
                     }
                     if (docsFrac > 0.01f) {
@@ -1019,13 +1145,13 @@ private fun StorageDetailsDialog(
                 StorageLegendRow(
                     label = "Photos (${counts.photos})",
                     value = formatStorageGb(breakdown.photosBytes),
-                    dotColor = Color(0xFF3E6F91),
+                    dotColor = Color(0xFF007AFF),
                     onClick = { onOpenCategory(FileManagerCategory.PHOTOS) }
                 )
                 StorageLegendRow(
                     label = "Videos (${counts.videos})",
                     value = formatStorageGb(breakdown.videosBytes),
-                    dotColor = Color(0xFF7565A3),
+                    dotColor = Color(0xFF5856D6),
                     onClick = { onOpenCategory(FileManagerCategory.VIDEOS) }
                 )
                 StorageLegendRow(

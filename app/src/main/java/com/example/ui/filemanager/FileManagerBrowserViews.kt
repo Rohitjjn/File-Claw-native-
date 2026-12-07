@@ -23,7 +23,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -32,15 +34,18 @@ import androidx.compose.material.icons.automirrored.outlined.Sort
 import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.outlined.CloseFullscreen
 import androidx.compose.material.icons.outlined.Collections
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.OpenInFull
 import androidx.compose.material.icons.outlined.Photo
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material.icons.outlined.SelectAll
@@ -80,8 +85,39 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.example.core.filemanager.FileManagerRepository
+import com.example.ui.component.FileIcon
 import com.example.ui.component.formatFileSize
 import java.io.File
+
+@Composable
+fun CompactMaximizeToggleButton(
+    isMaximized: Boolean,
+    onToggleMaximize: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    IconButton(
+        onClick = onToggleMaximize,
+        modifier = modifier
+            .size(48.dp)
+            .testTag("fm_maximize_button")
+    ) {
+        Surface(
+            shape = RoundedCornerShape(9.dp),
+            color = MaterialTheme.colorScheme.primary,
+            shadowElevation = 1.dp,
+            modifier = Modifier.size(if (isMaximized) 32.dp else 28.dp)
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = if (isMaximized) Icons.Outlined.CloseFullscreen else Icons.Outlined.OpenInFull,
+                    contentDescription = if (isMaximized) "Minimize File Manager" else "Maximize File Manager",
+                    tint = Color.White,
+                    modifier = Modifier.size(if (isMaximized) 16.dp else 14.dp)
+                )
+            }
+        }
+    }
+}
 
 @Composable
 fun FileManagerSubHeader(
@@ -89,6 +125,7 @@ fun FileManagerSubHeader(
     subtitle: String? = null,
     onBack: () -> Unit,
     isMaximized: Boolean,
+    onToggleMaximize: (() -> Unit)? = null,
     isSelectionMode: Boolean = false,
     selectedCount: Int = 0,
     onClearSelection: (() -> Unit)? = null,
@@ -142,7 +179,10 @@ fun FileManagerSubHeader(
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(horizontal = 54.dp),
+                    .padding(
+                        start = 52.dp,
+                        end = if (onToggleMaximize != null) 96.dp else 52.dp
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
@@ -166,25 +206,29 @@ fun FileManagerSubHeader(
                 }
             }
 
-            // Right: Select All ONLY when >=1 item selected; otherwise single 3-dot menu containing all options
-            Box(modifier = Modifier.align(Alignment.CenterEnd)) {
-                if (showSelectionHeader) {
-                    if (onSelectAll != null) {
-                        IconButton(
-                            onClick = onSelectAll,
-                            modifier = Modifier
-                                .size(48.dp)
-                                .testTag("fm_select_all_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.SelectAll,
-                                contentDescription = "Select all",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(21.dp)
-                            )
+            // Right: Select All / 3-dot options menu + Maximize/Minimize toggle
+            Row(
+                modifier = Modifier.align(Alignment.CenterEnd),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box {
+                    if (showSelectionHeader) {
+                        if (onSelectAll != null) {
+                            IconButton(
+                                onClick = onSelectAll,
+                                modifier = Modifier
+                                    .size(48.dp)
+                                    .testTag("fm_select_all_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.SelectAll,
+                                    contentDescription = "Select all",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(21.dp)
+                                )
+                            }
                         }
-                    }
-                } else {
+                    } else {
                     val hasAnyMenuAction = onNewFolder != null ||
                         onToggleGrid != null ||
                         onToggleHidden != null ||
@@ -359,6 +403,13 @@ fun FileManagerSubHeader(
                         }
                     }
                 }
+                }
+                if (onToggleMaximize != null) {
+                    CompactMaximizeToggleButton(
+                        isMaximized = isMaximized,
+                        onToggleMaximize = onToggleMaximize
+                    )
+                }
             }
         }
         HorizontalDivider(
@@ -374,6 +425,7 @@ fun PhotoAlbumsView(
     totalPhotos: Int,
     isLoading: Boolean,
     isMaximized: Boolean,
+    onToggleMaximize: (() -> Unit)? = null,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onOpenAllPhotos: () -> Unit,
@@ -387,6 +439,7 @@ fun PhotoAlbumsView(
             subtitle = "${albums.size} albums · $totalPhotos photos",
             onBack = onBack,
             isMaximized = isMaximized,
+            onToggleMaximize = onToggleMaximize,
             onRefresh = onRefresh
         )
 
@@ -426,6 +479,7 @@ fun PhotoAlbumsView(
                                     AsyncImage(
                                         model = ImageRequest.Builder(context)
                                             .data(firstCover.coverUri ?: File(firstCover.coverPath))
+                                            .size(280)
                                             .crossfade(true)
                                             .build(),
                                         contentDescription = "All Photos",
@@ -465,7 +519,11 @@ fun PhotoAlbumsView(
                         }
                     }
 
-                    items(albums, key = { it.id }) { album ->
+                    items(
+                        items = albums,
+                        key = { it.id },
+                        contentType = { "photo_album" }
+                    ) { album ->
                         Surface(
                             onClick = { onOpenAlbum(album) },
                             shape = RoundedCornerShape(16.dp),
@@ -477,6 +535,7 @@ fun PhotoAlbumsView(
                                 AsyncImage(
                                     model = ImageRequest.Builder(context)
                                         .data(album.coverUri ?: File(album.coverPath))
+                                        .size(280)
                                         .crossfade(true)
                                         .build(),
                                     contentDescription = album.name,
@@ -518,6 +577,7 @@ fun AlbumPhotosGridView(
     photos: List<MediaEntry>,
     isLoading: Boolean,
     isMaximized: Boolean,
+    onToggleMaximize: (() -> Unit)? = null,
     selectedPaths: Set<String>,
     isSelectionMode: Boolean,
     onBack: () -> Unit,
@@ -525,8 +585,9 @@ fun AlbumPhotosGridView(
     onSelectAll: (List<File>) -> Unit,
     onRefresh: () -> Unit,
     onToggleSelect: (File) -> Unit,
-    onOpenMedia: (MediaEntry) -> Unit,
-    onFileAction: (File, BrowserFileAction) -> Unit
+    onEnsurePathsSelected: (List<String>) -> Unit,
+    onDragBannerChange: (Int?) -> Unit = {},
+    onOpenMedia: (MediaEntry) -> Unit
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
@@ -537,6 +598,7 @@ fun AlbumPhotosGridView(
             subtitle = "${photos.size} photos",
             onBack = onBack,
             isMaximized = isMaximized,
+            onToggleMaximize = onToggleMaximize,
             isSelectionMode = isSelectionMode,
             selectedCount = selectedPaths.size,
             onClearSelection = onClearSelection,
@@ -552,17 +614,32 @@ fun AlbumPhotosGridView(
                 subtitle = "Images saved in this folder will appear here."
             )
             else -> {
+                val gridState = rememberLazyGridState()
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Fixed(3),
                     contentPadding = PaddingValues(if (isMaximized) 10.dp else 4.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .dragMultiSelectAndCrossAppDrop(
+                            gridState = gridState,
+                            itemCount = photos.size,
+                            itemPathAt = { idx -> photos.getOrNull(idx)?.path },
+                            selectedPaths = selectedPaths,
+                            allowCrossAppDrop = true,
+                            onEnsurePathsSelected = onEnsurePathsSelected,
+                            onDragBannerChange = onDragBannerChange
+                        )
                 ) {
-                    items(photos, key = { it.path }) { photo ->
+                    items(
+                        items = photos,
+                        key = { it.path },
+                        contentType = { "photo_grid_tile" }
+                    ) { photo ->
                         val file = remember(photo.path) { photo.toFile() }
                         val isSelected = selectedPaths.contains(photo.path)
-                        var menuOpen by remember { mutableStateOf(false) }
 
                         Box(
                             modifier = Modifier
@@ -574,14 +651,17 @@ fun AlbumPhotosGridView(
                                         if (isSelectionMode) onToggleSelect(file) else onOpenMedia(photo)
                                     },
                                     onLongClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onToggleSelect(file)
+                                        if (!isSelected) {
+                                            runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                            onEnsurePathsSelected(listOf(file.absolutePath))
+                                        }
                                     }
                                 )
                         ) {
                             AsyncImage(
                                 model = ImageRequest.Builder(context)
                                     .data(photo.contentUri ?: file)
+                                    .size(260)
                                     .crossfade(true)
                                     .build(),
                                 contentDescription = photo.name,
@@ -599,33 +679,6 @@ fun AlbumPhotosGridView(
                                         .padding(6.dp)
                                         .size(22.dp)
                                 )
-                            } else {
-                                Box(modifier = Modifier.align(Alignment.TopEnd)) {
-                                    IconButton(
-                                        onClick = { menuOpen = true },
-                                        modifier = Modifier.size(30.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.MoreVert,
-                                            contentDescription = "Photo actions",
-                                            tint = Color.White,
-                                            modifier = Modifier
-                                                .background(Color.Black.copy(alpha = 0.42f), CircleShape)
-                                                .padding(3.dp)
-                                                .size(14.dp)
-                                        )
-                                    }
-                                    FileItemDropdownMenu(
-                                        expanded = menuOpen,
-                                        onDismiss = { menuOpen = false },
-                                        isDirectory = false,
-                                        canOpenParentFolder = true,
-                                        onAction = { action ->
-                                            menuOpen = false
-                                            onFileAction(file, action)
-                                        }
-                                    )
-                                }
                             }
                         }
                     }
@@ -642,6 +695,7 @@ fun VideosBrowserView(
     repository: FileManagerRepository,
     isLoading: Boolean,
     isMaximized: Boolean,
+    onToggleMaximize: (() -> Unit)? = null,
     sortOption: FileSortOption,
     selectedPaths: Set<String>,
     isSelectionMode: Boolean,
@@ -651,8 +705,9 @@ fun VideosBrowserView(
     onSelectAll: (List<File>) -> Unit,
     onRefresh: () -> Unit,
     onToggleSelect: (File) -> Unit,
-    onOpenMedia: (MediaEntry) -> Unit,
-    onFileAction: (File, BrowserFileAction) -> Unit
+    onEnsurePathsSelected: (List<String>) -> Unit,
+    onDragBannerChange: (Int?) -> Unit = {},
+    onOpenMedia: (MediaEntry) -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
     val sortedVideos = remember(videos, sortOption) {
@@ -670,6 +725,7 @@ fun VideosBrowserView(
             subtitle = "${sortedVideos.size} videos",
             onBack = onBack,
             isMaximized = isMaximized,
+            onToggleMaximize = onToggleMaximize,
             isSelectionMode = isSelectionMode,
             selectedCount = selectedPaths.size,
             onClearSelection = onClearSelection,
@@ -687,16 +743,31 @@ fun VideosBrowserView(
                 subtitle = "Grant video permission or add video files to browse them here."
             )
             else -> {
+                val listState = rememberLazyListState()
                 LazyColumn(
+                    state = listState,
                     contentPadding = PaddingValues(vertical = 8.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
-                    modifier = Modifier.weight(1f)
+                    modifier = Modifier
+                        .weight(1f)
+                        .dragMultiSelectAndCrossAppDrop(
+                            listState = listState,
+                            itemCount = sortedVideos.size,
+                            itemPathAt = { idx -> sortedVideos.getOrNull(idx)?.path },
+                            selectedPaths = selectedPaths,
+                            allowCrossAppDrop = true,
+                            onEnsurePathsSelected = onEnsurePathsSelected,
+                            onDragBannerChange = onDragBannerChange
+                        )
                 ) {
-                    items(sortedVideos, key = { it.path }) { video ->
+                    items(
+                        items = sortedVideos,
+                        key = { it.path },
+                        contentType = { "video_row" }
+                    ) { video ->
                         val file = remember(video.path) { video.toFile() }
                         val isSelected = selectedPaths.contains(video.path)
                         var thumb by remember(video.path) { mutableStateOf<Bitmap?>(null) }
-                        var menuOpen by remember { mutableStateOf(false) }
 
                         LaunchedEffect(video.path) {
                             thumb = repository.loadVideoThumbnail(video)
@@ -717,8 +788,10 @@ fun VideosBrowserView(
                                         if (isSelectionMode) onToggleSelect(file) else onOpenMedia(video)
                                     },
                                     onLongClick = {
-                                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onToggleSelect(file)
+                                        if (!isSelected) {
+                                            runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                            onEnsurePathsSelected(listOf(file.absolutePath))
+                                        }
                                     }
                                 )
                         ) {
@@ -733,7 +806,7 @@ fun VideosBrowserView(
                                         .width(if (isMaximized) 88.dp else 68.dp)
                                         .height(if (isMaximized) 58.dp else 48.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(Color(0xFF1F1D1B)),
+                                        .background(if (thumb != null) Color(0xFF1F1D1B) else Color.Transparent),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (thumb != null) {
@@ -743,12 +816,24 @@ fun VideosBrowserView(
                                             contentScale = ContentScale.Crop,
                                             modifier = Modifier.fillMaxSize()
                                         )
+                                        Box(
+                                            modifier = Modifier
+                                                .size(22.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.Black.copy(alpha = 0.56f)),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.PlayArrow,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(14.dp)
+                                            )
+                                        }
                                     } else {
-                                        Icon(
-                                            imageVector = Icons.Filled.PlayArrow,
-                                            contentDescription = null,
-                                            tint = Color.White.copy(alpha = 0.78f),
-                                            modifier = Modifier.size(24.dp)
+                                        FileIcon(
+                                            extension = video.extension,
+                                            size = if (isMaximized) 46 else 40
                                         )
                                     }
 
@@ -806,27 +891,17 @@ fun VideosBrowserView(
                                         modifier = Modifier.size(22.dp)
                                     )
                                 } else {
-                                    Box {
-                                        IconButton(
-                                            onClick = { menuOpen = true },
-                                            modifier = Modifier.size(40.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.MoreVert,
-                                                contentDescription = "More actions",
-                                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                        FileItemDropdownMenu(
-                                            expanded = menuOpen,
-                                            onDismiss = { menuOpen = false },
-                                            isDirectory = false,
-                                            canOpenParentFolder = true,
-                                            onAction = { action ->
-                                                menuOpen = false
-                                                onFileAction(file, action)
-                                            }
+                                    IconButton(
+                                        onClick = { onOpenMedia(video) },
+                                        modifier = Modifier
+                                            .size(40.dp)
+                                            .testTag("fm_row_open_${video.name}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.ChevronRight,
+                                            contentDescription = "Open ${video.name}",
+                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f),
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     }
                                 }

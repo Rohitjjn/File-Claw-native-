@@ -98,6 +98,8 @@ fun PdfPreviewScreen(
     var pdfPassword by remember(fileEntity.path) { mutableStateOf("") }
     var pdfErrorMessage by remember(fileEntity.path) { mutableStateOf<String?>(null) }
     var pdfReloadKey by remember(fileEntity.path) { mutableIntStateOf(0) }
+    var useNativeFallback by remember(fileEntity.path) { mutableStateOf(false) }
+    var lastSavedBookmark by remember(fileEntity.path) { mutableIntStateOf(-1) }
     var scrollProgress by remember(fileEntity.path) { mutableFloatStateOf(0f) }
 
     val scrubHandler = remember(fileEntity.path) { Handler(Looper.getMainLooper()) }
@@ -154,55 +156,96 @@ fun PdfPreviewScreen(
                 .graphicsLayer { translationY = topContentOffsetPx }
         ) {
             if (preflightPassed && pdfErrorMessage == null) {
-                PdfWebViewHost(
-                    filePath = fileEntity.path,
-                    reloadKey = pdfReloadKey,
-                    viewRotation = viewRotation,
-                    searchQuery = searchQuery,
-                    selectedMatchIndex = selectedMatchIndex,
-                    scrollToPage = scrollToPage,
-                    scrollToken = scrollToken,
-                    savedPage = savedPage,
-                    onScrollToPageHandled = onScrollToPageHandled,
-                    onWebViewChanged = { webViewRef = it },
-                    onJavascriptReady = {},
-                    onDocumentLoaded = { pageCount ->
-                        isPdfReady = true
-                        requirePassword = false
-                        passwordError = false
-                        pdfErrorMessage = null
-                        onPageChanged(1, pageCount)
-                    },
-                    onPageChanged = { page, pageCount ->
-                        bookmarkPrefs.edit().putInt(bookmarkKey, (page - 1).coerceAtLeast(0)).apply()
-                        onPageChanged(page, pageCount)
-                    },
-                    onSearchSnapshot = onSearchSnapshot,
-                    onSearchError = onSearchError,
-                    onPasswordRequired = { reason ->
-                        passwordError = reason == 2
-                        requirePassword = true
-                    },
-                    onError = { message ->
-                        pdfErrorMessage = message
-                        isPdfReady = false
-                    },
-                    onSingleTap = onSingleTap,
-                    onScrollProgress = { progress, _, _ ->
-                        scrollProgress = progress
-                    },
-                    onRendererGone = {
-                        pdfErrorMessage = "The PDF renderer stopped unexpectedly."
-                        isPdfReady = false
-                    },
-                    onResetFlagsForReload = {
-                        isPdfReady = false
-                    },
-                    modifier = Modifier.fillMaxSize()
-                )
+                if (useNativeFallback) {
+                    NativePdfFallbackView(
+                        filePath = fileEntity.path,
+                        viewRotation = viewRotation,
+                        scrollToPage = scrollToPage,
+                        scrollToken = scrollToken,
+                        onScrollToPageHandled = onScrollToPageHandled,
+                        onDocumentLoaded = { pageCount ->
+                            isPdfReady = true
+                            requirePassword = false
+                            passwordError = false
+                            pdfErrorMessage = null
+                            onPageChanged(1, pageCount)
+                        },
+                        onPageChanged = { page, pageCount ->
+                            val zeroBased = (page - 1).coerceAtLeast(0)
+                            if (zeroBased != lastSavedBookmark) {
+                                lastSavedBookmark = zeroBased
+                                bookmarkPrefs.edit().putInt(bookmarkKey, zeroBased).apply()
+                            }
+                            onPageChanged(page, pageCount)
+                        },
+                        onSingleTap = onSingleTap,
+                        onFallbackError = { message ->
+                            pdfErrorMessage = message
+                            isPdfReady = false
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                } else {
+                    PdfWebViewHost(
+                        filePath = fileEntity.path,
+                        reloadKey = pdfReloadKey,
+                        viewRotation = viewRotation,
+                        searchQuery = searchQuery,
+                        selectedMatchIndex = selectedMatchIndex,
+                        scrollToPage = scrollToPage,
+                        scrollToken = scrollToken,
+                        savedPage = savedPage,
+                        onScrollToPageHandled = onScrollToPageHandled,
+                        onWebViewChanged = { webViewRef = it },
+                        onJavascriptReady = {},
+                        onDocumentLoaded = { pageCount ->
+                            isPdfReady = true
+                            requirePassword = false
+                            passwordError = false
+                            pdfErrorMessage = null
+                            onPageChanged(1, pageCount)
+                        },
+                        onPageChanged = { page, pageCount ->
+                            val zeroBased = (page - 1).coerceAtLeast(0)
+                            if (zeroBased != lastSavedBookmark) {
+                                lastSavedBookmark = zeroBased
+                                bookmarkPrefs.edit().putInt(bookmarkKey, zeroBased).apply()
+                            }
+                            onPageChanged(page, pageCount)
+                        },
+                        onSearchSnapshot = onSearchSnapshot,
+                        onSearchError = onSearchError,
+                        onPasswordRequired = { reason ->
+                            passwordError = reason == 2
+                            requirePassword = true
+                        },
+                        onError = { message ->
+                            pdfErrorMessage = message
+                            isPdfReady = false
+                        },
+                        onSingleTap = onSingleTap,
+                        onScrollProgress = { progress, _, _ ->
+                            scrollProgress = progress
+                        },
+                        onRendererGone = {
+                            if (!requirePassword) {
+                                webViewRef = null
+                                isPdfReady = false
+                                useNativeFallback = true
+                            } else {
+                                pdfErrorMessage = "The PDF renderer stopped unexpectedly."
+                                isPdfReady = false
+                            }
+                        },
+                        onResetFlagsForReload = {
+                            isPdfReady = false
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
             }
 
-            if (isPdfReady && pdfErrorMessage == null && scrubberPageCount > 1) {
+            if (isPdfReady && pdfErrorMessage == null && !useNativeFallback && scrubberPageCount > 1) {
                 PdfPageScrubber(
                     currentPage = scrubberPage.coerceIn(1, scrubberPageCount),
                     pageCount = scrubberPageCount,
@@ -223,6 +266,7 @@ fun PdfPreviewScreen(
                     onBackClick = onBackClick,
                     onRetryClick = {
                         pdfErrorMessage = null
+                        useNativeFallback = false
                         preflightPassed = false
                         isPdfReady = false
                         requirePassword = false

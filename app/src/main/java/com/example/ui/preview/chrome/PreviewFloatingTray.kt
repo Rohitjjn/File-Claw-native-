@@ -22,6 +22,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.FormatBold
 import androidx.compose.material.icons.filled.FormatItalic
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Save
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.Description
@@ -49,7 +50,7 @@ import androidx.compose.ui.unit.sp
 /** The preview route that determines the compact action set. */
 enum class PreviewTrayKind { PDF, DOCX, IMAGE, MARKDOWN, TEXT }
 enum class PreviewTrayAction {
-    JUMP_PAGE, ROTATE, FIND, PRINT, SHARE, EDIT_DOCUMENT,
+    JUMP_PAGE, ROTATE, FIND, PRINT, SHARE, EDIT_DOCUMENT, START_SLIDESHOW,
     UNDO, REDO, INDENT, BOLD, ITALIC, HISTORY, SAVE, JUMP_LINE, OUTLINE, COPY, ENTER_EDIT
 }
 
@@ -62,7 +63,8 @@ data class PreviewTrayState(
     val hasUnsavedEdits: Boolean = false,
     val hasUndo: Boolean = false,
     val hasRedo: Boolean = false,
-    val canEdit: Boolean = false
+    val canEdit: Boolean = false,
+    val isPresentation: Boolean = false
 )
 
 /** Transparent floating sibling overlay; visual controls are independent of coordinator state. */
@@ -105,7 +107,16 @@ fun PreviewFloatingTray(
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
-                    when (state.kind) {
+                    if (state.isPresentation) {
+                        PagePill(state, onAction)
+                        TrayIcon(Icons.AutoMirrored.Outlined.RotateRight, "Switch portrait/landscape", PreviewTrayAction.ROTATE, onAction)
+                        TrayIcon(Icons.Outlined.Print, "Print presentation", PreviewTrayAction.PRINT, onAction)
+                        TrayIcon(Icons.Default.Edit, "Edit", PreviewTrayAction.EDIT_DOCUMENT, onAction)
+                        ClaudeSquarePlayButton(
+                            onClick = { onAction(PreviewTrayAction.START_SLIDESHOW) },
+                            testTag = "tray_slideshow_play_button"
+                        )
+                    } else when (state.kind) {
                         PreviewTrayKind.PDF -> {
                             PagePill(state, onAction)
                             TrayIcon(Icons.AutoMirrored.Outlined.RotateRight, "Switch portrait/landscape", PreviewTrayAction.ROTATE, onAction)
@@ -214,6 +225,31 @@ private fun PagePill(state: PreviewTrayState, onAction: (PreviewTrayAction) -> U
             Icon(Icons.Outlined.Description, "Page indicator", modifier = Modifier.size(16.dp), tint = Color.Black)
             Spacer(Modifier.width(6.dp))
             Text("${state.currentPage} / ${if (state.kind == PreviewTrayKind.DOCX) "≈" else ""}${state.pageCount.coerceAtLeast(1)}", fontSize = 12.sp, color = Color.Black)
+        }
+    }
+}
+
+@Composable
+private fun ClaudeSquarePlayButton(
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(12.dp),
+        color = MaterialTheme.colorScheme.primary,
+        modifier = Modifier
+            .height(36.dp)
+            .widthIn(min = 64.dp)
+            .testTag(testTag)
+    ) {
+        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 14.dp)) {
+            Text(
+                text = "Play",
+                color = Color.White,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold
+            )
         }
     }
 }

@@ -678,16 +678,19 @@ class PrivateVaultCrypto(
                     }
 
                     // Generate a fresh 256-bit DEK and wrap it with AndroidKeyStore
-                    val dekBytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
-                    val wrapCipher = Cipher.getInstance(CIPHER_TRANSFORM).apply {
-                        init(Cipher.ENCRYPT_MODE, ksResult)
-                    }
-                    val wrapped = wrapCipher.doFinal(dekBytes)
-                    prefs.edit()
-                        .putString(KEY_WRAPPED_DEK, Base64.getEncoder().encodeToString(wrapped))
-                        .putString(KEY_WRAPPED_IV, Base64.getEncoder().encodeToString(wrapCipher.iv))
-                        .apply()
-                    return SecretKeySpec(dekBytes, "AES")
+                    val wrappedNewKey = runCatching {
+                        val dekBytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+                        val wrapCipher = Cipher.getInstance(CIPHER_TRANSFORM).apply {
+                            init(Cipher.ENCRYPT_MODE, ksResult)
+                        }
+                        val wrapped = wrapCipher.doFinal(dekBytes)
+                        prefs.edit()
+                            .putString(KEY_WRAPPED_DEK, Base64.getEncoder().encodeToString(wrapped))
+                            .putString(KEY_WRAPPED_IV, Base64.getEncoder().encodeToString(wrapCipher.iv))
+                            .apply()
+                        SecretKeySpec(dekBytes, "AES")
+                    }.getOrNull()
+                    if (wrappedNewKey != null) return wrappedNewKey
                 }
             }
 

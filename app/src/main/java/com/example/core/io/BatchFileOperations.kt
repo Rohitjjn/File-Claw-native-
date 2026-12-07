@@ -17,7 +17,8 @@ object BatchFileOperations {
         COPY,
         MOVE,
         DELETE,
-        TRASH
+        TRASH,
+        COMPRESS
     }
 
     data class BatchOperationResult(
@@ -189,32 +190,23 @@ object BatchFileOperations {
                 }
 
                 // Try atomic move first
-                var moveSuccess = false
                 try {
                     Files.move(
                         file.toPath(),
                         targetFile.toPath(),
                         StandardCopyOption.REPLACE_EXISTING
                     )
-                    moveSuccess = true
                 } catch (e: Exception) {
                     // Fall back to copy + recursive delete (e.g. across mount points)
                     if (file.isDirectory) {
                         copyDirectoryRecursively(file, targetFile)
                         deleteRecursively(file)
-                        moveSuccess = true
                     } else {
                         copySingleFile(file, targetFile)
                         file.delete()
-                        moveSuccess = true
                     }
                 }
-
-                if (moveSuccess) {
-                    moved.add(targetFile)
-                } else {
-                    errors.add("${file.name}: Move operation failed")
-                }
+                moved.add(targetFile)
             } catch (e: Exception) {
                 errors.add("${file.name}: ${e.message ?: "Failed to move"}")
             }
@@ -282,6 +274,156 @@ object BatchFileOperations {
             errors = errors,
             affectedFiles = trashed
         )
+    }
+
+    /**
+     * Compresses [sources] (files and/or directories recursively) into a unique `.zip`
+     * archive inside [destinationDir].
+     */
+    fun compressToZip(
+        sources: List<File>,
+        destinationDir: File,
+        archiveBaseName: String? = null
+    ): BatchOperationResult {
+        if (sources.isEmpty()) {
+            return BatchOperationResult(BatchAction.COMPRESS, 0, 0, 0, emptyList(), emptyList())
+        }
+
+        if (!destinationDir.exists()) {
+            destinationDir.mkdirs()
+        }
+        if (!destinationDir.isDirectory) {
+            return BatchOperationResult(
+                action = BatchAction.COMPRESS,
+                totalCount = sources.size,
+                successfulCount = 0,
+                failedCount = sources.size,
+                errors = listOf("Destination is not a folder: ${destinationDir.path}"),
+                affectedFiles = emptyList()
+            )
+        }
+
+        val rawBase = archiveBaseName?.trim()?.removeSuffix(".zip")?.ifBlank { null }
+            ?: if (sources.size == 1) {
+                val only = sources.first()
+                if (only.isDirectory) only.name else only.nameWithoutExtension.ifBlank { only.name }
+            } else {
+                val stamp = java.text.SimpleDateFormat("yyyyMMdd_HHmmss", java.util.Locale.US)
+                    .format(java.util.Date())
+                "Archive_$stamp"
+            }
+
+        val safeBase = PathGuard.sanitizeFileName(rawBase, "Archive")
+            .removeSuffix(".zip")
+            .ifBlank { "Archive" }
+        val targetZip = PathGuard.uniqueFile(destinationDir, "$safeBase.zip")
+        val targetCanonical = runCatching { targetZip.canonicalPath }.getOrElse { targetZip.absolutePath }
+
+        val errors = mutableListOf<String>()
+        var packedCount = 0
+        val seenEntryPaths = HashSet<String>()
+
+        try {
+            java.util.zip.ZipOutputStream(targetZip.outputStream().buffered(64 * 1024)).use { zos ->
+                for (source in sources) {
+                    try {
+                        if (!source.exists()) {
+                            errors.add("${source.name}: File does not exist")
+                            continue
+                        }
+                        val srcCanonical = runCatching { source.canonicalPath }.getOrElse { source.absolutePath }
+                        if (srcCanonical == targetCanonical) {
+                            continue
+                        }
+                        addToZipRecursive(
+                            source = source,
+                            entryName = source.name,
+                            targetCanonical = targetCanonical,
+                            seenEntryPaths = seenEntryPaths,
+                            zos = zos
+                        )
+                        packedCount++
+                    } catch (e: Exception) {
+                        errors.add("${source.name}: ${e.message ?: "Compression failed"}")
+                    }
+                }
+            }
+        } catch (e: Exception) {
+            targetZip.delete()
+            return BatchOperationResult(
+                action = BatchAction.COMPRESS,
+                totalCount = sources.size,
+                successfulCount = 0,
+                failedCount = sources.size,
+                errors = listOf(e.message ?: "Failed to create archive"),
+                affectedFiles = emptyList()
+            )
+        }
+
+        if (packedCount == 0) {
+            targetZip.delete()
+            return BatchOperationResult(
+                action = BatchAction.COMPRESS,
+                totalCount = sources.size,
+                successfulCount = 0,
+                failedCount = sources.size,
+                errors = errors.ifEmpty { listOf("No valid files to compress") },
+                affectedFiles = emptyList()
+            )
+        }
+
+        return BatchOperationResult(
+            action = BatchAction.COMPRESS,
+            totalCount = sources.size,
+            successfulCount = packedCount,
+            failedCount = sources.size - packedCount,
+            errors = errors,
+            affectedFiles = listOf(targetZip)
+        )
+    }
+
+    private fun addToZipRecursive(
+        source: File,
+        entryName: String,
+        targetCanonical: String,
+        seenEntryPaths: MutableSet<String>,
+        zos: java.util.zip.ZipOutputStream
+    ) {
+        val canonical = runCatching { source.canonicalPath }.getOrElse { source.absolutePath }
+        if (canonical == targetCanonical) return
+
+        val normalizedEntry = entryName.replace('\\', '/').trimStart('/')
+        if (source.isDirectory) {
+            val dirEntry = if (normalizedEntry.endsWith("/")) normalizedEntry else "$normalizedEntry/"
+            val children = source.listFiles()?.toList().orEmpty()
+            if (children.isEmpty()) {
+                if (seenEntryPaths.add(dirEntry)) {
+                    zos.putNextEntry(java.util.zip.ZipEntry(dirEntry))
+                    zos.closeEntry()
+                }
+            } else {
+                for (child in children) {
+                    addToZipRecursive(
+                        source = child,
+                        entryName = "$dirEntry${child.name}",
+                        targetCanonical = targetCanonical,
+                        seenEntryPaths = seenEntryPaths,
+                        zos = zos
+                    )
+                }
+            }
+        } else {
+            if (!seenEntryPaths.add(normalizedEntry)) return
+            val entry = java.util.zip.ZipEntry(normalizedEntry).apply {
+                val mod = source.lastModified()
+                if (mod > 0L) time = mod
+            }
+            zos.putNextEntry(entry)
+            source.inputStream().buffered(64 * 1024).use { input ->
+                input.copyTo(zos)
+            }
+            zos.closeEntry()
+        }
     }
 
     private fun copySingleFile(source: File, target: File) {

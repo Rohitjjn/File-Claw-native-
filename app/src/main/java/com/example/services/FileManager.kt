@@ -166,7 +166,7 @@ class FileManager {
         return try {
             when (archiveId(file)) {
                 "7z" -> try {
-                    SevenZFile(file).use { }
+                    SevenZFile.builder().setFile(file).get().use { }
                     false
                 } catch (e: Exception) {
                     looksLikePasswordError(e)
@@ -201,7 +201,9 @@ class FileManager {
                 ArchiveTreeBuilder.build(rootName, entries, limits)
             }
             id == "7z" -> {
-                val sz = if (!password.isNullOrEmpty()) SevenZFile(file, password.toCharArray()) else SevenZFile(file)
+                val builder = SevenZFile.builder().setFile(file)
+                if (!password.isNullOrEmpty()) builder.setPassword(password.toCharArray())
+                val sz = builder.get()
                 sz.use { s ->
                     val entries = generateSequence { s.nextEntry }.map {
                         ArchiveEntryInfo(it.name ?: "", it.isDirectory, it.size)
@@ -299,7 +301,9 @@ class FileManager {
                     ok = true
                 }
                 id == "7z" -> {
-                    val sz = if (!password.isNullOrEmpty()) SevenZFile(file, password.toCharArray()) else SevenZFile(file)
+                    val builder = SevenZFile.builder().setFile(file)
+                    if (!password.isNullOrEmpty()) builder.setPassword(password.toCharArray())
+                    val sz = builder.get()
                     sz.use { s ->
                         var entry = s.nextEntry
                         while (entry != null) {

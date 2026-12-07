@@ -97,9 +97,9 @@ test('overflow menu drops Export modified copy, hides Print on ZIP/archives, and
 
   assert.match(outline, /DocumentOutlineParser/);
   assert.match(outline, /OutlineFilterPill/);
-  assert.match(props, /Alignment\.TopCenter/);
+  assert.match(props, /Alignment\.BottomCenter/);
   assert.match(props, /slideInVertically/);
-  assert.match(props, /MinimalMetricColumn/);
+  assert.match(props, /PropertyKeyValueRow/);
   assert.doesNotMatch(props, /INTEGRITY & CHECKSUMS/);
   assert.match(zip, /summarizeArchive\(zipRoot\)/);
   assert.match(zip, /UnfoldMore/);
@@ -125,5 +125,18 @@ test('DOCX stays light in dark mode with visible status bar icons, dark transiti
   assert.match(mainAct, /NavHost\([\s\S]*?\.background\(MaterialTheme\.colorScheme\.background\)/);
   assert.match(settings, /FlowRow\(/);
   assert.match(realisticIcon, /buildDogEarPagePath/);
+});
+
+test('ZIP preview disables 1-tap focus toggle and renders top summary and item cards in filled orange with white text', () => {
+  const surface = read('app/src/main/java/com/example/ui/preview/viewers/PreviewScreenSurface.kt');
+  const zip = read('app/src/main/java/com/example/ui/preview/viewers/ArchiveAndImagePreviews.kt');
+
+  assert.match(surface, /val isArchivePreview =/);
+  assert.match(surface, /if \(!usesReaderGestures\)[\s\S]*?!isArchivePreview/);
+  assert.match(zip, /val claudeOrange = MaterialTheme\.colorScheme\.primary/);
+  assert.match(zip, /testTag\("zip_summary_card"\)/);
+  assert.match(zip, /color = claudeOrange/);
+  assert.match(zip, /color = if \(node\.isDirectory\) cardOrange else cardOrange\.copy\(alpha = 0\.94f\)/);
+  assert.match(zip, /color = Color\.White/);
 });
 

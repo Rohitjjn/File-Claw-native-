@@ -107,7 +107,7 @@ object TextLoader {
                 explicitName == "UTF-16" -> Charset.forName("UTF-16BE")
                 explicitName == "UTF-32" && detected.charset.name().uppercase().startsWith("UTF-32") -> detected.charset
                 explicitName == "UTF-32" -> Charset.forName("UTF-32BE")
-                else -> explicit ?: detected.charset
+                else -> explicit
             }
             val hadBom = detected.bomLength > 0 && (explicit == null || explicitMatchesDetected)
 

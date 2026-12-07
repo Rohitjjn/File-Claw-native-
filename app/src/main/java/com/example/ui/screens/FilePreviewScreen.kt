@@ -127,6 +127,7 @@ fun FilePreviewScreen(
     var isSearchInDocumentOpen by rememberSaveable { mutableStateOf(false) }
     var inViewerSearchQuery by rememberSaveable { mutableStateOf("") }
     val docxViewerState = com.example.ui.preview.docx.rememberDocxViewerState(activeFile?.path)
+    val pptxViewerState = com.example.ui.preview.pptx.rememberPptxViewerState(activeFile?.path)
     // True when the DOCX renderer fell back to the pure-Kotlin text extractor: the
     // WebView zoom pipeline does not exist there, so dead zoom controls must be hidden.
 
@@ -342,7 +343,7 @@ fun FilePreviewScreen(
         isEditMode = isEditMode, hasUnsavedEdits = hasUnsavedEdits, isSearchInViewerOpen = isSearchInDocumentOpen,
         inViewerSearchQuery = inViewerSearchQuery, onSearchQueryChange = { inViewerSearchQuery = it },
         isLargeTextSearchable = isLargeTextSearchable,
-        isFullTextLoading = isFullTextLoading, docxViewerState = docxViewerState,
+        isFullTextLoading = isFullTextLoading, docxViewerState = docxViewerState, pptxViewerState = pptxViewerState,
         searchFieldFocusRequester = searchFieldFocusRequester, goToNextMatch = goToNextMatch,
         goToPrevMatch = goToPrevMatch, closeInViewerSearch = closeInViewerSearch,
         toggleInViewerSearch = toggleInViewerSearch, handleBack = handleBack, context = context,

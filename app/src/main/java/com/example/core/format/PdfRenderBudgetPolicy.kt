@@ -24,27 +24,25 @@ object PdfRenderBudgetPolicy {
     const val MAX_BUDGET_PIXELS: Long = 24_000_000L
 
     /** Budget used when no heap signal is available at all. */
-    const val DEFAULT_BUDGET_PIXELS: Long = 12_000_000L
+    const val DEFAULT_BUDGET_PIXELS: Long = 8_000_000L
 
     /**
      * Maps device heap signals to a per-page canvas pixel budget (width x height of the
      * backing store, before the 4 bytes-per-pixel RGBA multiplication).
+     * Tuned so 3 resident canvases stay <= 120 MB even on heavy 32+ page PDFs.
      */
     fun budgetPixels(isLowRamDevice: Boolean, memoryClassMb: Int?): Long = when {
-        isLowRamDevice -> 6_000_000L
+        isLowRamDevice -> 4_000_000L
         memoryClassMb == null -> DEFAULT_BUDGET_PIXELS
-        memoryClassMb >= 256 -> 16_000_000L
-        memoryClassMb >= 128 -> 12_000_000L
-        else -> 9_000_000L
+        memoryClassMb >= 256 -> 10_000_000L
+        memoryClassMb >= 128 -> 8_000_000L
+        else -> 6_000_000L
     }
 
     /**
-     * Loop 12: how many pages may keep a rendered canvas at the same time. The Loop 10
-     * budget treated every page as if it were the only resident canvas; with the
-     * ~900px IntersectionObserver prefetch window 3-5 pages can be resident at once,
-     * so a 12M-pixel budget meant 144-192MB of live RGBA buffers — exactly why heavy
-     * PDFs struggled. The reader now keeps at most this many pages rendered and
-     * releases the least-recently-rendered non-visible page first.
+     * Loop 12: how many pages may keep a rendered canvas at the same time. The reader
+     * keeps at most this many pages rendered and releases the least-recently-rendered
+     * non-visible page first.
      */
     const val RESIDENT_PAGE_WINDOW = 3
 
@@ -54,7 +52,7 @@ object PdfRenderBudgetPolicy {
     /**
      * Total RGBA budget across all simultaneously resident page canvases. The reader
      * divides this by [RESIDENT_PAGE_WINDOW] x [BYTES_PER_PIXEL] to recover the
-     * per-page pixel budget, so the Loop 10 device tiers still hold per page while
+     * per-page pixel budget, so the device tiers still hold per page while
      * the aggregate stays bounded on every device.
      */
     fun totalCanvasBytes(isLowRamDevice: Boolean, memoryClassMb: Int?): Long =

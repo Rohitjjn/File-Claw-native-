@@ -65,7 +65,6 @@ fun SettingsScreen(
 
     var cacheRefreshKey by remember { mutableIntStateOf(0) }
     val cacheSize = remember(cacheRefreshKey) { cacheManager.getTotalSize() }
-    val cacheBreakdown = remember(cacheRefreshKey) { cacheManager.getBreakdown() }
 
     var showClearCacheDialog by remember { mutableStateOf(false) }
     var showClearHistoryDialog by remember { mutableStateOf(false) }

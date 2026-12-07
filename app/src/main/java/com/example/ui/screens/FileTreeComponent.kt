@@ -11,6 +11,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -27,7 +29,7 @@ import androidx.compose.ui.unit.sp
 import com.example.core.io.BatchFileOperations
 import com.example.core.security.PathGuard
 import com.example.ui.component.ClaudeCard
-import com.example.ui.component.FileIcon
+import com.example.ui.component.MediaThumbnailOrIcon
 import com.example.viewmodel.MainViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -290,9 +292,12 @@ fun FileTreeComponent(
                                 )
                             }
                         } else {
-                            FileIcon(
+                            MediaThumbnailOrIcon(
+                                name = node.file.name,
+                                path = node.file.absolutePath,
                                 extension = node.file.extension,
-                                size = 28
+                                sizeDp = 28,
+                                cornerRadius = 7.dp
                             )
                         }
 
@@ -396,7 +401,7 @@ fun FileTreeComponent(
                         modifier = Modifier.testTag("batch_move_button")
                     ) {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            Icon(Icons.Outlined.DriveFileMove, contentDescription = "Move", tint = MaterialTheme.colorScheme.primary)
+                            Icon(Icons.AutoMirrored.Outlined.DriveFileMove, contentDescription = "Move", tint = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.height(2.dp))
                             Text("Move", fontSize = 12.sp, color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
                         }
@@ -449,7 +454,7 @@ fun FileTreeComponent(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
                             Icon(
-                                imageVector = if (mode == PendingBatchMode.COPY) Icons.Outlined.ContentCopy else Icons.Outlined.DriveFileMove,
+                                imageVector = if (mode == PendingBatchMode.COPY) Icons.Outlined.ContentCopy else Icons.AutoMirrored.Outlined.DriveFileMove,
                                 contentDescription = null,
                                 tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(24.dp)
@@ -641,7 +646,7 @@ private fun FolderPickerDialog(
                             .padding(vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Icons.Default.ArrowBack, contentDescription = "Go up", modifier = Modifier.size(20.dp))
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Go up", modifier = Modifier.size(20.dp))
                         Spacer(modifier = Modifier.width(8.dp))
                         Text(".. (Parent Folder)", fontWeight = FontWeight.Bold, fontSize = 13.sp)
                     }

@@ -1,8 +1,5 @@
 package com.example.ui.screens
 
-import android.net.Uri
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.*
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
@@ -12,6 +9,8 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
+import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
@@ -31,8 +30,8 @@ import com.example.data.RecentFileEntity
 import com.example.ui.component.ClaudeAppBar
 import com.example.ui.component.ClaudeButton
 import com.example.ui.component.ClaudeCard
-import com.example.ui.component.FileIcon
 import com.example.ui.component.FileExtensionBadge
+import com.example.ui.component.MediaThumbnailOrIcon
 import com.example.ui.component.StaggeredAnimatedItem
 import com.example.ui.component.premiumLoadingPulse
 import com.example.viewmodel.MainViewModel
@@ -44,13 +43,12 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 fun AllFilesScreen(
     viewModel: MainViewModel,
     onBackClick: () -> Unit,
-    onNavigateToPreview: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onNavigateToPreview: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val files by viewModel.recentFilesState.collectAsState()
     val favoritePaths by viewModel.favoritePaths.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
-    val currentFileState by viewModel.currentFileState.collectAsState()
     val loadingFilePathState = viewModel.loadingFilePath.collectAsState()
 
     var isSearchActive by remember { mutableStateOf(false) }
@@ -64,14 +62,6 @@ fun AllFilesScreen(
     // Batch Selection Mode State
     var isBatchMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<Int>()) }
-
-    val pickerLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri: Uri? ->
-        uri?.let {
-            viewModel.importFileFromUri(it)
-        }
-    }
 
     Scaffold(
         topBar = {
@@ -214,7 +204,7 @@ fun AllFilesScreen(
                         }
                         IconButton(onClick = { isGridView = !isGridView }) {
                             Icon(
-                                imageVector = if (isGridView) Icons.Outlined.ViewList else Icons.Outlined.GridView,
+                                imageVector = if (isGridView) Icons.AutoMirrored.Outlined.ViewList else Icons.Outlined.GridView,
                                 contentDescription = "Toggle Grid or List View",
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
@@ -310,7 +300,7 @@ fun AllFilesScreen(
                         ) {
                             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                                 Icon(
-                                    imageVector = if (showFavoritesOnly) Icons.Outlined.StarOutline else Icons.Outlined.LibraryBooks,
+                                    imageVector = if (showFavoritesOnly) Icons.Outlined.StarOutline else Icons.AutoMirrored.Outlined.LibraryBooks,
                                     contentDescription = null,
                                     tint = if (showFavoritesOnly) Color(0xFFE5A93C).copy(alpha = 0.5f) else MaterialTheme.colorScheme.onBackground.copy(alpha = 0.2f),
                                     modifier = Modifier.size(68.dp)
@@ -383,10 +373,13 @@ fun AllFilesScreen(
                                                 contentAlignment = Alignment.Center
                                             ) {
                                                 val isLoading by remember(file.path) { androidx.compose.runtime.derivedStateOf { loadingFilePathState.value == file.path } }
-                                                FileIcon(
+                                                MediaThumbnailOrIcon(
+                                                    name = file.name,
+                                                    path = file.path,
                                                     extension = file.extension,
-                                                    size = 46,
-                                                    isSample = file.isSample,
+                                                    contentUri = file.sourceUri,
+                                                    sizeDp = 46,
+                                                    cornerRadius = 11.dp,
                                                     modifier = Modifier.premiumLoadingPulse(isLoading)
                                                 )
                                             }
@@ -452,10 +445,13 @@ fun AllFilesScreen(
                                     }
 
                                     val isLoading by remember(file.path) { androidx.compose.runtime.derivedStateOf { loadingFilePathState.value == file.path } }
-                                    FileIcon(
+                                    MediaThumbnailOrIcon(
+                                        name = file.name,
+                                        path = file.path,
                                         extension = file.extension,
-                                        size = 44,
-                                        isSample = file.isSample,
+                                        contentUri = file.sourceUri,
+                                        sizeDp = 44,
+                                        cornerRadius = 11.dp,
                                         modifier = Modifier.premiumLoadingPulse(isLoading)
                                     )
                                     Spacer(modifier = Modifier.width(14.dp))

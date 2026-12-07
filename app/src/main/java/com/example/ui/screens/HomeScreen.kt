@@ -18,22 +18,25 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.outlined.ViewList
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Star
-import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.GridView
 import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.RadioButtonUnchecked
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Settings
 import androidx.compose.material.icons.outlined.StarOutline
-import androidx.compose.material.icons.outlined.ViewList
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -42,9 +45,14 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -58,7 +66,14 @@ import com.example.ui.component.ClaudeButton
 import com.example.ui.component.ClaudeCard
 import com.example.ui.component.FileExtensionBadge
 import com.example.ui.component.FileIcon
+import com.example.ui.component.FilePropertiesBottomSheet
+import com.example.ui.component.FilePropertiesOverlayPanel
+import com.example.ui.component.MediaThumbnailOrIcon
+import com.example.ui.component.RecentHistoryOverflowMenu
+import com.example.ui.component.RecentSelectionActionBar
+import com.example.ui.component.RecentSelectionHeaderStrip
 import com.example.ui.component.StaggeredAnimatedItem
+import com.example.ui.component.dismissTextToolbarOnOutsideTap
 import com.example.ui.component.premiumLoadingPulse
 import com.example.ui.theme.ClaudeOnyx
 import com.example.viewmodel.MainViewModel
@@ -69,14 +84,22 @@ import java.util.Calendar
 @Composable
 fun HomeScreen(
     viewModel: MainViewModel,
-    onNavigateToPreview: () -> Unit,
+    @Suppress("UNUSED_PARAMETER") onNavigateToPreview: () -> Unit,
     onNavigateToSettings: () -> Unit,
     onNavigateToAllFiles: () -> Unit,
     onNavigateToSearch: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val coroutineScope = rememberCoroutineScope()
-    val drawerState = rememberDrawerState(initialValue = DrawerValue.Closed)
+    val isFileManagerMaximized by viewModel.isFileManagerMaximized.collectAsState()
+    val fileManagerRouteStack by viewModel.fileManagerRouteStack.collectAsState()
+    val selectedDrawerTab by viewModel.homeDrawerTab.collectAsState()
+    val initialDrawerOpen = remember {
+        viewModel.isHomeDrawerOpen.value && !viewModel.isFileManagerMaximized.value
+    }
+    val drawerState = rememberDrawerState(
+        initialValue = if (initialDrawerOpen) DrawerValue.Open else DrawerValue.Closed
+    )
 
     val files by viewModel.recentFilesState.collectAsState()
     val favoritePaths by viewModel.favoritePaths.collectAsState()
@@ -84,14 +107,27 @@ fun HomeScreen(
     val isInitialized by viewModel.isInitialized.collectAsState()
     val loadingFilePathState = viewModel.loadingFilePath.collectAsState()
     val settings by viewModel.settingsState.collectAsState()
-    val isFileManagerMaximized by viewModel.isFileManagerMaximized.collectAsState()
-    val fileManagerRouteStack by viewModel.fileManagerRouteStack.collectAsState()
 
     var isSearchActive by rememberSaveable { mutableStateOf(false) }
     var isGridView by rememberSaveable { mutableStateOf(false) }
     var showFavoritesOnly by rememberSaveable { mutableStateOf(false) }
-    var selectedDrawerTab by rememberSaveable { mutableIntStateOf(0) }
+    var selectedHomeRecentIds by remember { mutableStateOf(setOf<Int>()) }
+    var homePropertiesFile by remember { mutableStateOf<RecentFileEntity?>(null) }
+    val isHomeSelectionMode = selectedHomeRecentIds.isNotEmpty()
+    val haptic = LocalHapticFeedback.current
     val searchFocusRequester = remember { FocusRequester() }
+    var homeSearchBounds by remember { mutableStateOf<Rect?>(null) }
+
+    LaunchedEffect(drawerState.currentValue, isFileManagerMaximized) {
+        if (!isFileManagerMaximized) {
+            viewModel.setHomeDrawerOpen(drawerState.currentValue == DrawerValue.Open)
+        }
+    }
+
+    LaunchedEffect(files) {
+        val validIds = files.map { it.id }.toSet()
+        selectedHomeRecentIds = selectedHomeRecentIds.intersect(validIds)
+    }
 
     LaunchedEffect(isSearchActive) {
         if (!isSearchActive) {
@@ -121,10 +157,15 @@ fun HomeScreen(
 
     val minimizeToOpenSidebar: () -> Unit = {
         coroutineScope.launch {
-            selectedDrawerTab = 1
+            viewModel.setHomeDrawerTab(1)
+            viewModel.setHomeDrawerOpen(true)
             drawerState.snapTo(DrawerValue.Open)
             viewModel.setFileManagerMaximized(false)
         }
+    }
+
+    BackHandler(enabled = isHomeSelectionMode && !isFileManagerMaximized) {
+        selectedHomeRecentIds = emptySet()
     }
 
     BackHandler(enabled = isFileManagerMaximized) {
@@ -134,6 +175,10 @@ fun HomeScreen(
     BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
+            .dismissTextToolbarOnOutsideTap(
+                protectedBoundsInRoot = homeSearchBounds,
+                enabled = isSearchActive
+            )
             .testTag("home_screen")
     ) {
         val fullWidth = maxWidth
@@ -145,8 +190,9 @@ fun HomeScreen(
             drawerContent = {
                 HomeSidebarDrawer(
                     selectedDrawerTab = selectedDrawerTab,
-                    onSelectDrawerTab = { selectedDrawerTab = it },
+                    onSelectDrawerTab = { viewModel.setHomeDrawerTab(it) },
                     files = files,
+                    favoritePaths = favoritePaths,
                     historyLimit = settings.historyLimit,
                     loadingFilePath = loadingFilePathState.value,
                     onOpenFile = { file ->
@@ -157,7 +203,11 @@ fun HomeScreen(
                             viewModel.openFile(file)
                         }
                     },
+                    onToggleFavorite = { viewModel.toggleFavorite(it) },
                     onRemoveRecent = { viewModel.deleteRecentFile(it) },
+                    onRemoveRecentBatch = { batch ->
+                        viewModel.deleteRecentFilesBatch(batch, deleteFromDisk = false)
+                    },
                     onImportClick = { pickerLauncher.launch(arrayOf("*/*")) },
                     onSearchClick = {
                         coroutineScope.launch {
@@ -172,7 +222,7 @@ fun HomeScreen(
                         }
                     },
                     onMaximizeFileManager = {
-                        selectedDrawerTab = 1
+                        viewModel.setHomeDrawerTab(1)
                         viewModel.setFileManagerMaximized(true)
                     },
                     fileManagerRouteStack = fileManagerRouteStack,
@@ -212,6 +262,7 @@ fun HomeScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .height(42.dp)
+                                    .onGloballyPositioned { homeSearchBounds = it.boundsInRoot() }
                             ) {
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -378,71 +429,88 @@ fun HomeScreen(
                             }
                         }
 
-                        // Section Header + Filter Segmented Pills
+                        // Section Header + Filter Segmented Pills or Selection Strip
                         item(contentType = "RecentFilesHeader") {
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .padding(top = 6.dp)
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.SpaceBetween,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    Text(
-                                        text = "Recent Documents",
-                                        fontFamily = FontFamily.Serif,
-                                        fontSize = 18.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onBackground
+                                if (isHomeSelectionMode) {
+                                    val allSelected = displayedFiles.isNotEmpty() &&
+                                        displayedFiles.all { selectedHomeRecentIds.contains(it.id) }
+                                    RecentSelectionHeaderStrip(
+                                        selectedCount = selectedHomeRecentIds.size,
+                                        allSelected = allSelected,
+                                        onSelectAllToggle = {
+                                            selectedHomeRecentIds = if (allSelected) {
+                                                emptySet()
+                                            } else {
+                                                displayedFiles.map { it.id }.toSet()
+                                            }
+                                        },
+                                        onClearSelection = { selectedHomeRecentIds = emptySet() }
                                     )
+                                } else {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        Text(
+                                            text = "Recent Documents",
+                                            fontFamily = FontFamily.Serif,
+                                            fontSize = 18.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = MaterialTheme.colorScheme.onBackground
+                                        )
 
-                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                        IconButton(
-                                            onClick = { isGridView = !isGridView },
-                                            modifier = Modifier.size(40.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isGridView) Icons.Outlined.ViewList else Icons.Outlined.GridView,
-                                                contentDescription = "Toggle Grid or List View",
-                                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        Spacer(modifier = Modifier.width(2.dp))
-                                        TextButton(
-                                            onClick = onNavigateToAllFiles,
-                                            contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
-                                            modifier = Modifier.testTag("view_all_button")
-                                        ) {
-                                            Text(
-                                                text = "View all",
-                                                fontSize = 13.5.sp,
-                                                fontWeight = FontWeight.SemiBold,
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            IconButton(
+                                                onClick = { isGridView = !isGridView },
+                                                modifier = Modifier.size(40.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isGridView) Icons.AutoMirrored.Outlined.ViewList else Icons.Outlined.GridView,
+                                                    contentDescription = "Toggle Grid or List View",
+                                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(2.dp))
+                                            TextButton(
+                                                onClick = onNavigateToAllFiles,
+                                                contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+                                                modifier = Modifier.testTag("view_all_button")
+                                            ) {
+                                                Text(
+                                                    text = "View all",
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
                                         }
                                     }
-                                }
 
-                                Spacer(modifier = Modifier.height(6.dp))
+                                    Spacer(modifier = Modifier.height(6.dp))
 
-                                Row(
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    HomeFilterChip(
-                                        selected = !showFavoritesOnly,
-                                        label = "All · ${files.size}",
-                                        onClick = { showFavoritesOnly = false }
-                                    )
-                                    HomeFilterChip(
-                                        selected = showFavoritesOnly,
-                                        label = "★ Favorites · $favCount",
-                                        accentGold = true,
-                                        onClick = { showFavoritesOnly = true }
-                                    )
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        HomeFilterChip(
+                                            selected = !showFavoritesOnly,
+                                            label = "All · ${files.size}",
+                                            onClick = { showFavoritesOnly = false }
+                                        )
+                                        HomeFilterChip(
+                                            selected = showFavoritesOnly,
+                                            label = "★ Favorites · $favCount",
+                                            accentGold = true,
+                                            onClick = { showFavoritesOnly = true }
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -471,7 +539,7 @@ fun HomeScreen(
                                         )
                                         Spacer(modifier = Modifier.height(4.dp))
                                         Text(
-                                            text = "Tap the star on any document to keep it pinned here.",
+                                            text = "Tap the 3-dot menu on any document to mark it as favourite.",
                                             fontSize = 12.5.sp,
                                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
                                             textAlign = TextAlign.Center
@@ -493,28 +561,108 @@ fun HomeScreen(
                                     ) {
                                         for (file in rowFiles) {
                                             val isFav = favoritePaths.contains(file.path)
+                                            val isSelected = selectedHomeRecentIds.contains(file.id)
                                             val isLoading by remember(file.path) {
                                                 derivedStateOf { loadingFilePathState.value == file.path }
                                             }
+                                            var menuExpanded by remember(file.id) { mutableStateOf(false) }
+                                            val toggleThisSelection = {
+                                                selectedHomeRecentIds = if (isSelected) {
+                                                    selectedHomeRecentIds - file.id
+                                                } else {
+                                                    selectedHomeRecentIds + file.id
+                                                }
+                                            }
                                             Box(modifier = Modifier.weight(1f)) {
-                                                ClaudeCard(onClick = { viewModel.openFile(file) }) {
-                                                    Column(modifier = Modifier.fillMaxWidth()) {
+                                                @OptIn(ExperimentalFoundationApi::class)
+                                                Surface(
+                                                    shape = RoundedCornerShape(16.dp),
+                                                    color = if (isSelected) {
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                                                    } else {
+                                                        MaterialTheme.colorScheme.surface
+                                                    },
+                                                    border = BorderStroke(
+                                                        width = if (isSelected) 1.5.dp else 1.dp,
+                                                        color = if (isSelected) {
+                                                            MaterialTheme.colorScheme.primary
+                                                        } else {
+                                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                                                        }
+                                                    ),
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .clip(RoundedCornerShape(16.dp))
+                                                        .combinedClickable(
+                                                            onClick = {
+                                                                if (isHomeSelectionMode) toggleThisSelection()
+                                                                else viewModel.openFile(file)
+                                                            },
+                                                            onLongClick = {
+                                                                runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                                                selectedHomeRecentIds = selectedHomeRecentIds + file.id
+                                                            }
+                                                        )
+                                                ) {
+                                                    Column(
+                                                        modifier = Modifier
+                                                            .fillMaxWidth()
+                                                            .padding(start = 14.dp, end = 8.dp, top = 12.dp, bottom = 14.dp)
+                                                    ) {
                                                         Row(
                                                             modifier = Modifier.fillMaxWidth(),
                                                             horizontalArrangement = Arrangement.SpaceBetween,
                                                             verticalAlignment = Alignment.CenterVertically
                                                         ) {
-                                                            FileExtensionBadge(extension = file.extension)
-                                                            IconButton(
-                                                                onClick = { viewModel.toggleFavorite(file.path) },
-                                                                modifier = Modifier.size(36.dp)
+                                                            Row(
+                                                                verticalAlignment = Alignment.CenterVertically,
+                                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
                                                             ) {
+                                                                FileExtensionBadge(extension = file.extension)
+                                                                if (isFav) {
+                                                                    Icon(
+                                                                        imageVector = Icons.Filled.Star,
+                                                                        contentDescription = "Favourite",
+                                                                        tint = Color(0xFFE5A93C),
+                                                                        modifier = Modifier.size(13.dp)
+                                                                    )
+                                                                }
+                                                            }
+                                                            if (isHomeSelectionMode) {
                                                                 Icon(
-                                                                    imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                                                                    contentDescription = "Toggle favorite",
-                                                                    tint = if (isFav) Color(0xFFE5A93C) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
-                                                                    modifier = Modifier.size(18.dp)
+                                                                    imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                                                    contentDescription = if (isSelected) "Selected" else "Not selected",
+                                                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                                                                    modifier = Modifier
+                                                                        .padding(6.dp)
+                                                                        .size(20.dp)
                                                                 )
+                                                            } else {
+                                                                Box {
+                                                                    IconButton(
+                                                                        onClick = { menuExpanded = true },
+                                                                        modifier = Modifier
+                                                                            .size(36.dp)
+                                                                            .testTag("home_recent_more_${file.id}")
+                                                                    ) {
+                                                                        Icon(
+                                                                            imageVector = Icons.Default.MoreVert,
+                                                                            contentDescription = "More options",
+                                                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                                                                            modifier = Modifier.size(18.dp)
+                                                                        )
+                                                                    }
+                                                                    RecentHistoryOverflowMenu(
+                                                                        expanded = menuExpanded,
+                                                                        isFavorite = isFav,
+                                                                        isSelected = isSelected,
+                                                                        onDismiss = { menuExpanded = false },
+                                                                        onSelect = { toggleThisSelection() },
+                                                                        onToggleFavorite = { viewModel.toggleFavorite(file.path) },
+                                                                        onProperties = { homePropertiesFile = file },
+                                                                        onRemoveFromHistory = { viewModel.deleteRecentFile(file) }
+                                                                    )
+                                                                }
                                                             }
                                                         }
                                                         Spacer(modifier = Modifier.height(6.dp))
@@ -522,10 +670,13 @@ fun HomeScreen(
                                                             modifier = Modifier.fillMaxWidth(),
                                                             contentAlignment = Alignment.Center
                                                         ) {
-                                                            FileIcon(
+                                                            MediaThumbnailOrIcon(
+                                                                name = file.name,
+                                                                path = file.path,
                                                                 extension = file.extension,
-                                                                size = 50,
-                                                                isSample = file.isSample,
+                                                                contentUri = file.sourceUri,
+                                                                sizeDp = 50,
+                                                                cornerRadius = 12.dp,
                                                                 modifier = Modifier.premiumLoadingPulse(isLoading)
                                                             )
                                                         }
@@ -536,7 +687,8 @@ fun HomeScreen(
                                                             fontWeight = FontWeight.SemiBold,
                                                             color = MaterialTheme.colorScheme.onSurface,
                                                             maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.padding(end = 6.dp)
                                                         )
                                                         Spacer(modifier = Modifier.height(2.dp))
                                                         val formattedSize = remember(file.size) { formatFileSize(file.size) }
@@ -546,7 +698,8 @@ fun HomeScreen(
                                                             fontSize = 11.5.sp,
                                                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
                                                             maxLines = 1,
-                                                            overflow = TextOverflow.Ellipsis
+                                                            overflow = TextOverflow.Ellipsis,
+                                                            modifier = Modifier.padding(end = 6.dp)
                                                         )
                                                     }
                                                 }
@@ -565,31 +718,88 @@ fun HomeScreen(
                                 contentType = { _, _ -> "RecentFile" }
                             ) { fileIndex, file ->
                                 val isFav = favoritePaths.contains(file.path)
+                                val isSelected = selectedHomeRecentIds.contains(file.id)
                                 val isLoading by remember(file.path) {
                                     derivedStateOf { loadingFilePathState.value == file.path }
                                 }
+                                var menuExpanded by remember(file.id) { mutableStateOf(false) }
+                                val toggleThisSelection = {
+                                    selectedHomeRecentIds = if (isSelected) {
+                                        selectedHomeRecentIds - file.id
+                                    } else {
+                                        selectedHomeRecentIds + file.id
+                                    }
+                                }
                                 StaggeredAnimatedItem(index = fileIndex) {
-                                    ClaudeCard(onClick = { viewModel.openFile(file) }) {
+                                    @OptIn(ExperimentalFoundationApi::class)
+                                    Surface(
+                                        shape = RoundedCornerShape(16.dp),
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                                        } else {
+                                            MaterialTheme.colorScheme.surface
+                                        },
+                                        border = BorderStroke(
+                                            width = if (isSelected) 1.5.dp else 1.dp,
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+                                            }
+                                        ),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .combinedClickable(
+                                                onClick = {
+                                                    if (isHomeSelectionMode) toggleThisSelection()
+                                                    else viewModel.openFile(file)
+                                                },
+                                                onLongClick = {
+                                                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                                    selectedHomeRecentIds = selectedHomeRecentIds + file.id
+                                                }
+                                            )
+                                    ) {
                                         Row(
-                                            modifier = Modifier.fillMaxWidth(),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
                                             verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(14.dp)
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
                                         ) {
-                                            FileIcon(
+                                            MediaThumbnailOrIcon(
+                                                name = file.name,
+                                                path = file.path,
                                                 extension = file.extension,
-                                                size = 44,
-                                                isSample = file.isSample,
+                                                contentUri = file.sourceUri,
+                                                sizeDp = 44,
+                                                cornerRadius = 11.dp,
                                                 modifier = Modifier.premiumLoadingPulse(isLoading)
                                             )
                                             Column(modifier = Modifier.weight(1f)) {
-                                                Text(
-                                                    text = file.name,
-                                                    fontSize = 15.sp,
-                                                    fontWeight = FontWeight.SemiBold,
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    Text(
+                                                        text = file.name,
+                                                        fontSize = 15.sp,
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                        modifier = Modifier.weight(1f, fill = false)
+                                                    )
+                                                    if (isFav) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Star,
+                                                            contentDescription = "Favourite",
+                                                            tint = Color(0xFFE5A93C),
+                                                            modifier = Modifier.size(14.dp)
+                                                        )
+                                                    }
+                                                }
                                                 Spacer(modifier = Modifier.height(4.dp))
                                                 val formattedSize = remember(file.size) { formatFileSize(file.size) }
                                                 val formattedTime = remember(file.lastOpened) { formatElapsedTime(file.lastOpened) }
@@ -607,24 +817,44 @@ fun HomeScreen(
                                                     )
                                                 }
                                             }
-                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                            if (isHomeSelectionMode) {
                                                 IconButton(
-                                                    onClick = { viewModel.toggleFavorite(file.path) },
+                                                    onClick = toggleThisSelection,
                                                     modifier = Modifier.size(40.dp)
                                                 ) {
                                                     Icon(
-                                                        imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                                                        contentDescription = "Toggle favorite",
-                                                        tint = if (isFav) Color(0xFFE5A93C) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
-                                                        modifier = Modifier.size(20.dp)
+                                                        imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                                        contentDescription = if (isSelected) "Selected" else "Not selected",
+                                                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                                                        modifier = Modifier.size(21.dp)
                                                     )
                                                 }
-                                                Icon(
-                                                    imageVector = Icons.Default.ChevronRight,
-                                                    contentDescription = "Open Preview",
-                                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.32f),
-                                                    modifier = Modifier.size(20.dp)
-                                                )
+                                            } else {
+                                                Box {
+                                                    IconButton(
+                                                        onClick = { menuExpanded = true },
+                                                        modifier = Modifier
+                                                            .size(40.dp)
+                                                            .testTag("home_recent_more_${file.id}")
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Default.MoreVert,
+                                                            contentDescription = "More options",
+                                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    }
+                                                    RecentHistoryOverflowMenu(
+                                                        expanded = menuExpanded,
+                                                        isFavorite = isFav,
+                                                        isSelected = isSelected,
+                                                        onDismiss = { menuExpanded = false },
+                                                        onSelect = { toggleThisSelection() },
+                                                        onToggleFavorite = { viewModel.toggleFavorite(file.path) },
+                                                        onProperties = { homePropertiesFile = file },
+                                                        onRemoveFromHistory = { viewModel.deleteRecentFile(file) }
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -633,23 +863,59 @@ fun HomeScreen(
                         }
                     }
 
-                    // Bottom primary pill CTA
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .navigationBarsPadding()
-                            .padding(bottom = 20.dp)
-                    ) {
-                        ClaudeButton(
-                            text = "Open New File",
-                            onClick = { pickerLauncher.launch(arrayOf("*/*")) },
-                            icon = Icons.Default.Add,
-                            testTag = "open_new_file_button"
+                    if (isHomeSelectionMode) {
+                        val selectedEntities = remember(files, selectedHomeRecentIds) {
+                            files.filter { selectedHomeRecentIds.contains(it.id) }
+                        }
+                        val allFav = selectedEntities.isNotEmpty() && selectedEntities.all { favoritePaths.contains(it.path) }
+                        RecentSelectionActionBar(
+                            selectedCount = selectedEntities.size,
+                            allFavorites = allFav,
+                            canShowProperties = selectedEntities.size == 1,
+                            onToggleFavorites = {
+                                if (allFav) {
+                                    selectedEntities.forEach { viewModel.toggleFavorite(it.path) }
+                                } else {
+                                    selectedEntities.filterNot { favoritePaths.contains(it.path) }
+                                        .forEach { viewModel.toggleFavorite(it.path) }
+                                }
+                                selectedHomeRecentIds = emptySet()
+                            },
+                            onShowProperties = {
+                                selectedEntities.firstOrNull()?.let { homePropertiesFile = it }
+                            },
+                            onRemoveSelected = {
+                                viewModel.deleteRecentFilesBatch(selectedEntities, deleteFromDisk = false)
+                                selectedHomeRecentIds = emptySet()
+                            },
+                            modifier = Modifier.align(Alignment.BottomCenter)
                         )
+                    } else {
+                        // Bottom primary pill CTA
+                        Box(
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                                .padding(bottom = 20.dp)
+                        ) {
+                            ClaudeButton(
+                                text = "Open New File",
+                                onClick = { pickerLauncher.launch(arrayOf("*/*")) },
+                                icon = Icons.Default.Add,
+                                testTag = "open_new_file_button"
+                            )
+                        }
                     }
                 }
             }
         }
+        }
+
+        homePropertiesFile?.let { entity ->
+            FilePropertiesBottomSheet(
+                fileEntity = entity,
+                onDismissRequest = { homePropertiesFile = null }
+            )
         }
 
         if (maxProgress > 0.005f) {
@@ -688,10 +954,13 @@ private fun HomeSidebarDrawer(
     selectedDrawerTab: Int,
     onSelectDrawerTab: (Int) -> Unit,
     files: List<RecentFileEntity>,
+    favoritePaths: Set<String>,
     historyLimit: Int,
     loadingFilePath: String?,
     onOpenFile: (RecentFileEntity) -> Unit,
+    onToggleFavorite: (String) -> Unit,
     onRemoveRecent: (RecentFileEntity) -> Unit,
+    onRemoveRecentBatch: (List<RecentFileEntity>) -> Unit,
     onImportClick: () -> Unit,
     onSearchClick: () -> Unit,
     onSettingsClick: () -> Unit,
@@ -699,248 +968,450 @@ private fun HomeSidebarDrawer(
     fileManagerRouteStack: List<com.example.ui.filemanager.FileManagerRoute>,
     onFileManagerRouteStackChange: (List<com.example.ui.filemanager.FileManagerRoute>) -> Unit
 ) {
+    var selectedSidebarIds by remember { mutableStateOf(setOf<Int>()) }
+    var drawerPropertiesFile by remember { mutableStateOf<RecentFileEntity?>(null) }
+    val isDrawerSelectionMode = selectedSidebarIds.isNotEmpty()
+    val haptic = LocalHapticFeedback.current
+
+    LaunchedEffect(files, selectedDrawerTab) {
+        if (selectedDrawerTab != 0) {
+            selectedSidebarIds = emptySet()
+            drawerPropertiesFile = null
+        } else {
+            val validIds = files.map { it.id }.toSet()
+            selectedSidebarIds = selectedSidebarIds.intersect(validIds)
+        }
+    }
+
+    BackHandler(enabled = selectedDrawerTab == 0 && (isDrawerSelectionMode || drawerPropertiesFile != null)) {
+        when {
+            drawerPropertiesFile != null -> drawerPropertiesFile = null
+            isDrawerSelectionMode -> selectedSidebarIds = emptySet()
+        }
+    }
 
     ModalDrawerSheet(
         drawerContainerColor = MaterialTheme.colorScheme.surface,
         drawerContentColor = MaterialTheme.colorScheme.onSurface,
         modifier = Modifier.width(316.dp)
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxHeight()
-                .statusBarsPadding()
-                .navigationBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp)
-        ) {
-            // Drawer Brand Header
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
             ) {
-                Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(40.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
+                // Drawer Brand Header
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(40.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Default.Description,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(22.dp)
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column {
+                            Text(
+                                text = "Files Claw",
+                                fontFamily = FontFamily.Serif,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = "Local workspace",
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                            )
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        IconButton(onClick = onSearchClick, modifier = Modifier.size(40.dp)) {
                             Icon(
-                                imageVector = Icons.Default.Description,
-                                contentDescription = null,
-                                tint = Color.White,
+                                imageVector = Icons.Outlined.Search,
+                                contentDescription = "Search Files",
+                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
+                        IconButton(onClick = onImportClick, modifier = Modifier.size(40.dp)) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Import File",
+                                tint = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.size(22.dp)
                             )
                         }
                     }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = "Files Claw",
-                            fontFamily = FontFamily.Serif,
-                            fontSize = 19.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = "Local workspace",
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-                        )
-                    }
                 }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onSearchClick, modifier = Modifier.size(40.dp)) {
-                        Icon(
-                            imageVector = Icons.Outlined.Search,
-                            contentDescription = "Search Files",
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
-                    IconButton(onClick = onImportClick, modifier = Modifier.size(40.dp)) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Import File",
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                }
-            }
+                Spacer(modifier = Modifier.height(14.dp))
 
-            Spacer(modifier = Modifier.height(14.dp))
-
-            // Claude-style Segmented Pill Switcher
-            Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                // Claude-style Segmented Pill Switcher
+                Surface(
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    listOf("Recent", "File System").forEachIndexed { index, label ->
-                        val selected = selectedDrawerTab == index
-                        Surface(
-                            onClick = { onSelectDrawerTab(index) },
-                            shape = RoundedCornerShape(9.dp),
-                            color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
-                            shadowElevation = if (selected) 1.dp else 0.dp,
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf("Recent", "File System").forEachIndexed { index, label ->
+                            val selected = selectedDrawerTab == index
+                            Surface(
+                                onClick = { onSelectDrawerTab(index) },
+                                shape = RoundedCornerShape(9.dp),
+                                color = if (selected) MaterialTheme.colorScheme.surface else Color.Transparent,
+                                shadowElevation = if (selected) 1.dp else 0.dp,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Text(
+                                        text = label,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                        color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                if (selectedDrawerTab == 0) {
+                    val drawerFiles by remember(files, historyLimit) {
+                        derivedStateOf { files.take(historyLimit) }
+                    }
+                    if (isDrawerSelectionMode) {
+                        val allSelected = drawerFiles.isNotEmpty() &&
+                            drawerFiles.all { selectedSidebarIds.contains(it.id) }
+                        RecentSelectionHeaderStrip(
+                            selectedCount = selectedSidebarIds.size,
+                            allSelected = allSelected,
+                            onSelectAllToggle = {
+                                selectedSidebarIds = if (allSelected) {
+                                    emptySet()
+                                } else {
+                                    drawerFiles.map { it.id }.toSet()
+                                }
+                            },
+                            onClearSelection = { selectedSidebarIds = emptySet() },
+                            modifier = Modifier.padding(bottom = 8.dp)
+                        )
+                    } else if (drawerFiles.isNotEmpty()) {
+                        val favTotal = remember(drawerFiles, favoritePaths) {
+                            drawerFiles.count { favoritePaths.contains(it.path) }
+                        }
+                        Row(
                             modifier = Modifier
-                                .weight(1f)
-                                .height(36.dp)
+                                .fillMaxWidth()
+                                .padding(horizontal = 2.dp, vertical = 4.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Text(
+                                text = "OPENED HISTORY",
+                                fontSize = 10.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                letterSpacing = 0.8.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.48f)
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                            ) {
                                 Text(
-                                    text = label,
-                                    fontSize = 12.5.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
+                                    text = if (favTotal > 0) "${drawerFiles.size} · ★ $favTotal" else "${drawerFiles.size} files",
+                                    fontSize = 10.5.sp,
+                                    fontWeight = FontWeight.Medium,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                                 )
                             }
                         }
                     }
-                }
-            }
 
-            Spacer(modifier = Modifier.height(12.dp))
-
-            if (selectedDrawerTab == 0) {
-                val drawerFiles by remember(files, historyLimit) {
-                    derivedStateOf { files.take(historyLimit) }
-                }
-                LazyColumn(
-                    state = rememberLazyListState(),
-                    modifier = Modifier.weight(1f),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    items(drawerFiles, key = { it.id }, contentType = { "DrawerFile" }) { file ->
-                        val isLoading = loadingFilePath == file.path
-                        Surface(
-                            onClick = { onOpenFile(file) },
-                            shape = RoundedCornerShape(12.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
-                            modifier = Modifier.fillMaxWidth()
+                    Box(modifier = Modifier.weight(1f)) {
+                        LazyColumn(
+                            state = rememberLazyListState(),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(bottom = if (isDrawerSelectionMode) 76.dp else 4.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                FileIcon(
-                                    extension = file.extension,
-                                    size = 34,
-                                    isSample = file.isSample,
-                                    modifier = Modifier.premiumLoadingPulse(isLoading)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Column(modifier = Modifier.weight(1f)) {
-                                    Text(
-                                        text = file.name,
-                                        fontSize = 13.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                    val elapsedText = remember(file.lastOpened) { formatElapsedTime(file.lastOpened) }
-                                    val sizeText = remember(file.size) { formatFileSize(file.size) }
-                                    Text(
-                                        text = "${file.extension.uppercase().ifEmpty { "FILE" }} · $sizeText · $elapsedText",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
+                            items(drawerFiles, key = { it.id }, contentType = { "DrawerFile" }) { file ->
+                                val isLoading = loadingFilePath == file.path
+                                val isFav = favoritePaths.contains(file.path)
+                                val isSelected = selectedSidebarIds.contains(file.id)
+                                var menuExpanded by remember(file.id) { mutableStateOf(false) }
+                                val toggleDrawerSelection = {
+                                    selectedSidebarIds = if (isSelected) {
+                                        selectedSidebarIds - file.id
+                                    } else {
+                                        selectedSidebarIds + file.id
+                                    }
                                 }
-                                IconButton(
-                                    onClick = { onRemoveRecent(file) },
-                                    modifier = Modifier.size(36.dp)
+
+                                @OptIn(ExperimentalFoundationApi::class)
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+                                    } else {
+                                        MaterialTheme.colorScheme.background.copy(alpha = 0.72f)
+                                    },
+                                    border = BorderStroke(
+                                        width = if (isSelected) 1.4.dp else 1.dp,
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                        }
+                                    ),
+                                    shadowElevation = if (isSelected) 1.dp else 0.dp,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .combinedClickable(
+                                            onClick = {
+                                                if (isDrawerSelectionMode) toggleDrawerSelection()
+                                                else onOpenFile(file)
+                                            },
+                                            onLongClick = {
+                                                runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                                selectedSidebarIds = selectedSidebarIds + file.id
+                                            }
+                                        )
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Close,
-                                        contentDescription = "Remove from history",
-                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f),
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 10.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        MediaThumbnailOrIcon(
+                                            name = file.name,
+                                            path = file.path,
+                                            extension = file.extension,
+                                            contentUri = file.sourceUri,
+                                            sizeDp = 38,
+                                            cornerRadius = 10.dp,
+                                            modifier = Modifier.premiumLoadingPulse(isLoading)
+                                        )
+                                        Spacer(modifier = Modifier.width(10.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = file.name,
+                                                    fontSize = 13.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f, fill = false)
+                                                )
+                                                if (isFav) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.Star,
+                                                        contentDescription = "Favourite",
+                                                        tint = Color(0xFFE5A93C),
+                                                        modifier = Modifier.size(12.dp)
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.height(3.dp))
+                                            val elapsedText = remember(file.lastOpened) { formatElapsedTime(file.lastOpened) }
+                                            val sizeText = remember(file.size) { formatFileSize(file.size) }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                            ) {
+                                                FileExtensionBadge(extension = file.extension.ifEmpty { "file" })
+                                                Text(
+                                                    text = "$sizeText · $elapsedText",
+                                                    fontSize = 10.5.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
+                                        }
+                                        if (isDrawerSelectionMode) {
+                                            IconButton(
+                                                onClick = toggleDrawerSelection,
+                                                modifier = Modifier.size(36.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
+                                                    contentDescription = if (isSelected) "Selected" else "Not selected",
+                                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                            }
+                                        } else {
+                                            Box {
+                                                IconButton(
+                                                    onClick = { menuExpanded = true },
+                                                    modifier = Modifier
+                                                        .size(36.dp)
+                                                        .testTag("drawer_recent_more_${file.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = Icons.Default.MoreVert,
+                                                        contentDescription = "More options",
+                                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                                                        modifier = Modifier.size(17.dp)
+                                                    )
+                                                }
+                                                RecentHistoryOverflowMenu(
+                                                    expanded = menuExpanded,
+                                                    isFavorite = isFav,
+                                                    isSelected = isSelected,
+                                                    onDismiss = { menuExpanded = false },
+                                                    onSelect = { toggleDrawerSelection() },
+                                                    onToggleFavorite = { onToggleFavorite(file.path) },
+                                                    onProperties = { drawerPropertiesFile = file },
+                                                    onRemoveFromHistory = { onRemoveRecent(file) }
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            if (files.isEmpty()) {
+                                item {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(24.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = "No recent files yet",
+                                            fontSize = 13.sp,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                                        )
+                                    }
                                 }
                             }
                         }
-                    }
 
-                    if (files.isEmpty()) {
-                        item {
-                            Box(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(24.dp),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text(
-                                    text = "No recent files yet",
-                                    fontSize = 13.sp,
-                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                                )
+                        if (isDrawerSelectionMode) {
+                            val selectedEntities = remember(drawerFiles, selectedSidebarIds) {
+                                drawerFiles.filter { selectedSidebarIds.contains(it.id) }
                             }
+                            val allFav = selectedEntities.isNotEmpty() &&
+                                selectedEntities.all { favoritePaths.contains(it.path) }
+                            RecentSelectionActionBar(
+                                selectedCount = selectedEntities.size,
+                                allFavorites = allFav,
+                                canShowProperties = selectedEntities.size == 1,
+                                onToggleFavorites = {
+                                    if (allFav) {
+                                        selectedEntities.forEach { onToggleFavorite(it.path) }
+                                    } else {
+                                        selectedEntities.filterNot { favoritePaths.contains(it.path) }
+                                            .forEach { onToggleFavorite(it.path) }
+                                    }
+                                    selectedSidebarIds = emptySet()
+                                },
+                                onShowProperties = {
+                                    selectedEntities.firstOrNull()?.let { drawerPropertiesFile = it }
+                                },
+                                onRemoveSelected = {
+                                    onRemoveRecentBatch(selectedEntities)
+                                    selectedSidebarIds = emptySet()
+                                },
+                                applyNavPadding = false,
+                                modifier = Modifier.align(Alignment.BottomCenter)
+                            )
                         }
                     }
-                }
-            } else {
-                com.example.ui.filemanager.FileManagerWorkspace(
-                    routeStack = fileManagerRouteStack,
-                    onRouteStackChange = onFileManagerRouteStackChange,
-                    isMaximized = false,
-                    onToggleMaximize = onMaximizeFileManager,
-                    onOpenFileEntity = { entity -> onOpenFile(entity) },
-                    modifier = Modifier.weight(1f)
-                )
-            }
-
-            if (selectedDrawerTab == 0) {
-                HorizontalDivider(
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
-                    modifier = Modifier.padding(vertical = 10.dp)
-                )
-
-                // Clean Footer Row with Settings shortcut (only shown on Recent tab)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onSettingsClick)
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Outlined.Settings,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text(
-                            text = "Settings",
-                            fontSize = 13.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                    }
-                    Text(
-                        text = "v1.4.0",
-                        fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                } else {
+                    com.example.ui.filemanager.FileManagerWorkspace(
+                        routeStack = fileManagerRouteStack,
+                        onRouteStackChange = onFileManagerRouteStackChange,
+                        isMaximized = false,
+                        onToggleMaximize = onMaximizeFileManager,
+                        onOpenFileEntity = { entity -> onOpenFile(entity) },
+                        modifier = Modifier.weight(1f)
                     )
                 }
+
+                if (selectedDrawerTab == 0) {
+                    HorizontalDivider(
+                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                        modifier = Modifier.padding(vertical = 10.dp)
+                    )
+
+                    // Clean Footer Row with Settings shortcut (only shown on Recent tab)
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable(onClick = onSettingsClick)
+                            .padding(horizontal = 8.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                imageVector = Icons.Outlined.Settings,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text(
+                                text = "Settings",
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Medium,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                        Text(
+                            text = "v1.4.0",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                        )
+                    }
+                }
+            }
+
+            drawerPropertiesFile?.let { entity ->
+                FilePropertiesOverlayPanel(
+                    fileEntity = entity,
+                    onDismissRequest = { drawerPropertiesFile = null },
+                    applyNavigationBarsPadding = true,
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                )
             }
         }
     }

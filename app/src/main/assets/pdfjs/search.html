@@ -152,17 +152,12 @@
     // budget is derived from it so aggregate canvas memory stays bounded. A fixed
     // per-page number ignored that 3-5 pages are resident at once inside the
     // IntersectionObserver prefetch window — the main reason heavy PDFs struggled.
-    let pagePixelBudget = 12.0e6;
-    // Loop 10 raised this from 6 to 8 with the device-tiered budget; Loop 14 keeps 8.
+    let pagePixelBudget = 8.0e6;
     const maxRenderRatio = 8;
-    // Mirrors PdfRenderBudgetPolicy.RESIDENT_PAGE_WINDOW / BYTES_PER_PIXEL.
     const residentPageWindow = 3;
     const bytesPerPixel = 4;
     const minPagePixelBudget = 4.0e6;
     const maxPagePixelBudget = 24.0e6;
-    // Mirrors PdfCanvasDimensionPolicy: exceeding these limits makes Chromium silently
-    // ignore all draw commands (permanently blank canvas), so oversized pages are
-    // downsampled below ratio 1 instead of rendering blank.
     const maxCanvasDimensionPx = 8192;
     const minRenderRatio = 0.05;
     let renderScaleHint = 1;
@@ -174,10 +169,7 @@
     let activeRangeTransport = null;
     let passwordUpdater = null;
     let indexedPages = new Map();
-    // Loop 12 (Bug C): bounded retention for extracted page text. Keeping every
-    // searched page's full text + piece geometry alive duplicated the document in
-    // memory for the lifetime of the viewer.
-    const indexedPageLimit = 128;
+    const indexedPageLimit = 64;
     const indexedLruOrder = [];
     let pageRecords = [];
     let searchMatches = [];
@@ -191,6 +183,10 @@
     let scrollListenerAttached = false;
     let scrollReportFrame = 0;
     let isResizingLayout = false;
+    const renderQueue = [];
+    let isQueueDraining = false;
+    let lastReportedProgress = -1;
+    let lastReportedProgressPage = -1;
 
     function getPdfScroller() {
       return document.getElementById('pdf-scroller') || document.scrollingElement || document.documentElement || document.body;
@@ -429,7 +425,9 @@
     function renderPixelRatio(record) {
       const width = Math.max(1, record.viewport.width);
       const height = Math.max(1, record.viewport.height);
-      const desired = (window.devicePixelRatio || 1) * Math.max(1, renderScaleHint);
+      const dpr = window.devicePixelRatio || 1;
+      const baseDpr = renderScaleHint <= 1.05 ? Math.min(dpr, 2.25) : dpr;
+      const desired = baseDpr * Math.max(1, renderScaleHint);
       const areaCap = Math.sqrt(pagePixelBudget / (width * height));
       const dimensionCap = maxCanvasDimensionPx / Math.max(width, height);
       return Math.max(minRenderRatio, Math.min(desired, maxRenderRatio, areaCap, dimensionCap));
@@ -480,38 +478,78 @@
       record.renderFailed = false;
     }
 
+    function yieldToUiFrame() {
+      return new Promise(function (resolve) { setTimeout(resolve, 0); });
+    }
+
+    function enqueueRender(record, forceOnce) {
+      if (!record || record.disposed || record.rendered || record.renderFailed || !record.viewport) return;
+      if (forceOnce) record.forceRenderOnce = true;
+      if (!record.queued) {
+        record.queued = true;
+        renderQueue.push(record);
+      }
+      if (!isQueueDraining) {
+        drainRenderQueue();
+      }
+    }
+
+    async function drainRenderQueue() {
+      if (isQueueDraining) return;
+      isQueueDraining = true;
+      try {
+        while (renderQueue.length > 0) {
+          renderQueue.sort(function (a, b) {
+            const visA = a.visible ? 0 : 1;
+            const visB = b.visible ? 0 : 1;
+            if (visA !== visB) return visA - visB;
+            return Math.abs(a.pageNumber - Math.max(1, currentPage)) -
+              Math.abs(b.pageNumber - Math.max(1, currentPage));
+          });
+          const record = renderQueue.shift();
+          if (!record) continue;
+          record.queued = false;
+          if (record.disposed || record.rendered || record.renderFailed || !record.viewport) continue;
+          if (!record.visible && !record.forceRenderOnce) continue;
+          record.forceRenderOnce = false;
+          await renderRecordNow(record);
+          await yieldToUiFrame();
+        }
+      } finally {
+        isQueueDraining = false;
+        if (renderQueue.length > 0) {
+          drainRenderQueue();
+        }
+      }
+    }
+
     function retryPage(pageNumber) {
       const record = pageRecords[pageNumber - 1];
       if (!record) return;
       clearPageFailure(record);
-      renderRecord(record);
+      enqueueRender(record, true);
     }
 
-    async function renderRecord(record) {
+    function renderRecord(record) {
+      enqueueRender(record, false);
+    }
+
+    async function renderRecordNow(record) {
       if (record.rendered || record.renderTask || record.renderStarting || record.renderFailed || !record.viewport) return;
-      // Reserve the render slot BEFORE the async page fetch: two observer callbacks
-      // racing the same record must not both reach page.render() (per-canvas render
-      // tasks stay strictly serialized).
       record.renderStarting = true;
       try {
         const page = await ensurePage(record);
         if (!page || record.disposed) return;
-        // The placeholder size was estimated from page 1; sync to the real page
-        // geometry before rasterizing (uniform-size documents are a no-op here).
         updateRecordGeometry(record, false);
         if (!record.viewport || record.rendered || record.renderTask || record.renderFailed) return;
+        if (!record.visible && !record.forceRenderOnce) return;
         enforceResidentWindow();
         const pixelRatio = renderPixelRatio(record);
-        // Already backed at (or above) the achievable ratio: re-rendering would be a
-        // redundant render storm, not a quality gain (Loop 10).
         if (record.canvas.width > 0 &&
             record.canvas.width >= Math.floor(record.viewport.width * pixelRatio) - 1) {
           record.rendered = true;
           return;
         }
-        // Loop 10: render into a fresh offscreen canvas and swap it in only when the
-        // render completes. Previously the SAME canvas was resized up-front, which
-        // destroyed the old bitmap and flashed a blank page after every pinch.
         const target = document.createElement('canvas');
         target.width = Math.max(1, Math.floor(record.viewport.width * pixelRatio));
         target.height = Math.max(1, Math.floor(record.viewport.height * pixelRatio));
@@ -529,7 +567,11 @@
         record.renderTask = task;
         try {
           await task.promise;
-          if (!record.viewport || record.disposed) return; // geometry was reset while rendering
+          if (!record.viewport || record.disposed) {
+            target.width = 0;
+            target.height = 0;
+            return;
+          }
           const stale = record.canvas;
           if (stale && stale.parentNode === record.element) {
             record.element.replaceChild(target, stale);
@@ -544,21 +586,16 @@
           record.renderedRatio = pixelRatio;
           record.rendered = true;
           record.lastRenderedAt = Date.now();
-          record.renderTask = null; // slot free; the finally below stays a no-op
+          record.renderTask = null;
           clearPageFailure(record);
           drawHighlights(record);
           enforceResidentWindow();
-          // The page may have scrolled out of the prefetch window while this render
-          // was in flight; do not keep the fresh bitmap resident in that case.
           if (!record.visible) {
             releaseRecord(record);
-          } else if (renderPixelRatio(record) > pixelRatio + 0.01) {
-            // Bounded one-shot follow-up: if the achievable ratio grew while this
-            // render was in flight (budget push / settle), re-render once instead of
-            // leaving a stale-sharpness page behind. renderRecord early-returns once
-            // the current ratio is reached.
+          } else if (!record.followupDone && renderPixelRatio(record) > pixelRatio + 0.08) {
+            record.followupDone = true;
             record.rendered = false;
-            renderRecord(record);
+            enqueueRender(record, false);
           }
         } catch (error) {
           if (error && error.name !== 'RenderingCancelledException') {
@@ -566,7 +603,6 @@
             record.renderFailed = true;
             showPageFailure(record);
           }
-          // Release the discarded offscreen buffer promptly on failure/cancellation.
           target.width = 0;
           target.height = 0;
         } finally {
@@ -577,30 +613,22 @@
       }
     }
 
-    // Loop 14: the per-page dark-mode classifier was removed with the PDF night
-    // mode itself — PDF pages now always display their original light colors.
-
-    // v1.3.0 crisp zoom: called by Android (onScaleChanged) after a pinch settles.
-    // Re-renders the already-visible pages with a higher backing resolution WITHOUT
-    // changing the CSS layout, so the page does not jump — Google Drive behavior.
-    // The old canvas stays on screen until the sharper one is ready (no blank flash).
-    // Loop 14: the hint cap follows the viewport's maximum-scale (8x).
     function setPdfRenderScale(scale) {
       const next = Math.max(1, Math.min(8, Number(scale) || 1));
       if (Math.abs(next - renderScaleHint) < 0.05) return;
       renderScaleHint = next;
       pageRecords.forEach(function (record) {
         if (record.visible && record.rendered && record.canvas && record.canvas.width > 0 && !record.renderTask) {
-          record.rendered = false;
-          renderRecord(record);
+          const targetRatio = renderPixelRatio(record);
+          if (Math.abs(targetRatio - (record.renderedRatio || 0)) > 0.08) {
+            record.followupDone = false;
+            record.rendered = false;
+            enqueueRender(record, false);
+          }
         }
       });
     }
 
-    // Loop 12 (Bug 3B / C): Android pushes the TOTAL RGBA budget across resident
-    // canvases (PdfRenderBudgetPolicy.totalCanvasBytes, heap-signal derived); the
-    // per-page budget is derived so aggregate canvas memory stays bounded no matter
-    // how many pages the prefetch window touches.
     function setPdfQualityBudget(totalBytes) {
       const value = Math.max(0, Number(totalBytes) || 0);
       if (!value) return;
@@ -611,9 +639,13 @@
       if (Math.abs(perPage - pagePixelBudget) < 1) return;
       pagePixelBudget = perPage;
       pageRecords.forEach(function (record) {
-        if (record.rendered && record.canvas && record.canvas.width > 0 && !record.renderTask) {
-          record.rendered = false;
-          renderRecord(record);
+        if (record.visible && record.rendered && record.canvas && record.canvas.width > 0 && !record.renderTask) {
+          const targetRatio = renderPixelRatio(record);
+          if (Math.abs(targetRatio - (record.renderedRatio || 0)) > 0.08) {
+            record.followupDone = false;
+            record.rendered = false;
+            enqueueRender(record, false);
+          }
         }
       });
     }
@@ -677,9 +709,20 @@
         }
       }
       if (!pageRecords.length) return Math.max(1, currentPage);
-      let bestPage = Math.max(1, currentPage);
+      let lo = 0;
+      let hi = pageRecords.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        const rect = pageRecords[mid].element.getBoundingClientRect();
+        if (rect.bottom < viewportCenter) lo = mid + 1;
+        else hi = mid;
+      }
+      let bestPage = pageRecords[lo].pageNumber;
       let bestDist = Number.POSITIVE_INFINITY;
-      for (const rec of pageRecords) {
+      const startIdx = Math.max(0, lo - 2);
+      const endIdx = Math.min(pageRecords.length - 1, lo + 2);
+      for (let i = startIdx; i <= endIdx; i++) {
+        const rec = pageRecords[i];
         const rect = rec.element.getBoundingClientRect();
         const dist = Math.abs((rect.top + rect.bottom) / 2 - viewportCenter);
         if (dist < bestDist) {
@@ -703,7 +746,12 @@
         currentPage = activePage;
         bridgeCall('onPdfPageChanged', currentPage, pageRecords.length);
       }
-      bridgeCall('onPdfScrollProgress', progress, Math.max(1, currentPage), pageRecords.length);
+      const nextPage = Math.max(1, currentPage);
+      if (force || Math.abs(progress - lastReportedProgress) >= 0.002 || nextPage !== lastReportedProgressPage) {
+        lastReportedProgress = progress;
+        lastReportedProgressPage = nextPage;
+        bridgeCall('onPdfScrollProgress', progress, nextPage, pageRecords.length);
+      }
     }
 
     function attachScrollerListener() {
@@ -746,8 +794,10 @@
       // Loop 12: any previous document's records are disposed explicitly — cancel
       // in-flight renders, drop canvases and page proxies, and let ensurePage() discard
       // results that land after the swap.
+      renderQueue.length = 0;
       pageRecords.forEach(function (record) {
         record.disposed = true;
+        record.queued = false;
         if (record.renderTask) { try { record.renderTask.cancel(); } catch (_) {} }
         record.canvas.width = 0;
         record.canvas.height = 0;
@@ -769,13 +819,10 @@
       indexedPages.clear();
       indexedLruOrder.length = 0;
       currentPage = 0;
+      lastReportedProgress = -1;
+      lastReportedProgressPage = -1;
       lastKnownScrollAnchor = { page: 1, fraction: 0, top: 0 };
 
-      // Loop 12 (Bug C): fetch only page 1 up front and use its geometry for every
-      // placeholder (the official pdf.js viewer does the same). A 1000-page document
-      // used to await 1000 sequential getPage() calls before onPdfDocumentLoaded —
-      // why large PDFs took so long to open — and retained every page proxy for the
-      // lifetime of the viewer.
       const firstPage = await documentProxy.getPage(1);
       const baseViewport = firstPage.getViewport({ scale: 1 });
       const placeholderScale = computePageScale(baseViewport.width);
@@ -805,6 +852,9 @@
           rendered: false,
           renderTask: null,
           renderStarting: false,
+          queued: false,
+          forceRenderOnce: false,
+          followupDone: false,
           renderFailed: false,
           failureOverlay: null,
           visible: false,
@@ -818,7 +868,7 @@
           record.viewport = { width: placeholderWidth, height: placeholderHeight };
           applyRecordSize(record, record.viewport);
         }
-        if (pageNumber % 32 === 0) await new Promise(function (resolve) { setTimeout(resolve, 0); });
+        if (pageNumber % 24 === 0) await new Promise(function (resolve) { setTimeout(resolve, 0); });
       }
 
       if (pageObserver) pageObserver.disconnect();
@@ -830,20 +880,18 @@
             if (!record) return;
             if (entry.isIntersecting) {
               record.visible = true;
-              renderRecord(record);
+              enqueueRender(record, false);
             } else {
               record.visible = false;
               releaseRecord(record);
             }
           });
-        }, { root: document.getElementById('pdf-scroller') || null, rootMargin: '900px 0px', threshold: [0, .15, .5, .85] });
+        }, { root: document.getElementById('pdf-scroller') || null, rootMargin: '420px 0px', threshold: [0, .15, .5, .85] });
         pageRecords.forEach(function (record) { pageObserver.observe(record.element); });
       } else {
-        // No IntersectionObserver: render the first pages and keep them marked
-        // visible so the post-render residency check does not drop them again.
-        pageRecords.slice(0, 4).forEach(function (record) {
+        pageRecords.slice(0, 3).forEach(function (record) {
           record.visible = true;
-          renderRecord(record);
+          enqueueRender(record, false);
         });
       }
       bridgeCall('onPdfDocumentLoaded', documentProxy.numPages);
@@ -934,7 +982,8 @@
         cMapPacked: true,
         standardFontDataUrl: assetBase + 'standard_fonts/',
         isEvalSupported: false,
-        useWorkerFetch: true
+        useWorkerFetch: true,
+        maxImageSize: 16 * 1024 * 1024
       };
 
       if (useRangeTransport) {
@@ -946,7 +995,7 @@
         });
         documentOptions.range = activeRangeTransport;
         documentOptions.length = pdfByteLength;
-        documentOptions.rangeChunkSize = pdfByteLength > 4 * 1024 * 1024 ? 262144 : 65536;
+        documentOptions.rangeChunkSize = pdfByteLength > 1024 * 1024 ? 262144 : 65536;
         documentOptions.disableRange = false;
         documentOptions.disableStream = true;
         documentOptions.disableAutoFetch = true;
@@ -1229,6 +1278,7 @@
 
     function disposePdfReader() {
       latestRequestId++;
+      renderQueue.length = 0;
       if (scrollReportFrame) {
         cancelAnimationFrame(scrollReportFrame);
         scrollReportFrame = 0;
@@ -1239,6 +1289,7 @@
       }
       pageRecords.forEach(function (record) {
         record.disposed = true;
+        record.queued = false;
         if (record.renderTask) { try { record.renderTask.cancel(); } catch (_) {} }
         record.canvas.width = 0;
         record.canvas.height = 0;
