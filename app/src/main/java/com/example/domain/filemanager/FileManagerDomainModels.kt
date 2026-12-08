@@ -115,6 +115,8 @@ data class FileOperationProgress(
     val operationType: FileOperationType,
     val totalCount: Int,
     val completedCount: Int,
+    val copiedBytes: Long = 0L,
+    val totalBytes: Long = 0L,
     val currentFileName: String,
     val progressPercent: Int,
     val isRunning: Boolean,

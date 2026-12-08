@@ -572,6 +572,7 @@ class FileManagerRepository(private val context: Context) {
                 throw IllegalArgumentException("\"$safeName\" already exists")
             }
 
+            val prePaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(listOf(target))
             if (isCaseOnlyChange) {
                 val temp = PathGuard.uniqueFile(parent, ".rename_tmp_${target.name}")
                 moveOrRenamePath(target, temp)
@@ -579,7 +580,8 @@ class FileManagerRepository(private val context: Context) {
             } else {
                 moveOrRenamePath(target, dest)
             }
-            scanMediaPaths(listOf(target.absolutePath, dest.absolutePath))
+            val postPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(listOf(dest))
+            scanMediaPaths((prePaths + postPaths).distinct())
             migrateTaggedPath(target.absolutePath, dest.absolutePath)
             invalidateDashboardCache()
             dest
@@ -608,17 +610,20 @@ class FileManagerRepository(private val context: Context) {
 
     suspend fun copyItems(files: List<File>, destinationDir: File): BatchFileOperations.BatchOperationResult =
         withContext(Dispatchers.IO) {
+            val sourcePaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(files)
             val res = BatchFileOperations.copyFiles(files, destinationDir, overwrite = false)
-            scanMediaPaths(res.affectedFiles.map { it.absolutePath })
+            val destPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(res.affectedFiles)
+            scanMediaPaths((sourcePaths + destPaths).distinct())
             invalidateDashboardCache()
             res
         }
 
     suspend fun moveItems(files: List<File>, destinationDir: File): BatchFileOperations.BatchOperationResult =
         withContext(Dispatchers.IO) {
-            val oldPaths = files.map { it.absolutePath }
+            val oldPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(files)
             val res = BatchFileOperations.moveFiles(files, destinationDir, overwrite = false)
-            scanMediaPaths(oldPaths + res.affectedFiles.map { it.absolutePath })
+            val destPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(res.affectedFiles)
+            scanMediaPaths((oldPaths + destPaths).distinct())
             invalidateDashboardCache()
             res
         }
@@ -630,7 +635,7 @@ class FileManagerRepository(private val context: Context) {
     ): BatchFileOperations.BatchOperationResult =
         withContext(Dispatchers.IO) {
             val res = BatchFileOperations.compressToZip(files, destinationDir, archiveBaseName)
-            scanMediaPaths(res.affectedFiles.map { it.absolutePath })
+            scanMediaPaths(com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(res.affectedFiles))
             invalidateDashboardCache()
             res
         }
@@ -823,36 +828,41 @@ class FileManagerRepository(private val context: Context) {
     suspend fun moveToTrash(files: List<File>): BatchFileOperations.BatchOperationResult =
         withContext(Dispatchers.IO) {
             val origins = files.associateBy { it.name }
-            val oldPaths = files.map { it.absolutePath }
+            val oldPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(files)
             val result = BatchFileOperations.moveToTrash(files, trashDir)
             result.affectedFiles.forEach { trashedFile ->
                 val original = origins[trashedFile.name]?.absolutePath
                 recordOriginMetadata(KEY_TRASH_MAP, trashedFile.absolutePath, original)
             }
-            scanMediaPaths(oldPaths)
+            val destPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(result.affectedFiles)
+            scanMediaPaths((oldPaths + destPaths).distinct())
             invalidateDashboardCache()
             result
         }
 
     suspend fun restoreFromTrash(files: List<File>): BatchFileOperations.BatchOperationResult =
         withContext(Dispatchers.IO) {
+            val sourcePaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(files)
             val res = restoreManagedFiles(files, KEY_TRASH_MAP, resolveDownloadsDir())
-            scanMediaPaths(res.affectedFiles.map { it.absolutePath })
+            val destPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(res.affectedFiles)
+            scanMediaPaths((sourcePaths + destPaths).distinct())
             invalidateDashboardCache()
             res
         }
 
     suspend fun emptyTrash(): BatchFileOperations.BatchOperationResult = withContext(Dispatchers.IO) {
         val items = trashDir.listFiles()?.toList().orEmpty()
+        val oldPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(items)
         val result = BatchFileOperations.deleteFiles(items)
         clearMetadata(KEY_TRASH_MAP)
+        scanMediaPaths(oldPaths)
         invalidateDashboardCache()
         result
     }
 
     suspend fun deletePermanently(files: List<File>): BatchFileOperations.BatchOperationResult =
         withContext(Dispatchers.IO) {
-            val paths = files.map { it.absolutePath }
+            val paths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(files)
             val result = BatchFileOperations.deleteFiles(files)
             result.affectedFiles.forEach {
                 removeOriginMetadata(KEY_TRASH_MAP, it.absolutePath)
@@ -874,6 +884,7 @@ class FileManagerRepository(private val context: Context) {
 
             for (source in files) {
                 runCatching {
+                    val prePaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(listOf(source))
                     val entry = vaultCrypto.encryptToVault(source, privateSafeDir, source.absolutePath)
                     check(vaultCrypto.readVaultHeader(entry.vaultFile) != null) {
                         "Verification failed after encrypting ${source.name}"
@@ -887,13 +898,13 @@ class FileManagerRepository(private val context: Context) {
                         )
                     }
                     encryptedFiles.add(entry.vaultFile)
-                    removedPaths.add(source.absolutePath)
+                    removedPaths.addAll(prePaths)
                 }.onFailure { err ->
                     errors.add("${source.name}: ${err.message ?: "Encryption failed"}")
                 }
             }
 
-            scanMediaPaths(removedPaths)
+            scanMediaPaths(removedPaths.distinct())
             invalidateDashboardCache()
             BatchFileOperations.BatchOperationResult(
                 action = BatchFileOperations.BatchAction.MOVE,
@@ -946,7 +957,7 @@ class FileManagerRepository(private val context: Context) {
                 }
             }
 
-            scanMediaPaths(restored.map { it.absolutePath })
+            scanMediaPaths(com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(restored))
             invalidateDashboardCache()
             BatchFileOperations.BatchOperationResult(
                 action = BatchFileOperations.BatchAction.MOVE,
@@ -1006,15 +1017,19 @@ class FileManagerRepository(private val context: Context) {
             if (vaultEntries.isNotEmpty()) {
                 return@withContext restoreVaultEntries(vaultEntries)
             }
+            val sourcePaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(files)
             val res = restoreManagedFiles(files, KEY_SAFE_MAP, resolveDownloadsDir())
-            scanMediaPaths(res.affectedFiles.map { it.absolutePath })
+            val destPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(res.affectedFiles)
+            scanMediaPaths((sourcePaths + destPaths).distinct())
             res
         }
 
     private fun scanMediaPaths(paths: List<String>) {
         if (paths.isEmpty()) return
-        runCatching {
-            MediaScannerConnection.scanFile(context, paths.toTypedArray(), null, null)
+        paths.chunked(500).forEach { chunk ->
+            runCatching {
+                MediaScannerConnection.scanFile(context, chunk.toTypedArray(), null, null)
+            }
         }
     }
 

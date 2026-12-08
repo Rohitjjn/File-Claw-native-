@@ -30,9 +30,9 @@ import java.util.UUID
 /**
  * Unified repository for all file mutations:
  * - Fast single-item operations (Rename, Create Folder, Single Delete) execute immediately on [Dispatchers.IO]
- *   with optimistic cache updates and `Result<T>` return.
+ *   with optimistic cache updates, individual-file MediaStore scanning, and `Result<T>` return.
  * - Heavy/batch operations (Copy, Move, Batch Delete) run via [WorkManager] ([FileTransferWorker])
- *   with a Foreground Notification and live [StateFlow] progress updates.
+ *   with a Foreground Notification (byte progress + Cancel action) and live [StateFlow] progress updates.
  */
 class FileOperationRepository(
     private val context: Context,
@@ -74,12 +74,18 @@ class FileOperationRepository(
                 val parent = target.parentFile ?: throw IllegalStateException("No parent directory")
                 val dest = File(parent, safeName)
                 if (dest.exists()) throw IllegalStateException("An item named \"$safeName\" already exists")
+
+                val prePaths = FileTransferExecutor.collectIndividualFilePaths(listOf(target))
                 if (!target.renameTo(dest)) throw IOException("Rename failed")
+                val postPaths = FileTransferExecutor.collectIndividualFilePaths(listOf(dest))
+
                 // Optimistic cache sync if extension changed
-                if (target.isFile) {
+                if (dest.isFile) {
                     categoryEngine.adjustForFiles(listOf(dest), isRemoval = false)
+                } else if (dest.isDirectory) {
+                    categoryEngine.cache.markDirty()
                 }
-                scanPaths(listOf(dest.absolutePath))
+                scanPaths((prePaths + postPaths).distinct())
                 dest
             }
         }
@@ -88,12 +94,14 @@ class FileOperationRepository(
         withContext(Dispatchers.IO) {
             runCatching {
                 if (!target.exists()) throw IllegalStateException("Item does not exist")
+                val prePaths = FileTransferExecutor.collectIndividualFilePaths(listOf(target))
                 if (target.isFile) {
                     categoryEngine.adjustForFiles(listOf(target), isRemoval = true)
                 }
                 if (!FileTransferExecutor.deleteRecursively(target)) {
                     throw IOException("Could not delete ${target.name}")
                 }
+                scanPaths(prePaths)
                 Unit
             }
         }
@@ -107,7 +115,7 @@ class FileOperationRepository(
 
     /**
      * Enqueues a batch Copy, Move, or Delete operation via WorkManager and streams
-     * live progress to [operationProgress]. Returns the enqueued Work UUID.
+     * live byte progress to [operationProgress]. Returns the enqueued Work UUID.
      */
     suspend fun enqueueBatchOperation(
         type: FileOperationType,
@@ -117,6 +125,7 @@ class FileOperationRepository(
         onCompleted: ((FileOperationProgress) -> Unit)? = null
     ): UUID = withContext(Dispatchers.IO) {
         val manifestFile = writeManifestFile(sources)
+        val totalBytes = sources.sumOf { FileTransferExecutor.computeRecursiveSize(it) }
         val request = OneTimeWorkRequestBuilder<FileTransferWorker>()
             .setInputData(
                 workDataOf(
@@ -134,6 +143,8 @@ class FileOperationRepository(
             operationType = type,
             totalCount = sources.size,
             completedCount = 0,
+            copiedBytes = 0L,
+            totalBytes = totalBytes,
             currentFileName = sources.firstOrNull()?.name.orEmpty(),
             progressPercent = 0,
             isRunning = true,
@@ -148,7 +159,7 @@ class FileOperationRepository(
 
         val wm = workManager
         if (wm != null) {
-            observeWorkOnMain(wm, request.id, type, sources.size, destinationDir, onCompleted)
+            observeWorkOnMain(wm, request.id, type, sources.size, totalBytes, onCompleted)
             wm.enqueueUniqueWork(
                 "file_op_${request.id}",
                 ExistingWorkPolicy.REPLACE,
@@ -156,26 +167,40 @@ class FileOperationRepository(
             )
         } else {
             // Fallback for headless test environments without WorkManager initialized
+            var lastCopied = 0L
+            var lastTotal = totalBytes
             val summary = FileTransferExecutor.executeBatch(
                 type = type,
                 sources = sources,
                 destinationDir = destinationDir,
                 conflictPolicy = conflictPolicy,
-                onProgress = { completed, total, name ->
-                    val pct = if (total > 0) ((completed * 100f) / total).toInt() else 100
+                onByteProgress = { copiedBytes, byteTotal, completed, total, name ->
+                    lastCopied = copiedBytes
+                    lastTotal = byteTotal
+                    val pct = FileTransferExecutor.computePercent(copiedBytes, byteTotal, completed, total)
                     _operationProgress.value = initial.copy(
                         completedCount = completed,
                         totalCount = total,
+                        copiedBytes = copiedBytes,
+                        totalBytes = byteTotal,
                         currentFileName = name,
                         progressPercent = pct
                     )
                 }
             )
+            scanPaths(summary.scannedPaths)
             val finished = initial.copy(
                 completedCount = summary.totalCount,
-                progressPercent = 100,
+                copiedBytes = lastCopied,
+                totalBytes = lastTotal,
+                progressPercent = if (summary.isCancelled) {
+                    FileTransferExecutor.computePercent(lastCopied, lastTotal, summary.successfulCount, summary.totalCount)
+                } else {
+                    100
+                },
                 isRunning = false,
                 isFinished = true,
+                isCancelled = summary.isCancelled,
                 successfulCount = summary.successfulCount,
                 skippedCount = summary.skippedCount,
                 failedCount = summary.failedCount,
@@ -206,7 +231,7 @@ class FileOperationRepository(
         workId: UUID,
         opType: FileOperationType,
         totalCount: Int,
-        destinationDir: File?,
+        initialTotalBytes: Long,
         onCompleted: ((FileOperationProgress) -> Unit)?
     ) {
         mainScope.launch {
@@ -217,7 +242,12 @@ class FileOperationRepository(
                 if (info == null) return@Observer
                 val completed = info.progress.getInt(FileTransferWorker.KEY_PROGRESS_COMPLETED, 0)
                 val total = info.progress.getInt(FileTransferWorker.KEY_PROGRESS_TOTAL, totalCount)
-                val pct = info.progress.getInt(FileTransferWorker.KEY_PROGRESS_PERCENT, 0)
+                val copiedBytes = info.progress.getLong(FileTransferWorker.KEY_COPIED_BYTES, 0L)
+                val totalBytes = info.progress.getLong(FileTransferWorker.KEY_TOTAL_BYTES, initialTotalBytes)
+                val pct = info.progress.getInt(
+                    FileTransferWorker.KEY_PROGRESS_PERCENT,
+                    FileTransferExecutor.computePercent(copiedBytes, totalBytes, completed, total)
+                )
                 val currentFile = info.progress.getString(FileTransferWorker.KEY_CURRENT_FILE).orEmpty()
 
                 when (info.state) {
@@ -229,6 +259,8 @@ class FileOperationRepository(
                             operationType = opType,
                             totalCount = total,
                             completedCount = completed,
+                            copiedBytes = copiedBytes,
+                            totalBytes = totalBytes,
                             currentFileName = currentFile,
                             progressPercent = pct,
                             isRunning = true,
@@ -244,23 +276,33 @@ class FileOperationRepository(
                         val failed = info.outputData.getInt(FileTransferWorker.KEY_RESULT_FAILED, 0)
                         val err = info.outputData.getString(FileTransferWorker.KEY_RESULT_ERROR)
                             ?.takeIf { it.isNotBlank() }
+                        val outCancelled = info.state == WorkInfo.State.CANCELLED ||
+                            info.outputData.getBoolean(FileTransferWorker.KEY_RESULT_CANCELLED, false)
+                        val finalCopied = info.outputData.getLong(FileTransferWorker.KEY_COPIED_BYTES, copiedBytes)
+                        val finalTotal = info.outputData.getLong(FileTransferWorker.KEY_TOTAL_BYTES, totalBytes)
+                        val finalPct = if (info.state == WorkInfo.State.SUCCEEDED && !outCancelled) {
+                            100
+                        } else {
+                            FileTransferExecutor.computePercent(finalCopied, finalTotal, completed, totalCount)
+                        }
                         val finished = FileOperationProgress(
                             workId = workId.toString(),
                             operationType = opType,
                             totalCount = totalCount,
                             completedCount = totalCount,
+                            copiedBytes = finalCopied,
+                            totalBytes = finalTotal,
                             currentFileName = currentFile,
-                            progressPercent = if (info.state == WorkInfo.State.SUCCEEDED) 100 else pct,
+                            progressPercent = finalPct,
                             isRunning = false,
                             isFinished = true,
-                            isCancelled = info.state == WorkInfo.State.CANCELLED,
+                            isCancelled = outCancelled,
                             successfulCount = succeeded,
                             skippedCount = skipped,
                             failedCount = failed,
                             errorMessage = err
                         )
                         _operationProgress.value = finished
-                        destinationDir?.let { dir -> scanPaths(listOf(dir.absolutePath)) }
                         detachObserver()
                         onCompleted?.invoke(finished)
                     }
@@ -292,8 +334,10 @@ class FileOperationRepository(
 
     private fun scanPaths(paths: List<String>) {
         if (paths.isEmpty()) return
-        runCatching {
-            MediaScannerConnection.scanFile(context, paths.toTypedArray(), null, null)
+        paths.chunked(500).forEach { chunk ->
+            runCatching {
+                MediaScannerConnection.scanFile(context, chunk.toTypedArray(), null, null)
+            }
         }
     }
 }

@@ -1434,10 +1434,12 @@ fun FileOperationProgressBanner(
                         progress.isCancelled -> "${progress.operationType.label} cancelled"
                         progress.isFinished && progress.failedCount > 0 ->
                             "${progress.operationType.label}: ${progress.successfulCount} done, ${progress.failedCount} failed"
+                        progress.isFinished && progress.skippedCount > 0 && progress.errorMessage != null ->
+                            "${progress.operationType.label}: ${progress.successfulCount} done, ${progress.skippedCount} skipped"
                         progress.isFinished ->
                             "${progress.operationType.label} complete (${progress.successfulCount})"
                         else ->
-                            "${progress.operationType.label} (${progress.completedCount}/${progress.totalCount})"
+                            "${progress.operationType.label} · ${progress.progressPercent}%"
                     }
                     Text(
                         text = statusHeadline,
@@ -1445,12 +1447,31 @@ fun FileOperationProgressBanner(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    if (progress.currentFileName.isNotBlank()) {
+                    val byteSubtext = if (!progress.isCancelled && progress.totalBytes > 0L) {
+                        val mbLabel = com.example.data.filemanager.FileTransferExecutor.formatMbProgress(
+                            progress.copiedBytes,
+                            progress.totalBytes
+                        )
+                        if (!progress.isFinished && progress.currentFileName.isNotBlank()) {
+                            "$mbLabel · ${progress.currentFileName}"
+                        } else {
+                            mbLabel
+                        }
+                    } else {
+                        progress.currentFileName
+                    }
+                    val detailLine = progress.errorMessage?.takeIf { progress.isFinished && it.isNotBlank() }
+                        ?: byteSubtext
+                    if (detailLine.isNotBlank()) {
                         Text(
-                            text = progress.currentFileName,
+                            text = detailLine,
                             fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                            maxLines = 1,
+                            color = if (progress.isFinished && !progress.errorMessage.isNullOrBlank()) {
+                                MaterialTheme.colorScheme.error
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                            },
+                            maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
                     }

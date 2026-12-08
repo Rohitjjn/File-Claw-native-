@@ -1,19 +1,28 @@
 package com.example.data.filemanager
 
+import android.os.StatFs
 import com.example.core.security.PathGuard
 import com.example.domain.filemanager.ConflictNameResolver
 import com.example.domain.filemanager.ConflictPolicy
 import com.example.domain.filemanager.FileOperationType
 import java.io.File
 import java.io.IOException
+import java.nio.file.Files
+import java.util.Locale
 
 /**
- * Memory-safe file transfer executor (64KB buffered I/O, atomic rename first,
- * byte-size verification before cross-volume source deletion, conflict resolution).
+ * Memory-safe file transfer executor (64KB buffered I/O, recursive destination space checks,
+ * partial target cleanup on failure/cancellation, byte-accurate progress reporting,
+ * atomic rename first, byte-size verification before cross-volume source deletion, and
+ * individual file path collection for MediaStore scanning).
  */
 object FileTransferExecutor {
 
     private const val BUFFER_SIZE_BYTES = 64 * 1024 // 64KB within 8KB-64KB target
+    private const val CHUNK_EMIT_BYTES = 256 * 1024L // 256KB throttle for smooth byte progress
+    private const val CHUNK_EMIT_INTERVAL_MS = 120L
+
+    private class OperationCancelledException : RuntimeException("Operation cancelled")
 
     data class ExecutionSummary(
         val totalCount: Int,
@@ -21,7 +30,9 @@ object FileTransferExecutor {
         val skippedCount: Int,
         val failedCount: Int,
         val affectedFiles: List<File>,
-        val errors: List<String>
+        val errors: List<String>,
+        val isCancelled: Boolean = false,
+        val scannedPaths: List<String> = emptyList()
     )
 
     fun executeBatch(
@@ -30,6 +41,15 @@ object FileTransferExecutor {
         destinationDir: File?,
         conflictPolicy: ConflictPolicy,
         isCancelled: () -> Boolean = { false },
+        availableSpaceProvider: (File) -> Long = ::defaultAvailableBytes,
+        sameVolumeChecker: (File, File) -> Boolean = ::areSameStorageVolume,
+        onByteProgress: (
+            copiedBytes: Long,
+            totalBytes: Long,
+            completedItems: Int,
+            totalItems: Int,
+            currentName: String
+        ) -> Unit = { _, _, _, _, _ -> },
         onProgress: (completed: Int, total: Int, currentName: String) -> Unit = { _, _, _ -> }
     ): ExecutionSummary {
         val total = sources.size
@@ -50,22 +70,56 @@ object FileTransferExecutor {
             )
         }
 
+        val itemSizes = sources.map { computeRecursiveSize(it) }
+        var totalBytes = itemSizes.sum()
+        var copiedBytes = 0L
+        var lastEmitBytes = 0L
+        var lastEmitTimeMs = 0L
+        var lastEmitPercent = -1
+
         var completed = 0
         var succeeded = 0
         var skipped = 0
         var failed = 0
+        var wasCancelled = false
         val affected = mutableListOf<File>()
         val errors = mutableListOf<String>()
+        val scannedPaths = LinkedHashSet<String>()
 
-        for (source in sources) {
-            if (isCancelled()) break
-            onProgress(completed, total, source.name)
+        fun emitProgress(completedItems: Int, currentName: String, force: Boolean) {
+            val now = System.currentTimeMillis()
+            val pct = computePercent(copiedBytes, totalBytes, completedItems, total)
+            if (force ||
+                pct != lastEmitPercent ||
+                (copiedBytes - lastEmitBytes) >= CHUNK_EMIT_BYTES ||
+                (now - lastEmitTimeMs) >= CHUNK_EMIT_INTERVAL_MS
+            ) {
+                lastEmitPercent = pct
+                lastEmitBytes = copiedBytes
+                lastEmitTimeMs = now
+                val boundedCopied = if (totalBytes > 0L) copiedBytes.coerceAtMost(totalBytes) else copiedBytes
+                onByteProgress(boundedCopied, totalBytes, completedItems, total, currentName)
+                onProgress(completedItems, total, currentName)
+            }
+        }
+
+        for ((index, source) in sources.withIndex()) {
+            if (isCancelled()) {
+                wasCancelled = true
+                break
+            }
+            val itemSize = itemSizes[index]
+            emitProgress(completed, source.name, force = true)
+
+            val preSourceFilePaths = collectIndividualFilePaths(listOf(source))
 
             try {
                 if (!source.exists()) {
                     failed++
                     errors.add("${source.name}: File not found")
+                    totalBytes = (totalBytes - itemSize).coerceAtLeast(copiedBytes)
                     completed++
+                    emitProgress(completed, source.name, force = true)
                     continue
                 }
 
@@ -74,6 +128,11 @@ object FileTransferExecutor {
                         if (deleteRecursively(source, isCancelled)) {
                             succeeded++
                             affected.add(source)
+                            scannedPaths.addAll(preSourceFilePaths)
+                            copiedBytes += itemSize
+                        } else if (isCancelled()) {
+                            wasCancelled = true
+                            break
                         } else {
                             failed++
                             errors.add("${source.name}: Could not delete")
@@ -85,7 +144,9 @@ object FileTransferExecutor {
                         if (source.isDirectory && PathGuard.isInside(source, dest)) {
                             failed++
                             errors.add("${source.name}: Cannot copy folder into itself")
+                            totalBytes = (totalBytes - itemSize).coerceAtLeast(copiedBytes)
                             completed++
+                            emitProgress(completed, source.name, force = true)
                             continue
                         }
                         val target = ConflictNameResolver.resolveTargetFile(
@@ -96,7 +157,9 @@ object FileTransferExecutor {
                         )
                         if (target == null) {
                             skipped++
+                            totalBytes = (totalBytes - itemSize).coerceAtLeast(copiedBytes)
                             completed++
+                            emitProgress(completed, source.name, force = true)
                             continue
                         }
                         if (conflictPolicy == ConflictPolicy.REPLACE && target.exists()) {
@@ -104,20 +167,56 @@ object FileTransferExecutor {
                             val tgtCanon = runCatching { target.canonicalPath }.getOrElse { target.absolutePath }
                             if (srcCanon == tgtCanon) {
                                 skipped++
+                                totalBytes = (totalBytes - itemSize).coerceAtLeast(copiedBytes)
                                 completed++
+                                emitProgress(completed, source.name, force = true)
                                 continue
                             }
-                            if (!target.isDirectory || !source.isDirectory) {
-                                deleteRecursively(target, isCancelled)
-                            }
+                        }
+
+                        // Space check before COPY
+                        val freeBytes = availableSpaceProvider(dest)
+                        if (itemSize > freeBytes) {
+                            skipped++
+                            errors.add(
+                                "${source.name}: Not enough space (need ${formatHumanBytes(itemSize)}, free ${formatHumanBytes(freeBytes)})"
+                            )
+                            totalBytes = (totalBytes - itemSize).coerceAtLeast(copiedBytes)
+                            completed++
+                            emitProgress(completed, source.name, force = true)
+                            continue
+                        }
+
+                        if (conflictPolicy == ConflictPolicy.REPLACE && target.exists() &&
+                            (!target.isDirectory || !source.isDirectory)
+                        ) {
+                            deleteRecursively(target, isCancelled)
+                        }
+
+                        val byteListener: (Long) -> Unit = { delta ->
+                            copiedBytes += delta
+                            emitProgress(completed, source.name, force = false)
                         }
                         if (source.isDirectory) {
-                            copyDirectoryVerified(source, target, conflictPolicy, isCancelled)
+                            copyDirectoryVerified(
+                                sourceDir = source,
+                                targetDir = target,
+                                conflictPolicy = conflictPolicy,
+                                isCancelled = isCancelled,
+                                onBytesCopied = byteListener
+                            )
                         } else {
-                            copyFileVerified(source, target)
+                            copyFileVerified(
+                                source = source,
+                                target = target,
+                                isCancelled = isCancelled,
+                                onBytesCopied = byteListener
+                            )
                         }
                         succeeded++
                         affected.add(target)
+                        scannedPaths.addAll(preSourceFilePaths)
+                        scannedPaths.addAll(collectIndividualFilePaths(listOf(target)))
                     }
 
                     FileOperationType.MOVE -> {
@@ -126,13 +225,17 @@ object FileTransferExecutor {
                             conflictPolicy != ConflictPolicy.KEEP_BOTH
                         ) {
                             skipped++
+                            totalBytes = (totalBytes - itemSize).coerceAtLeast(copiedBytes)
                             completed++
+                            emitProgress(completed, source.name, force = true)
                             continue
                         }
                         if (source.isDirectory && PathGuard.isInside(source, dest)) {
                             failed++
                             errors.add("${source.name}: Cannot move folder into itself")
+                            totalBytes = (totalBytes - itemSize).coerceAtLeast(copiedBytes)
                             completed++
+                            emitProgress(completed, source.name, force = true)
                             continue
                         }
                         val target = ConflictNameResolver.resolveTargetFile(
@@ -143,21 +246,88 @@ object FileTransferExecutor {
                         )
                         if (target == null) {
                             skipped++
+                            totalBytes = (totalBytes - itemSize).coerceAtLeast(copiedBytes)
                             completed++
+                            emitProgress(completed, source.name, force = true)
                             continue
                         }
-                        moveWithCrossVolumeFallback(source, target, conflictPolicy, isCancelled)
+
+                        // Fast atomic rename when on same volume and target does not block directory merge
+                        var movedByAtomicRename = false
+                        if (!target.exists() && sameVolumeChecker(source, dest)) {
+                            target.parentFile?.mkdirs()
+                            if (source.renameTo(target)) {
+                                movedByAtomicRename = true
+                                copiedBytes += itemSize
+                            }
+                        }
+
+                        if (!movedByAtomicRename) {
+                            // Cross-volume or directory-merge copy needed -> check destination free space first
+                            val freeBytes = availableSpaceProvider(dest)
+                            if (itemSize > freeBytes) {
+                                skipped++
+                                errors.add(
+                                    "${source.name}: Not enough space (need ${formatHumanBytes(itemSize)}, free ${formatHumanBytes(freeBytes)})"
+                                )
+                                totalBytes = (totalBytes - itemSize).coerceAtLeast(copiedBytes)
+                                completed++
+                                emitProgress(completed, source.name, force = true)
+                                continue
+                            }
+
+                            if (conflictPolicy == ConflictPolicy.REPLACE && target.exists() &&
+                                !(target.isDirectory && source.isDirectory)
+                            ) {
+                                deleteRecursively(target, isCancelled)
+                            }
+
+                            val byteListener: (Long) -> Unit = { delta ->
+                                copiedBytes += delta
+                                emitProgress(completed, source.name, force = false)
+                            }
+                            if (source.isDirectory) {
+                                copyDirectoryVerified(
+                                    sourceDir = source,
+                                    targetDir = target,
+                                    conflictPolicy = conflictPolicy,
+                                    isCancelled = isCancelled,
+                                    onBytesCopied = byteListener
+                                )
+                                if (isCancelled()) throw OperationCancelledException()
+                                if (!deleteRecursively(source)) {
+                                    throw IOException("Copied folder to destination, but could not remove original ${source.name}")
+                                }
+                            } else {
+                                copyFileVerified(
+                                    source = source,
+                                    target = target,
+                                    isCancelled = isCancelled,
+                                    onBytesCopied = byteListener
+                                )
+                                if (isCancelled()) throw OperationCancelledException()
+                                if (!source.delete()) {
+                                    throw IOException("Copied file to destination, but could not remove original ${source.name}")
+                                }
+                            }
+                        }
+
                         succeeded++
                         affected.add(target)
+                        scannedPaths.addAll(preSourceFilePaths)
+                        scannedPaths.addAll(collectIndividualFilePaths(listOf(target)))
                     }
                 }
+            } catch (_: OperationCancelledException) {
+                wasCancelled = true
+                break
             } catch (e: Exception) {
                 failed++
                 errors.add("${source.name}: ${e.message ?: "Operation failed"}")
             }
 
             completed++
-            onProgress(completed, total, source.name)
+            emitProgress(completed, source.name, force = true)
         }
 
         return ExecutionSummary(
@@ -166,13 +336,16 @@ object FileTransferExecutor {
             skippedCount = skipped,
             failedCount = failed,
             affectedFiles = affected,
-            errors = errors
+            errors = errors,
+            isCancelled = wasCancelled,
+            scannedPaths = scannedPaths.toList()
         )
     }
 
     /**
      * Attempts atomic `renameTo` first. If across volumes / mount points, falls back to
      * 64KB buffered stream copy + strict byte-size verification before deleting source.
+     * Never deletes [source] unless copy fully succeeded.
      */
     fun moveWithCrossVolumeFallback(
         source: File,
@@ -193,11 +366,13 @@ object FileTransferExecutor {
         // Cross-volume or directory-merge fallback: copy with byte verification then delete source
         if (source.isDirectory) {
             copyDirectoryVerified(source, target, conflictPolicy, isCancelled)
-            if (!deleteRecursively(source, isCancelled)) {
+            if (isCancelled()) throw OperationCancelledException()
+            if (!deleteRecursively(source)) {
                 throw IOException("Copied folder to destination, but could not remove original ${source.name}")
             }
         } else {
-            copyFileVerified(source, target)
+            copyFileVerified(source, target, isCancelled = isCancelled)
+            if (isCancelled()) throw OperationCancelledException()
             if (!source.delete()) {
                 throw IOException("Copied file to destination, but could not remove original ${source.name}")
             }
@@ -206,8 +381,14 @@ object FileTransferExecutor {
 
     /**
      * Buffered 64KB copy followed by exact byte-size verification.
+     * Deletes any partial [target] file if cancelled or if an I/O / verification error occurs.
      */
-    fun copyFileVerified(source: File, target: File) {
+    fun copyFileVerified(
+        source: File,
+        target: File,
+        isCancelled: () -> Boolean = { false },
+        onBytesCopied: (Long) -> Unit = {}
+    ) {
         if (!source.exists() || !source.isFile) {
             throw IOException("Source file does not exist: ${source.name}")
         }
@@ -215,40 +396,97 @@ object FileTransferExecutor {
         target.parentFile?.mkdirs()
 
         val buffer = ByteArray(BUFFER_SIZE_BYTES)
-        source.inputStream().use { input ->
-            target.outputStream().use { output ->
-                while (true) {
-                    val read = input.read(buffer)
-                    if (read <= 0) break
-                    output.write(buffer, 0, read)
+        var completedCleanly = false
+        try {
+            source.inputStream().use { input ->
+                target.outputStream().use { output ->
+                    while (true) {
+                        if (isCancelled()) {
+                            throw OperationCancelledException()
+                        }
+                        val read = input.read(buffer)
+                        if (read <= 0) break
+                        output.write(buffer, 0, read)
+                        onBytesCopied(read.toLong())
+                    }
+                    output.flush()
                 }
-                output.flush()
+            }
+
+            if (isCancelled()) {
+                throw OperationCancelledException()
+            }
+
+            val writtenBytes = target.length()
+            if (writtenBytes != expectedBytes) {
+                throw IOException(
+                    "Byte verification failed for ${source.name}: expected $expectedBytes, wrote $writtenBytes"
+                )
+            }
+            val mod = source.lastModified()
+            if (mod > 0L) target.setLastModified(mod)
+            completedCleanly = true
+        } finally {
+            if (!completedCleanly && target.exists()) {
+                runCatching { target.delete() }
             }
         }
-
-        val writtenBytes = target.length()
-        if (writtenBytes != expectedBytes) {
-            target.delete()
-            throw IOException(
-                "Byte verification failed for ${source.name}: expected $expectedBytes, wrote $writtenBytes"
-            )
-        }
-        val mod = source.lastModified()
-        if (mod > 0L) target.setLastModified(mod)
     }
 
     private fun copyDirectoryVerified(
         sourceDir: File,
         targetDir: File,
         conflictPolicy: ConflictPolicy,
-        isCancelled: () -> Boolean
+        isCancelled: () -> Boolean,
+        onBytesCopied: (Long) -> Unit = {}
     ) {
-        if (!targetDir.exists() && !targetDir.mkdirs()) {
-            throw IOException("Unable to create folder ${targetDir.name}")
+        val createdFiles = mutableListOf<File>()
+        val createdDirs = mutableListOf<File>()
+        try {
+            copyDirectoryRecursiveTracked(
+                sourceDir = sourceDir,
+                targetDir = targetDir,
+                conflictPolicy = conflictPolicy,
+                isCancelled = isCancelled,
+                onBytesCopied = onBytesCopied,
+                createdFiles = createdFiles,
+                createdDirs = createdDirs
+            )
+        } catch (t: Throwable) {
+            // Remove all partial/created files & newly created subdirectories from this failed folder copy
+            for (file in createdFiles.asReversed()) {
+                runCatching { if (file.exists()) file.delete() }
+            }
+            for (dir in createdDirs.asReversed()) {
+                runCatching {
+                    if (dir.exists() && dir.listFiles().isNullOrEmpty()) {
+                        dir.delete()
+                    }
+                }
+            }
+            throw t
+        }
+    }
+
+    private fun copyDirectoryRecursiveTracked(
+        sourceDir: File,
+        targetDir: File,
+        conflictPolicy: ConflictPolicy,
+        isCancelled: () -> Boolean,
+        onBytesCopied: (Long) -> Unit,
+        createdFiles: MutableList<File>,
+        createdDirs: MutableList<File>
+    ) {
+        if (isCancelled()) throw OperationCancelledException()
+        if (!targetDir.exists()) {
+            if (!targetDir.mkdirs()) {
+                throw IOException("Unable to create folder ${targetDir.name}")
+            }
+            createdDirs.add(targetDir)
         }
         val children = sourceDir.listFiles() ?: return
         for (child in children) {
-            if (isCancelled()) return
+            if (isCancelled()) throw OperationCancelledException()
             val destChild = ConflictNameResolver.resolveTargetFile(
                 destinationDir = targetDir,
                 originalName = child.name,
@@ -257,12 +495,29 @@ object FileTransferExecutor {
             ) ?: continue
 
             if (child.isDirectory) {
-                copyDirectoryVerified(child, destChild, conflictPolicy, isCancelled)
+                copyDirectoryRecursiveTracked(
+                    sourceDir = child,
+                    targetDir = destChild,
+                    conflictPolicy = conflictPolicy,
+                    isCancelled = isCancelled,
+                    onBytesCopied = onBytesCopied,
+                    createdFiles = createdFiles,
+                    createdDirs = createdDirs
+                )
             } else {
                 if (conflictPolicy == ConflictPolicy.REPLACE && destChild.exists()) {
                     destChild.delete()
                 }
-                copyFileVerified(child, destChild)
+                val didExist = destChild.exists()
+                copyFileVerified(
+                    source = child,
+                    target = destChild,
+                    isCancelled = isCancelled,
+                    onBytesCopied = onBytesCopied
+                )
+                if (!didExist && destChild.exists()) {
+                    createdFiles.add(destChild)
+                }
             }
         }
     }
@@ -274,10 +529,109 @@ object FileTransferExecutor {
             if (children != null) {
                 for (child in children) {
                     if (isCancelled()) return false
-                    deleteRecursively(child, isCancelled)
+                    if (!deleteRecursively(child, isCancelled)) return false
                 }
             }
         }
         return file.delete()
+    }
+
+    fun computeRecursiveSize(file: File): Long {
+        if (!file.exists()) return 0L
+        if (file.isFile) return file.length().coerceAtLeast(0L)
+        var total = 0L
+        val stack = ArrayDeque<File>()
+        stack.addLast(file)
+        while (stack.isNotEmpty()) {
+            val current = stack.removeLast()
+            val children = current.listFiles() ?: continue
+            for (child in children) {
+                if (child.isDirectory) {
+                    stack.addLast(child)
+                } else if (child.isFile) {
+                    total += child.length().coerceAtLeast(0L)
+                }
+            }
+        }
+        return total
+    }
+
+    /**
+     * Expands directories recursively into individual regular file paths so
+     * `MediaScannerConnection.scanFile` updates MediaStore entries accurately.
+     */
+    fun collectIndividualFilePaths(files: List<File>): List<String> {
+        if (files.isEmpty()) return emptyList()
+        val paths = LinkedHashSet<String>()
+        val stack = ArrayDeque<File>()
+        for (item in files) {
+            if (item.isDirectory) {
+                stack.addLast(item)
+            } else {
+                paths.add(item.absolutePath)
+            }
+        }
+        while (stack.isNotEmpty()) {
+            val dir = stack.removeLast()
+            val children = dir.listFiles() ?: continue
+            for (child in children) {
+                if (child.isDirectory) {
+                    stack.addLast(child)
+                } else {
+                    paths.add(child.absolutePath)
+                }
+            }
+        }
+        return paths.toList()
+    }
+
+    fun defaultAvailableBytes(destDir: File): Long {
+        val statFsFree = runCatching { StatFs(destDir.absolutePath).availableBytes }.getOrDefault(0L)
+        if (statFsFree > 0L) return statFsFree
+        return runCatching { destDir.usableSpace }.getOrDefault(0L)
+    }
+
+    fun areSameStorageVolume(source: File, destDir: File): Boolean {
+        return runCatching {
+            Files.getFileStore(source.toPath()) == Files.getFileStore(destDir.toPath())
+        }.getOrDefault(false)
+    }
+
+    fun computePercent(
+        copiedBytes: Long,
+        totalBytes: Long,
+        completedItems: Int,
+        totalItems: Int
+    ): Int {
+        return if (totalBytes > 0L) {
+            ((copiedBytes.coerceAtMost(totalBytes) * 100.0) / totalBytes.toDouble()).toInt().coerceIn(0, 100)
+        } else if (totalItems > 0) {
+            ((completedItems * 100f) / totalItems).toInt().coerceIn(0, 100)
+        } else {
+            100
+        }
+    }
+
+    fun formatHumanBytes(bytes: Long): String {
+        val safe = bytes.coerceAtLeast(0L)
+        if (safe < 1024L) return "$safe B"
+        val kb = safe / 1024.0
+        if (kb < 1024.0) return String.format(Locale.US, "%.1f KB", kb)
+        val mb = kb / 1024.0
+        if (mb < 1024.0) return String.format(Locale.US, "%.1f MB", mb)
+        val gb = mb / 1024.0
+        return String.format(Locale.US, "%.2f GB", gb)
+    }
+
+    fun formatMbProgress(copiedBytes: Long, totalBytes: Long): String {
+        val safeTotal = totalBytes.coerceAtLeast(0L)
+        val safeCopied = copiedBytes.coerceIn(0L, safeTotal.coerceAtLeast(copiedBytes))
+        val copiedMb = safeCopied / (1024.0 * 1024.0)
+        val totalMb = safeTotal / (1024.0 * 1024.0)
+        return if (safeTotal in 1L until 102_400L) {
+            String.format(Locale.US, "%.2f MB of %.2f MB", copiedMb, totalMb)
+        } else {
+            String.format(Locale.US, "%.1f MB of %.1f MB", copiedMb, totalMb)
+        }
     }
 }

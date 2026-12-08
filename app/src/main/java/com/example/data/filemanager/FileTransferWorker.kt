@@ -4,11 +4,13 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
 import android.content.pm.ServiceInfo
+import android.media.MediaScannerConnection
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ForegroundInfo
+import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
 import com.example.domain.filemanager.ConflictPolicy
@@ -20,7 +22,8 @@ import java.io.File
 
 /**
  * WorkManager [CoroutineWorker] performing heavy/batch Copy, Move, and Delete operations
- * in the background with a Foreground Notification reporting live progress (count, %, current file).
+ * in the background with a Foreground Notification reporting live byte progress ("X MB of Y MB", %),
+ * a Cancel notification action, and individual-file MediaStore rescanning.
  */
 class FileTransferWorker(
     appContext: Context,
@@ -53,12 +56,17 @@ class FileTransferWorker(
 
         val notificationId = NOTIFICATION_ID_BASE + (id.hashCode() and 0x0FFF)
         val total = sourceFiles.size.coerceAtLeast(1)
+        val initialTotalBytes = sourceFiles.sumOf { FileTransferExecutor.computeRecursiveSize(it) }
+        var lastCopiedBytes = 0L
+        var lastTotalBytes = initialTotalBytes
 
         runCatching {
             setForeground(
                 createForegroundInfo(
                     notificationId = notificationId,
                     opType = opType,
+                    copiedBytes = 0L,
+                    totalBytes = initialTotalBytes,
                     completed = 0,
                     total = total,
                     currentFile = sourceFiles.firstOrNull()?.name.orEmpty()
@@ -72,12 +80,16 @@ class FileTransferWorker(
             destinationDir = destDir,
             conflictPolicy = conflictPolicy,
             isCancelled = { isStopped },
-            onProgress = { completed, count, currentName ->
-                val pct = if (count > 0) ((completed * 100f) / count).toInt().coerceIn(0, 100) else 0
+            onByteProgress = { copiedBytes, totalBytes, completed, count, currentName ->
+                lastCopiedBytes = copiedBytes
+                lastTotalBytes = totalBytes
+                val pct = FileTransferExecutor.computePercent(copiedBytes, totalBytes, completed, count)
                 setProgressAsync(
                     workDataOf(
                         KEY_PROGRESS_COMPLETED to completed,
                         KEY_PROGRESS_TOTAL to count,
+                        KEY_COPIED_BYTES to copiedBytes,
+                        KEY_TOTAL_BYTES to totalBytes,
                         KEY_PROGRESS_PERCENT to pct,
                         KEY_CURRENT_FILE to currentName,
                         KEY_OPERATION_TYPE to opType.name
@@ -88,6 +100,8 @@ class FileTransferWorker(
                         createForegroundInfo(
                             notificationId = notificationId,
                             opType = opType,
+                            copiedBytes = copiedBytes,
+                            totalBytes = totalBytes,
                             completed = completed,
                             total = count,
                             currentFile = currentName
@@ -99,6 +113,9 @@ class FileTransferWorker(
 
         // Clean up temporary manifest file
         manifestPath?.let { runCatching { File(it).delete() } }
+
+        // Notify MediaStore for all individual source and destination files
+        scanIndividualPaths(summary.scannedPaths)
 
         // Keep MediaStore category cache immediately in sync after background mutations
         val cache = CategoryStatsCache(applicationContext)
@@ -112,13 +129,30 @@ class FileTransferWorker(
             KEY_RESULT_SUCCEEDED to summary.successfulCount,
             KEY_RESULT_SKIPPED to summary.skippedCount,
             KEY_RESULT_FAILED to summary.failedCount,
-            KEY_RESULT_ERROR to summary.errors.firstOrNull().orEmpty()
+            KEY_RESULT_ERROR to summary.errors.firstOrNull().orEmpty(),
+            KEY_RESULT_CANCELLED to (summary.isCancelled || isStopped),
+            KEY_COPIED_BYTES to lastCopiedBytes,
+            KEY_TOTAL_BYTES to lastTotalBytes
         )
 
         if (summary.failedCount > 0 && summary.successfulCount == 0 && summary.skippedCount == 0) {
             Result.failure(outputData)
         } else {
             Result.success(outputData)
+        }
+    }
+
+    private fun scanIndividualPaths(paths: List<String>) {
+        if (paths.isEmpty()) return
+        paths.chunked(500).forEach { chunk ->
+            runCatching {
+                MediaScannerConnection.scanFile(
+                    applicationContext,
+                    chunk.toTypedArray(),
+                    null,
+                    null
+                )
+            }
         }
     }
 
@@ -157,13 +191,22 @@ class FileTransferWorker(
     private fun createForegroundInfo(
         notificationId: Int,
         opType: FileOperationType,
+        copiedBytes: Long,
+        totalBytes: Long,
         completed: Int,
         total: Int,
         currentFile: String
     ): ForegroundInfo {
-        val pct = if (total > 0) ((completed * 100f) / total).toInt().coerceIn(0, 100) else 0
-        val title = "${opType.label} $completed/$total files"
-        val content = if (currentFile.isNotBlank()) currentFile else "Processing files…"
+        val pct = FileTransferExecutor.computePercent(copiedBytes, totalBytes, completed, total)
+        val title = "${opType.label} · $pct%"
+        val content = if (totalBytes > 0L) {
+            val mbLabel = FileTransferExecutor.formatMbProgress(copiedBytes, totalBytes)
+            if (currentFile.isNotBlank()) "$mbLabel · $currentFile" else mbLabel
+        } else {
+            if (currentFile.isNotBlank()) "$completed/$total · $currentFile" else "$completed/$total files"
+        }
+
+        val cancelIntent = WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
 
         val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
@@ -172,6 +215,7 @@ class FileTransferWorker(
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setProgress(100, pct, false)
+            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancelIntent)
             .build()
 
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -196,6 +240,8 @@ class FileTransferWorker(
 
         const val KEY_PROGRESS_COMPLETED = "progress_completed"
         const val KEY_PROGRESS_TOTAL = "progress_total"
+        const val KEY_COPIED_BYTES = "progress_copied_bytes"
+        const val KEY_TOTAL_BYTES = "progress_total_bytes"
         const val KEY_PROGRESS_PERCENT = "progress_percent"
         const val KEY_CURRENT_FILE = "current_file"
 
@@ -203,5 +249,6 @@ class FileTransferWorker(
         const val KEY_RESULT_SKIPPED = "result_skipped"
         const val KEY_RESULT_FAILED = "result_failed"
         const val KEY_RESULT_ERROR = "result_error"
+        const val KEY_RESULT_CANCELLED = "result_cancelled"
     }
 }
