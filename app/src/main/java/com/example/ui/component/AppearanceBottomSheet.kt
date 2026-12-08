@@ -154,25 +154,31 @@ fun AppearanceBottomSheet(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden }
+    )
+    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val containerColor = if (isDark) MaterialTheme.colorScheme.surface else Color(0xFFFAF9F6)
 
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
-        dragHandle = {
-            BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f))
-        },
-        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.95f),
+        dragHandle = null,
+        windowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = containerColor,
         contentColor = MaterialTheme.colorScheme.onSurface,
         shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         modifier = modifier.testTag("appearance_bottom_sheet")
     ) {
+        ConfigureEdgeToEdgeBottomSheetWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
+                .navigationBarsPadding()
                 .verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 28.dp)
+                .padding(top = 16.dp, bottom = 24.dp)
         ) {
             // Header
             Row(

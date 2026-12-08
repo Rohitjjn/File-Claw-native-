@@ -48,11 +48,21 @@ import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.MusicNote
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Search
+import androidx.compose.foundation.border
+import androidx.compose.material.icons.automirrored.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.DeleteForever
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.DriveFileRenameOutline
+import androidx.compose.material.icons.outlined.FileOpen
+import androidx.compose.material.icons.outlined.Info
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import com.example.ui.component.ClaudeWhiteDropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -117,62 +127,162 @@ fun FileItemDropdownMenu(
     canOpenParentFolder: Boolean = false,
     onAction: (BrowserFileAction) -> Unit
 ) {
-    DropdownMenu(
+    val activeCharcoal = Color(0xFF141413)
+
+    ClaudeWhiteDropdownMenu(
         expanded = expanded,
         onDismissRequest = onDismiss
     ) {
         DropdownMenuItem(
-            text = { Text("Open") },
+            text = { Text("Open", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+            leadingIcon = {
+                Icon(
+                    Icons.Outlined.FileOpen,
+                    contentDescription = null,
+                    tint = activeCharcoal,
+                    modifier = Modifier.size(20.dp)
+                )
+            },
             onClick = { onAction(BrowserFileAction.OPEN) }
         )
         if (canOpenParentFolder && !inTrashOrSafe) {
             DropdownMenuItem(
-                text = { Text("Show in folder") },
+                text = { Text("Show in folder", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.FolderOpen,
+                        contentDescription = null,
+                        tint = activeCharcoal,
+                        modifier = Modifier.size(20.dp)
+                    )
+                },
                 onClick = { onAction(BrowserFileAction.OPEN_FOLDER) }
             )
         }
         if (inTrashOrSafe) {
             DropdownMenuItem(
-                text = { Text("Restore") },
+                text = { Text("Restore", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.RestoreFromTrash,
+                        contentDescription = null,
+                        tint = activeCharcoal,
+                        modifier = Modifier.size(20.dp)
+                    )
+                },
                 onClick = { onAction(BrowserFileAction.RESTORE) }
             )
             DropdownMenuItem(
-                text = { Text("Properties") },
+                text = { Text("Properties", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.Info,
+                        contentDescription = null,
+                        tint = activeCharcoal,
+                        modifier = Modifier.size(20.dp)
+                    )
+                },
                 onClick = { onAction(BrowserFileAction.PROPERTIES) }
             )
+            HorizontalDivider(color = Color(0xFFEBE8E0), modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
             DropdownMenuItem(
-                text = { Text("Delete permanently", color = Color(0xFFC62828)) },
+                text = { Text("Delete permanently", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.DeleteForever,
+                        contentDescription = null,
+                        tint = activeCharcoal,
+                        modifier = Modifier.size(20.dp)
+                    )
+                },
                 onClick = { onAction(BrowserFileAction.DELETE) }
             )
         } else {
             if (!isDirectory) {
                 DropdownMenuItem(
-                    text = { Text("Share") },
+                    text = { Text("Share", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Outlined.Share,
+                            contentDescription = null,
+                            tint = activeCharcoal,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
                     onClick = { onAction(BrowserFileAction.SHARE) }
                 )
             }
             DropdownMenuItem(
-                text = { Text("Rename") },
+                text = { Text("Rename", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.DriveFileRenameOutline,
+                        contentDescription = null,
+                        tint = activeCharcoal,
+                        modifier = Modifier.size(20.dp)
+                    )
+                },
                 onClick = { onAction(BrowserFileAction.RENAME) }
             )
             DropdownMenuItem(
-                text = { Text("Copy to…") },
+                text = { Text("Copy to…", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.ContentCopy,
+                        contentDescription = null,
+                        tint = activeCharcoal,
+                        modifier = Modifier.size(20.dp)
+                    )
+                },
                 onClick = { onAction(BrowserFileAction.COPY) }
             )
             DropdownMenuItem(
-                text = { Text("Move to…") },
+                text = { Text("Move to…", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                leadingIcon = {
+                    Icon(
+                        Icons.AutoMirrored.Outlined.DriveFileMove,
+                        contentDescription = null,
+                        tint = activeCharcoal,
+                        modifier = Modifier.size(20.dp)
+                    )
+                },
                 onClick = { onAction(BrowserFileAction.MOVE) }
             )
             DropdownMenuItem(
-                text = { Text("Move to Private Safe") },
+                text = { Text("Move to Private Safe", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.Lock,
+                        contentDescription = null,
+                        tint = activeCharcoal,
+                        modifier = Modifier.size(20.dp)
+                    )
+                },
                 onClick = { onAction(BrowserFileAction.MOVE_TO_SAFE) }
             )
             DropdownMenuItem(
-                text = { Text("Properties") },
+                text = { Text("Properties", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.Info,
+                        contentDescription = null,
+                        tint = activeCharcoal,
+                        modifier = Modifier.size(20.dp)
+                    )
+                },
                 onClick = { onAction(BrowserFileAction.PROPERTIES) }
             )
+            HorizontalDivider(color = Color(0xFFEBE8E0), modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
             DropdownMenuItem(
-                text = { Text("Delete", color = Color(0xFFC62828)) },
+                text = { Text("Delete", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.DeleteOutline,
+                        contentDescription = null,
+                        tint = activeCharcoal,
+                        modifier = Modifier.size(20.dp)
+                    )
+                },
                 onClick = { onAction(BrowserFileAction.DELETE) }
             )
         }

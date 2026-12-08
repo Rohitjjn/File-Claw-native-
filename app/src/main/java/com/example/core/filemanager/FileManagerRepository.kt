@@ -40,6 +40,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * Pure Android storage & MediaStore repository powering the File Manager UI.
@@ -51,6 +52,7 @@ class FileManagerRepository(private val context: Context) {
     private val metaPrefs = context.getSharedPreferences("file_manager_meta", Context.MODE_PRIVATE)
     val vaultAuthManager = VaultAuthManager(context)
     val vaultCrypto = PrivateVaultCrypto(context)
+    private val categoryMemoryCache = ConcurrentHashMap<FileManagerCategory, List<MediaEntry>>()
 
     val rootStorageDir: File
         get() = Environment.getExternalStorageDirectory()
@@ -92,6 +94,7 @@ class FileManagerRepository(private val context: Context) {
 
     fun invalidateDashboardCache() {
         metaPrefs.edit().putBoolean(KEY_DASHBOARD_DIRTY, true).apply()
+        categoryMemoryCache.clear()
     }
 
     fun loadSortOption(): FileSortOption {
@@ -281,7 +284,8 @@ class FileManagerRepository(private val context: Context) {
     }
 
     suspend fun loadCategoryEntries(category: FileManagerCategory): List<MediaEntry> = withContext(Dispatchers.IO) {
-        when (category) {
+        categoryMemoryCache[category]?.let { return@withContext it }
+        val result = when (category) {
             FileManagerCategory.PHOTOS -> loadAllPhotos()
             FileManagerCategory.VIDEOS -> loadAllVideos()
             FileManagerCategory.AUDIO -> loadAllAudio()
@@ -300,6 +304,8 @@ class FileManagerRepository(private val context: Context) {
                 scanExtensionFiles(ARCHIVE_EXTENSIONS)
             )
         }
+        categoryMemoryCache[category] = result
+        result
     }
 
     suspend fun listDirectory(

@@ -5,7 +5,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
+import com.example.ui.component.ClaudeWhiteDropdownMenu
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -125,7 +127,7 @@ fun FileManagerSubHeader(
     subtitle: String? = null,
     onBack: () -> Unit,
     isMaximized: Boolean,
-    onToggleMaximize: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onToggleMaximize: (() -> Unit)? = null,
     isSelectionMode: Boolean = false,
     selectedCount: Int = 0,
     onClearSelection: (() -> Unit)? = null,
@@ -179,10 +181,7 @@ fun FileManagerSubHeader(
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(
-                        start = 52.dp,
-                        end = if (onToggleMaximize != null) 96.dp else 52.dp
-                    ),
+                    .padding(horizontal = 52.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
@@ -253,15 +252,17 @@ fun FileManagerSubHeader(
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                        DropdownMenu(
+                        ClaudeWhiteDropdownMenu(
                             expanded = headerMenuExpanded,
                             onDismissRequest = { headerMenuExpanded = false }
                         ) {
+                            val activeCharcoal = Color(0xFF141413)
+
                             if (onNewFolder != null) {
                                 DropdownMenuItem(
-                                    text = { Text("New folder") },
+                                    text = { Text("New folder", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
-                                        Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Outlined.CreateNewFolder, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
                                     },
                                     onClick = {
                                         headerMenuExpanded = false
@@ -271,12 +272,13 @@ fun FileManagerSubHeader(
                             }
                             if (onToggleGrid != null && isGridView != null) {
                                 DropdownMenuItem(
-                                    text = { Text(if (isGridView) "List view" else "Grid view") },
+                                    text = { Text(if (isGridView) "List view" else "Grid view", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
                                         Icon(
                                             if (isGridView) Icons.AutoMirrored.Outlined.ViewList else Icons.Outlined.GridView,
                                             contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
+                                            tint = activeCharcoal,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     },
                                     onClick = {
@@ -287,12 +289,13 @@ fun FileManagerSubHeader(
                             }
                             if (onToggleHidden != null && showHiddenFiles != null) {
                                 DropdownMenuItem(
-                                    text = { Text(if (showHiddenFiles) "Hide hidden files" else "Show hidden files") },
+                                    text = { Text(if (showHiddenFiles) "Hide hidden files" else "Show hidden files", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
                                         Icon(
                                             if (showHiddenFiles) Icons.Outlined.VisibilityOff else Icons.Outlined.Visibility,
                                             contentDescription = null,
-                                            modifier = Modifier.size(18.dp)
+                                            tint = activeCharcoal,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     },
                                     onClick = {
@@ -303,9 +306,9 @@ fun FileManagerSubHeader(
                             }
                             if (onBrowseToAddSafe != null) {
                                 DropdownMenuItem(
-                                    text = { Text("Add files to Safe") },
+                                    text = { Text("Add files to Safe", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
-                                        Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Outlined.Lock, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
                                     },
                                     onClick = {
                                         headerMenuExpanded = false
@@ -315,9 +318,9 @@ fun FileManagerSubHeader(
                             }
                             if (onChangeSafePin != null) {
                                 DropdownMenuItem(
-                                    text = { Text("Change Safe PIN") },
+                                    text = { Text("Change Safe PIN", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
-                                        Icon(Icons.Outlined.Key, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Outlined.Key, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
                                     },
                                     onClick = {
                                         headerMenuExpanded = false
@@ -327,9 +330,9 @@ fun FileManagerSubHeader(
                             }
                             if (onLockSafe != null) {
                                 DropdownMenuItem(
-                                    text = { Text("Lock Private Safe") },
+                                    text = { Text("Lock Private Safe", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
-                                        Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Outlined.Lock, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
                                     },
                                     onClick = {
                                         headerMenuExpanded = false
@@ -339,9 +342,9 @@ fun FileManagerSubHeader(
                             }
                             if (onOpenSafeShortcut != null) {
                                 DropdownMenuItem(
-                                    text = { Text("Private Safe") },
+                                    text = { Text("Private Safe", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
-                                        Icon(Icons.Outlined.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Outlined.Lock, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
                                     },
                                     onClick = {
                                         headerMenuExpanded = false
@@ -351,9 +354,9 @@ fun FileManagerSubHeader(
                             }
                             if (onEmptyTrash != null) {
                                 DropdownMenuItem(
-                                    text = { Text("Empty Trash", color = Color(0xFFC62828)) },
+                                    text = { Text("Empty Trash", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
-                                        Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = Color(0xFFC62828), modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
                                     },
                                     onClick = {
                                         headerMenuExpanded = false
@@ -363,9 +366,9 @@ fun FileManagerSubHeader(
                             }
                             if (onRefresh != null) {
                                 DropdownMenuItem(
-                                    text = { Text("Refresh") },
+                                    text = { Text("Refresh", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
-                                        Icon(Icons.Outlined.Refresh, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Icon(Icons.Outlined.Refresh, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
                                     },
                                     onClick = {
                                         headerMenuExpanded = false
@@ -374,23 +377,23 @@ fun FileManagerSubHeader(
                                 )
                             }
                             if (onSortChange != null && sortOption != null) {
-                                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                                HorizontalDivider(color = Color(0xFFEBE8E0), modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
                                 FileSortOption.entries.forEach { option ->
                                     val selected = option == sortOption
                                     DropdownMenuItem(
                                         text = {
                                             Text(
                                                 text = "Sort: ${option.label}",
-                                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                color = activeCharcoal
                                             )
                                         },
                                         leadingIcon = {
                                             Icon(
                                                 imageVector = if (selected) Icons.Default.Check else Icons.AutoMirrored.Outlined.Sort,
                                                 contentDescription = null,
-                                                tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                                                modifier = Modifier.size(18.dp)
+                                                tint = activeCharcoal,
+                                                modifier = Modifier.size(20.dp)
                                             )
                                         },
                                         onClick = {
@@ -403,15 +406,9 @@ fun FileManagerSubHeader(
                         }
                     }
                 }
-                }
-                if (onToggleMaximize != null) {
-                    CompactMaximizeToggleButton(
-                        isMaximized = isMaximized,
-                        onToggleMaximize = onToggleMaximize
-                    )
-                }
             }
         }
+    }
         HorizontalDivider(
             thickness = 0.8.dp,
             color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)

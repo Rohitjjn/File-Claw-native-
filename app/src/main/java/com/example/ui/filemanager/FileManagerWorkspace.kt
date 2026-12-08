@@ -468,6 +468,37 @@ fun FileManagerWorkspace(
         }
     }
 
+    val promptInstallApk: (File) -> Unit = { file ->
+        runCatching {
+            val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, "application/vnd.android.package-archive")
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        }.onFailure {
+            Toast.makeText(context, "Unable to install APK: ${it.message}", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val handleOpenFile: (File) -> Unit = { file ->
+        if (file.extension.equals("apk", ignoreCase = true)) {
+            promptInstallApk(file)
+        } else {
+            onOpenFileEntity(file.toRecentFileEntity())
+        }
+    }
+
+    val handleOpenMedia: (MediaEntry) -> Unit = { entry ->
+        val file = File(entry.path)
+        if (file.extension.equals("apk", ignoreCase = true) || entry.extension.equals("apk", ignoreCase = true)) {
+            promptInstallApk(file)
+        } else {
+            onOpenFileEntity(entry.toRecentFileEntity())
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -629,7 +660,7 @@ fun FileManagerWorkspace(
                         onToggleSelect = ::toggleSelect,
                         onEnsurePathsSelected = ::ensurePathsSelected,
                         onDragBannerChange = { activeDragBannerCount = it },
-                        onOpenMedia = { entry -> onOpenFileEntity(entry.toRecentFileEntity()) }
+                        onOpenMedia = handleOpenMedia
                     )
                 }
 
@@ -640,7 +671,6 @@ fun FileManagerWorkspace(
                             repository = repository,
                             isLoading = isSubLoading,
                             isMaximized = isMaximized,
-                            onToggleMaximize = onToggleMaximize,
                             sortOption = sortOption,
                             selectedPaths = selectedPaths,
                             isSelectionMode = isSelectionMode,
@@ -655,7 +685,7 @@ fun FileManagerWorkspace(
                             onToggleSelect = ::toggleSelect,
                             onEnsurePathsSelected = ::ensurePathsSelected,
                             onDragBannerChange = { activeDragBannerCount = it },
-                            onOpenMedia = { entry -> onOpenFileEntity(entry.toRecentFileEntity()) }
+                            onOpenMedia = handleOpenMedia
                         )
                     } else {
                         MediaCategoryListView(
@@ -663,7 +693,6 @@ fun FileManagerWorkspace(
                             entries = categoryEntries,
                             isLoading = isSubLoading,
                             isMaximized = isMaximized,
-                            onToggleMaximize = onToggleMaximize,
                             sortOption = sortOption,
                             selectedPaths = selectedPaths,
                             isSelectionMode = isSelectionMode,
@@ -678,7 +707,7 @@ fun FileManagerWorkspace(
                             onToggleSelect = ::toggleSelect,
                             onEnsurePathsSelected = ::ensurePathsSelected,
                             onDragBannerChange = { activeDragBannerCount = it },
-                            onOpenMedia = { entry -> onOpenFileEntity(entry.toRecentFileEntity()) }
+                            onOpenMedia = handleOpenMedia
                         )
                     }
                 }
@@ -691,7 +720,6 @@ fun FileManagerWorkspace(
                         files = folderFiles,
                         isLoading = isSubLoading,
                         isMaximized = isMaximized,
-                        onToggleMaximize = onToggleMaximize,
                         sortOption = sortOption,
                         isGridView = folderGridView,
                         showHiddenFiles = showHiddenFiles,
@@ -713,7 +741,7 @@ fun FileManagerWorkspace(
                         onToggleSelect = ::toggleSelect,
                         onEnsurePathsSelected = ::ensurePathsSelected,
                         onDragBannerChange = { activeDragBannerCount = it },
-                        onOpenFile = { file -> onOpenFileEntity(file.toRecentFileEntity()) }
+                        onOpenFile = handleOpenFile
                     )
                 }
 
@@ -728,7 +756,6 @@ fun FileManagerWorkspace(
                         },
                         isLoading = isSubLoading,
                         isMaximized = isMaximized,
-                        onToggleMaximize = onToggleMaximize,
                         sortOption = sortOption,
                         selectedPaths = selectedPaths,
                         isSelectionMode = isSelectionMode,
@@ -756,7 +783,7 @@ fun FileManagerWorkspace(
                         onEnsurePathsSelected = ::ensurePathsSelected,
                         onDragBannerChange = { activeDragBannerCount = it },
                         onOpenFolder = { dir -> openFolderRoute(dir, dir.name) },
-                        onOpenFile = { file -> onOpenFileEntity(file.toRecentFileEntity()) }
+                        onOpenFile = handleOpenFile
                     )
                 }
 
@@ -768,7 +795,6 @@ fun FileManagerWorkspace(
                         isUnlocked = isVaultUnlocked,
                         isLoading = isSubLoading,
                         isMaximized = isMaximized,
-                        onToggleMaximize = onToggleMaximize,
                         selectedPaths = selectedPaths,
                         isSelectionMode = isSelectionMode,
                         onUnlocked = {
@@ -798,7 +824,6 @@ fun FileManagerWorkspace(
                         files = trashFiles,
                         isLoading = isSubLoading,
                         isMaximized = isMaximized,
-                        onToggleMaximize = onToggleMaximize,
                         selectedPaths = selectedPaths,
                         isSelectionMode = isSelectionMode,
                         onBack = ::popRoute,
@@ -809,7 +834,7 @@ fun FileManagerWorkspace(
                         onToggleSelect = ::toggleSelect,
                         onEnsurePathsSelected = ::ensurePathsSelected,
                         onDragBannerChange = { activeDragBannerCount = it },
-                        onOpenFile = { file -> onOpenFileEntity(file.toRecentFileEntity()) }
+                        onOpenFile = handleOpenFile
                     )
                 }
 
@@ -827,7 +852,6 @@ fun FileManagerWorkspace(
                         results = searchResults,
                         isSearching = isSearching,
                         isMaximized = isMaximized,
-                        onToggleMaximize = onToggleMaximize,
                         typeFilter = searchTypeFilter,
                         onTypeFilterChange = { searchTypeFilter = it },
                         searchSort = searchSortOption,
@@ -868,7 +892,7 @@ fun FileManagerWorkspace(
                             if (searchQuery.trim().length >= 2) {
                                 recentSearches = repository.saveRecentSearchQuery(searchQuery.trim())
                             }
-                            onOpenFileEntity(file.toRecentFileEntity())
+                            handleOpenFile(file)
                         }
                     )
                 }

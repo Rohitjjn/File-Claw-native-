@@ -179,7 +179,7 @@ fun FileManagerDashboard(
         QuickDestinationSpec(
             label = "Tags",
             subtitle = tagSummary.ifBlank { "Important, Work, Study" },
-            badge = if (taggedCount > 0) taggedCount.toString() else null,
+            badge = null,
             icon = Icons.AutoMirrored.Outlined.Label,
             lightBg = Color(0xFFFCEFE8),
             lightFg = Color(0xFFCC785C),
@@ -251,97 +251,49 @@ fun FileManagerDashboard(
                     )
                 }
 
-                // 1. Anthropic Claude-styled Editorial Library Showcase wrapping the 6 Categories
-                val containerBgBrush = Brush.verticalGradient(
-                    colors = if (isDark) {
-                        listOf(Color(0xFF2A221D), Color(0xFF211B17))
-                    } else {
-                        listOf(Color(0xFFFCF5EF), Color(0xFFF7ECE3))
-                    }
-                )
-
-                Surface(
-                    shape = RoundedCornerShape(if (isMaximized) 24.dp else 18.dp),
-                    color = Color.Transparent,
-                    border = BorderStroke(
-                        width = 1.15.dp,
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.40f else 0.34f)
-                    ),
+                // 1. Library 6 Categories: Total Files header on top, followed directly by the 6 category boxes (no container box)
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(if (isMaximized) 24.dp else 18.dp))
-                        .background(containerBgBrush)
-                        .testTag("fm_categories_orange_box")
+                        .padding(horizontal = 4.dp, vertical = 2.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    val gap = if (isMaximized) 10.dp else 7.dp
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(
-                                horizontal = if (isMaximized) 13.dp else 8.dp,
-                                vertical = if (isMaximized) 13.dp else 8.dp
-                            ),
-                        verticalArrangement = Arrangement.spacedBy(gap)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 3.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(7.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(7.dp)
-                                        .clip(CircleShape)
-                                        .background(MaterialTheme.colorScheme.primary)
-                                )
-                                Text(
-                                    text = "Library",
-                                    fontFamily = FontFamily.Serif,
-                                    fontSize = if (isMaximized) 16.sp else 12.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    letterSpacing = (-0.2).sp,
-                                    color = MaterialTheme.colorScheme.onSurface
-                                )
-                            }
-                            Surface(
-                                shape = CircleShape,
-                                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.92f),
-                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f))
-                            ) {
-                                Text(
-                                    text = if (isLoadingCounts && totalLibraryCount == 0) "Scanning…" else "%,d files".format(totalLibraryCount),
-                                    fontSize = if (isMaximized) 11.sp else 9.5.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.padding(
-                                        horizontal = if (isMaximized) 10.dp else 7.dp,
-                                        vertical = if (isMaximized) 3.dp else 2.dp
-                                    )
-                                )
-                            }
-                        }
+                    Text(
+                        text = "Total Files",
+                        fontSize = if (isMaximized) 15.sp else 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = if (isLoadingCounts && totalLibraryCount == 0) "Scanning…" else "%,d".format(totalLibraryCount),
+                        fontSize = if (isMaximized) 14.sp else 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
 
-                        categories.chunked(3).forEach { rowSpecs ->
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(gap)
-                            ) {
-                                rowSpecs.forEach { spec ->
-                                    CategoryGridCard(
-                                        spec = spec,
-                                        isDark = isDark,
-                                        isLoadingCounts = isLoadingCounts,
-                                        compact = !isMaximized,
-                                        onClick = { onOpenCategory(spec.category) },
-                                        modifier = Modifier.weight(1f)
-                                    )
-                                }
+                val gap = if (isMaximized) 10.dp else 7.dp
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("fm_categories_grid"),
+                    verticalArrangement = Arrangement.spacedBy(gap)
+                ) {
+                    categories.chunked(3).forEach { rowSpecs ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(gap)
+                        ) {
+                            rowSpecs.forEach { spec ->
+                                CategoryGridCard(
+                                    spec = spec,
+                                    isDark = isDark,
+                                    isLoadingCounts = isLoadingCounts,
+                                    compact = !isMaximized,
+                                    onClick = { onOpenCategory(spec.category) },
+                                    modifier = Modifier.weight(1f)
+                                )
                             }
                         }
                     }
@@ -461,44 +413,38 @@ private fun CategoryGridCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val countText = if (isLoadingCounts && spec.count == 0) "…" else spec.count.toString()
+    val countText = if (isLoadingCounts && spec.count == 0) "…" else "%,d".format(spec.count)
 
     Surface(
         onClick = onClick,
         shape = RoundedCornerShape(if (compact) 14.dp else 18.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(
-            width = 0.9.dp,
-            color = if (isDark) {
-                MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-            } else {
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
-            }
+            width = 1.dp,
+            color = Color.DarkGray.copy(alpha = 0.65f)
         ),
-        shadowElevation = if (compact) 0.5.dp else 1.dp,
+        shadowElevation = if (compact) 1.dp else 1.5.dp,
         modifier = modifier
-            .height(if (compact) 80.dp else 108.dp)
+            .heightIn(min = if (compact) 82.dp else 114.dp)
             .testTag(spec.testTag)
     ) {
-        // Strict centered horizontal & vertical alignment in both compact & maximized modes
-        // so all 3 columns share exact baseline geometry without wrapping or floating numbers.
         Column(
             modifier = Modifier
-                .fillMaxSize()
-                .padding(horizontal = if (compact) 4.dp else 8.dp, vertical = if (compact) 6.dp else 10.dp),
+                .fillMaxWidth()
+                .padding(horizontal = if (compact) 4.dp else 8.dp, vertical = if (compact) 8.dp else 12.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.Center
         ) {
             GoogleFilesCategoryIcon(
                 category = spec.category,
-                size = if (compact) 32.dp else 42.dp
+                size = if (compact) 32.dp else 40.dp
             )
 
-            Spacer(modifier = Modifier.height(if (compact) 5.dp else 8.dp))
+            Spacer(modifier = Modifier.height(if (compact) 5.dp else 7.dp))
 
             Text(
                 text = spec.category.title,
-                fontSize = if (compact) 10.5.sp else 13.sp,
+                fontSize = if (compact) 11.sp else 13.5.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = MaterialTheme.colorScheme.onSurface,
                 textAlign = TextAlign.Center,
@@ -508,13 +454,13 @@ private fun CategoryGridCard(
                 modifier = Modifier.fillMaxWidth()
             )
 
-            Spacer(modifier = Modifier.height(if (compact) 1.dp else 2.dp))
+            Spacer(modifier = Modifier.height(if (compact) 2.dp else 3.dp))
 
             Text(
                 text = countText,
-                fontSize = if (compact) 9.5.sp else 11.5.sp,
+                fontSize = if (compact) 10.sp else 12.sp,
                 fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
                 textAlign = TextAlign.Center,
                 maxLines = 1,
                 softWrap = false
@@ -935,7 +881,7 @@ private fun InteractiveStorageDashboardCard(
                 }
             }
 
-            // Multi-segment Interactive Progress Bar
+            // Solid Claude orange Storage Progress Bar
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -943,41 +889,15 @@ private fun InteractiveStorageDashboardCard(
                     .clip(CircleShape)
                     .background(if (isDark) Color(0xFF33302B) else Color(0xFFF0EBE1))
             ) {
-                Row(modifier = Modifier.fillMaxWidth(usedFrac).fillMaxHeight()) {
-                    if (photosFrac > 0.01f) {
-                        Box(
-                            modifier = Modifier
-                                .weight(photosFrac)
-                                .fillMaxHeight()
-                                .background(Color(0xFF007AFF))
-                        )
-                    }
-                    if (videosFrac > 0.01f) {
-                        Box(
-                            modifier = Modifier
-                                .weight(videosFrac)
-                                .fillMaxHeight()
-                                .background(Color(0xFF5856D6))
-                        )
-                    }
-                    if (docsFrac > 0.01f) {
-                        Box(
-                            modifier = Modifier
-                                .weight(docsFrac)
-                                .fillMaxHeight()
-                                .background(Color(0xFFB87A2B))
-                        )
-                    }
-                    Box(
-                        modifier = Modifier
-                            .weight((usedFrac - photosFrac - videosFrac - docsFrac).coerceAtLeast(0.05f))
-                            .fillMaxHeight()
-                            .background(MaterialTheme.colorScheme.primary)
-                    )
-                }
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(usedFrac)
+                        .fillMaxHeight()
+                        .background(MaterialTheme.colorScheme.primary)
+                )
             }
 
-            // Interactive Action Row: Browse Folders + Storage Details + Encrypted Private Safe
+            // Interactive Action Row: Browse Folders + Storage Details + Encrypted Private Safe (all filled with Claude orange)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -988,13 +908,13 @@ private fun InteractiveStorageDashboardCard(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
-                        .weight(1.2f)
+                        .weight(1.1f)
                         .heightIn(min = if (compact) 34.dp else 40.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.Center,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.FolderOpen,
@@ -1002,19 +922,13 @@ private fun InteractiveStorageDashboardCard(
                             tint = Color.White,
                             modifier = Modifier.size(if (compact) 14.dp else 16.dp)
                         )
-                        Spacer(modifier = Modifier.width(5.dp))
+                        Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "Folders",
-                            fontSize = if (compact) 11.5.sp else 13.sp,
+                            fontSize = if (compact) 11.sp else 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = Color.White,
                             maxLines = 1
-                        )
-                        Icon(
-                            imageVector = Icons.Default.ChevronRight,
-                            contentDescription = null,
-                            tint = Color.White.copy(alpha = 0.85f),
-                            modifier = Modifier.size(if (compact) 14.dp else 16.dp)
                         )
                     }
                 }
@@ -1022,8 +936,7 @@ private fun InteractiveStorageDashboardCard(
                 Surface(
                     onClick = onOpenStorageDetails,
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
                         .weight(1f)
                         .heightIn(min = if (compact) 34.dp else 40.dp)
@@ -1037,15 +950,15 @@ private fun InteractiveStorageDashboardCard(
                         Icon(
                             imageVector = Icons.Outlined.Info,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = Color.White,
                             modifier = Modifier.size(if (compact) 13.dp else 15.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
                             text = "Details",
-                            fontSize = if (compact) 11.5.sp else 13.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary,
+                            fontSize = if (compact) 11.sp else 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = Color.White,
                             maxLines = 1
                         )
                     }
@@ -1054,28 +967,30 @@ private fun InteractiveStorageDashboardCard(
                 Surface(
                     onClick = onOpenPrivateSafe,
                     shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
+                    color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier
+                        .weight(1f)
                         .heightIn(min = if (compact) 34.dp else 40.dp)
                         .testTag("fm_pill_safe")
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = if (compact) 8.dp else 10.dp, vertical = 6.dp)
+                        horizontalArrangement = Arrangement.Center,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Outlined.Lock,
                             contentDescription = "Private Safe",
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = Color.White,
                             modifier = Modifier.size(if (compact) 13.dp else 15.dp)
                         )
                         Spacer(modifier = Modifier.width(4.dp))
                         Text(
-                            text = if (safeCount > 0) "$safeCount" else "Safe",
+                            text = "Safe",
                             fontSize = if (compact) 11.sp else 12.5.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface
+                            color = Color.White,
+                            maxLines = 1
                         )
                     }
                 }
@@ -1167,7 +1082,7 @@ private fun StorageDetailsDialog(
                     onClick = { onOpenCategory(FileManagerCategory.DOCUMENTS) }
                 )
                 StorageLegendRow(
-                    label = "Private Safe · AES-256 (${counts.safe})",
+                    label = "Private Safe · AES-256",
                     value = formatStorageGb(breakdown.safeBytes),
                     dotColor = Color(0xFF497A62),
                     onClick = onOpenPrivateSafe

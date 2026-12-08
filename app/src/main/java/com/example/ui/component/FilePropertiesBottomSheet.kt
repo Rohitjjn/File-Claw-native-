@@ -32,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -40,6 +41,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
+import androidx.core.view.WindowCompat
 import com.example.core.format.FormatRegistry
 import com.example.data.RecentFileEntity
 import kotlinx.coroutines.Dispatchers
@@ -171,14 +174,17 @@ fun FilePropertiesOverlayPanel(
                 targetOffsetY = { it }
             ) + fadeOut(tween(150))
         ) {
-            var totalDragY by remember { mutableFloatStateOf(0f) }
+            val isDark = androidx.compose.foundation.isSystemInDarkTheme()
+            val sheetBg = if (isDark) MaterialTheme.colorScheme.surface else Color(0xFFFAF9F6)
+            val sheetBorder = if (isDark) MaterialTheme.colorScheme.outline.copy(alpha = 0.4f) else Color(0xFFE6E4DF)
+            val sheetContent = if (isDark) MaterialTheme.colorScheme.onSurface else Color(0xFF1C1B1F)
 
             Surface(
-                shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                contentColor = MaterialTheme.colorScheme.onSurface,
-                shadowElevation = 12.dp,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
+                color = sheetBg,
+                contentColor = sheetContent,
+                shadowElevation = 14.dp,
+                border = BorderStroke(1.dp, sheetBorder),
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 600.dp)
@@ -187,40 +193,15 @@ fun FilePropertiesOverlayPanel(
                         indication = null,
                         onClick = {}
                     )
-                    .pointerInput(Unit) {
-                        detectVerticalDragGestures(
-                            onDragEnd = {
-                                if (totalDragY > 48f) dismissWithSlideDown()
-                                totalDragY = 0f
-                            },
-                            onDragCancel = { totalDragY = 0f },
-                            onVerticalDrag = { _, dragAmount ->
-                                totalDragY += dragAmount
-                            }
-                        )
-                    }
                     .testTag("file_properties_bottom_sheet")
             ) {
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .then(if (applyNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
-                        .padding(start = 16.dp, end = 12.dp, top = 10.dp, bottom = 14.dp),
+                        .padding(start = 18.dp, end = 14.dp, top = 16.dp, bottom = 18.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    // Bottom-sheet drag handle at top
-                    Box(
-                        modifier = Modifier.fillMaxWidth(),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .width(36.dp)
-                                .height(4.dp)
-                                .clip(CircleShape)
-                                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.22f))
-                        )
-                    }
 
                     // 1. File Name header + Close
                     Row(
@@ -362,6 +343,20 @@ fun FilePropertiesOverlayPanel(
     }
 }
 
+@Composable
+fun ConfigureEdgeToEdgeBottomSheetWindow() {
+    val view = LocalView.current
+    SideEffect {
+        val window = (view.parent as? DialogWindowProvider)?.window ?: return@SideEffect
+        WindowCompat.setDecorFitsSystemWindows(window, false)
+        @Suppress("DEPRECATION")
+        window.navigationBarColor = android.graphics.Color.TRANSPARENT
+        if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.Q) {
+            window.isNavigationBarContrastEnforced = false
+        }
+    }
+}
+
 /**
  * Full-window bottom-sliding Properties dialog used from preview viewers.
  */
@@ -378,6 +373,7 @@ fun FilePropertiesBottomSheet(
             decorFitsSystemWindows = false
         )
     ) {
+        ConfigureEdgeToEdgeBottomSheetWindow()
         FilePropertiesOverlayPanel(
             fileEntity = fileEntity,
             onDismissRequest = onDismissRequest,

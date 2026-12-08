@@ -2,8 +2,12 @@ package com.example.ui.component
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -17,7 +21,6 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.outlined.CheckCircle
 import androidx.compose.material.icons.outlined.DeleteOutline
@@ -38,12 +41,47 @@ import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+
+/**
+ * Pure white rounded overflow popup menu with crisp black text and icons.
+ */
+@Composable
+fun ClaudeWhiteDropdownMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val activeTypography = MaterialTheme.typography
+    MaterialTheme(
+        colorScheme = lightColorScheme(
+            surface = Color.White,
+            background = Color.White,
+            surfaceVariant = Color(0xFFF6F4EE),
+            surfaceTint = Color.Transparent,
+            onSurface = Color(0xFF141413)
+        ),
+        shapes = Shapes(extraSmall = RoundedCornerShape(16.dp)),
+        typography = activeTypography
+    ) {
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = onDismissRequest,
+            modifier = modifier
+                .background(Color.White, RoundedCornerShape(16.dp))
+                .border(1.dp, Color(0xFFEAE7E1), RoundedCornerShape(16.dp)),
+            content = content
+        )
+    }
+}
 
 /**
  * Shared 3-dot overflow menu for Recent history items on both Home Screen and Sidebar Recent tab.
@@ -60,71 +98,59 @@ fun RecentHistoryOverflowMenu(
     onProperties: () -> Unit,
     onRemoveFromHistory: () -> Unit
 ) {
-    val activeTypography = MaterialTheme.typography
-    MaterialTheme(
-        colorScheme = lightColorScheme(
-            surface = Color.White,
-            background = Color.White,
-            surfaceVariant = Color(0xFFF6F4EE)
-        ),
-        shapes = Shapes(extraSmall = RoundedCornerShape(16.dp)),
-        typography = activeTypography
+    ClaudeWhiteDropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismiss,
+        modifier = Modifier
+            .widthIn(min = 188.dp, max = 232.dp)
+            .testTag("recent_history_overflow_menu")
     ) {
-        DropdownMenu(
-            expanded = expanded,
-            onDismissRequest = onDismiss,
-            modifier = Modifier
-                .background(Color.White)
-                .widthIn(min = 188.dp, max = 232.dp)
-                .testTag("recent_history_overflow_menu")
-        ) {
-            RecentMenuRow(
-                label = if (isSelected) "Deselect" else "Select",
-                icon = Icons.Outlined.CheckCircle,
-                tint = Color(0xFF141413),
-                testTag = "recent_menu_select",
-                onClick = {
-                    onDismiss()
-                    onSelect()
-                }
-            )
-            RecentMenuRow(
-                label = if (isFavorite) "Remove favourite" else "Favourite",
-                icon = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                tint = if (isFavorite) Color(0xFFD9941E) else Color(0xFF141413),
-                textColor = Color(0xFF141413),
-                testTag = "recent_menu_favourite",
-                onClick = {
-                    onDismiss()
-                    onToggleFavorite()
-                }
-            )
-            RecentMenuRow(
-                label = "Properties",
-                icon = Icons.Outlined.Info,
-                tint = Color(0xFF141413),
-                testTag = "recent_menu_properties",
-                onClick = {
-                    onDismiss()
-                    onProperties()
-                }
-            )
-            HorizontalDivider(
-                color = Color(0xFFEBE8E0),
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-            )
-            RecentMenuRow(
-                label = "Remove from history",
-                icon = Icons.Outlined.DeleteOutline,
-                tint = Color(0xFFB3261E),
-                textColor = Color(0xFFB3261E),
-                testTag = "recent_menu_remove",
-                onClick = {
-                    onDismiss()
-                    onRemoveFromHistory()
-                }
-            )
-        }
+        RecentMenuRow(
+            label = if (isSelected) "Deselect" else "Select",
+            icon = Icons.Outlined.CheckCircle,
+            tint = Color(0xFF141413),
+            testTag = "recent_menu_select",
+            onClick = {
+                onDismiss()
+                onSelect()
+            }
+        )
+        RecentMenuRow(
+            label = if (isFavorite) "Remove favourite" else "Favourite",
+            icon = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
+            tint = if (isFavorite) Color(0xFFD9941E) else Color(0xFF141413),
+            textColor = Color(0xFF141413),
+            testTag = "recent_menu_favourite",
+            onClick = {
+                onDismiss()
+                onToggleFavorite()
+            }
+        )
+        RecentMenuRow(
+            label = "Properties",
+            icon = Icons.Outlined.Info,
+            tint = Color(0xFF141413),
+            testTag = "recent_menu_properties",
+            onClick = {
+                onDismiss()
+                onProperties()
+            }
+        )
+        HorizontalDivider(
+            color = Color(0xFFEBE8E0),
+            modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+        )
+        RecentMenuRow(
+            label = "Remove from history",
+            icon = Icons.Outlined.DeleteOutline,
+            tint = Color(0xFF141413),
+            textColor = Color(0xFF141413),
+            testTag = "recent_menu_remove",
+            onClick = {
+                onDismiss()
+                onRemoveFromHistory()
+            }
+        )
     }
 }
 
@@ -231,7 +257,7 @@ fun RecentSelectionHeaderStrip(
 }
 
 /**
- * Floating white bottom ribbon for selected Recent history items.
+ * Flat docked bottom action bar for selected Recent history items.
  */
 @Composable
 fun RecentSelectionActionBar(
@@ -244,22 +270,23 @@ fun RecentSelectionActionBar(
     applyNavPadding: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .then(if (applyNavPadding) Modifier.navigationBarsPadding() else Modifier)
-            .padding(horizontal = 14.dp, vertical = 10.dp),
-        contentAlignment = Alignment.Center
+    val activeCharcoal = Color(0xFF1C1B1F)
+    Surface(
+        shape = RectangleShape,
+        color = Color.White,
+        tonalElevation = 0.dp,
+        shadowElevation = 0.dp,
+        modifier = modifier.fillMaxWidth()
     ) {
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = Color.White,
-            border = BorderStroke(1.dp, Color(0xFFE4E0D8)),
-            shadowElevation = 8.dp
-        ) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = Color(0xFFE6E4DF)
+            )
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .then(if (applyNavPadding) Modifier.navigationBarsPadding() else Modifier)
                     .padding(horizontal = 10.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
@@ -267,7 +294,7 @@ fun RecentSelectionActionBar(
                 RecentActionBarItem(
                     icon = if (allFavorites) Icons.Filled.Star else Icons.Outlined.StarOutline,
                     label = if (allFavorites) "Unfavourite" else "Favourite",
-                    tint = if (allFavorites) Color(0xFFD9941E) else Color(0xFF141413),
+                    tint = if (allFavorites) Color(0xFFD9941E) else activeCharcoal,
                     onClick = onToggleFavorites,
                     testTag = "recent_batch_favourite"
                 )
@@ -275,15 +302,15 @@ fun RecentSelectionActionBar(
                     RecentActionBarItem(
                         icon = Icons.Outlined.Info,
                         label = "Properties",
-                        tint = Color(0xFF141413),
+                        tint = activeCharcoal,
                         onClick = onShowProperties,
                         testTag = "recent_batch_properties"
                     )
                 }
                 RecentActionBarItem(
-                    icon = Icons.Default.Delete,
+                    icon = Icons.Outlined.DeleteOutline,
                     label = if (selectedCount > 1) "Remove ($selectedCount)" else "Remove",
-                    tint = Color(0xFFB3261E),
+                    tint = activeCharcoal,
                     onClick = onRemoveSelected,
                     testTag = "recent_batch_remove"
                 )
@@ -300,30 +327,29 @@ private fun RecentActionBarItem(
     onClick: () -> Unit,
     testTag: String
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(14.dp),
-        color = Color.Transparent,
-        modifier = Modifier.testTag(testTag)
+    Column(
+        modifier = Modifier
+            .widthIn(min = 56.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp)
+            .testTag(testTag),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
     ) {
-        androidx.compose.foundation.layout.Column(
-            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(3.dp)
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = label,
-                tint = tint,
-                modifier = Modifier.size(19.dp)
-            )
-            Text(
-                text = label,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = tint,
-                maxLines = 1
-            )
-        }
+        Icon(
+            imageVector = icon,
+            contentDescription = label,
+            tint = tint,
+            modifier = Modifier.size(24.dp)
+        )
+        Spacer(modifier = Modifier.height(3.dp))
+        Text(
+            text = label,
+            fontSize = 11.5.sp,
+            fontWeight = FontWeight.Medium,
+            color = tint,
+            maxLines = 1
+        )
     }
 }

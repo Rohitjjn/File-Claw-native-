@@ -7,7 +7,9 @@ import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -88,6 +90,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.example.ui.component.ClaudeWhiteDropdownMenu
 import androidx.core.content.FileProvider
 import com.example.core.filemanager.FileManagerRepository
 import com.example.data.RecentFileEntity
@@ -228,38 +231,30 @@ fun FileManagerBatchActionBar(
     val menuPolicy = remember(selectedFiles) { computeSelectionMoreMenuPolicy(selectedFiles) }
     var moreExpanded by remember { mutableStateOf(false) }
 
-    val activeBlack = Color(0xFF141413)
-    val mutedBlack = Color(0xFF141413).copy(alpha = 0.35f)
+    val activeCharcoal = Color(0xFF1C1B1F)
+    val mutedCharcoal = Color(0xFF1C1B1F).copy(alpha = 0.35f)
 
     Surface(
         color = Color.White,
         tonalElevation = 0.dp,
-        shadowElevation = 14.dp,
-        border = BorderStroke(1.dp, Color(0xFFE6E4DF)),
-        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
+        shadowElevation = 0.dp,
+        shape = RectangleShape,
         modifier = modifier
             .fillMaxWidth()
-            .navigationBarsPadding()
             .testTag("fm_batch_action_bar")
     ) {
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(top = 6.dp, bottom = 6.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
+            modifier = Modifier.fillMaxWidth()
         ) {
-            Box(
-                modifier = Modifier
-                    .width(34.dp)
-                    .height(3.5.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xFFE0DDD7))
+            HorizontalDivider(
+                thickness = 1.dp,
+                color = Color(0xFFE6E4DF)
             )
-            Spacer(modifier = Modifier.height(4.dp))
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 8.dp, vertical = 2.dp),
+                    .navigationBarsPadding()
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
                 horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -268,7 +263,7 @@ fun FileManagerBatchActionBar(
                         icon = Icons.Outlined.RestoreFromTrash,
                         label = "Restore",
                         tooltipText = if (inSafe) "Decrypt and restore selected items" else "Restore selected items",
-                        tint = activeBlack,
+                        tint = activeCharcoal,
                         testTag = "fm_batch_restore",
                         onClick = onRestore
                     )
@@ -276,7 +271,7 @@ fun FileManagerBatchActionBar(
                         icon = Icons.Outlined.DeleteOutline,
                         label = "Delete",
                         tooltipText = "Permanently delete selected items",
-                        tint = activeBlack,
+                        tint = Color(0xFFC62828),
                         testTag = "fm_batch_delete",
                         onClick = onDelete
                     )
@@ -285,7 +280,7 @@ fun FileManagerBatchActionBar(
                             icon = Icons.Outlined.Info,
                             label = "Properties",
                             tooltipText = "Inspect file size, path & details",
-                            tint = activeBlack,
+                            tint = activeCharcoal,
                             testTag = "fm_batch_properties",
                             onClick = onProperties
                         )
@@ -295,7 +290,7 @@ fun FileManagerBatchActionBar(
                         icon = Icons.Outlined.Share,
                         label = "Share",
                         tooltipText = if (canShare) "Share selected files" else "Select files to share",
-                        tint = if (canShare) activeBlack else mutedBlack,
+                        tint = if (canShare) activeCharcoal else mutedCharcoal,
                         testTag = "fm_batch_share",
                         enabled = canShare,
                         onClick = onShare
@@ -304,7 +299,7 @@ fun FileManagerBatchActionBar(
                         icon = Icons.AutoMirrored.Outlined.Label,
                         label = "Tag",
                         tooltipText = "Assign tags (Important, Work, Study)",
-                        tint = activeBlack,
+                        tint = activeCharcoal,
                         testTag = "fm_batch_tag",
                         onClick = onTag
                     )
@@ -312,7 +307,7 @@ fun FileManagerBatchActionBar(
                         icon = Icons.AutoMirrored.Outlined.DriveFileMove,
                         label = "Move",
                         tooltipText = "Move selection to another folder",
-                        tint = activeBlack,
+                        tint = activeCharcoal,
                         testTag = "fm_batch_move",
                         onClick = onMove
                     )
@@ -320,7 +315,7 @@ fun FileManagerBatchActionBar(
                         icon = Icons.Outlined.DeleteOutline,
                         label = "Delete",
                         tooltipText = "Move selection to Trash or delete",
-                        tint = activeBlack,
+                        tint = activeCharcoal,
                         testTag = "fm_batch_delete",
                         onClick = onDelete
                     )
@@ -329,24 +324,23 @@ fun FileManagerBatchActionBar(
                             icon = Icons.Default.MoreVert,
                             label = "More",
                             tooltipText = "Copy, rename, compress, open with & info",
-                            tint = activeBlack,
+                            tint = activeCharcoal,
                             testTag = "fm_batch_more",
                             onClick = { moreExpanded = true }
                         )
-                        DropdownMenu(
+                        ClaudeWhiteDropdownMenu(
                             expanded = moreExpanded,
-                            onDismissRequest = { moreExpanded = false },
-                            modifier = Modifier.background(Color.White)
+                            onDismissRequest = { moreExpanded = false }
                         ) {
                             if (menuPolicy.showCopy) {
                                 DropdownMenuItem(
-                                    text = { Text("Copy", color = activeBlack, fontWeight = FontWeight.Medium) },
+                                    text = { Text("Copy", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
                                         Icon(
                                             Icons.Outlined.ContentCopy,
                                             contentDescription = null,
-                                            tint = activeBlack,
-                                            modifier = Modifier.size(18.dp)
+                                            tint = activeCharcoal,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     },
                                     onClick = {
@@ -357,13 +351,13 @@ fun FileManagerBatchActionBar(
                             }
                             if (menuPolicy.showRename) {
                                 DropdownMenuItem(
-                                    text = { Text("Rename", color = activeBlack, fontWeight = FontWeight.Medium) },
+                                    text = { Text("Rename", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
                                         Icon(
                                             Icons.Outlined.DriveFileRenameOutline,
                                             contentDescription = null,
-                                            tint = activeBlack,
-                                            modifier = Modifier.size(18.dp)
+                                            tint = activeCharcoal,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     },
                                     onClick = {
@@ -374,13 +368,13 @@ fun FileManagerBatchActionBar(
                             }
                             if (menuPolicy.showCompress) {
                                 DropdownMenuItem(
-                                    text = { Text("Compress", color = activeBlack, fontWeight = FontWeight.Medium) },
+                                    text = { Text("Compress", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
                                         Icon(
                                             Icons.Outlined.Archive,
                                             contentDescription = null,
-                                            tint = activeBlack,
-                                            modifier = Modifier.size(18.dp)
+                                            tint = activeCharcoal,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     },
                                     onClick = {
@@ -391,13 +385,13 @@ fun FileManagerBatchActionBar(
                             }
                             if (menuPolicy.showOpenWith) {
                                 DropdownMenuItem(
-                                    text = { Text("Open with", color = activeBlack, fontWeight = FontWeight.Medium) },
+                                    text = { Text("Open with", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
                                         Icon(
                                             Icons.AutoMirrored.Outlined.OpenInNew,
                                             contentDescription = null,
-                                            tint = activeBlack,
-                                            modifier = Modifier.size(18.dp)
+                                            tint = activeCharcoal,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     },
                                     onClick = {
@@ -408,13 +402,13 @@ fun FileManagerBatchActionBar(
                             }
                             if (menuPolicy.showProperties) {
                                 DropdownMenuItem(
-                                    text = { Text("Properties", color = activeBlack, fontWeight = FontWeight.Medium) },
+                                    text = { Text("Properties", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
                                         Icon(
                                             Icons.Outlined.Info,
                                             contentDescription = null,
-                                            tint = activeBlack,
-                                            modifier = Modifier.size(18.dp)
+                                            tint = activeCharcoal,
+                                            modifier = Modifier.size(20.dp)
                                         )
                                     },
                                     onClick = {
@@ -462,32 +456,25 @@ private fun BatchActionButton(
     ) {
         Column(
             horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.Center,
             modifier = Modifier
-                .widthIn(min = 56.dp)
-                .clip(RoundedCornerShape(14.dp))
+                .widthIn(min = 52.dp)
+                .clip(RoundedCornerShape(12.dp))
                 .clickable(enabled = enabled, onClick = onClick)
-                .padding(horizontal = 6.dp, vertical = 6.dp)
+                .padding(horizontal = 8.dp, vertical = 6.dp)
                 .testTag(testTag)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(34.dp)
-                    .clip(RoundedCornerShape(11.dp))
-                    .background(if (enabled) Color(0xFFF3F2EE) else Color(0xFFF8F7F4)),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = icon,
-                    contentDescription = tooltipText,
-                    tint = tint,
-                    modifier = Modifier.size(19.dp)
-                )
-            }
-            Spacer(modifier = Modifier.height(4.dp))
+            Icon(
+                imageVector = icon,
+                contentDescription = tooltipText,
+                tint = tint,
+                modifier = Modifier.size(24.dp)
+            )
+            Spacer(modifier = Modifier.height(3.dp))
             Text(
                 text = label,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
                 color = tint,
                 maxLines = 1
             )

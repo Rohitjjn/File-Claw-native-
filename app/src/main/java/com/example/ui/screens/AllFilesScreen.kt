@@ -1,12 +1,17 @@
 package com.example.ui.screens
 
 import androidx.compose.animation.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.graphics.RectangleShape
+import com.example.ui.component.ClaudeWhiteDropdownMenu
+import com.example.ui.component.FilePropertiesBottomSheet
+import com.example.ui.component.RecentSelectionActionBar
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.outlined.LibraryBooks
@@ -20,22 +25,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.RecentFileEntity
 import com.example.ui.component.ClaudeAppBar
-import com.example.ui.component.ClaudeButton
 import com.example.ui.component.ClaudeCard
 import com.example.ui.component.FileExtensionBadge
 import com.example.ui.component.MediaThumbnailOrIcon
 import com.example.ui.component.StaggeredAnimatedItem
 import com.example.ui.component.premiumLoadingPulse
 import com.example.viewmodel.MainViewModel
-import java.io.File
 import androidx.compose.foundation.lazy.rememberLazyListState
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -46,6 +49,7 @@ fun AllFilesScreen(
     @Suppress("UNUSED_PARAMETER") onNavigateToPreview: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val files by viewModel.recentFilesState.collectAsState()
     val favoritePaths by viewModel.favoritePaths.collectAsState()
     val searchQuery by viewModel.searchQuery.collectAsState()
@@ -62,6 +66,10 @@ fun AllFilesScreen(
     // Batch Selection Mode State
     var isBatchMode by remember { mutableStateOf(false) }
     var selectedIds by remember { mutableStateOf(setOf<Int>()) }
+    var propertiesEntity by remember { mutableStateOf<RecentFileEntity?>(null) }
+
+    // Header 3-dot overflow menu state
+    var headerMenuExpanded by remember { mutableStateOf(false) }
 
     Scaffold(
         topBar = {
@@ -110,6 +118,18 @@ fun AllFilesScreen(
                                     fontWeight = FontWeight.SemiBold
                                 )
                             }
+                            if (selectedIds.isNotEmpty()) {
+                                IconButton(
+                                    onClick = { showBatchDeleteDialog = true },
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.DeleteOutline,
+                                        contentDescription = "Remove selected from history",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
                         }
                     }
                 }
@@ -153,7 +173,7 @@ fun AllFilesScreen(
                                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                                     if (searchQuery.isEmpty()) {
                                         Text(
-                                            "Search files...",
+                                            "Search history...",
                                             style = MaterialTheme.typography.bodyMedium,
                                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
                                         )
@@ -191,17 +211,10 @@ fun AllFilesScreen(
                 }
             } else {
                 ClaudeAppBar(
-                    title = "Recent History",
+                    title = "History",
                     onNavIconClick = onBackClick,
                     navIcon = Icons.AutoMirrored.Filled.ArrowBack,
                     actions = {
-                        IconButton(onClick = { isSearchActive = true }) {
-                            Icon(
-                                imageVector = Icons.Outlined.Search,
-                                contentDescription = "Search",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
                         IconButton(onClick = { isGridView = !isGridView }) {
                             Icon(
                                 imageVector = if (isGridView) Icons.AutoMirrored.Outlined.ViewList else Icons.Outlined.GridView,
@@ -209,24 +222,73 @@ fun AllFilesScreen(
                                 tint = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        IconButton(
-                            onClick = { isBatchMode = true },
-                            modifier = Modifier.testTag("all_files_batch_select_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Checklist,
-                                contentDescription = "Batch Select",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        IconButton(onClick = { showConfirmDialog = true }) {
-                            Icon(
-                                imageVector = Icons.Outlined.DeleteSweep,
-                                contentDescription = "Clear History",
-                                tint = MaterialTheme.colorScheme.onSurface
-                            )
+                        Box {
+                            IconButton(onClick = { headerMenuExpanded = true }) {
+                                Icon(
+                                    imageVector = Icons.Default.MoreVert,
+                                    contentDescription = "History options",
+                                    tint = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                            ClaudeWhiteDropdownMenu(
+                                expanded = headerMenuExpanded,
+                                onDismissRequest = { headerMenuExpanded = false }
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text("Search", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = Color(0xFF141413), modifier = Modifier.size(20.dp)) },
+                                    onClick = {
+                                        headerMenuExpanded = false
+                                        isSearchActive = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Select", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                    leadingIcon = { Icon(Icons.Outlined.Checklist, contentDescription = null, tint = Color(0xFF141413), modifier = Modifier.size(20.dp)) },
+                                    onClick = {
+                                        headerMenuExpanded = false
+                                        isBatchMode = true
+                                    }
+                                )
+                                HorizontalDivider(color = Color(0xFFEBE8E0), modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+                                DropdownMenuItem(
+                                    text = { Text("Clear history", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                    leadingIcon = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = Color(0xFF141413), modifier = Modifier.size(20.dp)) },
+                                    onClick = {
+                                        headerMenuExpanded = false
+                                        showConfirmDialog = true
+                                    }
+                                )
+                            }
                         }
                     }
+                )
+            }
+        },
+        bottomBar = {
+            if (isBatchMode && selectedIds.isNotEmpty()) {
+                val selectedEntities = remember(files, selectedIds) {
+                    files.filter { selectedIds.contains(it.id) }
+                }
+                val allFav = selectedEntities.isNotEmpty() &&
+                    selectedEntities.all { favoritePaths.contains(it.path) }
+                RecentSelectionActionBar(
+                    selectedCount = selectedEntities.size,
+                    allFavorites = allFav,
+                    canShowProperties = selectedEntities.size == 1,
+                    onToggleFavorites = {
+                        if (allFav) {
+                            selectedEntities.forEach { viewModel.toggleFavorite(it.path) }
+                        } else {
+                            selectedEntities.filterNot { favoritePaths.contains(it.path) }
+                                .forEach { viewModel.toggleFavorite(it.path) }
+                        }
+                    },
+                    onShowProperties = {
+                        selectedEntities.firstOrNull()?.let { propertiesEntity = it }
+                    },
+                    onRemoveSelected = { showBatchDeleteDialog = true },
+                    applyNavPadding = true
                 )
             }
         },
@@ -307,7 +369,7 @@ fun AllFilesScreen(
                                 )
                                 Spacer(modifier = Modifier.height(16.dp))
                                 Text(
-                                    text = if (showFavoritesOnly) "No favorites starred yet." else "Your trace is clean. No files tracked.",
+                                    text = if (showFavoritesOnly) "No favorites starred yet." else "Your history is clean. No files tracked.",
                                     fontSize = 14.sp,
                                     color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f)
                                 )
@@ -323,255 +385,358 @@ fun AllFilesScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.spacedBy(12.dp)
                             ) {
-                            for (file in rowFiles) {
-                                val isSelected = selectedIds.contains(file.id)
-                                val isFav = favoritePaths.contains(file.path)
-                                Box(modifier = Modifier.weight(1f)) {
-                                    ClaudeCard(
-                                        isSelected = isSelected,
-                                        onClick = {
-                                            if (isBatchMode) {
-                                                selectedIds = if (isSelected) selectedIds - file.id else selectedIds + file.id
-                                            } else {
-                                                viewModel.openFile(file)
-                                            }
-                                        }
-                                    ) {
-                                        Column(modifier = Modifier.fillMaxWidth()) {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                FileExtensionBadge(extension = file.extension)
+                                for (file in rowFiles) {
+                                    val isSelected = selectedIds.contains(file.id)
+                                    val isFav = favoritePaths.contains(file.path)
+                                    var gridItemMenuExpanded by remember { mutableStateOf(false) }
+
+                                    Box(modifier = Modifier.weight(1f)) {
+                                        ClaudeCard(
+                                            isSelected = isSelected,
+                                            onClick = {
                                                 if (isBatchMode) {
-                                                    Checkbox(
-                                                        checked = isSelected,
-                                                        onCheckedChange = { checked ->
-                                                            selectedIds = if (checked) selectedIds + file.id else selectedIds - file.id
-                                                        },
-                                                        colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary),
-                                                        modifier = Modifier.size(28.dp)
-                                                    )
+                                                    selectedIds = if (isSelected) selectedIds - file.id else selectedIds + file.id
                                                 } else {
-                                                    IconButton(
-                                                        onClick = { viewModel.toggleFavorite(file.path) },
-                                                        modifier = Modifier.size(28.dp)
-                                                    ) {
-                                                        Icon(
-                                                            imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                                                            contentDescription = "Toggle favorite",
-                                                            tint = if (isFav) Color(0xFFE5A93C) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
-                                                            modifier = Modifier.size(18.dp)
-                                                        )
-                                                    }
+                                                    viewModel.openFile(file)
                                                 }
                                             }
-                                            Spacer(modifier = Modifier.height(8.dp))
-                                            Box(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                val isLoading by remember(file.path) { androidx.compose.runtime.derivedStateOf { loadingFilePathState.value == file.path } }
-                                                MediaThumbnailOrIcon(
-                                                    name = file.name,
-                                                    path = file.path,
-                                                    extension = file.extension,
-                                                    contentUri = file.sourceUri,
-                                                    sizeDp = 46,
-                                                    cornerRadius = 11.dp,
-                                                    modifier = Modifier.premiumLoadingPulse(isLoading)
+                                        ) {
+                                            Column(modifier = Modifier.fillMaxWidth()) {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    FileExtensionBadge(extension = file.extension)
+                                                    if (isBatchMode) {
+                                                        Checkbox(
+                                                            checked = isSelected,
+                                                            onCheckedChange = { checked ->
+                                                                selectedIds = if (checked) selectedIds + file.id else selectedIds - file.id
+                                                            },
+                                                            colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary),
+                                                            modifier = Modifier.size(28.dp)
+                                                        )
+                                                    } else {
+                                                        Box {
+                                                            IconButton(
+                                                                onClick = { gridItemMenuExpanded = true },
+                                                                modifier = Modifier.size(28.dp)
+                                                            ) {
+                                                                Icon(
+                                                                    imageVector = Icons.Default.MoreVert,
+                                                                    contentDescription = "Options",
+                                                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                                                                    modifier = Modifier.size(16.dp)
+                                                                )
+                                                            }
+                                                            ClaudeWhiteDropdownMenu(
+                                                                expanded = gridItemMenuExpanded,
+                                                                onDismissRequest = { gridItemMenuExpanded = false }
+                                                            ) {
+                                                                DropdownMenuItem(
+                                                                    text = { Text("Open", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                                    leadingIcon = {
+                                                                        Icon(
+                                                                            Icons.Outlined.FileOpen,
+                                                                            contentDescription = null,
+                                                                            tint = Color(0xFF141413),
+                                                                            modifier = Modifier.size(20.dp)
+                                                                        )
+                                                                    },
+                                                                    onClick = {
+                                                                        gridItemMenuExpanded = false
+                                                                        viewModel.openFile(file)
+                                                                    }
+                                                                )
+                                                                DropdownMenuItem(
+                                                                    text = { Text("Select", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                                    leadingIcon = {
+                                                                        Icon(
+                                                                            Icons.Outlined.CheckCircle,
+                                                                            contentDescription = null,
+                                                                            tint = Color(0xFF141413),
+                                                                            modifier = Modifier.size(20.dp)
+                                                                        )
+                                                                    },
+                                                                    onClick = {
+                                                                        gridItemMenuExpanded = false
+                                                                        isBatchMode = true
+                                                                        selectedIds = selectedIds + file.id
+                                                                    }
+                                                                )
+                                                                DropdownMenuItem(
+                                                                    text = { Text(if (isFav) "Unfavourite" else "Favourite", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                                    leadingIcon = {
+                                                                        Icon(
+                                                                            if (isFav) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                                                                            contentDescription = null,
+                                                                            tint = if (isFav) Color(0xFFD9941E) else Color(0xFF141413),
+                                                                            modifier = Modifier.size(20.dp)
+                                                                        )
+                                                                    },
+                                                                    onClick = {
+                                                                        gridItemMenuExpanded = false
+                                                                        viewModel.toggleFavorite(file.path)
+                                                                    }
+                                                                )
+                                                                DropdownMenuItem(
+                                                                    text = { Text("Properties", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                                    leadingIcon = {
+                                                                        Icon(
+                                                                            Icons.Outlined.Info,
+                                                                            contentDescription = null,
+                                                                            tint = Color(0xFF141413),
+                                                                            modifier = Modifier.size(20.dp)
+                                                                        )
+                                                                    },
+                                                                    onClick = {
+                                                                        gridItemMenuExpanded = false
+                                                                        propertiesEntity = file
+                                                                    }
+                                                                )
+                                                                HorizontalDivider(
+                                                                    color = Color(0xFFEBE8E0),
+                                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                                                                )
+                                                                DropdownMenuItem(
+                                                                    text = { Text("Remove from history", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                                    leadingIcon = {
+                                                                        Icon(
+                                                                            Icons.Outlined.DeleteOutline,
+                                                                            contentDescription = null,
+                                                                            tint = Color(0xFF141413),
+                                                                            modifier = Modifier.size(20.dp)
+                                                                        )
+                                                                    },
+                                                                    onClick = {
+                                                                        gridItemMenuExpanded = false
+                                                                        viewModel.deleteRecentFile(file)
+                                                                    }
+                                                                )
+                                                            }
+                                                        }
+                                                    }
+                                                }
+                                                Spacer(modifier = Modifier.height(8.dp))
+                                                Box(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    contentAlignment = Alignment.Center
+                                                ) {
+                                                    val isLoading by remember(file.path) { androidx.compose.runtime.derivedStateOf { loadingFilePathState.value == file.path } }
+                                                    MediaThumbnailOrIcon(
+                                                        name = file.name,
+                                                        path = file.path,
+                                                        extension = file.extension,
+                                                        contentUri = file.sourceUri,
+                                                        sizeDp = 46,
+                                                        cornerRadius = 11.dp,
+                                                        modifier = Modifier.premiumLoadingPulse(isLoading)
+                                                    )
+                                                }
+                                                Spacer(modifier = Modifier.height(10.dp))
+                                                Text(
+                                                    text = file.name,
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                val formattedSize = remember(file.size) { formatLocalFileSize(file.size) }
+                                                Text(
+                                                    text = formattedSize,
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
                                                 )
                                             }
-                                            Spacer(modifier = Modifier.height(10.dp))
+                                        }
+                                    }
+                                }
+                                if (rowFiles.size == 1) {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    itemsIndexed(targetFiles, key = { _, it -> it.id }, contentType = { _, _ -> "FileItem" }) { fileIndex, file ->
+                        val isSelected = selectedIds.contains(file.id)
+                        val isFav = favoritePaths.contains(file.path)
+                        var listItemMenuExpanded by remember { mutableStateOf(false) }
+
+                        StaggeredAnimatedItem(index = fileIndex) {
+                            ClaudeCard(
+                                onClick = {
+                                    if (isBatchMode) {
+                                        selectedIds = if (isSelected) selectedIds - file.id else selectedIds + file.id
+                                    } else {
+                                        viewModel.openFile(file)
+                                    }
+                                }
+                            ) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        if (isBatchMode) {
+                                            Checkbox(
+                                                checked = isSelected,
+                                                onCheckedChange = { checked ->
+                                                    selectedIds = if (checked) selectedIds + file.id else selectedIds - file.id
+                                                },
+                                                colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary),
+                                                modifier = Modifier.padding(end = 8.dp)
+                                            )
+                                        }
+
+                                        val isLoading by remember(file.path) { androidx.compose.runtime.derivedStateOf { loadingFilePathState.value == file.path } }
+                                        MediaThumbnailOrIcon(
+                                            name = file.name,
+                                            path = file.path,
+                                            extension = file.extension,
+                                            contentUri = file.sourceUri,
+                                            sizeDp = 44,
+                                            cornerRadius = 11.dp,
+                                            modifier = Modifier.premiumLoadingPulse(isLoading)
+                                        )
+                                        Spacer(modifier = Modifier.width(14.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = file.name,
-                                                fontSize = 14.sp,
-                                                fontWeight = FontWeight.Bold,
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.SemiBold,
                                                 color = MaterialTheme.colorScheme.onSurface,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )
-                                            Spacer(modifier = Modifier.height(2.dp))
+                                            Spacer(modifier = Modifier.height(4.dp))
                                             val formattedSize = remember(file.size) { formatLocalFileSize(file.size) }
-                                            Text(
-                                                text = formattedSize,
-                                                fontSize = 11.sp,
-                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
-                                            )
+                                            val formattedTime = remember(file.lastOpened) { formatLocalElapsedTime(file.lastOpened) }
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                FileExtensionBadge(extension = file.extension.ifEmpty { "file" })
+                                                Text(
+                                                    text = "$formattedSize  •  $formattedTime",
+                                                    fontSize = 12.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                            }
                                         }
                                     }
-                                }
-                            }
-                            if (rowFiles.size == 1) {
-                                Spacer(modifier = Modifier.weight(1f))
-                            }
-                        }
-                    }
-                }
-            } else {
-                itemsIndexed(targetFiles, key = { _, it -> it.id }, contentType = { _, _ -> "FileItem" }) { fileIndex, file ->
-                    val isSelected = selectedIds.contains(file.id)
-                    val isFav = favoritePaths.contains(file.path)
 
-                    StaggeredAnimatedItem(index = fileIndex) {
-                        ClaudeCard(
-                            onClick = {
-                                if (isBatchMode) {
-                                    selectedIds = if (isSelected) selectedIds - file.id else selectedIds + file.id
-                                } else {
-                                    viewModel.openFile(file)
-                                }
-                            }
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    if (isBatchMode) {
-                                        Checkbox(
-                                            checked = isSelected,
-                                            onCheckedChange = { checked ->
-                                                selectedIds = if (checked) selectedIds + file.id else selectedIds - file.id
-                                            },
-                                            colors = CheckboxDefaults.colors(checkedColor = MaterialTheme.colorScheme.primary),
-                                            modifier = Modifier.padding(end = 8.dp)
-                                        )
-                                    }
-
-                                    val isLoading by remember(file.path) { androidx.compose.runtime.derivedStateOf { loadingFilePathState.value == file.path } }
-                                    MediaThumbnailOrIcon(
-                                        name = file.name,
-                                        path = file.path,
-                                        extension = file.extension,
-                                        contentUri = file.sourceUri,
-                                        sizeDp = 44,
-                                        cornerRadius = 11.dp,
-                                        modifier = Modifier.premiumLoadingPulse(isLoading)
-                                    )
-                                    Spacer(modifier = Modifier.width(14.dp))
-                                    Column {
-                                        Text(
-                                            text = file.name,
-                                            fontSize = 15.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(modifier = Modifier.height(4.dp))
-                                        val formattedSize = remember(file.size) { formatLocalFileSize(file.size) }
-                                        val formattedTime = remember(file.lastOpened) { formatLocalElapsedTime(file.lastOpened) }
-                                        Row(
-                                            verticalAlignment = Alignment.CenterVertically,
-                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                                        ) {
-                                            FileExtensionBadge(extension = file.extension.ifEmpty { "file" })
-                                            Text(
-                                                text = "$formattedSize  •  $formattedTime",
-                                                fontSize = 12.sp,
-                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                        }
-                                    }
-                                }
-
-                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    // Right side: 3-dot overflow menu per item containing Open, Select, Favourite, Properties, Remove from history
                                     if (!isBatchMode) {
-                                        IconButton(
-                                            onClick = { viewModel.toggleFavorite(file.path) },
-                                            modifier = Modifier.size(40.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = if (isFav) Icons.Filled.Star else Icons.Outlined.StarOutline,
-                                                contentDescription = "Toggle favorite",
-                                                tint = if (isFav) Color(0xFFE5A93C) else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
-                                                modifier = Modifier.size(20.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { viewModel.deleteRecentFile(file) },
-                                            modifier = Modifier.size(40.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Outlined.Close,
-                                                contentDescription = "Remove from history",
-                                                tint = MaterialTheme.colorScheme.error.copy(alpha = 0.7f),
-                                                modifier = Modifier.size(18.dp)
-                                            )
+                                        Box {
+                                            IconButton(
+                                                onClick = { listItemMenuExpanded = true },
+                                                modifier = Modifier.size(40.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Default.MoreVert,
+                                                    contentDescription = "File options",
+                                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            ClaudeWhiteDropdownMenu(
+                                                expanded = listItemMenuExpanded,
+                                                onDismissRequest = { listItemMenuExpanded = false }
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Open", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Outlined.FileOpen,
+                                                            contentDescription = null,
+                                                            tint = Color(0xFF141413),
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        listItemMenuExpanded = false
+                                                        viewModel.openFile(file)
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Select", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Outlined.CheckCircle,
+                                                            contentDescription = null,
+                                                            tint = Color(0xFF141413),
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        listItemMenuExpanded = false
+                                                        isBatchMode = true
+                                                        selectedIds = selectedIds + file.id
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text(if (isFav) "Unfavourite" else "Favourite", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            if (isFav) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                                                            contentDescription = null,
+                                                            tint = if (isFav) Color(0xFFD9941E) else Color(0xFF141413),
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        listItemMenuExpanded = false
+                                                        viewModel.toggleFavorite(file.path)
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Properties", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Outlined.Info,
+                                                            contentDescription = null,
+                                                            tint = Color(0xFF141413),
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        listItemMenuExpanded = false
+                                                        propertiesEntity = file
+                                                    }
+                                                )
+                                                HorizontalDivider(
+                                                    color = Color(0xFFEBE8E0),
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Remove from history", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                    leadingIcon = {
+                                                        Icon(
+                                                            Icons.Outlined.DeleteOutline,
+                                                            contentDescription = null,
+                                                            tint = Color(0xFF141413),
+                                                            modifier = Modifier.size(20.dp)
+                                                        )
+                                                    },
+                                                    onClick = {
+                                                        listItemMenuExpanded = false
+                                                        viewModel.deleteRecentFile(file)
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
-                                    Icon(
-                                        imageVector = Icons.Default.ChevronRight,
-                                        contentDescription = "Open Preview",
-                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
-                                        modifier = Modifier.size(20.dp)
-                                    )
                                 }
-                            }
-                        }
-                    }
-                }
-            }
-            }
-
-            // Bottom Batch Action Bar
-            AnimatedVisibility(
-                visible = isBatchMode && selectedIds.isNotEmpty(),
-                enter = slideInVertically { it } + fadeIn(),
-                exit = slideOutVertically { it } + fadeOut(),
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
-                    .padding(16.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(16.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    shadowElevation = 8.dp,
-                    border = androidx.compose.foundation.BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.4f)),
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = "${selectedIds.size} files selected",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-
-                        Row {
-                            TextButton(
-                                onClick = {
-                                    val selectedEntities = files.filter { selectedIds.contains(it.id) }
-                                    viewModel.deleteRecentFilesBatch(selectedEntities, deleteFromDisk = false)
-                                    isBatchMode = false
-                                    selectedIds = emptySet()
-                                }
-                            ) {
-                                Text("Remove History", fontSize = 13.sp)
-                            }
-
-                            Button(
-                                onClick = { showBatchDeleteDialog = true },
-                                colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
-                            ) {
-                                Icon(Icons.Outlined.Delete, contentDescription = null, modifier = Modifier.size(16.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Delete", fontSize = 13.sp)
                             }
                         }
                     }
@@ -651,6 +816,13 @@ fun AllFilesScreen(
                     Text(text = "Cancel")
                 }
             }
+        )
+    }
+
+    propertiesEntity?.let { entity ->
+        FilePropertiesBottomSheet(
+            fileEntity = entity,
+            onDismissRequest = { propertiesEntity = null }
         )
     }
 }

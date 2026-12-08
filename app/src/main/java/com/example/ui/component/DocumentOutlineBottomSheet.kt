@@ -20,6 +20,7 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -92,7 +93,10 @@ fun DocumentOutlineBottomSheet(
     onSelectHeading: (lineNumber: Int) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val sheetState = rememberModalBottomSheetState(
+        skipPartiallyExpanded = true,
+        confirmValueChange = { it != SheetValue.Hidden }
+    )
     val headings = remember(documentContent) {
         DocumentOutlineParser.parseHeadings(documentContent)
     }
@@ -116,23 +120,26 @@ fun DocumentOutlineBottomSheet(
         }
     }
 
+    val isDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val containerColor = if (isDark) MaterialTheme.colorScheme.surface else Color(0xFFFAF9F6)
+
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
         sheetState = sheetState,
-        dragHandle = {
-            BottomSheetDefaults.DragHandle(color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f))
-        },
-        containerColor = MaterialTheme.colorScheme.surface,
+        dragHandle = null,
+        windowInsets = WindowInsets(0, 0, 0, 0),
+        containerColor = containerColor,
         contentColor = MaterialTheme.colorScheme.onSurface,
-        shape = RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp),
+        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp),
         modifier = modifier.testTag("document_outline_bottom_sheet")
     ) {
+        ConfigureEdgeToEdgeBottomSheetWindow()
         Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp)
-                .padding(bottom = 20.dp)
+                .padding(top = 16.dp, bottom = 20.dp)
         ) {
             // Editorial Header
             Row(
