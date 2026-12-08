@@ -22,6 +22,14 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import com.example.core.io.BatchFileOperations
 import com.example.core.security.PathGuard
+import com.example.data.RecentFileEntity
+import com.example.data.filemanager.CategoryStatsCache
+import com.example.data.filemanager.FileOperationRepository
+import com.example.data.filemanager.FileSystemBrowser
+import com.example.data.filemanager.MediaStoreCategoryEngine
+import com.example.domain.filemanager.DirectoryListingResult
+import com.example.domain.filemanager.FileItem
+import com.example.domain.filemanager.StoragePermissionManager
 import com.example.ui.filemanager.CategoryCounts
 import com.example.ui.filemanager.DEFAULT_FILE_TAGS
 import com.example.ui.filemanager.DashboardSnapshot
@@ -52,6 +60,11 @@ class FileManagerRepository(private val context: Context) {
     private val metaPrefs = context.getSharedPreferences("file_manager_meta", Context.MODE_PRIVATE)
     val vaultAuthManager = VaultAuthManager(context)
     val vaultCrypto = PrivateVaultCrypto(context)
+    val permissionManager = StoragePermissionManager(context)
+    val statsCache = CategoryStatsCache(context)
+    val categoryEngine = MediaStoreCategoryEngine(context, statsCache)
+    val fileBrowser = FileSystemBrowser(permissionManager)
+    val operationRepository = FileOperationRepository(context, categoryEngine)
     private val categoryMemoryCache = ConcurrentHashMap<FileManagerCategory, List<MediaEntry>>()
 
     val rootStorageDir: File
@@ -66,27 +79,9 @@ class FileManagerRepository(private val context: Context) {
     private val safePreviewTempDir: File
         get() = File(context.cacheDir, "safe_preview_tmp")
 
-    fun hasStorageOrMediaPermission(): Boolean {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && Environment.isExternalStorageManager()) {
-            return true
-        }
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            val images = ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_MEDIA_IMAGES) == PackageManager.PERMISSION_GRANTED
-            val video = ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_MEDIA_VIDEO) == PackageManager.PERMISSION_GRANTED
-            val audio = ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_MEDIA_AUDIO) == PackageManager.PERMISSION_GRANTED
-            images || video || audio
-        } else {
-            ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-        }
-    }
+    fun hasStorageOrMediaPermission(): Boolean = permissionManager.hasAnyStorageAccess()
 
-    fun hasFullFileAccess(): Boolean {
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            Environment.isExternalStorageManager()
-        } else {
-            ContextCompat.checkSelfPermission(context, android.Manifest.permission.READ_EXTERNAL_STORAGE) == PackageManager.PERMISSION_GRANTED
-        }
-    }
+    fun hasFullFileAccess(): Boolean = permissionManager.isFullStorageAccessGranted()
 
     fun getCachedDashboardSnapshot(): DashboardSnapshot? {
         return DashboardSnapshot.fromJsonString(metaPrefs.getString(KEY_DASHBOARD_SNAPSHOT, null))
@@ -94,6 +89,7 @@ class FileManagerRepository(private val context: Context) {
 
     fun invalidateDashboardCache() {
         metaPrefs.edit().putBoolean(KEY_DASHBOARD_DIRTY, true).apply()
+        statsCache.markDirty()
         categoryMemoryCache.clear()
     }
 
@@ -127,31 +123,30 @@ class FileManagerRepository(private val context: Context) {
             }
 
             val stats = getStorageStats()
+            val engineStats = categoryEngine.refreshIfNeeded(forceRefresh = forceRefresh)
 
-            val imgStats = queryMediaStats(MediaStore.Images.Media.EXTERNAL_CONTENT_URI)
-            val vidStats = queryMediaStats(MediaStore.Video.Media.EXTERNAL_CONTENT_URI)
-            val audStats = queryMediaStats(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI)
-            val otherStats = queryOtherCategoriesStatsMediaStore()
-
-            // Single fallback walk ONLY for categories not yet indexed by MediaStore
-            val needImg = imgStats.count == 0
-            val needVid = vidStats.count == 0
-            val needAud = audStats.count == 0
-            val needDocs = otherStats.docCount == 0 && otherStats.apkCount == 0 && otherStats.archiveCount == 0
+            val needImg = engineStats.images.count == 0
+            val needVid = engineStats.videos.count == 0
+            val needAud = engineStats.audio.count == 0
+            val needDocs = engineStats.documents.count == 0 && engineStats.apks.count == 0 && engineStats.archives.count == 0
             val fallback = if (needImg || needVid || needAud || needDocs) {
                 scanAllCategoryFallbacksOnce(needImg, needVid, needAud, needDocs)
             } else {
                 FallbackCategoryStats()
             }
 
-            val finalPhotos = if (imgStats.count > 0) imgStats else StatBucket(fallback.photoCount, fallback.photoBytes)
-            val finalVideos = if (vidStats.count > 0) vidStats else StatBucket(fallback.videoCount, fallback.videoBytes)
-            val finalAudio = if (audStats.count > 0) audStats else StatBucket(fallback.audioCount, fallback.audioBytes)
-            val finalDocCount = if (otherStats.docCount > 0) otherStats.docCount else fallback.docCount
-            val finalApkCount = if (otherStats.apkCount > 0) otherStats.apkCount else fallback.apkCount
-            val finalArchCount = if (otherStats.archiveCount > 0) otherStats.archiveCount else fallback.archiveCount
-            val finalOtherBytes = if ((otherStats.docBytes + otherStats.apkBytes + otherStats.archiveBytes) > 0L) {
-                otherStats.docBytes + otherStats.apkBytes + otherStats.archiveBytes
+            val finalPhotosCount = if (!needImg) engineStats.images.count else fallback.photoCount
+            val finalPhotosBytes = if (!needImg) engineStats.images.totalBytes else fallback.photoBytes
+            val finalVideosCount = if (!needVid) engineStats.videos.count else fallback.videoCount
+            val finalVideosBytes = if (!needVid) engineStats.videos.totalBytes else fallback.videoBytes
+            val finalAudioCount = if (!needAud) engineStats.audio.count else fallback.audioCount
+            val finalAudioBytes = if (!needAud) engineStats.audio.totalBytes else fallback.audioBytes
+            val finalDocCount = if (engineStats.documents.count > 0) engineStats.documents.count else fallback.docCount
+            val finalApkCount = if (engineStats.apks.count > 0) engineStats.apks.count else fallback.apkCount
+            val finalArchCount = if (engineStats.archives.count > 0) engineStats.archives.count else fallback.archiveCount
+            val engineOtherBytes = engineStats.documents.totalBytes + engineStats.apks.totalBytes + engineStats.archives.totalBytes
+            val finalOtherBytes = if (engineOtherBytes > 0L) {
+                engineOtherBytes
             } else {
                 fallback.docBytes + fallback.apkBytes + fallback.archiveBytes
             }
@@ -159,16 +154,16 @@ class FileManagerRepository(private val context: Context) {
             val snapshot = DashboardSnapshot(
                 storageStats = stats,
                 storageBreakdown = StorageBreakdown(
-                    photosBytes = finalPhotos.bytes,
-                    videosBytes = finalVideos.bytes,
-                    audioBytes = finalAudio.bytes,
+                    photosBytes = finalPhotosBytes,
+                    videosBytes = finalVideosBytes,
+                    audioBytes = finalAudioBytes,
                     docsAndOtherBytes = finalOtherBytes,
                     safeBytes = localSafeBytes
                 ),
                 categoryCounts = CategoryCounts(
-                    photos = finalPhotos.count,
-                    videos = finalVideos.count,
-                    audio = finalAudio.count,
+                    photos = finalPhotosCount,
+                    videos = finalVideosCount,
+                    audio = finalAudioCount,
                     documents = finalDocCount,
                     apks = finalApkCount,
                     archives = finalArchCount,
@@ -316,6 +311,34 @@ class FileManagerRepository(private val context: Context) {
         val raw = dir.listFiles()?.filter { showHidden || !it.name.startsWith(".") } ?: emptyList()
         sortFiles(raw, sort)
     }
+
+    suspend fun listDirectoryItems(
+        dir: File,
+        sort: FileSortOption,
+        showHidden: Boolean = false
+    ): DirectoryListingResult = fileBrowser.listDirectory(dir, sort, showHidden)
+
+    suspend fun prepareSafPreviewEntity(item: FileItem): Result<RecentFileEntity> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val uriStr = item.contentUri ?: item.path
+                val uri = Uri.parse(uriStr)
+                val cacheDir = File(context.cacheDir, "saf_preview_tmp").apply { if (!exists()) mkdirs() }
+                val safeName = PathGuard.sanitizeFileName(item.name, "document")
+                val dest = File(cacheDir, "${System.currentTimeMillis()}_$safeName")
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    dest.outputStream().use { output -> input.copyTo(output, 64 * 1024) }
+                } ?: error("Unable to open SAF document")
+                RecentFileEntity(
+                    name = item.name,
+                    path = dest.absolutePath,
+                    extension = item.extension,
+                    size = dest.length().takeIf { it > 0L } ?: item.sizeBytes,
+                    lastOpened = item.lastModifiedMs,
+                    sourceUri = uriStr
+                )
+            }
+        }
 
     suspend fun countDirectoryChildren(
         files: List<File>,
@@ -1100,17 +1123,6 @@ class FileManagerRepository(private val context: Context) {
         bmp
     }
 
-    private data class StatBucket(val count: Int = 0, val bytes: Long = 0L)
-
-    private data class OtherMediaStats(
-        val docCount: Int = 0,
-        val docBytes: Long = 0L,
-        val apkCount: Int = 0,
-        val apkBytes: Long = 0L,
-        val archiveCount: Int = 0,
-        val archiveBytes: Long = 0L
-    )
-
     private data class FallbackCategoryStats(
         val photoCount: Int = 0,
         val photoBytes: Long = 0L,
@@ -1136,81 +1148,6 @@ class FileManagerRepository(private val context: Context) {
         }.orEmpty()
         val bytes = children.sumOf { it.length().coerceAtLeast(0L) }
         return children.size to bytes
-    }
-
-    private fun queryMediaStats(contentUri: Uri): StatBucket {
-        return runCatching {
-            var count = 0
-            var bytes = 0L
-            context.contentResolver.query(
-                contentUri,
-                arrayOf(MediaStore.MediaColumns.SIZE),
-                null,
-                null,
-                null
-            )?.use { cursor ->
-                val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
-                while (cursor.moveToNext()) {
-                    count++
-                    if (sizeCol >= 0) {
-                        bytes += cursor.getLong(sizeCol).coerceAtLeast(0L)
-                    }
-                }
-            }
-            StatBucket(count = count, bytes = bytes)
-        }.getOrDefault(StatBucket())
-    }
-
-    private fun queryOtherCategoriesStatsMediaStore(): OtherMediaStats {
-        var docCount = 0
-        var docBytes = 0L
-        var apkCount = 0
-        var apkBytes = 0L
-        var archiveCount = 0
-        var archiveBytes = 0L
-        runCatching {
-            val uri = MediaStore.Files.getContentUri("external")
-            val projection = arrayOf(
-                MediaStore.Files.FileColumns.DISPLAY_NAME,
-                MediaStore.Files.FileColumns.DATA,
-                MediaStore.Files.FileColumns.SIZE
-            )
-            context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
-                val nameCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
-                val dataCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA)
-                val sizeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
-                while (cursor.moveToNext()) {
-                    val pathOrName = (if (dataCol >= 0) cursor.getString(dataCol) else null)
-                        ?: (if (nameCol >= 0) cursor.getString(nameCol) else null)
-                        ?: continue
-                    val ext = pathOrName.substringAfterLast('.', "").lowercase()
-                    if (ext.isEmpty()) continue
-                    val sz = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
-                    when (ext) {
-                        in DOCUMENT_EXTENSIONS -> {
-                            docCount++
-                            docBytes += sz
-                        }
-                        in APK_EXTENSIONS -> {
-                            apkCount++
-                            apkBytes += sz
-                        }
-                        in ARCHIVE_EXTENSIONS -> {
-                            archiveCount++
-                            archiveBytes += sz
-                        }
-                    }
-                }
-            }
-        }
-        return OtherMediaStats(
-            docCount = docCount,
-            docBytes = docBytes,
-            apkCount = apkCount,
-            apkBytes = apkBytes,
-            archiveCount = archiveCount,
-            archiveBytes = archiveBytes
-        )
     }
 
     private fun scanAllCategoryFallbacksOnce(

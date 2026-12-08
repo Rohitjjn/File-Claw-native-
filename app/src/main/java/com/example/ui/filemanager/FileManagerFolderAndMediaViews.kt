@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
@@ -97,6 +98,7 @@ import com.example.core.filemanager.FileManagerRepository
 import com.example.core.filemanager.VaultAuthManager
 import com.example.core.filemanager.VaultEntry
 import com.example.core.search.FileSearchRanker
+import com.example.domain.filemanager.FileItem
 import com.example.ui.component.FileIcon
 import com.example.ui.component.MediaThumbnailOrIcon
 import com.example.ui.component.formatFileSize
@@ -127,7 +129,8 @@ fun FileItemDropdownMenu(
     canOpenParentFolder: Boolean = false,
     onAction: (BrowserFileAction) -> Unit
 ) {
-    val activeCharcoal = Color(0xFF141413)
+    val activeCharcoal = MaterialTheme.colorScheme.onSurface
+    val dividerTint = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
 
     ClaudeWhiteDropdownMenu(
         expanded = expanded,
@@ -184,7 +187,7 @@ fun FileItemDropdownMenu(
                 },
                 onClick = { onAction(BrowserFileAction.PROPERTIES) }
             )
-            HorizontalDivider(color = Color(0xFFEBE8E0), modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+            HorizontalDivider(color = dividerTint, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
             DropdownMenuItem(
                 text = { Text("Delete permanently", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                 leadingIcon = {
@@ -272,7 +275,7 @@ fun FileItemDropdownMenu(
                 },
                 onClick = { onAction(BrowserFileAction.PROPERTIES) }
             )
-            HorizontalDivider(color = Color(0xFFEBE8E0), modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+            HorizontalDivider(color = dividerTint, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
             DropdownMenuItem(
                 text = { Text("Delete", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                 leadingIcon = {
@@ -307,7 +310,8 @@ fun MediaCategoryListView(
     onToggleSelect: (File) -> Unit,
     onEnsurePathsSelected: (List<String>) -> Unit,
     onDragBannerChange: (Int?) -> Unit = {},
-    onOpenMedia: (MediaEntry) -> Unit
+    onOpenMedia: (MediaEntry) -> Unit,
+    onMediaAction: ((MediaEntry, BrowserFileAction) -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
     var docFilter by remember(category) { mutableStateOf("All") }
@@ -523,6 +527,10 @@ fun MediaCategoryListView(
                             contentUri = entry.contentUri,
                             isSelected = isSelected,
                             isSelectionMode = isSelectionMode,
+                            canOpenParentFolder = true,
+                            onFileAction = onMediaAction?.let { handler ->
+                                { _, action -> handler(entry, action) }
+                            },
                             onClick = {
                                 if (isSelectionMode) onToggleSelect(file) else onOpenMedia(entry)
                             },
@@ -567,7 +575,13 @@ fun FolderBrowserView(
     onToggleSelect: (File) -> Unit,
     onEnsurePathsSelected: (List<String>) -> Unit,
     onDragBannerChange: (Int?) -> Unit = {},
-    onOpenFile: (File) -> Unit
+    onOpenFile: (File) -> Unit,
+    onFileAction: ((File, BrowserFileAction) -> Unit)? = null,
+    requiresSafAuthorization: Boolean = false,
+    safItems: List<FileItem> = emptyList(),
+    onAuthorizeSaf: (() -> Unit)? = null,
+    onOpenSafItem: ((FileItem) -> Unit)? = null,
+    onSafItemProperties: ((FileItem) -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val breadcrumbs = remember(currentPath, rootPath) {
@@ -593,9 +607,10 @@ fun FolderBrowserView(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
+        val visibleCount = if (safItems.isNotEmpty()) safItems.size else files.size
         FileManagerSubHeader(
             title = title,
-            subtitle = "${files.size} ${if (files.size == 1) "item" else "items"}",
+            subtitle = "$visibleCount ${if (visibleCount == 1) "item" else "items"}",
             onBack = onBack,
             isMaximized = isMaximized,
             onToggleMaximize = onToggleMaximize,
@@ -657,6 +672,174 @@ fun FolderBrowserView(
 
         when {
             isLoading -> LoadingFileManagerState("Opening folder…")
+            requiresSafAuthorization -> Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.padding(20.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Lock,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(34.dp)
+                        )
+                        Spacer(modifier = Modifier.height(10.dp))
+                        Text(
+                            text = "Restricted Scoped Folder",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = "Android 11+ requires explicit folder authorization to view Android/data or Android/obb contents.",
+                            fontSize = 12.5.sp,
+                            lineHeight = 18.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                            textAlign = TextAlign.Center
+                        )
+                        if (onAuthorizeSaf != null) {
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Button(
+                                onClick = onAuthorizeSaf,
+                                modifier = Modifier.testTag("fm_authorize_saf_button")
+                            ) {
+                                Text("Authorize Folder Access")
+                            }
+                        }
+                    }
+                }
+            }
+            safItems.isNotEmpty() -> {
+                val listState = rememberLazyListState()
+                LazyColumn(
+                    state = listState,
+                    contentPadding = PaddingValues(vertical = 6.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    items(safItems, key = { it.id }) { safItem ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onOpenSafItem?.invoke(safItem) }
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 10.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                if (safItem.isDirectory) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Folder,
+                                            contentDescription = "Folder",
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                    }
+                                } else {
+                                    MediaThumbnailOrIcon(
+                                        name = safItem.name,
+                                        path = safItem.path,
+                                        extension = safItem.extension,
+                                        contentUri = safItem.contentUri,
+                                        sizeDp = 38,
+                                        cornerRadius = 10.dp
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = safItem.name,
+                                        fontSize = 13.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    val safSubtitle = if (safItem.isDirectory) {
+                                        "SAF Folder · ${formatShortDate(safItem.lastModifiedMs)}"
+                                    } else {
+                                        "${formatFileSize(safItem.sizeBytes)} · ${formatShortDate(safItem.lastModifiedMs)}"
+                                    }
+                                    Text(
+                                        text = safSubtitle,
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                var safMenuExpanded by remember(safItem.id) { mutableStateOf(false) }
+                                Box {
+                                    IconButton(
+                                        onClick = { safMenuExpanded = true },
+                                        modifier = Modifier.size(40.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.MoreVert,
+                                            contentDescription = "Options for ${safItem.name}",
+                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                    ClaudeWhiteDropdownMenu(
+                                        expanded = safMenuExpanded,
+                                        onDismissRequest = { safMenuExpanded = false }
+                                    ) {
+                                        val menuTint = MaterialTheme.colorScheme.onSurface
+                                        DropdownMenuItem(
+                                            text = { Text("Open", color = menuTint, fontWeight = FontWeight.Medium) },
+                                            leadingIcon = {
+                                                Icon(Icons.Outlined.FileOpen, contentDescription = null, tint = menuTint, modifier = Modifier.size(20.dp))
+                                            },
+                                            onClick = {
+                                                safMenuExpanded = false
+                                                onOpenSafItem?.invoke(safItem)
+                                            }
+                                        )
+                                        if (onSafItemProperties != null) {
+                                            DropdownMenuItem(
+                                                text = { Text("Properties", color = menuTint, fontWeight = FontWeight.Medium) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Outlined.Info, contentDescription = null, tint = menuTint, modifier = Modifier.size(20.dp))
+                                                },
+                                                onClick = {
+                                                    safMenuExpanded = false
+                                                    onSafItemProperties(safItem)
+                                                }
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             files.isEmpty() -> EmptyFileManagerState(
                 icon = Icons.Outlined.FolderOpen,
                 title = "Empty folder",
@@ -748,6 +931,7 @@ fun FolderBrowserView(
                             subtitle = subtitle,
                             isSelected = isSelected,
                             isSelectionMode = isSelectionMode,
+                            onFileAction = onFileAction,
                             onClick = {
                                 if (isSelectionMode) onToggleSelect(item)
                                 else if (item.isDirectory) onNavigateFolder(item)
@@ -783,7 +967,8 @@ fun TrashVaultView(
     onToggleSelect: (File) -> Unit,
     onEnsurePathsSelected: (List<String>) -> Unit,
     onDragBannerChange: (Int?) -> Unit = {},
-    onOpenFile: (File) -> Unit
+    onOpenFile: (File) -> Unit,
+    onFileAction: ((File, BrowserFileAction) -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
 
@@ -839,6 +1024,8 @@ fun TrashVaultView(
                             subtitle = subtitle,
                             isSelected = isSelected,
                             isSelectionMode = isSelectionMode,
+                            inTrashOrSafe = true,
+                            onFileAction = onFileAction,
                             onClick = {
                                 if (isSelectionMode) onToggleSelect(item)
                                 else if (!item.isDirectory) onOpenFile(item)
@@ -881,7 +1068,8 @@ fun TagsBrowserView(
     onEnsurePathsSelected: (List<String>) -> Unit,
     onDragBannerChange: (Int?) -> Unit = {},
     onOpenFolder: (File) -> Unit,
-    onOpenFile: (File) -> Unit
+    onOpenFile: (File) -> Unit,
+    onFileAction: ((File, BrowserFileAction) -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
     var tagToRename by remember { mutableStateOf<FileTag?>(null) }
@@ -1057,6 +1245,8 @@ fun TagsBrowserView(
                             subtitle = subtitle,
                             isSelected = isSelected,
                             isSelectionMode = isSelectionMode,
+                            canOpenParentFolder = true,
+                            onFileAction = onFileAction,
                             onClick = {
                                 if (isSelectionMode) onToggleSelect(item)
                                 else if (item.isDirectory) onOpenFolder(item)
@@ -1141,7 +1331,8 @@ fun PrivateSafeVaultView(
     onRefresh: () -> Unit,
     onToggleSelect: (VaultEntry) -> Unit,
     onEnsurePathsSelected: (List<String>) -> Unit,
-    onOpenEntry: (VaultEntry) -> Unit
+    onOpenEntry: (VaultEntry) -> Unit,
+    onEntryAction: ((VaultEntry, BrowserFileAction) -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
 
@@ -1417,18 +1608,39 @@ fun PrivateSafeVaultView(
                                                 .size(22.dp)
                                         )
                                     } else {
-                                        IconButton(
-                                            onClick = { onOpenEntry(entry) },
-                                            modifier = Modifier
-                                                .size(40.dp)
-                                                .testTag("fm_row_open_${entry.displayName}")
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.ChevronRight,
-                                                contentDescription = "Open ${entry.displayName}",
-                                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f),
-                                                modifier = Modifier.size(20.dp)
-                                            )
+                                        var vaultMenuExpanded by remember(entry.vaultFile.absolutePath) { mutableStateOf(false) }
+                                        Box {
+                                            IconButton(
+                                                onClick = {
+                                                    if (onEntryAction != null) {
+                                                        vaultMenuExpanded = true
+                                                    } else {
+                                                        onOpenEntry(entry)
+                                                    }
+                                                },
+                                                modifier = Modifier
+                                                    .size(40.dp)
+                                                    .testTag("fm_row_more_${entry.displayName}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = if (onEntryAction != null) Icons.Default.MoreVert else Icons.Default.ChevronRight,
+                                                    contentDescription = "Options for ${entry.displayName}",
+                                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                            if (onEntryAction != null) {
+                                                FileItemDropdownMenu(
+                                                    expanded = vaultMenuExpanded,
+                                                    onDismiss = { vaultMenuExpanded = false },
+                                                    isDirectory = entry.isDirectory,
+                                                    inTrashOrSafe = true,
+                                                    onAction = { action ->
+                                                        vaultMenuExpanded = false
+                                                        onEntryAction(entry, action)
+                                                    }
+                                                )
+                                            }
                                         }
                                     }
                                 }
@@ -1467,7 +1679,8 @@ fun SearchResultsView(
     onEnsurePathsSelected: (List<String>) -> Unit,
     onDragBannerChange: (Int?) -> Unit = {},
     onOpenFolder: (File) -> Unit,
-    onOpenFile: (File) -> Unit
+    onOpenFile: (File) -> Unit,
+    onFileAction: ((File, BrowserFileAction) -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val hasActiveQueryOrFilter = query.trim().isNotEmpty() || typeFilter != SearchTypeFilter.ALL
@@ -1657,6 +1870,8 @@ fun SearchResultsView(
                             highlightQuery = query,
                             isSelected = isSelected,
                             isSelectionMode = isSelectionMode,
+                            canOpenParentFolder = true,
+                            onFileAction = onFileAction,
                             onClick = {
                                 if (isSelectionMode) onToggleSelect(item)
                                 else if (item.isDirectory) onOpenFolder(item)
@@ -1802,6 +2017,9 @@ private fun FileManagerFileRow(
     contentUri: String? = null,
     isSelected: Boolean,
     isSelectionMode: Boolean,
+    inTrashOrSafe: Boolean = false,
+    canOpenParentFolder: Boolean = false,
+    onFileAction: ((File, BrowserFileAction) -> Unit)? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
@@ -1873,18 +2091,40 @@ private fun FileManagerFileRow(
                         .size(22.dp)
                 )
             } else {
-                IconButton(
-                    onClick = onClick,
-                    modifier = Modifier
-                        .size(40.dp)
-                        .testTag("fm_row_open_${file.name}")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ChevronRight,
-                        contentDescription = "Open ${file.name}",
-                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f),
-                        modifier = Modifier.size(20.dp)
-                    )
+                var rowMenuExpanded by remember(file.absolutePath) { mutableStateOf(false) }
+                Box {
+                    IconButton(
+                        onClick = {
+                            if (onFileAction != null) {
+                                rowMenuExpanded = true
+                            } else {
+                                onClick()
+                            }
+                        },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("fm_row_more_${file.name}")
+                    ) {
+                        Icon(
+                            imageVector = if (onFileAction != null) Icons.Default.MoreVert else Icons.Default.ChevronRight,
+                            contentDescription = "Options for ${file.name}",
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    if (onFileAction != null) {
+                        FileItemDropdownMenu(
+                            expanded = rowMenuExpanded,
+                            onDismiss = { rowMenuExpanded = false },
+                            isDirectory = file.isDirectory,
+                            inTrashOrSafe = inTrashOrSafe,
+                            canOpenParentFolder = canOpenParentFolder,
+                            onAction = { action ->
+                                rowMenuExpanded = false
+                                onFileAction(file, action)
+                            }
+                        )
+                    }
                 }
             }
         }

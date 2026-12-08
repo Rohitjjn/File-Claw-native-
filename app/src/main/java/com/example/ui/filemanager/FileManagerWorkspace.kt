@@ -44,11 +44,13 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,11 +74,22 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.example.core.filemanager.FileManagerRepository
 import com.example.core.filemanager.VaultEntry
 import com.example.data.RecentFileEntity
+import com.example.domain.filemanager.ConflictPolicy
+import com.example.domain.filemanager.DirectoryListingResult
+import com.example.domain.filemanager.FileOperationType
+import com.example.domain.filemanager.StoragePermissionManager
 import com.example.ui.component.FilePropertiesOverlayPanel
 import com.example.ui.component.dismissTextToolbarOnOutsideTap
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+
+private data class PendingConflictResolution(
+    val operationType: FileOperationType,
+    val sources: List<File>,
+    val destinationDir: File,
+    val conflictNames: List<String>
+)
 
 @Composable
 fun FileManagerWorkspace(
@@ -85,7 +98,8 @@ fun FileManagerWorkspace(
     isMaximized: Boolean,
     onToggleMaximize: () -> Unit,
     onOpenFileEntity: (RecentFileEntity) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    isWorkspaceVisible: Boolean = true
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -107,11 +121,27 @@ fun FileManagerWorkspace(
     var hasMediaPermission by remember { mutableStateOf(repository.hasStorageOrMediaPermission()) }
     var hasFullFileAccess by remember { mutableStateOf(repository.hasFullFileAccess()) }
 
+    val engineCategoryStats by repository.categoryEngine.categoryStats.collectAsState()
+    val activeOperationProgress by repository.operationRepository.operationProgress.collectAsState()
+
     val cachedSnapshot = remember(repository) { repository.getCachedDashboardSnapshot() }
     var storageStats by remember { mutableStateOf(cachedSnapshot?.storageStats ?: DeviceStorageStats()) }
     var storageBreakdown by remember { mutableStateOf(cachedSnapshot?.storageBreakdown ?: StorageBreakdown()) }
-    var categoryCounts by remember { mutableStateOf(cachedSnapshot?.categoryCounts ?: CategoryCounts()) }
-    var isLoadingCounts by remember { mutableStateOf(cachedSnapshot == null) }
+    var categoryCounts by remember {
+        mutableStateOf(
+            cachedSnapshot?.categoryCounts ?: engineCategoryStats?.let { stats ->
+                CategoryCounts(
+                    photos = stats.images.count,
+                    videos = stats.videos.count,
+                    audio = stats.audio.count,
+                    documents = stats.documents.count,
+                    apks = stats.apks.count,
+                    archives = stats.archives.count
+                )
+            } ?: CategoryCounts()
+        )
+    }
+    var isLoadingCounts by remember { mutableStateOf(cachedSnapshot == null && engineCategoryStats == null) }
     var refreshTick by remember { mutableIntStateOf(0) }
     var forceDashboardRefreshTick by remember { mutableIntStateOf(0) }
     var handledForceTick by remember { mutableIntStateOf(0) }
@@ -133,6 +163,7 @@ fun FileManagerWorkspace(
     var pendingDeleteTargets by remember { mutableStateOf<List<File>?>(null) }
     var pendingVaultDeleteTargets by remember { mutableStateOf<List<VaultEntry>?>(null) }
     var pendingFolderAction by remember { mutableStateOf<PendingFolderAction?>(null) }
+    var pendingConflict by remember { mutableStateOf<PendingConflictResolution?>(null) }
     var showNewFolderDialog by remember { mutableStateOf(false) }
     var showEmptyTrashConfirm by remember { mutableStateOf(false) }
     var propertiesEntity by remember { mutableStateOf<RecentFileEntity?>(null) }
@@ -148,6 +179,7 @@ fun FileManagerWorkspace(
     var albumPhotos by remember { mutableStateOf<List<MediaEntry>>(emptyList()) }
     var categoryEntries by remember { mutableStateOf<List<MediaEntry>>(emptyList()) }
     var folderFiles by remember { mutableStateOf<List<File>>(emptyList()) }
+    var folderListing by remember { mutableStateOf(DirectoryListingResult(emptyList())) }
     var trashFiles by remember { mutableStateOf<List<File>>(emptyList()) }
     var vaultEntries by remember { mutableStateOf<List<VaultEntry>>(emptyList()) }
     var isSubLoading by remember { mutableStateOf(false) }
@@ -260,66 +292,98 @@ fun FileManagerWorkspace(
         triggerDataRefresh(invalidateDashboard = true)
     }
 
-    val requestMediaPermissions: () -> Unit = {
-        val perms = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            arrayOf(
-                Manifest.permission.READ_MEDIA_IMAGES,
-                Manifest.permission.READ_MEDIA_VIDEO,
-                Manifest.permission.READ_MEDIA_AUDIO,
-                Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED
-            )
-        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            arrayOf(
-                Manifest.permission.READ_MEDIA_IMAGES,
-                Manifest.permission.READ_MEDIA_VIDEO,
-                Manifest.permission.READ_MEDIA_AUDIO
-            )
-        } else {
-            arrayOf(
-                Manifest.permission.READ_EXTERNAL_STORAGE,
-                Manifest.permission.WRITE_EXTERNAL_STORAGE
-            )
+    val safTreeLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartActivityForResult()
+    ) { result ->
+        val treeUri = result.data?.data
+        if (treeUri != null) {
+            val granted = repository.permissionManager.persistTreePermission(treeUri)
+            if (granted) {
+                Toast.makeText(context, "Folder access authorized", Toast.LENGTH_SHORT).show()
+                triggerDataRefresh(invalidateDashboard = true)
+            } else {
+                Toast.makeText(context, "Could not persist folder access", Toast.LENGTH_SHORT).show()
+            }
         }
-        mediaPermissionLauncher.launch(perms)
+    }
+
+    val requestMediaPermissions: () -> Unit = {
+        mediaPermissionLauncher.launch(repository.permissionManager.getFallbackOrLegacyPermissions())
     }
 
     val requestAllFilesPermission: () -> Unit = {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            val appIntent = Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                data = Uri.parse("package:${context.packageName}")
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            runCatching { context.startActivity(appIntent) }.onFailure {
-                runCatching {
-                    context.startActivity(
-                        Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION).apply {
-                            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                        }
-                    )
-                }
-            }
+        val intent = repository.permissionManager.buildAllFilesAccessIntent()
+        if (intent != null) {
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            runCatching { context.startActivity(intent) }
         } else {
             requestMediaPermissions()
         }
     }
 
-    // Re-check permissions and refresh counts whenever Activity resumes
-    DisposableEffect(lifecycleOwner) {
+    // Re-check permissions, sync debounced ContentObserver, and refresh counts with lifecycle
+    DisposableEffect(lifecycleOwner, isWorkspaceVisible) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                hasMediaPermission = repository.hasStorageOrMediaPermission()
-                hasFullFileAccess = repository.hasFullFileAccess()
-                refreshTick++
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> {
+                    hasMediaPermission = repository.hasStorageOrMediaPermission()
+                    hasFullFileAccess = repository.hasFullFileAccess()
+                    if (isWorkspaceVisible) {
+                        repository.categoryEngine.startObserving { refreshTick++ }
+                    }
+                    refreshTick++
+                }
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    repository.categoryEngine.stopObserving()
+                }
+                else -> Unit
             }
         }
+        if (isWorkspaceVisible && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
+            repository.categoryEngine.startObserving { refreshTick++ }
+        }
         lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+        onDispose {
+            repository.categoryEngine.stopObserving()
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
     }
 
-    // Back press closes properties overlay or navigates inside File Manager stack first
-    BackHandler(enabled = propertiesEntity != null || routeStack.size > 1 || isSelectionMode || searchQuery.isNotEmpty()) {
+    // Emit instant optimistic/cached stats updates whenever MediaStoreCategoryEngine emits
+    LaunchedEffect(engineCategoryStats) {
+        val stats = engineCategoryStats ?: return@LaunchedEffect
+        if (stats.totalCategoryCount > 0) {
+            categoryCounts = categoryCounts.copy(
+                photos = stats.images.count,
+                videos = stats.videos.count,
+                audio = stats.audio.count,
+                documents = stats.documents.count,
+                apks = stats.apks.count,
+                archives = stats.archives.count
+            )
+            storageBreakdown = storageBreakdown.copy(
+                photosBytes = stats.images.totalBytes,
+                videosBytes = stats.videos.totalBytes,
+                audioBytes = stats.audio.totalBytes,
+                docsAndOtherBytes = stats.documents.totalBytes + stats.apks.totalBytes + stats.archives.totalBytes
+            )
+            isLoadingCounts = false
+        }
+    }
+
+    // Back press closes properties overlay or navigates inside File Manager stack only while workspace is visible
+    BackHandler(
+        enabled = isWorkspaceVisible && (
+            propertiesEntity != null ||
+                pendingConflict != null ||
+                routeStack.size > 1 ||
+                isSelectionMode ||
+                searchQuery.isNotEmpty()
+            )
+    ) {
         when {
             propertiesEntity != null -> propertiesEntity = null
+            pendingConflict != null -> pendingConflict = null
             isSelectionMode -> clearSelection()
             searchQuery.isNotEmpty() -> {
                 searchQuery = ""
@@ -396,15 +460,23 @@ fun FileManagerWorkspace(
                 isSubLoading = true
                 try {
                     val dir = File(route.path)
-                    if (!dir.exists() && (
+                    val isRestricted = StoragePermissionManager.isScopedRestrictedDirectoryPath(route.path)
+                    if (!dir.exists() && !isRestricted && (
                             route.path == repository.resolveWhatsAppDir().absolutePath ||
                                 route.path == repository.resolveDownloadsDir().absolutePath ||
                                 route.path == repository.resolveBluetoothDir().absolutePath
                             )
                     ) {
+                        folderListing = DirectoryListingResult(emptyList())
                         folderFiles = emptyList()
                     } else {
-                        folderFiles = repository.listDirectory(dir, sortOption, showHiddenFiles)
+                        val listing = repository.listDirectoryItems(dir, sortOption, showHiddenFiles)
+                        folderListing = listing
+                        folderFiles = if (listing.activeSafUri != null) {
+                            emptyList()
+                        } else {
+                            listing.items.mapNotNull { it.toFileOrNull() }
+                        }
                     }
                 } finally {
                     isSubLoading = false
@@ -499,6 +571,99 @@ fun FileManagerWorkspace(
         }
     }
 
+    val enqueueBatchFileOperation: (FileOperationType, List<File>, File?, ConflictPolicy) -> Unit =
+        { opType, sources, destinationDir, policy ->
+            scope.launch {
+                clearSelection()
+                repository.operationRepository.enqueueBatchOperation(
+                    type = opType,
+                    sources = sources,
+                    destinationDir = destinationDir,
+                    conflictPolicy = policy,
+                    onCompleted = { finished ->
+                        val msg = when {
+                            finished.isCancelled -> "${opType.label} cancelled"
+                            finished.failedCount > 0 ->
+                                "${opType.label}: ${finished.successfulCount} done, ${finished.failedCount} failed"
+                            finished.skippedCount > 0 ->
+                                "${opType.label}: ${finished.successfulCount} done, ${finished.skippedCount} skipped"
+                            else -> "${opType.label} complete (${finished.successfulCount} item(s))"
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        triggerDataRefresh(invalidateDashboard = true)
+                    }
+                )
+            }
+        }
+
+    val handleBrowserFileAction: (File, BrowserFileAction) -> Unit = { file, action ->
+        when (action) {
+            BrowserFileAction.OPEN -> handleOpenFile(file)
+            BrowserFileAction.OPEN_FOLDER -> {
+                file.parentFile?.let { parent -> openFolderRoute(parent, parent.name.ifBlank { "Folder" }) }
+            }
+            BrowserFileAction.SHARE -> shareMultipleFiles(context, listOf(file))
+            BrowserFileAction.RENAME -> renameTarget = file
+            BrowserFileAction.COPY -> pendingFolderAction = PendingFolderAction.Copy(listOf(file))
+            BrowserFileAction.MOVE -> pendingFolderAction = PendingFolderAction.Move(listOf(file))
+            BrowserFileAction.MOVE_TO_SAFE -> {
+                scope.launch {
+                    val res = repository.moveToPrivateSafe(listOf(file))
+                    val msg = if (res.successfulCount > 0) {
+                        "Encrypted ${file.name} in Private Safe"
+                    } else {
+                        res.errors.firstOrNull() ?: "Encryption failed"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    triggerDataRefresh(invalidateDashboard = true)
+                }
+            }
+            BrowserFileAction.RESTORE -> {
+                scope.launch {
+                    val res = repository.restoreFromTrash(listOf(file))
+                    val msg = if (res.successfulCount > 0) {
+                        "Restored ${file.name}"
+                    } else {
+                        res.errors.firstOrNull() ?: "Restore failed"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    triggerDataRefresh(invalidateDashboard = true)
+                }
+            }
+            BrowserFileAction.PROPERTIES -> propertiesEntity = file.toRecentFileEntity()
+            BrowserFileAction.DELETE -> pendingDeleteTargets = listOf(file)
+        }
+    }
+
+    val handleVaultEntryAction: (VaultEntry, BrowserFileAction) -> Unit = { entry, action ->
+        when (action) {
+            BrowserFileAction.OPEN -> handleOpenVaultEntry(entry)
+            BrowserFileAction.RESTORE -> {
+                scope.launch {
+                    val res = repository.restoreVaultEntries(listOf(entry))
+                    val msg = if (res.successfulCount > 0) {
+                        "Restored ${entry.displayName}"
+                    } else {
+                        res.errors.firstOrNull() ?: "Restore failed"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    triggerDataRefresh(invalidateDashboard = true)
+                }
+            }
+            BrowserFileAction.PROPERTIES -> {
+                propertiesEntity = RecentFileEntity(
+                    name = entry.displayName,
+                    path = entry.originalPath.ifBlank { entry.vaultFile.absolutePath },
+                    extension = entry.extension,
+                    size = entry.originalSize,
+                    lastOpened = entry.originalModified.takeIf { it > 0L } ?: entry.encryptedAt
+                )
+            }
+            BrowserFileAction.DELETE -> pendingVaultDeleteTargets = listOf(entry)
+            else -> Unit
+        }
+    }
+
     Box(
         modifier = modifier
             .fillMaxSize()
@@ -554,7 +719,8 @@ fun FileManagerWorkspace(
                 }
             }
 
-        // Main Content Area
+        // Main Content Area with per-route scroll state restoration
+        val saveableStateHolder = rememberSaveableStateHolder()
         Box(
             modifier = Modifier
                 .weight(1f)
@@ -569,6 +735,7 @@ fun FileManagerWorkspace(
                     }
                 )
         ) {
+            saveableStateHolder.SaveableStateProvider(key = currentRoute.stateKey()) {
             when (val route = currentRoute) {
                 is FileManagerRoute.Dashboard -> {
                     val tagSummary = remember(allTags) {
@@ -685,7 +852,14 @@ fun FileManagerWorkspace(
                             onToggleSelect = ::toggleSelect,
                             onEnsurePathsSelected = ::ensurePathsSelected,
                             onDragBannerChange = { activeDragBannerCount = it },
-                            onOpenMedia = handleOpenMedia
+                            onOpenMedia = handleOpenMedia,
+                            onItemAction = { entry, action ->
+                                if (action == BrowserFileAction.PROPERTIES) {
+                                    propertiesEntity = entry.toRecentFileEntity()
+                                } else {
+                                    handleBrowserFileAction(entry.toFile(), action)
+                                }
+                            }
                         )
                     } else {
                         MediaCategoryListView(
@@ -707,7 +881,14 @@ fun FileManagerWorkspace(
                             onToggleSelect = ::toggleSelect,
                             onEnsurePathsSelected = ::ensurePathsSelected,
                             onDragBannerChange = { activeDragBannerCount = it },
-                            onOpenMedia = handleOpenMedia
+                            onOpenMedia = handleOpenMedia,
+                            onMediaAction = { entry, action ->
+                                if (action == BrowserFileAction.PROPERTIES) {
+                                    propertiesEntity = entry.toRecentFileEntity()
+                                } else {
+                                    handleBrowserFileAction(entry.toFile(), action)
+                                }
+                            }
                         )
                     }
                 }
@@ -741,7 +922,41 @@ fun FileManagerWorkspace(
                         onToggleSelect = ::toggleSelect,
                         onEnsurePathsSelected = ::ensurePathsSelected,
                         onDragBannerChange = { activeDragBannerCount = it },
-                        onOpenFile = handleOpenFile
+                        onOpenFile = handleOpenFile,
+                        onFileAction = handleBrowserFileAction,
+                        requiresSafAuthorization = folderListing.requiresSafAuthorization,
+                        safItems = if (folderListing.activeSafUri != null) folderListing.items else emptyList(),
+                        onAuthorizeSaf = {
+                            val rel = StoragePermissionManager.extractRestrictedRelativePath(route.path)
+                            safTreeLauncher.launch(repository.permissionManager.buildOpenDocumentTreeIntent(rel))
+                        },
+                        onOpenSafItem = { item ->
+                            if (item.isDirectory) {
+                                openFolderRoute(File(route.path, item.name), item.name)
+                            } else {
+                                scope.launch {
+                                    repository.prepareSafPreviewEntity(item)
+                                        .onSuccess(onOpenFileEntity)
+                                        .onFailure { err ->
+                                            Toast.makeText(
+                                                context,
+                                                err.message ?: "Unable to open document",
+                                                Toast.LENGTH_SHORT
+                                            ).show()
+                                        }
+                                }
+                            }
+                        },
+                        onSafItemProperties = { item ->
+                            propertiesEntity = RecentFileEntity(
+                                name = item.name,
+                                path = item.path,
+                                extension = item.extension,
+                                size = item.sizeBytes,
+                                lastOpened = item.lastModifiedMs,
+                                sourceUri = item.contentUri
+                            )
+                        }
                     )
                 }
 
@@ -783,7 +998,8 @@ fun FileManagerWorkspace(
                         onEnsurePathsSelected = ::ensurePathsSelected,
                         onDragBannerChange = { activeDragBannerCount = it },
                         onOpenFolder = { dir -> openFolderRoute(dir, dir.name) },
-                        onOpenFile = handleOpenFile
+                        onOpenFile = handleOpenFile,
+                        onFileAction = handleBrowserFileAction
                     )
                 }
 
@@ -815,7 +1031,8 @@ fun FileManagerWorkspace(
                         onRefresh = { triggerDataRefresh(invalidateDashboard = true) },
                         onToggleSelect = { entry -> toggleSelectPath(entry.vaultFile.absolutePath) },
                         onEnsurePathsSelected = ::ensurePathsSelected,
-                        onOpenEntry = handleOpenVaultEntry
+                        onOpenEntry = handleOpenVaultEntry,
+                        onEntryAction = handleVaultEntryAction
                     )
                 }
 
@@ -834,7 +1051,8 @@ fun FileManagerWorkspace(
                         onToggleSelect = ::toggleSelect,
                         onEnsurePathsSelected = ::ensurePathsSelected,
                         onDragBannerChange = { activeDragBannerCount = it },
-                        onOpenFile = handleOpenFile
+                        onOpenFile = handleOpenFile,
+                        onFileAction = handleBrowserFileAction
                     )
                 }
 
@@ -893,9 +1111,11 @@ fun FileManagerWorkspace(
                                 recentSearches = repository.saveRecentSearchQuery(searchQuery.trim())
                             }
                             handleOpenFile(file)
-                        }
+                        },
+                        onFileAction = handleBrowserFileAction
                     )
                 }
+            }
             }
         }
 
@@ -966,6 +1186,17 @@ fun FileManagerWorkspace(
                 .align(Alignment.BottomCenter)
                 .padding(bottom = 18.dp)
         )
+
+        activeOperationProgress?.let { opProgress ->
+            FileOperationProgressBanner(
+                progress = opProgress,
+                onCancel = { repository.operationRepository.cancelActiveOperation() },
+                onDismiss = { repository.operationRepository.dismissProgressBanner() },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 12.dp)
+            )
+        }
 
         propertiesEntity?.let { entity ->
             FilePropertiesOverlayPanel(
@@ -1052,16 +1283,21 @@ fun FileManagerWorkspace(
             },
             onDeletePermanently = {
                 pendingDeleteTargets = null
-                scope.launch {
-                    val res = repository.deletePermanently(targets)
-                    val msg = if (res.successfulCount > 0) {
-                        "Deleted ${res.successfulCount} item(s)"
-                    } else {
-                        res.errors.firstOrNull() ?: "Delete failed"
+                if (targets.size == 1 && targets.first().isFile) {
+                    val single = targets.first()
+                    scope.launch {
+                        repository.operationRepository.deleteSingleItem(single)
+                            .onSuccess {
+                                Toast.makeText(context, "Deleted ${single.name}", Toast.LENGTH_SHORT).show()
+                                clearSelection()
+                                triggerDataRefresh(invalidateDashboard = true)
+                            }
+                            .onFailure { err ->
+                                Toast.makeText(context, err.message ?: "Delete failed", Toast.LENGTH_SHORT).show()
+                            }
                     }
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                    clearSelection()
-                    triggerDataRefresh(invalidateDashboard = true)
+                } else {
+                    enqueueBatchFileOperation(FileOperationType.DELETE, targets, null, ConflictPolicy.REPLACE)
                 }
             }
         )
@@ -1123,33 +1359,65 @@ fun FileManagerWorkspace(
             onDismiss = { pendingFolderAction = null },
             onSelectDestination = { destDir ->
                 pendingFolderAction = null
-                scope.launch {
-                    val res = when (action) {
-                        is PendingFolderAction.Copy -> repository.copyItems(action.files, destDir)
-                        is PendingFolderAction.Move -> repository.moveItems(action.files, destDir)
-                        is PendingFolderAction.Compress -> repository.compressItems(action.files, destDir)
-                    }
-                    val msg = when (action) {
-                        is PendingFolderAction.Copy -> if (res.successfulCount > 0) {
-                            "Copied ${res.successfulCount} item(s) to ${destDir.name}"
+                when (action) {
+                    is PendingFolderAction.Copy -> {
+                        val conflicts = repository.operationRepository.detectConflicts(action.files, destDir)
+                        if (conflicts.isNotEmpty()) {
+                            pendingConflict = PendingConflictResolution(
+                                operationType = FileOperationType.COPY,
+                                sources = action.files,
+                                destinationDir = destDir,
+                                conflictNames = conflicts.map { it.name }
+                            )
                         } else {
-                            res.errors.firstOrNull() ?: "Copy failed"
-                        }
-                        is PendingFolderAction.Move -> if (res.successfulCount > 0) {
-                            "Moved ${res.successfulCount} item(s) to ${destDir.name}"
-                        } else {
-                            res.errors.firstOrNull() ?: "Move failed"
-                        }
-                        is PendingFolderAction.Compress -> if (res.successfulCount > 0) {
-                            "Compressed to ${res.affectedFiles.firstOrNull()?.name ?: "archive.zip"}"
-                        } else {
-                            res.errors.firstOrNull() ?: "Compression failed"
+                            enqueueBatchFileOperation(FileOperationType.COPY, action.files, destDir, ConflictPolicy.KEEP_BOTH)
                         }
                     }
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                    clearSelection()
-                    triggerDataRefresh(invalidateDashboard = true)
+                    is PendingFolderAction.Move -> {
+                        val conflicts = repository.operationRepository.detectConflicts(action.files, destDir)
+                        if (conflicts.isNotEmpty()) {
+                            pendingConflict = PendingConflictResolution(
+                                operationType = FileOperationType.MOVE,
+                                sources = action.files,
+                                destinationDir = destDir,
+                                conflictNames = conflicts.map { it.name }
+                            )
+                        } else {
+                            enqueueBatchFileOperation(FileOperationType.MOVE, action.files, destDir, ConflictPolicy.KEEP_BOTH)
+                        }
+                    }
+                    is PendingFolderAction.Compress -> {
+                        scope.launch {
+                            val res = repository.compressItems(action.files, destDir)
+                            val msg = if (res.successfulCount > 0) {
+                                "Compressed to ${res.affectedFiles.firstOrNull()?.name ?: "archive.zip"}"
+                            } else {
+                                res.errors.firstOrNull() ?: "Compression failed"
+                            }
+                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                            clearSelection()
+                            triggerDataRefresh(invalidateDashboard = true)
+                        }
+                    }
                 }
+            }
+        )
+    }
+
+    pendingConflict?.let { conflict ->
+        ConflictResolutionDialog(
+            conflictNames = conflict.conflictNames,
+            destinationFolderName = conflict.destinationDir.name.ifBlank { "destination" },
+            onDismiss = { pendingConflict = null },
+            onSelectPolicy = { chosenPolicy ->
+                val active = conflict
+                pendingConflict = null
+                enqueueBatchFileOperation(
+                    active.operationType,
+                    active.sources,
+                    active.destinationDir,
+                    chosenPolicy
+                )
             }
         )
     }

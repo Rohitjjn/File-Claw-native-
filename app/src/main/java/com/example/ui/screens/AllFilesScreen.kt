@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -70,6 +71,20 @@ fun AllFilesScreen(
 
     // Header 3-dot overflow menu state
     var headerMenuExpanded by remember { mutableStateOf(false) }
+
+    BackHandler(enabled = propertiesEntity != null || isBatchMode || isSearchActive) {
+        when {
+            propertiesEntity != null -> propertiesEntity = null
+            isBatchMode -> {
+                isBatchMode = false
+                selectedIds = emptySet()
+            }
+            isSearchActive -> {
+                isSearchActive = false
+                viewModel.updateSearchQuery("")
+            }
+        }
+    }
 
     Scaffold(
         topBar = {
@@ -234,26 +249,27 @@ fun AllFilesScreen(
                                 expanded = headerMenuExpanded,
                                 onDismissRequest = { headerMenuExpanded = false }
                             ) {
+                                val menuTint = MaterialTheme.colorScheme.onSurface
                                 DropdownMenuItem(
-                                    text = { Text("Search", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
-                                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = Color(0xFF141413), modifier = Modifier.size(20.dp)) },
+                                    text = { Text("Search", color = menuTint, fontWeight = FontWeight.Medium) },
+                                    leadingIcon = { Icon(Icons.Outlined.Search, contentDescription = null, tint = menuTint, modifier = Modifier.size(20.dp)) },
                                     onClick = {
                                         headerMenuExpanded = false
                                         isSearchActive = true
                                     }
                                 )
                                 DropdownMenuItem(
-                                    text = { Text("Select", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
-                                    leadingIcon = { Icon(Icons.Outlined.Checklist, contentDescription = null, tint = Color(0xFF141413), modifier = Modifier.size(20.dp)) },
+                                    text = { Text("Select", color = menuTint, fontWeight = FontWeight.Medium) },
+                                    leadingIcon = { Icon(Icons.Outlined.Checklist, contentDescription = null, tint = menuTint, modifier = Modifier.size(20.dp)) },
                                     onClick = {
                                         headerMenuExpanded = false
                                         isBatchMode = true
                                     }
                                 )
-                                HorizontalDivider(color = Color(0xFFEBE8E0), modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
                                 DropdownMenuItem(
-                                    text = { Text("Clear history", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
-                                    leadingIcon = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = Color(0xFF141413), modifier = Modifier.size(20.dp)) },
+                                    text = { Text("Clear history", color = menuTint, fontWeight = FontWeight.Medium) },
+                                    leadingIcon = { Icon(Icons.Outlined.DeleteSweep, contentDescription = null, tint = menuTint, modifier = Modifier.size(20.dp)) },
                                     onClick = {
                                         headerMenuExpanded = false
                                         showConfirmDialog = true
@@ -434,13 +450,14 @@ fun AllFilesScreen(
                                                                 expanded = gridItemMenuExpanded,
                                                                 onDismissRequest = { gridItemMenuExpanded = false }
                                                             ) {
+                                                                val menuTint = MaterialTheme.colorScheme.onSurface
                                                                 DropdownMenuItem(
-                                                                    text = { Text("Open", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                                    text = { Text("Open", color = menuTint, fontWeight = FontWeight.Medium) },
                                                                     leadingIcon = {
                                                                         Icon(
                                                                             Icons.Outlined.FileOpen,
                                                                             contentDescription = null,
-                                                                            tint = Color(0xFF141413),
+                                                                            tint = menuTint,
                                                                             modifier = Modifier.size(20.dp)
                                                                         )
                                                                     },
@@ -450,12 +467,12 @@ fun AllFilesScreen(
                                                                     }
                                                                 )
                                                                 DropdownMenuItem(
-                                                                    text = { Text("Select", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                                    text = { Text("Select", color = menuTint, fontWeight = FontWeight.Medium) },
                                                                     leadingIcon = {
                                                                         Icon(
                                                                             Icons.Outlined.CheckCircle,
                                                                             contentDescription = null,
-                                                                            tint = Color(0xFF141413),
+                                                                            tint = menuTint,
                                                                             modifier = Modifier.size(20.dp)
                                                                         )
                                                                     },
@@ -466,12 +483,12 @@ fun AllFilesScreen(
                                                                     }
                                                                 )
                                                                 DropdownMenuItem(
-                                                                    text = { Text(if (isFav) "Unfavourite" else "Favourite", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                                    text = { Text(if (isFav) "Unfavourite" else "Favourite", color = menuTint, fontWeight = FontWeight.Medium) },
                                                                     leadingIcon = {
                                                                         Icon(
                                                                             if (isFav) Icons.Filled.Star else Icons.Outlined.StarOutline,
                                                                             contentDescription = null,
-                                                                            tint = if (isFav) Color(0xFFD9941E) else Color(0xFF141413),
+                                                                            tint = if (isFav) Color(0xFFD9941E) else menuTint,
                                                                             modifier = Modifier.size(20.dp)
                                                                         )
                                                                     },
@@ -481,12 +498,12 @@ fun AllFilesScreen(
                                                                     }
                                                                 )
                                                                 DropdownMenuItem(
-                                                                    text = { Text("Properties", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                                    text = { Text("Properties", color = menuTint, fontWeight = FontWeight.Medium) },
                                                                     leadingIcon = {
                                                                         Icon(
                                                                             Icons.Outlined.Info,
                                                                             contentDescription = null,
-                                                                            tint = Color(0xFF141413),
+                                                                            tint = menuTint,
                                                                             modifier = Modifier.size(20.dp)
                                                                         )
                                                                     },
@@ -496,16 +513,16 @@ fun AllFilesScreen(
                                                                     }
                                                                 )
                                                                 HorizontalDivider(
-                                                                    color = Color(0xFFEBE8E0),
+                                                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
                                                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
                                                                 )
                                                                 DropdownMenuItem(
-                                                                    text = { Text("Remove from history", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                                    text = { Text("Remove from history", color = menuTint, fontWeight = FontWeight.Medium) },
                                                                     leadingIcon = {
                                                                         Icon(
                                                                             Icons.Outlined.DeleteOutline,
                                                                             contentDescription = null,
-                                                                            tint = Color(0xFF141413),
+                                                                            tint = menuTint,
                                                                             modifier = Modifier.size(20.dp)
                                                                         )
                                                                     },
@@ -653,13 +670,14 @@ fun AllFilesScreen(
                                                 expanded = listItemMenuExpanded,
                                                 onDismissRequest = { listItemMenuExpanded = false }
                                             ) {
+                                                val menuTint = MaterialTheme.colorScheme.onSurface
                                                 DropdownMenuItem(
-                                                    text = { Text("Open", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                    text = { Text("Open", color = menuTint, fontWeight = FontWeight.Medium) },
                                                     leadingIcon = {
                                                         Icon(
                                                             Icons.Outlined.FileOpen,
                                                             contentDescription = null,
-                                                            tint = Color(0xFF141413),
+                                                            tint = menuTint,
                                                             modifier = Modifier.size(20.dp)
                                                         )
                                                     },
@@ -669,12 +687,12 @@ fun AllFilesScreen(
                                                     }
                                                 )
                                                 DropdownMenuItem(
-                                                    text = { Text("Select", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                    text = { Text("Select", color = menuTint, fontWeight = FontWeight.Medium) },
                                                     leadingIcon = {
                                                         Icon(
                                                             Icons.Outlined.CheckCircle,
                                                             contentDescription = null,
-                                                            tint = Color(0xFF141413),
+                                                            tint = menuTint,
                                                             modifier = Modifier.size(20.dp)
                                                         )
                                                     },
@@ -685,12 +703,12 @@ fun AllFilesScreen(
                                                     }
                                                 )
                                                 DropdownMenuItem(
-                                                    text = { Text(if (isFav) "Unfavourite" else "Favourite", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                    text = { Text(if (isFav) "Unfavourite" else "Favourite", color = menuTint, fontWeight = FontWeight.Medium) },
                                                     leadingIcon = {
                                                         Icon(
                                                             if (isFav) Icons.Filled.Star else Icons.Outlined.StarOutline,
                                                             contentDescription = null,
-                                                            tint = if (isFav) Color(0xFFD9941E) else Color(0xFF141413),
+                                                            tint = if (isFav) Color(0xFFD9941E) else menuTint,
                                                             modifier = Modifier.size(20.dp)
                                                         )
                                                     },
@@ -700,12 +718,12 @@ fun AllFilesScreen(
                                                     }
                                                 )
                                                 DropdownMenuItem(
-                                                    text = { Text("Properties", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                    text = { Text("Properties", color = menuTint, fontWeight = FontWeight.Medium) },
                                                     leadingIcon = {
                                                         Icon(
                                                             Icons.Outlined.Info,
                                                             contentDescription = null,
-                                                            tint = Color(0xFF141413),
+                                                            tint = menuTint,
                                                             modifier = Modifier.size(20.dp)
                                                         )
                                                     },
@@ -715,16 +733,16 @@ fun AllFilesScreen(
                                                     }
                                                 )
                                                 HorizontalDivider(
-                                                    color = Color(0xFFEBE8E0),
+                                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
                                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
                                                 )
                                                 DropdownMenuItem(
-                                                    text = { Text("Remove from history", color = Color(0xFF141413), fontWeight = FontWeight.Medium) },
+                                                    text = { Text("Remove from history", color = menuTint, fontWeight = FontWeight.Medium) },
                                                     leadingIcon = {
                                                         Icon(
                                                             Icons.Outlined.DeleteOutline,
                                                             contentDescription = null,
-                                                            tint = Color(0xFF141413),
+                                                            tint = menuTint,
                                                             modifier = Modifier.size(20.dp)
                                                         )
                                                     },

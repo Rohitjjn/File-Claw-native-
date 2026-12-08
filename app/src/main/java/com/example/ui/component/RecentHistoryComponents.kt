@@ -37,6 +37,7 @@ import androidx.compose.material3.Shapes
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
@@ -44,14 +45,19 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.theme.ClaudeDarkBorder
+import com.example.ui.theme.ClaudeDarkSelectedBg
+import com.example.ui.theme.ClaudeDarkSurface
+import com.example.ui.theme.ClaudeDarkText
 
 /**
- * Pure white rounded overflow popup menu with crisp black text and icons.
+ * Clean Claude-styled rounded overflow popup menu adapting seamlessly to light and dark in-app themes.
  */
 @Composable
 fun ClaudeWhiteDropdownMenu(
@@ -61,14 +67,30 @@ fun ClaudeWhiteDropdownMenu(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val activeTypography = MaterialTheme.typography
-    MaterialTheme(
-        colorScheme = lightColorScheme(
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val menuBg = if (isDark) ClaudeDarkSurface else Color.White
+    val menuBorder = if (isDark) ClaudeDarkBorder else Color(0xFFEAE7E1)
+    val menuScheme = if (isDark) {
+        darkColorScheme(
+            surface = ClaudeDarkSurface,
+            background = ClaudeDarkSurface,
+            surfaceVariant = ClaudeDarkSelectedBg,
+            surfaceTint = Color.Transparent,
+            onSurface = ClaudeDarkText,
+            outline = ClaudeDarkBorder
+        )
+    } else {
+        lightColorScheme(
             surface = Color.White,
             background = Color.White,
             surfaceVariant = Color(0xFFF6F4EE),
             surfaceTint = Color.Transparent,
-            onSurface = Color(0xFF141413)
-        ),
+            onSurface = Color(0xFF141413),
+            outline = Color(0xFFEAE7E1)
+        )
+    }
+    MaterialTheme(
+        colorScheme = menuScheme,
         shapes = Shapes(extraSmall = RoundedCornerShape(16.dp)),
         typography = activeTypography
     ) {
@@ -76,8 +98,8 @@ fun ClaudeWhiteDropdownMenu(
             expanded = expanded,
             onDismissRequest = onDismissRequest,
             modifier = modifier
-                .background(Color.White, RoundedCornerShape(16.dp))
-                .border(1.dp, Color(0xFFEAE7E1), RoundedCornerShape(16.dp)),
+                .background(menuBg, RoundedCornerShape(16.dp))
+                .border(1.dp, menuBorder, RoundedCornerShape(16.dp)),
             content = content
         )
     }
@@ -105,10 +127,12 @@ fun RecentHistoryOverflowMenu(
             .widthIn(min = 188.dp, max = 232.dp)
             .testTag("recent_history_overflow_menu")
     ) {
+        val textTint = MaterialTheme.colorScheme.onSurface
+        val dividerTint = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
         RecentMenuRow(
             label = if (isSelected) "Deselect" else "Select",
             icon = Icons.Outlined.CheckCircle,
-            tint = Color(0xFF141413),
+            tint = textTint,
             testTag = "recent_menu_select",
             onClick = {
                 onDismiss()
@@ -118,8 +142,8 @@ fun RecentHistoryOverflowMenu(
         RecentMenuRow(
             label = if (isFavorite) "Remove favourite" else "Favourite",
             icon = if (isFavorite) Icons.Filled.Star else Icons.Outlined.StarOutline,
-            tint = if (isFavorite) Color(0xFFD9941E) else Color(0xFF141413),
-            textColor = Color(0xFF141413),
+            tint = if (isFavorite) Color(0xFFD9941E) else textTint,
+            textColor = textTint,
             testTag = "recent_menu_favourite",
             onClick = {
                 onDismiss()
@@ -129,7 +153,7 @@ fun RecentHistoryOverflowMenu(
         RecentMenuRow(
             label = "Properties",
             icon = Icons.Outlined.Info,
-            tint = Color(0xFF141413),
+            tint = textTint,
             testTag = "recent_menu_properties",
             onClick = {
                 onDismiss()
@@ -137,14 +161,14 @@ fun RecentHistoryOverflowMenu(
             }
         )
         HorizontalDivider(
-            color = Color(0xFFEBE8E0),
+            color = dividerTint,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
         )
         RecentMenuRow(
             label = "Remove from history",
             icon = Icons.Outlined.DeleteOutline,
-            tint = Color(0xFF141413),
-            textColor = Color(0xFF141413),
+            tint = textTint,
+            textColor = textTint,
             testTag = "recent_menu_remove",
             onClick = {
                 onDismiss()
@@ -270,10 +294,13 @@ fun RecentSelectionActionBar(
     applyNavPadding: Boolean = true,
     modifier: Modifier = Modifier
 ) {
-    val activeCharcoal = Color(0xFF1C1B1F)
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val activeTint = if (isDark) ClaudeDarkText else Color(0xFF1C1B1F)
+    val barBg = if (isDark) ClaudeDarkSurface else Color.White
+    val barDivider = if (isDark) ClaudeDarkBorder else Color(0xFFE6E4DF)
     Surface(
         shape = RectangleShape,
-        color = Color.White,
+        color = barBg,
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
         modifier = modifier.fillMaxWidth()
@@ -281,7 +308,7 @@ fun RecentSelectionActionBar(
         Column(modifier = Modifier.fillMaxWidth()) {
             HorizontalDivider(
                 thickness = 1.dp,
-                color = Color(0xFFE6E4DF)
+                color = barDivider
             )
             Row(
                 modifier = Modifier
@@ -294,7 +321,7 @@ fun RecentSelectionActionBar(
                 RecentActionBarItem(
                     icon = if (allFavorites) Icons.Filled.Star else Icons.Outlined.StarOutline,
                     label = if (allFavorites) "Unfavourite" else "Favourite",
-                    tint = if (allFavorites) Color(0xFFD9941E) else activeCharcoal,
+                    tint = if (allFavorites) Color(0xFFD9941E) else activeTint,
                     onClick = onToggleFavorites,
                     testTag = "recent_batch_favourite"
                 )
@@ -302,7 +329,7 @@ fun RecentSelectionActionBar(
                     RecentActionBarItem(
                         icon = Icons.Outlined.Info,
                         label = "Properties",
-                        tint = activeCharcoal,
+                        tint = activeTint,
                         onClick = onShowProperties,
                         testTag = "recent_batch_properties"
                     )
@@ -310,7 +337,7 @@ fun RecentSelectionActionBar(
                 RecentActionBarItem(
                     icon = Icons.Outlined.DeleteOutline,
                     label = if (selectedCount > 1) "Remove ($selectedCount)" else "Remove",
-                    tint = activeCharcoal,
+                    tint = activeTint,
                     onClick = onRemoveSelected,
                     testTag = "recent_batch_remove"
                 )

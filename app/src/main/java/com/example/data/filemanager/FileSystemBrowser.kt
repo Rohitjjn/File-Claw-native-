@@ -1,0 +1,89 @@
+package com.example.data.filemanager
+
+import com.example.domain.filemanager.DirectoryListingResult
+import com.example.domain.filemanager.FileItem
+import com.example.domain.filemanager.StoragePermissionManager
+import com.example.ui.filemanager.FileSortOption
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.io.File
+
+/**
+ * Direct filesystem directory browser returning lightweight immutable [FileItem] domain models
+ * on [Dispatchers.IO], with automatic SAF [DocumentFile] fallback for restricted Android 11+ paths.
+ */
+class FileSystemBrowser(
+    private val permissionManager: StoragePermissionManager
+) {
+
+    suspend fun listDirectory(
+        dir: File,
+        sortOption: FileSortOption = FileSortOption.NAME_ASC,
+        showHidden: Boolean = false
+    ): DirectoryListingResult = withContext(Dispatchers.IO) {
+        val isRestricted = StoragePermissionManager.isScopedRestrictedDirectoryPath(dir.absolutePath)
+
+        // Check direct java.io.File listing first unless we know API 30+ blocks it
+        val rawFiles = if (!isRestricted) {
+            dir.listFiles()
+        } else {
+            // Try SAF DocumentFile first on Android 11+ Android/data & Android/obb
+            val safDir = permissionManager.resolveAuthorizedSafDirectory(dir)
+            if (safDir != null) {
+                val safItems = permissionManager.listSafDirectory(safDir, showHidden)
+                return@withContext DirectoryListingResult(
+                    items = sortFileItems(safItems, sortOption),
+                    isRestrictedPath = true,
+                    requiresSafAuthorization = false,
+                    activeSafUri = safDir.uri.toString()
+                )
+            }
+            dir.listFiles()
+        }
+
+        if (rawFiles == null && isRestricted) {
+            return@withContext DirectoryListingResult(
+                items = emptyList(),
+                isRestrictedPath = true,
+                requiresSafAuthorization = true,
+                activeSafUri = null
+            )
+        }
+
+        val items = (rawFiles ?: emptyArray())
+            .asSequence()
+            .filter { showHidden || !it.name.startsWith(".") }
+            .map { file ->
+                val isDir = file.isDirectory
+                FileItem(
+                    id = file.absolutePath,
+                    name = file.name,
+                    path = file.absolutePath,
+                    isDirectory = isDir,
+                    sizeBytes = if (isDir) 0L else file.length().coerceAtLeast(0L),
+                    lastModifiedMs = file.lastModified().coerceAtLeast(0L),
+                    extension = if (isDir) "" else file.extension.lowercase(),
+                    isHidden = file.name.startsWith(".")
+                )
+            }
+            .toList()
+
+        DirectoryListingResult(
+            items = sortFileItems(items, sortOption),
+            isRestrictedPath = isRestricted,
+            requiresSafAuthorization = false
+        )
+    }
+
+    companion object {
+        fun sortFileItems(items: List<FileItem>, sortOption: FileSortOption): List<FileItem> {
+            val comparator = when (sortOption) {
+                FileSortOption.NAME_ASC -> compareBy<FileItem>({ !it.isDirectory }, { it.name.lowercase() })
+                FileSortOption.DATE_DESC -> compareBy<FileItem>({ !it.isDirectory }, { -it.lastModifiedMs }, { it.name.lowercase() })
+                FileSortOption.SIZE_DESC -> compareBy<FileItem>({ !it.isDirectory }, { -it.sizeBytes }, { it.name.lowercase() })
+                FileSortOption.TYPE -> compareBy<FileItem>({ !it.isDirectory }, { it.extension.lowercase() }, { it.name.lowercase() })
+            }
+            return items.sortedWith(comparator)
+        }
+    }
+}

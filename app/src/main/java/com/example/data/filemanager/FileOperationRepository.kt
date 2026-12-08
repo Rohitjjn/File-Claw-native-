@@ -1,0 +1,299 @@
+package com.example.data.filemanager
+
+import android.content.Context
+import android.media.MediaScannerConnection
+import androidx.lifecycle.Observer
+import androidx.work.ExistingWorkPolicy
+import androidx.work.OneTimeWorkRequestBuilder
+import androidx.work.OutOfQuotaPolicy
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
+import androidx.work.workDataOf
+import com.example.core.security.PathGuard
+import com.example.domain.filemanager.ConflictNameResolver
+import com.example.domain.filemanager.ConflictPolicy
+import com.example.domain.filemanager.FileOperationProgress
+import com.example.domain.filemanager.FileOperationType
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.io.File
+import java.io.IOException
+import java.util.UUID
+
+/**
+ * Unified repository for all file mutations:
+ * - Fast single-item operations (Rename, Create Folder, Single Delete) execute immediately on [Dispatchers.IO]
+ *   with optimistic cache updates and `Result<T>` return.
+ * - Heavy/batch operations (Copy, Move, Batch Delete) run via [WorkManager] ([FileTransferWorker])
+ *   with a Foreground Notification and live [StateFlow] progress updates.
+ */
+class FileOperationRepository(
+    private val context: Context,
+    private val categoryEngine: MediaStoreCategoryEngine
+) {
+    private val workManager: WorkManager? by lazy {
+        runCatching { WorkManager.getInstance(context) }.getOrNull()
+    }
+    private val mainScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    private val _operationProgress = MutableStateFlow<FileOperationProgress?>(null)
+    val operationProgress: StateFlow<FileOperationProgress?> = _operationProgress.asStateFlow()
+
+    private var activeWorkId: UUID? = null
+    private var activeObserver: Observer<WorkInfo?>? = null
+
+    suspend fun createFolder(parentDir: File, rawName: String): Result<File> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val safeName = PathGuard.sanitizeFileName(rawName, "")
+                    .trim()
+                    .takeIf { it.isNotBlank() && it != "." && it != ".." }
+                    ?: throw IllegalArgumentException("Invalid folder name")
+                val target = File(parentDir, safeName)
+                if (target.exists()) throw IllegalStateException("Folder already exists")
+                if (!target.mkdirs()) throw IOException("Could not create folder")
+                target
+            }
+        }
+
+    suspend fun renameItem(target: File, rawNewName: String): Result<File> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (!target.exists()) throw IllegalStateException("Item does not exist")
+                val safeName = PathGuard.sanitizeFileName(rawNewName, "")
+                    .trim()
+                    .takeIf { it.isNotBlank() && it != "." && it != ".." }
+                    ?: throw IllegalArgumentException("Invalid name")
+                val parent = target.parentFile ?: throw IllegalStateException("No parent directory")
+                val dest = File(parent, safeName)
+                if (dest.exists()) throw IllegalStateException("An item named \"$safeName\" already exists")
+                if (!target.renameTo(dest)) throw IOException("Rename failed")
+                // Optimistic cache sync if extension changed
+                if (target.isFile) {
+                    categoryEngine.adjustForFiles(listOf(dest), isRemoval = false)
+                }
+                scanPaths(listOf(dest.absolutePath))
+                dest
+            }
+        }
+
+    suspend fun deleteSingleItem(target: File): Result<Unit> =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (!target.exists()) throw IllegalStateException("Item does not exist")
+                if (target.isFile) {
+                    categoryEngine.adjustForFiles(listOf(target), isRemoval = true)
+                }
+                if (!FileTransferExecutor.deleteRecursively(target)) {
+                    throw IOException("Could not delete ${target.name}")
+                }
+                Unit
+            }
+        }
+
+    /**
+     * Detects name collisions before enqueuing Copy or Move so the UI can show
+     * the Conflict Resolution dialog (`REPLACE`, `SKIP`, `KEEP_BOTH`).
+     */
+    fun detectConflicts(sources: List<File>, destinationDir: File): List<File> =
+        ConflictNameResolver.detectConflicts(sources, destinationDir)
+
+    /**
+     * Enqueues a batch Copy, Move, or Delete operation via WorkManager and streams
+     * live progress to [operationProgress]. Returns the enqueued Work UUID.
+     */
+    suspend fun enqueueBatchOperation(
+        type: FileOperationType,
+        sources: List<File>,
+        destinationDir: File? = null,
+        conflictPolicy: ConflictPolicy = ConflictPolicy.KEEP_BOTH,
+        onCompleted: ((FileOperationProgress) -> Unit)? = null
+    ): UUID = withContext(Dispatchers.IO) {
+        val manifestFile = writeManifestFile(sources)
+        val request = OneTimeWorkRequestBuilder<FileTransferWorker>()
+            .setInputData(
+                workDataOf(
+                    FileTransferWorker.KEY_OPERATION_TYPE to type.name,
+                    FileTransferWorker.KEY_DEST_DIR to (destinationDir?.absolutePath ?: ""),
+                    FileTransferWorker.KEY_CONFLICT_POLICY to conflictPolicy.name,
+                    FileTransferWorker.KEY_MANIFEST_PATH to manifestFile.absolutePath
+                )
+            )
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .build()
+
+        val initial = FileOperationProgress(
+            workId = request.id.toString(),
+            operationType = type,
+            totalCount = sources.size,
+            completedCount = 0,
+            currentFileName = sources.firstOrNull()?.name.orEmpty(),
+            progressPercent = 0,
+            isRunning = true,
+            isFinished = false
+        )
+        _operationProgress.value = initial
+
+        // Optimistic UI delta for deletions
+        if (type == FileOperationType.DELETE) {
+            categoryEngine.adjustForFiles(sources, isRemoval = true)
+        }
+
+        val wm = workManager
+        if (wm != null) {
+            observeWorkOnMain(wm, request.id, type, sources.size, destinationDir, onCompleted)
+            wm.enqueueUniqueWork(
+                "file_op_${request.id}",
+                ExistingWorkPolicy.REPLACE,
+                request
+            )
+        } else {
+            // Fallback for headless test environments without WorkManager initialized
+            val summary = FileTransferExecutor.executeBatch(
+                type = type,
+                sources = sources,
+                destinationDir = destinationDir,
+                conflictPolicy = conflictPolicy,
+                onProgress = { completed, total, name ->
+                    val pct = if (total > 0) ((completed * 100f) / total).toInt() else 100
+                    _operationProgress.value = initial.copy(
+                        completedCount = completed,
+                        totalCount = total,
+                        currentFileName = name,
+                        progressPercent = pct
+                    )
+                }
+            )
+            val finished = initial.copy(
+                completedCount = summary.totalCount,
+                progressPercent = 100,
+                isRunning = false,
+                isFinished = true,
+                successfulCount = summary.successfulCount,
+                skippedCount = summary.skippedCount,
+                failedCount = summary.failedCount,
+                errorMessage = summary.errors.firstOrNull()
+            )
+            _operationProgress.value = finished
+            onCompleted?.invoke(finished)
+        }
+        request.id
+    }
+
+    fun cancelActiveOperation() {
+        val workId = activeWorkId ?: return
+        workManager?.cancelWorkById(workId)
+        _operationProgress.value = _operationProgress.value?.copy(
+            isRunning = false,
+            isFinished = true,
+            isCancelled = true
+        )
+    }
+
+    fun dismissProgressBanner() {
+        _operationProgress.value = null
+    }
+
+    private fun observeWorkOnMain(
+        wm: WorkManager,
+        workId: UUID,
+        opType: FileOperationType,
+        totalCount: Int,
+        destinationDir: File?,
+        onCompleted: ((FileOperationProgress) -> Unit)?
+    ) {
+        mainScope.launch {
+            detachObserver()
+            activeWorkId = workId
+            val liveData = wm.getWorkInfoByIdLiveData(workId)
+            val observer = Observer<WorkInfo?> { info ->
+                if (info == null) return@Observer
+                val completed = info.progress.getInt(FileTransferWorker.KEY_PROGRESS_COMPLETED, 0)
+                val total = info.progress.getInt(FileTransferWorker.KEY_PROGRESS_TOTAL, totalCount)
+                val pct = info.progress.getInt(FileTransferWorker.KEY_PROGRESS_PERCENT, 0)
+                val currentFile = info.progress.getString(FileTransferWorker.KEY_CURRENT_FILE).orEmpty()
+
+                when (info.state) {
+                    WorkInfo.State.ENQUEUED,
+                    WorkInfo.State.RUNNING,
+                    WorkInfo.State.BLOCKED -> {
+                        _operationProgress.value = FileOperationProgress(
+                            workId = workId.toString(),
+                            operationType = opType,
+                            totalCount = total,
+                            completedCount = completed,
+                            currentFileName = currentFile,
+                            progressPercent = pct,
+                            isRunning = true,
+                            isFinished = false
+                        )
+                    }
+
+                    WorkInfo.State.SUCCEEDED,
+                    WorkInfo.State.FAILED,
+                    WorkInfo.State.CANCELLED -> {
+                        val succeeded = info.outputData.getInt(FileTransferWorker.KEY_RESULT_SUCCEEDED, 0)
+                        val skipped = info.outputData.getInt(FileTransferWorker.KEY_RESULT_SKIPPED, 0)
+                        val failed = info.outputData.getInt(FileTransferWorker.KEY_RESULT_FAILED, 0)
+                        val err = info.outputData.getString(FileTransferWorker.KEY_RESULT_ERROR)
+                            ?.takeIf { it.isNotBlank() }
+                        val finished = FileOperationProgress(
+                            workId = workId.toString(),
+                            operationType = opType,
+                            totalCount = totalCount,
+                            completedCount = totalCount,
+                            currentFileName = currentFile,
+                            progressPercent = if (info.state == WorkInfo.State.SUCCEEDED) 100 else pct,
+                            isRunning = false,
+                            isFinished = true,
+                            isCancelled = info.state == WorkInfo.State.CANCELLED,
+                            successfulCount = succeeded,
+                            skippedCount = skipped,
+                            failedCount = failed,
+                            errorMessage = err
+                        )
+                        _operationProgress.value = finished
+                        destinationDir?.let { dir -> scanPaths(listOf(dir.absolutePath)) }
+                        detachObserver()
+                        onCompleted?.invoke(finished)
+                    }
+                }
+            }
+            activeObserver = observer
+            liveData.observeForever(observer)
+        }
+    }
+
+    private fun detachObserver() {
+        val workId = activeWorkId
+        val observer = activeObserver
+        if (workId != null && observer != null) {
+            workManager?.getWorkInfoByIdLiveData(workId)?.removeObserver(observer)
+        }
+        activeObserver = null
+        activeWorkId = null
+    }
+
+    private fun writeManifestFile(sources: List<File>): File {
+        val dir = File(context.cacheDir, "work_manifests").apply { if (!exists()) mkdirs() }
+        val manifest = File(dir, "manifest_${UUID.randomUUID()}.json")
+        val array = JSONArray()
+        sources.forEach { array.put(it.absolutePath) }
+        manifest.writeText(array.toString())
+        return manifest
+    }
+
+    private fun scanPaths(paths: List<String>) {
+        if (paths.isEmpty()) return
+        runCatching {
+            MediaScannerConnection.scanFile(context, paths.toTypedArray(), null, null)
+        }
+    }
+}

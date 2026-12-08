@@ -103,39 +103,18 @@ class MainActivity : ComponentActivity() {
             _permissionCheckState.value = hasRequiredPermissions(this)
         }
 
+        val permissionManager = com.example.domain.filemanager.StoragePermissionManager(this)
+
         val requestStandardPermissions = {
-            if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.TIRAMISU) {
-                requestPermissionLauncher.launch(
-                    arrayOf(
-                        android.Manifest.permission.READ_MEDIA_IMAGES,
-                        android.Manifest.permission.READ_MEDIA_VIDEO,
-                        android.Manifest.permission.READ_MEDIA_AUDIO
-                    )
-                )
-            } else {
-                requestPermissionLauncher.launch(
-                    arrayOf(
-                        android.Manifest.permission.READ_EXTERNAL_STORAGE,
-                        android.Manifest.permission.WRITE_EXTERNAL_STORAGE
-                    )
-                )
-            }
+            requestPermissionLauncher.launch(permissionManager.getFallbackOrLegacyPermissions())
         }
 
         val requestManageAllFilesPermission = {
             if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
                 try {
-                    val intent = android.content.Intent(android.provider.Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION).apply {
-                        data = android.net.Uri.parse("package:$packageName")
-                    }
-                    startActivity(intent)
+                    permissionManager.buildAllFilesAccessIntent()?.let { startActivity(it) }
                 } catch (e: Exception) {
-                    try {
-                        val intent = android.content.Intent(android.provider.Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION)
-                        startActivity(intent)
-                    } catch (ex: Exception) {
-                        ex.printStackTrace()
-                    }
+                    e.printStackTrace()
                 }
             }
         }
@@ -449,18 +428,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun hasRequiredPermissions(context: android.content.Context): Boolean {
-        return if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-            android.os.Environment.isExternalStorageManager()
-        } else {
-            androidx.core.content.ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.READ_EXTERNAL_STORAGE
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED &&
-            androidx.core.content.ContextCompat.checkSelfPermission(
-                context,
-                android.Manifest.permission.WRITE_EXTERNAL_STORAGE
-            ) == android.content.pm.PackageManager.PERMISSION_GRANTED
-        }
+        return com.example.domain.filemanager.StoragePermissionManager(context).hasAnyStorageAccess()
     }
 }
 

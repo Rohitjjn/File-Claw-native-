@@ -256,7 +256,7 @@ fun FileManagerSubHeader(
                             expanded = headerMenuExpanded,
                             onDismissRequest = { headerMenuExpanded = false }
                         ) {
-                            val activeCharcoal = Color(0xFF141413)
+                            val activeCharcoal = MaterialTheme.colorScheme.onSurface
 
                             if (onNewFolder != null) {
                                 DropdownMenuItem(
@@ -377,7 +377,7 @@ fun FileManagerSubHeader(
                                 )
                             }
                             if (onSortChange != null && sortOption != null) {
-                                HorizontalDivider(color = Color(0xFFEBE8E0), modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
+                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
                                 FileSortOption.entries.forEach { option ->
                                     val selected = option == sortOption
                                     DropdownMenuItem(
@@ -704,7 +704,8 @@ fun VideosBrowserView(
     onToggleSelect: (File) -> Unit,
     onEnsurePathsSelected: (List<String>) -> Unit,
     onDragBannerChange: (Int?) -> Unit = {},
-    onOpenMedia: (MediaEntry) -> Unit
+    onOpenMedia: (MediaEntry) -> Unit,
+    onItemAction: ((MediaEntry, BrowserFileAction) -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val sortedVideos = remember(videos, sortOption) {
@@ -888,18 +889,39 @@ fun VideosBrowserView(
                                         modifier = Modifier.size(22.dp)
                                     )
                                 } else {
-                                    IconButton(
-                                        onClick = { onOpenMedia(video) },
-                                        modifier = Modifier
-                                            .size(40.dp)
-                                            .testTag("fm_row_open_${video.name}")
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Default.ChevronRight,
-                                            contentDescription = "Open ${video.name}",
-                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f),
-                                            modifier = Modifier.size(20.dp)
-                                        )
+                                    var rowMenuExpanded by remember(video.path) { mutableStateOf(false) }
+                                    Box {
+                                        IconButton(
+                                            onClick = {
+                                                if (onItemAction != null) {
+                                                    rowMenuExpanded = true
+                                                } else {
+                                                    onOpenMedia(video)
+                                                }
+                                            },
+                                            modifier = Modifier
+                                                .size(40.dp)
+                                                .testTag("fm_row_more_${video.name}")
+                                        ) {
+                                            Icon(
+                                                imageVector = if (onItemAction != null) Icons.Default.MoreVert else Icons.Default.ChevronRight,
+                                                contentDescription = "Options for ${video.name}",
+                                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                        if (onItemAction != null) {
+                                            FileItemDropdownMenu(
+                                                expanded = rowMenuExpanded,
+                                                onDismiss = { rowMenuExpanded = false },
+                                                isDirectory = false,
+                                                canOpenParentFolder = true,
+                                                onAction = { action ->
+                                                    rowMenuExpanded = false
+                                                    onItemAction(video, action)
+                                                }
+                                            )
+                                        }
                                     }
                                 }
                             }

@@ -212,6 +212,18 @@ sealed interface FileManagerRoute {
     data object PrivateSafe : FileManagerRoute
     data object Trash : FileManagerRoute
     data class SearchResults(val query: String) : FileManagerRoute
+
+    fun stateKey(): String = when (this) {
+        is Dashboard -> "fm_dashboard"
+        is PhotoAlbums -> "fm_photo_albums"
+        is AlbumPhotos -> "fm_album:${album.id}"
+        is CategoryList -> "fm_category:${category.name}"
+        is FolderBrowser -> "fm_folder:$path"
+        is Tags -> "fm_tags:${selectedTagId.orEmpty()}"
+        is PrivateSafe -> "fm_private_safe"
+        is Trash -> "fm_trash"
+        is SearchResults -> "fm_search"
+    }
 }
 
 object FileManagerRouteStackSerializer {

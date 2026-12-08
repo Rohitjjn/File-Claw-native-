@@ -30,6 +30,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -174,7 +175,7 @@ fun FilePropertiesOverlayPanel(
                 targetOffsetY = { it }
             ) + fadeOut(tween(150))
         ) {
-            val isDark = androidx.compose.foundation.isSystemInDarkTheme()
+            val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
             val sheetBg = if (isDark) MaterialTheme.colorScheme.surface else Color(0xFFFAF9F6)
             val sheetBorder = if (isDark) MaterialTheme.colorScheme.outline.copy(alpha = 0.4f) else Color(0xFFE6E4DF)
             val sheetContent = if (isDark) MaterialTheme.colorScheme.onSurface else Color(0xFF1C1B1F)

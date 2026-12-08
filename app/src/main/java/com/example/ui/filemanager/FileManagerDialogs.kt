@@ -61,6 +61,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -83,6 +84,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -94,8 +96,13 @@ import com.example.ui.component.ClaudeWhiteDropdownMenu
 import androidx.core.content.FileProvider
 import com.example.core.filemanager.FileManagerRepository
 import com.example.data.RecentFileEntity
+import com.example.domain.filemanager.ConflictPolicy
+import com.example.domain.filemanager.FileOperationProgress
 import com.example.ui.component.MediaThumbnailOrIcon
 import com.example.ui.component.formatFileSize
+import com.example.ui.theme.ClaudeDarkBorder
+import com.example.ui.theme.ClaudeDarkSurface
+import com.example.ui.theme.ClaudeDarkText
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -231,11 +238,14 @@ fun FileManagerBatchActionBar(
     val menuPolicy = remember(selectedFiles) { computeSelectionMoreMenuPolicy(selectedFiles) }
     var moreExpanded by remember { mutableStateOf(false) }
 
-    val activeCharcoal = Color(0xFF1C1B1F)
-    val mutedCharcoal = Color(0xFF1C1B1F).copy(alpha = 0.35f)
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val activeTint = if (isDark) ClaudeDarkText else Color(0xFF1C1B1F)
+    val mutedTint = activeTint.copy(alpha = 0.35f)
+    val barBg = if (isDark) ClaudeDarkSurface else Color.White
+    val barDivider = if (isDark) ClaudeDarkBorder else Color(0xFFE6E4DF)
 
     Surface(
-        color = Color.White,
+        color = barBg,
         tonalElevation = 0.dp,
         shadowElevation = 0.dp,
         shape = RectangleShape,
@@ -248,7 +258,7 @@ fun FileManagerBatchActionBar(
         ) {
             HorizontalDivider(
                 thickness = 1.dp,
-                color = Color(0xFFE6E4DF)
+                color = barDivider
             )
             Row(
                 modifier = Modifier
@@ -263,7 +273,7 @@ fun FileManagerBatchActionBar(
                         icon = Icons.Outlined.RestoreFromTrash,
                         label = "Restore",
                         tooltipText = if (inSafe) "Decrypt and restore selected items" else "Restore selected items",
-                        tint = activeCharcoal,
+                        tint = activeTint,
                         testTag = "fm_batch_restore",
                         onClick = onRestore
                     )
@@ -280,7 +290,7 @@ fun FileManagerBatchActionBar(
                             icon = Icons.Outlined.Info,
                             label = "Properties",
                             tooltipText = "Inspect file size, path & details",
-                            tint = activeCharcoal,
+                            tint = activeTint,
                             testTag = "fm_batch_properties",
                             onClick = onProperties
                         )
@@ -290,7 +300,7 @@ fun FileManagerBatchActionBar(
                         icon = Icons.Outlined.Share,
                         label = "Share",
                         tooltipText = if (canShare) "Share selected files" else "Select files to share",
-                        tint = if (canShare) activeCharcoal else mutedCharcoal,
+                        tint = if (canShare) activeTint else mutedTint,
                         testTag = "fm_batch_share",
                         enabled = canShare,
                         onClick = onShare
@@ -299,7 +309,7 @@ fun FileManagerBatchActionBar(
                         icon = Icons.AutoMirrored.Outlined.Label,
                         label = "Tag",
                         tooltipText = "Assign tags (Important, Work, Study)",
-                        tint = activeCharcoal,
+                        tint = activeTint,
                         testTag = "fm_batch_tag",
                         onClick = onTag
                     )
@@ -307,7 +317,7 @@ fun FileManagerBatchActionBar(
                         icon = Icons.AutoMirrored.Outlined.DriveFileMove,
                         label = "Move",
                         tooltipText = "Move selection to another folder",
-                        tint = activeCharcoal,
+                        tint = activeTint,
                         testTag = "fm_batch_move",
                         onClick = onMove
                     )
@@ -315,7 +325,7 @@ fun FileManagerBatchActionBar(
                         icon = Icons.Outlined.DeleteOutline,
                         label = "Delete",
                         tooltipText = "Move selection to Trash or delete",
-                        tint = activeCharcoal,
+                        tint = activeTint,
                         testTag = "fm_batch_delete",
                         onClick = onDelete
                     )
@@ -324,7 +334,7 @@ fun FileManagerBatchActionBar(
                             icon = Icons.Default.MoreVert,
                             label = "More",
                             tooltipText = "Copy, rename, compress, open with & info",
-                            tint = activeCharcoal,
+                            tint = activeTint,
                             testTag = "fm_batch_more",
                             onClick = { moreExpanded = true }
                         )
@@ -332,14 +342,15 @@ fun FileManagerBatchActionBar(
                             expanded = moreExpanded,
                             onDismissRequest = { moreExpanded = false }
                         ) {
+                            val menuTint = MaterialTheme.colorScheme.onSurface
                             if (menuPolicy.showCopy) {
                                 DropdownMenuItem(
-                                    text = { Text("Copy", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                                    text = { Text("Copy", color = menuTint, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
                                         Icon(
                                             Icons.Outlined.ContentCopy,
                                             contentDescription = null,
-                                            tint = activeCharcoal,
+                                            tint = menuTint,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     },
@@ -351,12 +362,12 @@ fun FileManagerBatchActionBar(
                             }
                             if (menuPolicy.showRename) {
                                 DropdownMenuItem(
-                                    text = { Text("Rename", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                                    text = { Text("Rename", color = menuTint, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
                                         Icon(
                                             Icons.Outlined.DriveFileRenameOutline,
                                             contentDescription = null,
-                                            tint = activeCharcoal,
+                                            tint = menuTint,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     },
@@ -368,12 +379,12 @@ fun FileManagerBatchActionBar(
                             }
                             if (menuPolicy.showCompress) {
                                 DropdownMenuItem(
-                                    text = { Text("Compress", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                                    text = { Text("Compress", color = menuTint, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
                                         Icon(
                                             Icons.Outlined.Archive,
                                             contentDescription = null,
-                                            tint = activeCharcoal,
+                                            tint = menuTint,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     },
@@ -385,12 +396,12 @@ fun FileManagerBatchActionBar(
                             }
                             if (menuPolicy.showOpenWith) {
                                 DropdownMenuItem(
-                                    text = { Text("Open with", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                                    text = { Text("Open with", color = menuTint, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
                                         Icon(
                                             Icons.AutoMirrored.Outlined.OpenInNew,
                                             contentDescription = null,
-                                            tint = activeCharcoal,
+                                            tint = menuTint,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     },
@@ -402,12 +413,12 @@ fun FileManagerBatchActionBar(
                             }
                             if (menuPolicy.showProperties) {
                                 DropdownMenuItem(
-                                    text = { Text("Properties", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                                    text = { Text("Properties", color = menuTint, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
                                         Icon(
                                             Icons.Outlined.Info,
                                             contentDescription = null,
-                                            tint = activeCharcoal,
+                                            tint = menuTint,
                                             modifier = Modifier.size(20.dp)
                                         )
                                     },
@@ -437,12 +448,13 @@ private fun BatchActionButton(
     onClick: () -> Unit
 ) {
     val tooltipState = rememberTooltipState()
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     TooltipBox(
         positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
         tooltip = {
             PlainTooltip(
-                containerColor = Color(0xFF141413),
-                contentColor = Color.White,
+                containerColor = if (isDark) Color(0xFFF3F1EA) else Color(0xFF141413),
+                contentColor = if (isDark) Color(0xFF141413) else Color.White,
                 shape = RoundedCornerShape(8.dp)
             ) {
                 Text(
@@ -1318,3 +1330,151 @@ fun FolderDestinationPickerDialog(
         )
     }
 }
+
+/**
+ * Conflict resolution dialog shown before background Copy / Move when matching names already exist
+ * inside the destination folder.
+ */
+@Composable
+fun ConflictResolutionDialog(
+    conflictNames: List<String>,
+    destinationFolderName: String,
+    onDismiss: () -> Unit,
+    onSelectPolicy: (ConflictPolicy) -> Unit
+) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                text = if (conflictNames.size == 1) {
+                    "\"${conflictNames.first()}\" already exists"
+                } else {
+                    "${conflictNames.size} matching items exist"
+                },
+                fontWeight = FontWeight.SemiBold,
+                fontSize = 16.sp
+            )
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Choose how to handle matching names in $destinationFolderName:",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.75f)
+                )
+                ConflictPolicy.entries.forEach { policy ->
+                    Surface(
+                        onClick = { onSelectPolicy(policy) },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("fm_conflict_${policy.name}")
+                    ) {
+                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                            Text(
+                                text = policy.title,
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = policy.subtitle,
+                                fontSize = 11.5.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Cancel")
+            }
+        }
+    )
+}
+
+/**
+ * Floating live progress banner synced to WorkManager's [FileOperationProgress] stream.
+ */
+@Composable
+fun FileOperationProgressBanner(
+    progress: FileOperationProgress,
+    onCancel: () -> Unit,
+    onDismiss: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Surface(
+        shape = RoundedCornerShape(16.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+        shadowElevation = 6.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .testTag("fm_operation_progress_banner")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    val statusHeadline = when {
+                        progress.isCancelled -> "${progress.operationType.label} cancelled"
+                        progress.isFinished && progress.failedCount > 0 ->
+                            "${progress.operationType.label}: ${progress.successfulCount} done, ${progress.failedCount} failed"
+                        progress.isFinished ->
+                            "${progress.operationType.label} complete (${progress.successfulCount})"
+                        else ->
+                            "${progress.operationType.label} (${progress.completedCount}/${progress.totalCount})"
+                    }
+                    Text(
+                        text = statusHeadline,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    if (progress.currentFileName.isNotBlank()) {
+                        Text(
+                            text = progress.currentFileName,
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                if (progress.isRunning) {
+                    TextButton(onClick = onCancel) {
+                        Text("Cancel", color = MaterialTheme.colorScheme.error, fontWeight = FontWeight.SemiBold)
+                    }
+                } else {
+                    TextButton(onClick = onDismiss) {
+                        Text("Dismiss", color = MaterialTheme.colorScheme.primary, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            LinearProgressIndicator(
+                progress = { (progress.progressPercent.coerceIn(0, 100)) / 100f },
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(5.dp)
+                    .clip(CircleShape)
+            )
+        }
+    }
+}
+

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.*
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -14,6 +15,7 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Clear
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -37,10 +39,13 @@ import com.example.core.search.FileSearchRanker
 import com.example.data.RecentFileEntity
 import com.example.ui.component.ClaudeAppBar
 import com.example.ui.component.ClaudeCard
+import com.example.ui.component.ClaudeWhiteDropdownMenu
+import com.example.ui.component.FilePropertiesBottomSheet
 import com.example.ui.component.MediaThumbnailOrIcon
 import com.example.ui.component.dismissTextToolbarOnOutsideTap
 import com.example.ui.component.formatFileSize
 import com.example.ui.component.premiumLoadingPulse
+import com.example.ui.filemanager.toRecentFileEntity
 import com.example.ui.theme.ClaudeOrangeAccent
 import com.example.viewmodel.MainViewModel
 import java.io.File
@@ -67,9 +72,14 @@ fun SearchScreen(
     val searchTermsHistory by viewModel.searchTermsHistory.collectAsState()
 
     var showAllHistory by remember { mutableStateOf(false) }
+    var propertiesEntity by remember { mutableStateOf<RecentFileEntity?>(null) }
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
     var searchBarBounds by remember { mutableStateOf<Rect?>(null) }
+
+    BackHandler(enabled = propertiesEntity != null) {
+        propertiesEntity = null
+    }
 
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
@@ -399,12 +409,46 @@ fun SearchScreen(
                                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
                                         )
                                     }
-                                    Icon(
-                                        imageVector = Icons.Default.ChevronRight,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    var historyMenuExpanded by remember(file.id) { mutableStateOf(false) }
+                                    Box {
+                                        IconButton(
+                                            onClick = { historyMenuExpanded = true },
+                                            modifier = Modifier.size(38.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.MoreVert,
+                                                contentDescription = "File options",
+                                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        ClaudeWhiteDropdownMenu(
+                                            expanded = historyMenuExpanded,
+                                            onDismissRequest = { historyMenuExpanded = false }
+                                        ) {
+                                            val menuTint = MaterialTheme.colorScheme.onSurface
+                                            DropdownMenuItem(
+                                                text = { Text("Open", color = menuTint, fontWeight = FontWeight.Medium) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Outlined.FileOpen, contentDescription = null, tint = menuTint, modifier = Modifier.size(20.dp))
+                                                },
+                                                onClick = {
+                                                    historyMenuExpanded = false
+                                                    viewModel.openFile(file)
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Properties", color = menuTint, fontWeight = FontWeight.Medium) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Outlined.Info, contentDescription = null, tint = menuTint, modifier = Modifier.size(20.dp))
+                                                },
+                                                onClick = {
+                                                    historyMenuExpanded = false
+                                                    propertiesEntity = file
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -521,12 +565,46 @@ fun SearchScreen(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
-                                    Icon(
-                                        imageVector = Icons.Default.ChevronRight,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.3f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    var deviceMenuExpanded by remember(localFile.absolutePath) { mutableStateOf(false) }
+                                    Box {
+                                        IconButton(
+                                            onClick = { deviceMenuExpanded = true },
+                                            modifier = Modifier.size(38.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.MoreVert,
+                                                contentDescription = "File options",
+                                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                        }
+                                        ClaudeWhiteDropdownMenu(
+                                            expanded = deviceMenuExpanded,
+                                            onDismissRequest = { deviceMenuExpanded = false }
+                                        ) {
+                                            val menuTint = MaterialTheme.colorScheme.onSurface
+                                            DropdownMenuItem(
+                                                text = { Text("Open", color = menuTint, fontWeight = FontWeight.Medium) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Outlined.FileOpen, contentDescription = null, tint = menuTint, modifier = Modifier.size(20.dp))
+                                                },
+                                                onClick = {
+                                                    deviceMenuExpanded = false
+                                                    viewModel.importAndOpenFile(localFile)
+                                                }
+                                            )
+                                            DropdownMenuItem(
+                                                text = { Text("Properties", color = menuTint, fontWeight = FontWeight.Medium) },
+                                                leadingIcon = {
+                                                    Icon(Icons.Outlined.Info, contentDescription = null, tint = menuTint, modifier = Modifier.size(20.dp))
+                                                },
+                                                onClick = {
+                                                    deviceMenuExpanded = false
+                                                    propertiesEntity = localFile.toRecentFileEntity()
+                                                }
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -535,6 +613,13 @@ fun SearchScreen(
             }
         }
     }
+    }
+
+    propertiesEntity?.let { entity ->
+        FilePropertiesBottomSheet(
+            fileEntity = entity,
+            onDismissRequest = { propertiesEntity = null }
+        )
     }
 }
 

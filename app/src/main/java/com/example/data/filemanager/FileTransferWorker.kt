@@ -1,0 +1,207 @@
+package com.example.data.filemanager
+
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.pm.ServiceInfo
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.work.CoroutineWorker
+import androidx.work.Data
+import androidx.work.ForegroundInfo
+import androidx.work.WorkerParameters
+import androidx.work.workDataOf
+import com.example.domain.filemanager.ConflictPolicy
+import com.example.domain.filemanager.FileOperationType
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import java.io.File
+
+/**
+ * WorkManager [CoroutineWorker] performing heavy/batch Copy, Move, and Delete operations
+ * in the background with a Foreground Notification reporting live progress (count, %, current file).
+ */
+class FileTransferWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    private val notificationManager =
+        appContext.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        ensureNotificationChannel()
+
+        val opType = runCatching {
+            FileOperationType.valueOf(
+                inputData.getString(KEY_OPERATION_TYPE) ?: FileOperationType.COPY.name
+            )
+        }.getOrDefault(FileOperationType.COPY)
+
+        val conflictPolicy = runCatching {
+            ConflictPolicy.valueOf(
+                inputData.getString(KEY_CONFLICT_POLICY) ?: ConflictPolicy.KEEP_BOTH.name
+            )
+        }.getOrDefault(ConflictPolicy.KEEP_BOTH)
+
+        val destPath = inputData.getString(KEY_DEST_DIR)
+        val destDir = destPath?.takeIf { it.isNotBlank() }?.let { File(it) }
+        val manifestPath = inputData.getString(KEY_MANIFEST_PATH)
+        val sourcePaths = readManifestPaths(manifestPath)
+        val sourceFiles = sourcePaths.map { File(it) }
+
+        val notificationId = NOTIFICATION_ID_BASE + (id.hashCode() and 0x0FFF)
+        val total = sourceFiles.size.coerceAtLeast(1)
+
+        runCatching {
+            setForeground(
+                createForegroundInfo(
+                    notificationId = notificationId,
+                    opType = opType,
+                    completed = 0,
+                    total = total,
+                    currentFile = sourceFiles.firstOrNull()?.name.orEmpty()
+                )
+            )
+        }
+
+        val summary = FileTransferExecutor.executeBatch(
+            type = opType,
+            sources = sourceFiles,
+            destinationDir = destDir,
+            conflictPolicy = conflictPolicy,
+            isCancelled = { isStopped },
+            onProgress = { completed, count, currentName ->
+                val pct = if (count > 0) ((completed * 100f) / count).toInt().coerceIn(0, 100) else 0
+                setProgressAsync(
+                    workDataOf(
+                        KEY_PROGRESS_COMPLETED to completed,
+                        KEY_PROGRESS_TOTAL to count,
+                        KEY_PROGRESS_PERCENT to pct,
+                        KEY_CURRENT_FILE to currentName,
+                        KEY_OPERATION_TYPE to opType.name
+                    )
+                )
+                runCatching {
+                    setForegroundAsync(
+                        createForegroundInfo(
+                            notificationId = notificationId,
+                            opType = opType,
+                            completed = completed,
+                            total = count,
+                            currentFile = currentName
+                        )
+                    )
+                }
+            }
+        )
+
+        // Clean up temporary manifest file
+        manifestPath?.let { runCatching { File(it).delete() } }
+
+        // Keep MediaStore category cache immediately in sync after background mutations
+        val cache = CategoryStatsCache(applicationContext)
+        when (opType) {
+            FileOperationType.DELETE -> cache.adjustForFiles(summary.affectedFiles, isRemoval = true)
+            FileOperationType.COPY -> cache.adjustForFiles(summary.affectedFiles, isRemoval = false)
+            FileOperationType.MOVE -> cache.markDirty()
+        }
+
+        val outputData: Data = workDataOf(
+            KEY_RESULT_SUCCEEDED to summary.successfulCount,
+            KEY_RESULT_SKIPPED to summary.skippedCount,
+            KEY_RESULT_FAILED to summary.failedCount,
+            KEY_RESULT_ERROR to summary.errors.firstOrNull().orEmpty()
+        )
+
+        if (summary.failedCount > 0 && summary.successfulCount == 0 && summary.skippedCount == 0) {
+            Result.failure(outputData)
+        } else {
+            Result.success(outputData)
+        }
+    }
+
+    private fun readManifestPaths(manifestPath: String?): List<String> {
+        if (manifestPath.isNullOrBlank()) return emptyList()
+        val file = File(manifestPath)
+        if (!file.exists()) return emptyList()
+        return runCatching {
+            val arr = JSONArray(file.readText())
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val path = arr.optString(i)
+                    if (path.isNotBlank()) add(path)
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    private fun ensureNotificationChannel() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val existing = notificationManager.getNotificationChannel(CHANNEL_ID)
+            if (existing == null) {
+                val channel = NotificationChannel(
+                    CHANNEL_ID,
+                    "File Operations",
+                    NotificationManager.IMPORTANCE_LOW
+                ).apply {
+                    description = "Shows progress for file copy, move, and delete tasks"
+                    setShowBadge(false)
+                }
+                notificationManager.createNotificationChannel(channel)
+            }
+        }
+    }
+
+    private fun createForegroundInfo(
+        notificationId: Int,
+        opType: FileOperationType,
+        completed: Int,
+        total: Int,
+        currentFile: String
+    ): ForegroundInfo {
+        val pct = if (total > 0) ((completed * 100f) / total).toInt().coerceIn(0, 100) else 0
+        val title = "${opType.label} $completed/$total files"
+        val content = if (currentFile.isNotBlank()) currentFile else "Processing files…"
+
+        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle(title)
+            .setContentText(content)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setProgress(100, pct, false)
+            .build()
+
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            ForegroundInfo(
+                notificationId,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+            )
+        } else {
+            ForegroundInfo(notificationId, notification)
+        }
+    }
+
+    companion object {
+        const val CHANNEL_ID = "file_claw_file_ops"
+        private const val NOTIFICATION_ID_BASE = 4100
+
+        const val KEY_OPERATION_TYPE = "op_type"
+        const val KEY_DEST_DIR = "dest_dir"
+        const val KEY_CONFLICT_POLICY = "conflict_policy"
+        const val KEY_MANIFEST_PATH = "manifest_path"
+
+        const val KEY_PROGRESS_COMPLETED = "progress_completed"
+        const val KEY_PROGRESS_TOTAL = "progress_total"
+        const val KEY_PROGRESS_PERCENT = "progress_percent"
+        const val KEY_CURRENT_FILE = "current_file"
+
+        const val KEY_RESULT_SUCCEEDED = "result_succeeded"
+        const val KEY_RESULT_SKIPPED = "result_skipped"
+        const val KEY_RESULT_FAILED = "result_failed"
+        const val KEY_RESULT_ERROR = "result_error"
+    }
+}

@@ -225,6 +225,7 @@ fun HomeScreen(
                         viewModel.setHomeDrawerTab(1)
                         viewModel.setFileManagerMaximized(true)
                     },
+                    isDrawerOpen = !isFileManagerMaximized && drawerState.isOpen,
                     fileManagerRouteStack = fileManagerRouteStack,
                     onFileManagerRouteStackChange = { viewModel.updateFileManagerRouteStack(it) }
                 )
@@ -941,6 +942,7 @@ fun HomeScreen(
                         isMaximized = true,
                         onToggleMaximize = minimizeToOpenSidebar,
                         onOpenFileEntity = { entity -> viewModel.openFile(entity) },
+                        isWorkspaceVisible = isFileManagerMaximized,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
@@ -965,6 +967,7 @@ private fun HomeSidebarDrawer(
     onSearchClick: () -> Unit,
     onSettingsClick: () -> Unit,
     onMaximizeFileManager: () -> Unit,
+    isDrawerOpen: Boolean,
     fileManagerRouteStack: List<com.example.ui.filemanager.FileManagerRoute>,
     onFileManagerRouteStackChange: (List<com.example.ui.filemanager.FileManagerRoute>) -> Unit
 ) {
@@ -1361,6 +1364,7 @@ private fun HomeSidebarDrawer(
                         isMaximized = false,
                         onToggleMaximize = onMaximizeFileManager,
                         onOpenFileEntity = { entity -> onOpenFile(entity) },
+                        isWorkspaceVisible = isDrawerOpen && selectedDrawerTab == 1,
                         modifier = Modifier.weight(1f)
                     )
                 }
