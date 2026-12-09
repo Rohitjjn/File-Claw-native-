@@ -49,6 +49,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -88,6 +89,8 @@ import androidx.paging.cachedIn
 import androidx.paging.compose.collectAsLazyPagingItems
 import com.example.core.filemanager.FileManagerRepository
 import com.example.core.filemanager.VaultEntry
+import com.example.core.io.FolderSizeCalculator
+import com.example.core.io.FolderSizeSessionCache
 import com.example.data.RecentFileEntity
 import com.example.data.filemanager.StorageVolumeInfo
 import com.example.domain.filemanager.BoundedLruCache
@@ -304,6 +307,7 @@ fun FileManagerWorkspace(
     var compressChoiceFiles by remember { mutableStateOf<List<File>?>(null) }
     var tagTargetFiles by remember { mutableStateOf<List<File>?>(null) }
     var showAddToSafePicker by remember { mutableStateOf(false) }
+    var selectionSizeSummary by remember { mutableStateOf(SelectionSizeSummary()) }
 
     // Per-route scroll positions (survives Back, breadcrumb pops & rotation without recomposition jank)
     val scrollCache = rememberSaveable(saver = RouteScrollCache.Saver) { RouteScrollCache() }
@@ -338,6 +342,7 @@ fun FileManagerWorkspace(
     }
 
     fun triggerDataRefresh(invalidateDashboard: Boolean = false) {
+        FolderSizeSessionCache.clear()
         if (invalidateDashboard) {
             repository.invalidateDashboardCache()
             forceDashboardRefreshTick++
@@ -917,6 +922,27 @@ fun FileManagerWorkspace(
             }
 
         // Main Content Area with per-route scroll state restoration
+        LaunchedEffect(isSelectionMode, selectedPaths, currentRoute, vaultEntries) {
+            if (!isSelectionMode || selectedPaths.isEmpty()) {
+                selectionSizeSummary = SelectionSizeSummary()
+                return@LaunchedEffect
+            }
+            val overrides = if (currentRoute is FileManagerRoute.PrivateSafe) {
+                vaultEntries.associate { it.vaultFile.absolutePath to it.originalSize }
+            } else {
+                emptyMap()
+            }
+            FolderSizeCalculator.observeSelectionTotalBytes(
+                paths = selectedPaths.toList(),
+                overrideSizesByPath = overrides
+            ).collect { progress ->
+                selectionSizeSummary = SelectionSizeSummary(
+                    totalBytes = progress.totalBytes,
+                    isCalculating = !progress.isComplete
+                )
+            }
+        }
+
         val saveableStateHolder = rememberSaveableStateHolder()
         Box(
             modifier = Modifier
@@ -933,6 +959,7 @@ fun FileManagerWorkspace(
                 )
         ) {
             val routeKey = currentRoute.stateKey()
+            CompositionLocalProvider(LocalFileManagerSelectionSummary provides selectionSizeSummary) {
             saveableStateHolder.SaveableStateProvider(key = routeKey) {
             when (val route = currentRoute) {
                 is FileManagerRoute.Dashboard -> {
@@ -1461,6 +1488,7 @@ fun FileManagerWorkspace(
                         onScrollPositionChanged = { idx, off -> scrollCache.update(routeKey, idx, off) }
                     )
                 }
+            }
             }
             }
         }

@@ -34,6 +34,10 @@ class MediaStoreCategoryEngine(
 
     val categoryStats: StateFlow<CachedCategoryStats?> = cache.statsFlow
 
+    init {
+        TrashVaultPolicy.configureAppContext(context)
+    }
+
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var observerRegistered = false
     private var debounceJob: Job? = null

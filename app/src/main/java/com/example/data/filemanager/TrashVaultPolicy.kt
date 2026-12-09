@@ -1,6 +1,7 @@
 package com.example.data.filemanager
 
 import android.content.Context
+import java.io.File
 
 data class TrashOriginRecord(
     val originalPath: String,
@@ -20,13 +21,114 @@ object TrashVaultPolicy {
     const val DAY_MILLIS = 24L * 60L * 60L * 1000L
     const val RETENTION_MS = RETENTION_DAYS.toLong() * DAY_MILLIS
 
-    fun isTrashPath(path: String?): Boolean {
+    @Volatile
+    private var configuredLegacyTrashDir: String? = null
+
+    @Volatile
+    private var configuredVolumeRoots: Set<String> = emptySet()
+
+    private val STANDARD_VOLUME_TRASH_PATTERNS = listOf(
+        Regex("^/storage/emulated/\\d+/\\.FileClawTrash(?:/.*)?$", RegexOption.IGNORE_CASE),
+        Regex("^/storage/(?!emulated(?:/|$))[^/]+/\\.FileClawTrash(?:/.*)?$", RegexOption.IGNORE_CASE),
+        Regex("^/sdcard/\\.FileClawTrash(?:/.*)?$", RegexOption.IGNORE_CASE),
+        Regex("^/mnt/media_rw/[^/]+/\\.FileClawTrash(?:/.*)?$", RegexOption.IGNORE_CASE)
+    )
+
+    private val LEGACY_APP_FILES_TRASH_REGEX = Regex(
+        "^/data/(?:user/\\d+|data)/[^/]+/files/file_trash(?:/.*)?$",
+        RegexOption.IGNORE_CASE
+    )
+
+    fun configureAppContext(context: Context) {
+        val appCtx = context.applicationContext ?: context
+        configuredLegacyTrashDir = File(appCtx.filesDir, LEGACY_TRASH_DIR_NAME)
+            .absolutePath.replace('\\', '/').trimEnd('/')
+        runCatching {
+            configuredVolumeRoots = StorageVolumeResolver(appCtx).getMountedVolumes()
+                .map { it.rootPath.replace('\\', '/').trimEnd('/') }
+                .filter { it.isNotBlank() }
+                .toSet()
+        }
+    }
+
+    fun isTrashPath(path: String?): Boolean =
+        isTrashPath(
+            path = path,
+            legacyTrashDirPath = configuredLegacyTrashDir,
+            volumeRoots = configuredVolumeRoots
+        )
+
+    /**
+     * Matches only real managed Trash roots:
+     * 1) `<volume root>/.FileClawTrash` (and descendants)
+     * 2) `<app filesDir>/file_trash` (and descendants)
+     *
+     * Normal user folders such as `/storage/emulated/0/Download/file_trash/foo.pdf` or
+     * `/storage/emulated/0/Backups/.FileClawTrash/foo.jpg` return `false`.
+     */
+    fun isTrashPath(
+        path: String?,
+        legacyTrashDirPath: String?,
+        volumeRoots: Collection<String> = emptyList()
+    ): Boolean {
         if (path.isNullOrBlank()) return false
         val normalized = path.replace('\\', '/').trimEnd('/')
-        return normalized.contains("/$TRASH_DIR_NAME/", ignoreCase = true) ||
-            normalized.endsWith("/$TRASH_DIR_NAME", ignoreCase = true) ||
-            normalized.contains("/$LEGACY_TRASH_DIR_NAME/", ignoreCase = true) ||
-            normalized.endsWith("/$LEGACY_TRASH_DIR_NAME", ignoreCase = true)
+        if (normalized.isBlank()) return false
+
+        val cleanLegacy = legacyTrashDirPath?.replace('\\', '/')?.trimEnd('/').orEmpty()
+        if (cleanLegacy.isNotEmpty() &&
+            (normalized.equals(cleanLegacy, ignoreCase = true) ||
+                normalized.startsWith("$cleanLegacy/", ignoreCase = true))
+        ) {
+            return true
+        }
+        if (LEGACY_APP_FILES_TRASH_REGEX.matches(normalized)) {
+            return true
+        }
+
+        for (rawRoot in volumeRoots) {
+            val cleanRoot = rawRoot.replace('\\', '/').trimEnd('/')
+            if (cleanRoot.isEmpty()) continue
+            val trashRoot = "$cleanRoot/$TRASH_DIR_NAME"
+            if (normalized.equals(trashRoot, ignoreCase = true) ||
+                normalized.startsWith("$trashRoot/", ignoreCase = true)
+            ) {
+                return true
+            }
+        }
+
+        return STANDARD_VOLUME_TRASH_PATTERNS.any { it.matches(normalized) }
+    }
+
+    /**
+     * Returns `true` only when a missing trash entry belongs to an active mounted volume
+     * (or the always-mounted app-private `legacyTrashDirPath`) and truly no longer exists.
+     * Items on temporarily unmounted SD cards / USB OTG drives return `false` so their
+     * `trash_origin_map` metadata is preserved across unmounts.
+     */
+    fun shouldPruneMissingTrashMetadata(
+        trashedPath: String,
+        mountedVolumeRoots: Collection<String>,
+        legacyTrashDirPath: String,
+        fileExists: (String) -> Boolean = { File(it).exists() }
+    ): Boolean {
+        if (trashedPath.isBlank()) return true
+        if (fileExists(trashedPath)) return false
+
+        val cleanPath = trashedPath.replace('\\', '/').trimEnd('/')
+        val cleanLegacy = legacyTrashDirPath.replace('\\', '/').trimEnd('/')
+        if (cleanLegacy.isNotBlank() &&
+            (cleanPath.equals(cleanLegacy, ignoreCase = true) ||
+                cleanPath.startsWith("$cleanLegacy/", ignoreCase = true))
+        ) {
+            return true
+        }
+
+        val owningVolumeRoot = StorageVolumeResolver.matchVolumeRootForPath(
+            filePath = cleanPath,
+            volumeRoots = mountedVolumeRoots.toList()
+        )
+        return owningVolumeRoot != null
     }
 
     fun effectiveTrashedAtMs(

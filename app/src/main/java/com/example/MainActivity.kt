@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
             actIntent.data?.let { uri ->
                 // Opening a content:// document needs no broad storage permission at all.
                 skipPermissionGate.value = true
+                mainViewModel.closeFileManagerViewer()
                 mainViewModel.importFileFromUri(uri)
             }
         } else {
@@ -208,6 +209,7 @@ class MainActivity : ComponentActivity() {
                                         db.recentFileDao().getAllRecentFiles().first().firstOrNull()
                                     }
                                     if (lastFile != null) {
+                                        mainViewModel.closeFileManagerViewer()
                                         mainViewModel.openFile(lastFile)
                                         if (lastFile.extension.lowercase() == "txt" && settings.defaultToEditOnOpen) {
                                             navController.navigate("editor") {
@@ -270,21 +272,23 @@ class MainActivity : ComponentActivity() {
                         mainViewModel.navigationEvent.collect { event ->
                             when (event) {
                                 is MainViewModel.NavigationEvent.NavigateToPreview -> {
-                                    val currentRoute = navController.currentBackStackEntry?.destination?.route
-                                    if (currentRoute != "preview" && currentRoute != "editor") {
-                                        if (event.fileState.opensInEditor() && settings.defaultToEditOnOpen) {
+                                    if (!mainViewModel.fileManagerViewerOpen.value) {
+                                        val currentRoute = navController.currentBackStackEntry?.destination?.route
+                                        if (currentRoute != "preview" && currentRoute != "editor") {
+                                            if (event.fileState.opensInEditor() && settings.defaultToEditOnOpen) {
+                                                navController.navigate("editor") {
+                                                    launchSingleTop = true
+                                                }
+                                            } else {
+                                                navController.navigate("preview") {
+                                                    launchSingleTop = true
+                                                }
+                                            }
+                                        } else if (currentRoute == "preview" && event.fileState.opensInEditor() && settings.defaultToEditOnOpen) {
                                             navController.navigate("editor") {
+                                                popUpTo("preview") { inclusive = true }
                                                 launchSingleTop = true
                                             }
-                                        } else {
-                                            navController.navigate("preview") {
-                                                launchSingleTop = true
-                                            }
-                                        }
-                                    } else if (currentRoute == "preview" && event.fileState.opensInEditor() && settings.defaultToEditOnOpen) {
-                                        navController.navigate("editor") {
-                                            popUpTo("preview") { inclusive = true }
-                                            launchSingleTop = true
                                         }
                                     }
                                 }
@@ -323,10 +327,13 @@ class MainActivity : ComponentActivity() {
                                             "com.example.action.HISTORY",
                                             "com.example.action.SETTINGS"
                                         )
-                                    val restoreRoute = if (hasExternalAction) {
-                                        "home"
-                                    } else {
-                                        mainViewModel.getLastRestorableAppRoute()
+                                    val restoreRoute = when {
+                                        hasExternalAction -> {
+                                            mainViewModel.closeFileManagerViewer()
+                                            "home"
+                                        }
+                                        mainViewModel.fileManagerViewerOpen.value -> "home"
+                                        else -> mainViewModel.getLastRestorableAppRoute()
                                     }
                                     navController.navigate("home") {
                                         popUpTo("splash") { inclusive = true }

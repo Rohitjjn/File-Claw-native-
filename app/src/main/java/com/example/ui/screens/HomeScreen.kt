@@ -4,12 +4,18 @@ import android.net.Uri
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -93,6 +99,7 @@ fun HomeScreen(
     val coroutineScope = rememberCoroutineScope()
     val isFileManagerMaximized by viewModel.isFileManagerMaximized.collectAsState()
     val fileManagerRouteStack by viewModel.fileManagerRouteStack.collectAsState()
+    val isFileManagerViewerOpen by viewModel.fileManagerViewerOpen.collectAsState()
     val selectedDrawerTab by viewModel.homeDrawerTab.collectAsState()
     val initialDrawerOpen = remember {
         viewModel.isHomeDrawerOpen.value && !viewModel.isFileManagerMaximized.value
@@ -164,11 +171,17 @@ fun HomeScreen(
         }
     }
 
-    BackHandler(enabled = isHomeSelectionMode && !isFileManagerMaximized) {
+    LaunchedEffect(isFileManagerViewerOpen) {
+        if (isFileManagerViewerOpen) {
+            viewModel.restoreFileManagerViewerIfNeeded()
+        }
+    }
+
+    BackHandler(enabled = isHomeSelectionMode && !isFileManagerMaximized && !isFileManagerViewerOpen) {
         selectedHomeRecentIds = emptySet()
     }
 
-    BackHandler(enabled = isFileManagerMaximized) {
+    BackHandler(enabled = isFileManagerMaximized && !isFileManagerViewerOpen) {
         minimizeToOpenSidebar()
     }
 
@@ -227,7 +240,9 @@ fun HomeScreen(
                     },
                     isDrawerOpen = !isFileManagerMaximized && drawerState.isOpen,
                     fileManagerRouteStack = fileManagerRouteStack,
-                    onFileManagerRouteStackChange = { viewModel.updateFileManagerRouteStack(it) }
+                    onFileManagerRouteStackChange = { viewModel.updateFileManagerRouteStack(it) },
+                    onOpenFileManagerFile = { entity -> viewModel.openFileInFileManager(entity) },
+                    isFileManagerViewerOpen = isFileManagerViewerOpen
                 )
             }
         ) {
@@ -941,11 +956,49 @@ fun HomeScreen(
                         onRouteStackChange = { viewModel.updateFileManagerRouteStack(it) },
                         isMaximized = true,
                         onToggleMaximize = minimizeToOpenSidebar,
-                        onOpenFileEntity = { entity -> viewModel.openFile(entity) },
-                        isWorkspaceVisible = isFileManagerMaximized,
+                        onOpenFileEntity = { entity -> viewModel.openFileInFileManager(entity) },
+                        isWorkspaceVisible = isFileManagerMaximized && !isFileManagerViewerOpen,
                         modifier = Modifier.fillMaxSize()
                     )
                 }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = isFileManagerViewerOpen,
+            enter = slideInHorizontally(
+                animationSpec = tween(durationMillis = 250, easing = FastOutSlowInEasing),
+                initialOffsetX = { it / 6 }
+            ) + fadeIn(animationSpec = tween(durationMillis = 200)),
+            exit = slideOutHorizontally(
+                animationSpec = tween(durationMillis = 210, easing = FastOutSlowInEasing),
+                targetOffsetX = { it / 6 }
+            ) + fadeOut(animationSpec = tween(durationMillis = 180)),
+            modifier = Modifier.fillMaxSize()
+        ) {
+            DisposableEffect(Unit) {
+                onDispose {
+                    if (!viewModel.fileManagerViewerOpen.value) {
+                        viewModel.closeCurrentFile()
+                    }
+                }
+            }
+            val blockTouchInteraction = remember { MutableInteractionSource() }
+            Surface(
+                color = MaterialTheme.colorScheme.background,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .clickable(
+                        interactionSource = blockTouchInteraction,
+                        indication = null,
+                        onClick = {}
+                    )
+                    .testTag("file_manager_viewer_overlay")
+            ) {
+                FilePreviewScreen(
+                    viewModel = viewModel,
+                    onBackClick = { viewModel.closeFileManagerViewer() }
+                )
             }
         }
     }
@@ -969,7 +1022,9 @@ private fun HomeSidebarDrawer(
     onMaximizeFileManager: () -> Unit,
     isDrawerOpen: Boolean,
     fileManagerRouteStack: List<com.example.ui.filemanager.FileManagerRoute>,
-    onFileManagerRouteStackChange: (List<com.example.ui.filemanager.FileManagerRoute>) -> Unit
+    onFileManagerRouteStackChange: (List<com.example.ui.filemanager.FileManagerRoute>) -> Unit,
+    onOpenFileManagerFile: (RecentFileEntity) -> Unit,
+    isFileManagerViewerOpen: Boolean = false
 ) {
     var selectedSidebarIds by remember { mutableStateOf(setOf<Int>()) }
     var drawerPropertiesFile by remember { mutableStateOf<RecentFileEntity?>(null) }
@@ -1363,8 +1418,8 @@ private fun HomeSidebarDrawer(
                         onRouteStackChange = onFileManagerRouteStackChange,
                         isMaximized = false,
                         onToggleMaximize = onMaximizeFileManager,
-                        onOpenFileEntity = { entity -> onOpenFile(entity) },
-                        isWorkspaceVisible = isDrawerOpen && selectedDrawerTab == 1,
+                        onOpenFileEntity = onOpenFileManagerFile,
+                        isWorkspaceVisible = isDrawerOpen && selectedDrawerTab == 1 && !isFileManagerViewerOpen,
                         modifier = Modifier.weight(1f)
                     )
                 }

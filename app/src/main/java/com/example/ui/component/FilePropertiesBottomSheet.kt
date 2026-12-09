@@ -37,6 +37,7 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,12 +46,13 @@ import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.DialogWindowProvider
 import androidx.core.view.WindowCompat
 import com.example.core.format.FormatRegistry
+import com.example.core.io.FolderSizeCalculator
+import com.example.core.io.FolderSizeStats
 import com.example.data.RecentFileEntity
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
+import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -108,31 +110,26 @@ fun FilePropertiesOverlayPanel(
         }
     }
 
+    val isDirectory = remember(fileEntity.path) { file.exists() && file.isDirectory }
     var resolvedSizeBytes by remember(fileEntity.path, fileEntity.size) {
         mutableStateOf(
             if (file.exists() && file.isFile) file.length() else fileEntity.size
         )
     }
-
-    LaunchedEffect(fileEntity.path) {
-        if (file.exists() && file.isDirectory) {
-            val dirBytes = withContext(Dispatchers.IO) {
-                runCatching {
-                    var sum = 0L
-                    var scanned = 0
-                    file.walkTopDown().maxDepth(4).forEach { node ->
-                        if (scanned++ > 3000) return@forEach
-                        if (node.isFile) sum += node.length()
-                    }
-                    sum
-                }.getOrNull()
-            }
-            if (dirBytes != null) resolvedSizeBytes = dirBytes
-        }
-    }
+    var folderStats by remember(fileEntity.path) { mutableStateOf<FolderSizeStats?>(null) }
 
     var visible by remember { mutableStateOf(false) }
     var isDismissing by remember { mutableStateOf(false) }
+
+    LaunchedEffect(fileEntity.path, isDismissing) {
+        if (isDismissing) return@LaunchedEffect
+        if (file.exists() && file.isDirectory) {
+            FolderSizeCalculator.observeFolderSize(file).collect { stats ->
+                folderStats = stats
+                resolvedSizeBytes = stats.totalBytes
+            }
+        }
+    }
 
     LaunchedEffect(Unit) {
         visible = true
@@ -283,9 +280,27 @@ fun FilePropertiesOverlayPanel(
                                 thickness = 0.7.dp,
                                 color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
                             )
+                            val sizeDisplayText = remember(isDirectory, resolvedSizeBytes, folderStats) {
+                                if (!isDirectory) {
+                                    formatFileSize(resolvedSizeBytes)
+                                } else {
+                                    val stats = folderStats
+                                    when {
+                                        stats == null -> "Calculating..."
+                                        !stats.isComplete -> "Calculating... (${formatFileSize(stats.totalBytes)})"
+                                        else -> {
+                                            val nf = NumberFormat.getIntegerInstance()
+                                            val fLabel = if (stats.fileCount == 1) "file" else "files"
+                                            val dLabel = if (stats.folderCount == 1) "folder" else "folders"
+                                            "${formatFileSize(stats.totalBytes)} (${nf.format(stats.fileCount)} $fLabel, ${nf.format(stats.folderCount)} $dLabel)"
+                                        }
+                                    }
+                                }
+                            }
                             PropertyKeyValueRow(
                                 label = "Size",
-                                value = formatFileSize(resolvedSizeBytes)
+                                value = sizeDisplayText,
+                                maxLines = if (isDirectory) 2 else 1
                             )
                             HorizontalDivider(
                                 thickness = 0.7.dp,
@@ -387,7 +402,8 @@ fun FilePropertiesBottomSheet(
 @Composable
 private fun PropertyKeyValueRow(
     label: String,
-    value: String
+    value: String,
+    maxLines: Int = 1
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -406,8 +422,10 @@ private fun PropertyKeyValueRow(
             fontSize = 12.5.sp,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
+            textAlign = TextAlign.End,
+            maxLines = maxLines,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f, fill = false)
         )
     }
 }

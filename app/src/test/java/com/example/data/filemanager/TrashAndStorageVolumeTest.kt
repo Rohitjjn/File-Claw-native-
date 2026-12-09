@@ -68,8 +68,67 @@ class TrashAndStorageVolumeTest {
         assertTrue(TrashVaultPolicy.isTrashPath("/storage/emulated/0/.FileClawTrash/photo.jpg"))
         assertTrue(TrashVaultPolicy.isTrashPath("/storage/1234-5678/.FileClawTrash"))
         assertTrue(TrashVaultPolicy.isTrashPath("/data/user/0/com.aistudio.filesclaw.apxqzy/files/file_trash/old.txt"))
-        assertFalse(TrashVaultPolicy.isTrashPath("/storage/emulated/0/Download/report.pdf"))
         assertTrue(MediaStoreEntriesPagingSource.isExcludedTrashPath("/storage/1234-5678/.FileClawTrash/clip.mp4"))
+
+        // Explicit legacy dir + volume roots
+        val legacyDir = "/data/user/0/custom.pkg/files/file_trash"
+        val customVolumes = listOf("/mnt/custom_usb/USB0")
+        assertTrue(TrashVaultPolicy.isTrashPath("/mnt/custom_usb/USB0/.FileClawTrash/item.bin", legacyDir, customVolumes))
+        assertTrue(TrashVaultPolicy.isTrashPath("$legacyDir/nested/item.bin", legacyDir, customVolumes))
+
+        // Normal user folders named file_trash or nested .FileClawTrash must NOT be excluded
+        assertFalse(TrashVaultPolicy.isTrashPath("/storage/emulated/0/Download/report.pdf"))
+        assertFalse(TrashVaultPolicy.isTrashPath("/storage/emulated/0/Download/file_trash/report.pdf"))
+        assertFalse(TrashVaultPolicy.isTrashPath("/storage/emulated/0/file_trash/note.txt"))
+        assertFalse(TrashVaultPolicy.isTrashPath("/storage/emulated/0/Backups/.FileClawTrash/photo.jpg"))
+        assertFalse(TrashVaultPolicy.isTrashPath("/storage/1234-5678/Projects/.FileClawTrash/file.txt"))
+        assertFalse(MediaStoreEntriesPagingSource.isExcludedTrashPath("/storage/emulated/0/Download/file_trash/song.mp3"))
+    }
+
+    @Test
+    fun trashVaultPolicy_prunePreservesUnmountedVolumeMetadataAndPrunesMountedMissing() {
+        val mountedRoots = listOf("/storage/emulated/0")
+        val legacyDir = "/data/user/0/com.aistudio.filesclaw.apxqzy/files/file_trash"
+
+        // 1. SD card unmounted & missing on filesystem -> DO NOT prune metadata
+        assertFalse(
+            TrashVaultPolicy.shouldPruneMissingTrashMetadata(
+                trashedPath = "/storage/9C33-6BBD/.FileClawTrash/holiday.jpg",
+                mountedVolumeRoots = mountedRoots,
+                legacyTrashDirPath = legacyDir,
+                fileExists = { false }
+            )
+        )
+
+        // 2. SD card mounted & missing on filesystem -> prune dangling metadata
+        assertTrue(
+            TrashVaultPolicy.shouldPruneMissingTrashMetadata(
+                trashedPath = "/storage/9C33-6BBD/.FileClawTrash/holiday.jpg",
+                mountedVolumeRoots = listOf("/storage/emulated/0", "/storage/9C33-6BBD"),
+                legacyTrashDirPath = legacyDir,
+                fileExists = { false }
+            )
+        )
+
+        // 3. SD card mounted & file still exists -> keep metadata
+        assertFalse(
+            TrashVaultPolicy.shouldPruneMissingTrashMetadata(
+                trashedPath = "/storage/9C33-6BBD/.FileClawTrash/holiday.jpg",
+                mountedVolumeRoots = listOf("/storage/emulated/0", "/storage/9C33-6BBD"),
+                legacyTrashDirPath = legacyDir,
+                fileExists = { true }
+            )
+        )
+
+        // 4. Legacy app-private filesDir/file_trash item missing -> prune
+        assertTrue(
+            TrashVaultPolicy.shouldPruneMissingTrashMetadata(
+                trashedPath = "$legacyDir/old.txt",
+                mountedVolumeRoots = mountedRoots,
+                legacyTrashDirPath = legacyDir,
+                fileExists = { false }
+            )
+        )
     }
 
     @Test

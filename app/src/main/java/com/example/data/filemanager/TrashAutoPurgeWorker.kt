@@ -21,6 +21,7 @@ class TrashAutoPurgeWorker(
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun doWork(): Result {
+        TrashVaultPolicy.configureAppContext(applicationContext)
         val nowMs = System.currentTimeMillis()
         val prefs = applicationContext.getSharedPreferences(
             TrashVaultPolicy.META_PREFS_NAME,
@@ -30,7 +31,9 @@ class TrashAutoPurgeWorker(
             prefs.getString(TrashVaultPolicy.KEY_TRASH_MAP, null)
         )
         val legacyTrashDir = File(applicationContext.filesDir, TrashVaultPolicy.LEGACY_TRASH_DIR_NAME)
-        val trashDirs = StorageVolumeResolver(applicationContext).getAllVolumeTrashDirectories(legacyTrashDir)
+        val volumeResolver = StorageVolumeResolver(applicationContext)
+        val mountedVolumeRoots = volumeResolver.getMountedVolumes().map { it.rootPath }
+        val trashDirs = volumeResolver.getAllVolumeTrashDirectories(legacyTrashDir)
 
         val scannedDeletedPaths = LinkedHashSet<String>()
         var metadataChanged = false
@@ -66,11 +69,17 @@ class TrashAutoPurgeWorker(
             }
         }
 
-        // Prune dangling metadata keys for manually deleted trash items
+        // Prune dangling metadata keys only when the item's owning volume is currently mounted
         val iter = originMap.keys.iterator()
         while (iter.hasNext()) {
             val path = iter.next()
-            if (!File(path).exists()) {
+            if (
+                TrashVaultPolicy.shouldPruneMissingTrashMetadata(
+                    trashedPath = path,
+                    mountedVolumeRoots = mountedVolumeRoots,
+                    legacyTrashDirPath = legacyTrashDir.absolutePath
+                )
+            ) {
                 iter.remove()
                 metadataChanged = true
             }

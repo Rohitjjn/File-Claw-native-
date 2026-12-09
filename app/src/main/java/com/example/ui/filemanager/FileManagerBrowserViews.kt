@@ -61,6 +61,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -121,6 +122,13 @@ fun CompactMaximizeToggleButton(
     }
 }
 
+data class SelectionSizeSummary(
+    val totalBytes: Long? = null,
+    val isCalculating: Boolean = false
+)
+
+val LocalFileManagerSelectionSummary = compositionLocalOf<SelectionSizeSummary?> { null }
+
 @Composable
 fun FileManagerSubHeader(
     title: String,
@@ -130,6 +138,8 @@ fun FileManagerSubHeader(
     @Suppress("UNUSED_PARAMETER") onToggleMaximize: (() -> Unit)? = null,
     isSelectionMode: Boolean = false,
     selectedCount: Int = 0,
+    selectedTotalBytes: Long? = null,
+    isCalculatingSelectionSize: Boolean = false,
     onClearSelection: (() -> Unit)? = null,
     onSelectAll: (() -> Unit)? = null,
     sortOption: FileSortOption? = null,
@@ -148,6 +158,20 @@ fun FileManagerSubHeader(
 ) {
     var headerMenuExpanded by remember { mutableStateOf(false) }
     val showSelectionHeader = isSelectionMode && selectedCount > 0
+    val localSummary = LocalFileManagerSelectionSummary.current
+    val effectiveSelectedBytes = selectedTotalBytes ?: localSummary?.totalBytes
+    val effectiveCalculating = isCalculatingSelectionSize || (localSummary?.isCalculating == true)
+    val selectionSubtitle = if (showSelectionHeader) {
+        when {
+            effectiveCalculating && effectiveSelectedBytes != null && effectiveSelectedBytes > 0L ->
+                "Calculating... (${formatFileSize(effectiveSelectedBytes)})"
+            effectiveCalculating -> "Calculating..."
+            effectiveSelectedBytes != null -> formatFileSize(effectiveSelectedBytes)
+            else -> null
+        }
+    } else {
+        null
+    }
 
     Column(modifier = Modifier.fillMaxWidth()) {
         Box(
@@ -193,9 +217,10 @@ fun FileManagerSubHeader(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (!showSelectionHeader && !subtitle.isNullOrBlank()) {
+                val resolvedSubtitle = if (showSelectionHeader) selectionSubtitle else subtitle
+                if (!resolvedSubtitle.isNullOrBlank()) {
                     Text(
-                        text = subtitle,
+                        text = resolvedSubtitle,
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
                         textAlign = TextAlign.Center,

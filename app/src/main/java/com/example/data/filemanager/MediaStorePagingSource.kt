@@ -487,14 +487,7 @@ class MediaStoreEntriesPagingSource(
             return deduped
         }
 
-        fun isExcludedTrashPath(path: String?): Boolean {
-            if (path.isNullOrBlank()) return false
-            val normalized = path.replace('\\', '/')
-            return normalized.contains("/.FileClawTrash/", ignoreCase = true) ||
-                normalized.endsWith("/.FileClawTrash", ignoreCase = true) ||
-                normalized.contains("/file_trash/", ignoreCase = true) ||
-                normalized.endsWith("/file_trash", ignoreCase = true)
-        }
+        fun isExcludedTrashPath(path: String?): Boolean = TrashVaultPolicy.isTrashPath(path)
 
         val APK_EXTS = setOf("apk", "aab", "apks", "xapk")
         val ARCHIVE_EXTS = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "cbz", "jar")

@@ -160,6 +160,72 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .apply()
     }
 
+    private fun loadFileManagerViewerOpen(): Boolean {
+        val prefs = getApplication<Application>().getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+        val wasOpen = prefs.getBoolean(KEY_FILE_MANAGER_VIEWER_OPEN, false)
+        if (!wasOpen) return false
+        val path = prefs.getString(KEY_FILE_MANAGER_VIEWER_PATH, null)
+        if (!path.isNullOrBlank() && File(path).exists()) {
+            return true
+        }
+        prefs.edit()
+            .remove(KEY_FILE_MANAGER_VIEWER_OPEN)
+            .remove(KEY_FILE_MANAGER_VIEWER_PATH)
+            .apply()
+        return false
+    }
+
+    private val _fileManagerViewerOpen = MutableStateFlow(loadFileManagerViewerOpen())
+    val fileManagerViewerOpen: StateFlow<Boolean> = _fileManagerViewerOpen.asStateFlow()
+
+    fun openFileInFileManager(fileEntity: RecentFileEntity, archivePassword: String = "") {
+        _fileManagerViewerOpen.value = true
+        getApplication<Application>()
+            .getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_FILE_MANAGER_VIEWER_OPEN, true)
+            .putString(KEY_FILE_MANAGER_VIEWER_PATH, fileEntity.path)
+            .apply()
+        openFileInternal(fileEntity, archivePassword, emitNavigation = false)
+    }
+
+    fun closeFileManagerViewer() {
+        openFileJob?.cancel()
+        _loadingFilePath.value = null
+        _isEditMode.value = false
+        _fileManagerViewerOpen.value = false
+        getApplication<Application>()
+            .getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+            .edit()
+            .remove(KEY_FILE_MANAGER_VIEWER_OPEN)
+            .remove(KEY_FILE_MANAGER_VIEWER_PATH)
+            .apply()
+    }
+
+    fun restoreFileManagerViewerIfNeeded() {
+        if (!_fileManagerViewerOpen.value) return
+        if (_currentFileState.value !is FileContentState.Idle) return
+        val prefs = getApplication<Application>().getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
+        val savedPath = prefs.getString(KEY_FILE_MANAGER_VIEWER_PATH, null)
+        val file = savedPath?.takeIf { it.isNotBlank() }?.let(::File)
+        if (file == null || !file.exists()) {
+            closeFileManagerViewer()
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = repository.getRecentFileByPath(file.absolutePath)
+            val entity = existing ?: RecentFileEntity(
+                path = file.absolutePath,
+                name = file.name,
+                size = file.length(),
+                extension = file.extension.lowercase(),
+                lastOpened = System.currentTimeMillis(),
+                isSample = false
+            )
+            openFileInternal(entity, emitNavigation = false)
+        }
+    }
+
     fun saveLastAppRoute(route: String) {
         if (route == "splash") return
         val prefs = getApplication<Application>().getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
@@ -167,6 +233,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun getLastRestorableAppRoute(): String {
+        if (_fileManagerViewerOpen.value) return "home"
         val prefs = getApplication<Application>().getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
         val saved = prefs.getString(KEY_LAST_APP_ROUTE, "home") ?: "home"
         return when (saved) {
@@ -640,15 +707,26 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openFile(fileEntity: RecentFileEntity, archivePassword: String = "") {
+        openFileInternal(fileEntity, archivePassword, emitNavigation = !_fileManagerViewerOpen.value)
+    }
+
+    private fun openFileInternal(
+        fileEntity: RecentFileEntity,
+        archivePassword: String = "",
+        emitNavigation: Boolean
+    ) {
         openFileJob?.cancel()
+        _isEditMode.value = false
         val loading = FileContentState.Loading(fileEntity)
         _currentFileState.value = loading
         _loadingFilePath.value = fileEntity.path
 
         // Emit from the caller before scheduling persistence/detection so opening the
         // destination never waits for recent-file database work.
-        viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
-            _navigationEvent.send(NavigationEvent.NavigateToPreview(loading))
+        if (emitNavigation && !_fileManagerViewerOpen.value) {
+            viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+                _navigationEvent.send(NavigationEvent.NavigateToPreview(loading))
+            }
         }
 
         openFileJob = viewModelScope.launch(Dispatchers.IO) {
@@ -667,12 +745,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 indexFile(fileEntity.path)
 
                 val prefs = getApplication<android.app.Application>().getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
-                prefs.edit().putString("last_previewed_file_path", fileEntity.path).apply()
+                val editor = prefs.edit().putString("last_previewed_file_path", fileEntity.path)
+                if (_fileManagerViewerOpen.value) {
+                    editor.putString(KEY_FILE_MANAGER_VIEWER_PATH, fileEntity.path)
+                }
+                editor.apply()
 
                 val file = File(fileEntity.path)
                 if (!file.exists()) {
                     _currentFileState.value = FileContentState.Error("File not found on disk. It might have been deleted.")
-                    _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
+                    if (emitNavigation && !_fileManagerViewerOpen.value) {
+                        _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
+                    }
                     return@launch
                 }
 
@@ -685,20 +769,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }.getOrNull()
                 }
                 val detection = FormatDetector.detect(file, file.name, sourceMime)
-                _currentFileState.value = buildContentState(file, finalEntity, detection, archivePassword, settingsState.value.defaultEncoding)
+                val nextState = buildContentState(file, finalEntity, detection, archivePassword, settingsState.value.defaultEncoding)
+                _currentFileState.value = nextState
+                if (_fileManagerViewerOpen.value &&
+                    settingsState.value.defaultToEditOnOpen &&
+                    nextState is FileContentState.TextSuccess &&
+                    nextState.editable
+                ) {
+                    enterEditMode()
+                }
             } catch (e: kotlinx.coroutines.CancellationException) {
                 throw e
             } catch (e: OutOfMemoryError) {
                 _currentFileState.value = FileContentState.Error("This file is too large to open in memory on this device.")
-                _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
+                if (emitNavigation && !_fileManagerViewerOpen.value) {
+                    _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
+                }
             } catch (e: Exception) {
                 _currentFileState.value = FileContentState.Error("Failed to open file: ${e.message}")
-                _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
+                if (emitNavigation && !_fileManagerViewerOpen.value) {
+                    _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
+                }
             } finally {
                 if (_loadingFilePath.value == fileEntity.path) {
                     _loadingFilePath.value = null
                 }
-                if (_currentFileState.value !is FileContentState.Idle &&
+                if (emitNavigation &&
+                    !_fileManagerViewerOpen.value &&
+                    _currentFileState.value !is FileContentState.Idle &&
                     _currentFileState.value !is FileContentState.Loading
                 ) {
                     _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
@@ -868,7 +966,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 
                 if (node.unsafe) {
                     _currentFileState.value = FileContentState.Error("This entry has an unsafe path and was not extracted.")
-                    _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
+                    if (!_fileManagerViewerOpen.value) {
+                        _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
+                    }
                     return@launch
                 }
                 val uniqueSubName = "${parentZipEntity.id}_${PathGuard.cacheKey(node.path)}_${PathGuard.sanitizeFileName(node.name, "entry")}"
@@ -895,11 +995,15 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     openFile(savedEntity)
                 } else {
                     _currentFileState.value = FileContentState.Error("Could not extract entry: ${node.name}")
-                    _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
+                    if (!_fileManagerViewerOpen.value) {
+                        _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
+                    }
                 }
             } catch (e: Exception) {
                 _currentFileState.value = FileContentState.Error("Failed to open ZIP entry: ${e.message}")
-                _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
+                if (!_fileManagerViewerOpen.value) {
+                    _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
+                }
             }
         }
     }
@@ -926,12 +1030,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         openFile(recentFile.copy(id = id.toInt()))
                     } else {
                         _currentFileState.value = FileContentState.Error("Parent ZIP file not found on disk.")
-                        _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
+                        if (!_fileManagerViewerOpen.value) {
+                            _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
+                        }
                     }
                 }
             } catch (e: Exception) {
                 _currentFileState.value = FileContentState.Error("Failed to reopen parent ZIP: ${e.message}")
-                _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
+                if (!_fileManagerViewerOpen.value) {
+                    _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
+                }
             }
         }
     }
@@ -1410,6 +1518,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun closeCurrentFile() {
+        _isEditMode.value = false
         _currentFileState.value = FileContentState.Idle
     }
 
@@ -1630,6 +1739,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
         const val KEY_FILE_MANAGER_MAXIMIZED = "file_manager_maximized"
         const val KEY_FILE_MANAGER_ROUTE_STACK = "file_manager_route_stack_v1"
+        const val KEY_FILE_MANAGER_VIEWER_OPEN = "file_manager_viewer_open_v1"
+        const val KEY_FILE_MANAGER_VIEWER_PATH = "file_manager_viewer_path_v1"
         const val KEY_HOME_DRAWER_TAB = "home_drawer_tab_v1"
         const val KEY_HOME_DRAWER_OPEN = "home_drawer_open_v1"
         const val KEY_LAST_APP_ROUTE = "last_app_route_v1"

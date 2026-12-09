@@ -90,6 +90,9 @@ class FileManagerRepository(private val context: Context) {
     )
 
     private val metaPrefs = context.getSharedPreferences(TrashVaultPolicy.META_PREFS_NAME, Context.MODE_PRIVATE)
+    init {
+        TrashVaultPolicy.configureAppContext(context)
+    }
     val vaultAuthManager = VaultAuthManager(context)
     val vaultCrypto = PrivateVaultCrypto(context)
     val permissionManager = StoragePermissionManager(context)
