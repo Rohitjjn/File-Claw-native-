@@ -122,7 +122,7 @@ class FileTransferWorker(
         when (opType) {
             FileOperationType.DELETE -> cache.adjustForFiles(summary.affectedFiles, isRemoval = true)
             FileOperationType.COPY -> cache.adjustForFiles(summary.affectedFiles, isRemoval = false)
-            FileOperationType.MOVE -> cache.markDirty()
+            FileOperationType.MOVE -> Unit // Moving existing files preserves category totals; MediaStore generation token reconciles
         }
 
         val outputData: Data = workDataOf(

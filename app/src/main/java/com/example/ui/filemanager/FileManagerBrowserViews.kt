@@ -1,11 +1,9 @@
 package com.example.ui.filemanager
 
-import android.graphics.Bitmap
+import android.net.Uri
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import com.example.ui.component.ClaudeWhiteDropdownMenu
 import androidx.compose.foundation.layout.Arrangement
@@ -26,7 +24,6 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.grid.rememberLazyGridState
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -55,7 +52,6 @@ import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material.icons.outlined.Visibility
 import androidx.compose.material.icons.outlined.VisibilityOff
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -69,11 +65,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -84,11 +80,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.paging.LoadState
+import androidx.paging.compose.LazyPagingItems
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.example.core.filemanager.FileManagerRepository
+import coil.request.videoFrameMillis
 import com.example.ui.component.FileIcon
 import com.example.ui.component.formatFileSize
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.File
 
 @Composable
@@ -426,7 +426,10 @@ fun PhotoAlbumsView(
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onOpenAllPhotos: () -> Unit,
-    onOpenAlbum: (PhotoAlbum) -> Unit
+    onOpenAlbum: (PhotoAlbum) -> Unit,
+    initialScrollIndex: Int = 0,
+    initialScrollOffset: Int = 0,
+    onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
 
@@ -441,7 +444,7 @@ fun PhotoAlbumsView(
         )
 
         when {
-            isLoading -> LoadingFileManagerState("Loading photo albums…")
+            isLoading && albums.isEmpty() -> LoadingFileManagerState("Loading photo albums…")
             albums.isEmpty() -> EmptyFileManagerState(
                 icon = Icons.Outlined.Photo,
                 title = "No photos found",
@@ -449,7 +452,19 @@ fun PhotoAlbumsView(
             )
             else -> {
                 val columns = if (isMaximized) 3 else 2
+                val gridState = rememberLazyGridState(
+                    initialFirstVisibleItemIndex = initialScrollIndex,
+                    initialFirstVisibleItemScrollOffset = initialScrollOffset
+                )
+                LaunchedEffect(gridState) {
+                    snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+                        .distinctUntilChanged()
+                        .collectLatest { (index, offset) ->
+                            onScrollPositionChanged(index, offset)
+                        }
+                }
                 LazyVerticalGrid(
+                    state = gridState,
                     columns = GridCells.Fixed(columns),
                     contentPadding = PaddingValues(if (isMaximized) 14.dp else 6.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -476,7 +491,7 @@ fun PhotoAlbumsView(
                                     AsyncImage(
                                         model = ImageRequest.Builder(context)
                                             .data(firstCover.coverUri ?: File(firstCover.coverPath))
-                                            .size(280)
+                                            .size(240)
                                             .crossfade(true)
                                             .build(),
                                         contentDescription = "All Photos",
@@ -532,7 +547,7 @@ fun PhotoAlbumsView(
                                 AsyncImage(
                                     model = ImageRequest.Builder(context)
                                         .data(album.coverUri ?: File(album.coverPath))
-                                        .size(280)
+                                        .size(240)
                                         .crossfade(true)
                                         .build(),
                                     contentDescription = album.name,
@@ -571,47 +586,66 @@ fun PhotoAlbumsView(
 @Composable
 fun AlbumPhotosGridView(
     title: String,
-    photos: List<MediaEntry>,
-    isLoading: Boolean,
+    photos: LazyPagingItems<MediaEntry>,
+    totalCount: Int = 0,
     isMaximized: Boolean,
     onToggleMaximize: (() -> Unit)? = null,
     selectedPaths: Set<String>,
     isSelectionMode: Boolean,
     onBack: () -> Unit,
     onClearSelection: () -> Unit,
-    onSelectAll: (List<File>) -> Unit,
+    onSelectAllMatching: () -> Unit,
     onRefresh: () -> Unit,
     onToggleSelect: (File) -> Unit,
     onEnsurePathsSelected: (List<String>) -> Unit,
     onDragBannerChange: (Int?) -> Unit = {},
-    onOpenMedia: (MediaEntry) -> Unit
+    onOpenMedia: (MediaEntry) -> Unit,
+    initialScrollIndex: Int = 0,
+    initialScrollOffset: Int = 0,
+    onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val isInitialLoading = photos.loadState.refresh is LoadState.Loading && photos.itemCount == 0
+    val subtitleCount = when {
+        photos.loadState.append.endOfPaginationReached -> "${photos.itemCount} photos"
+        totalCount > 0 -> "$totalCount photos"
+        else -> "${photos.itemCount} photos"
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         FileManagerSubHeader(
             title = title,
-            subtitle = "${photos.size} photos",
+            subtitle = subtitleCount,
             onBack = onBack,
             isMaximized = isMaximized,
             onToggleMaximize = onToggleMaximize,
             isSelectionMode = isSelectionMode,
             selectedCount = selectedPaths.size,
             onClearSelection = onClearSelection,
-            onSelectAll = { onSelectAll(photos.map { it.toFile() }) },
+            onSelectAll = onSelectAllMatching,
             onRefresh = onRefresh
         )
 
         when {
-            isLoading -> LoadingFileManagerState("Loading photos…")
-            photos.isEmpty() -> EmptyFileManagerState(
+            isInitialLoading -> LoadingFileManagerState("Loading photos…")
+            photos.itemCount == 0 -> EmptyFileManagerState(
                 icon = Icons.Outlined.Photo,
                 title = "No photos in $title",
                 subtitle = "Images saved in this folder will appear here."
             )
             else -> {
-                val gridState = rememberLazyGridState()
+                val gridState = rememberLazyGridState(
+                    initialFirstVisibleItemIndex = initialScrollIndex,
+                    initialFirstVisibleItemScrollOffset = initialScrollOffset
+                )
+                LaunchedEffect(gridState) {
+                    snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+                        .distinctUntilChanged()
+                        .collectLatest { (index, offset) ->
+                            onScrollPositionChanged(index, offset)
+                        }
+                }
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(3),
@@ -622,8 +656,8 @@ fun AlbumPhotosGridView(
                         .weight(1f)
                         .dragMultiSelectAndCrossAppDrop(
                             gridState = gridState,
-                            itemCount = photos.size,
-                            itemPathAt = { idx -> photos.getOrNull(idx)?.path },
+                            itemCount = photos.itemCount,
+                            itemPathAt = { idx -> photos.peek(idx)?.path },
                             selectedPaths = selectedPaths,
                             allowCrossAppDrop = true,
                             onEnsurePathsSelected = onEnsurePathsSelected,
@@ -631,10 +665,11 @@ fun AlbumPhotosGridView(
                         )
                 ) {
                     items(
-                        items = photos,
-                        key = { it.path },
+                        count = photos.itemCount,
+                        key = { idx -> photos.peek(idx)?.path ?: "photo_$idx" },
                         contentType = { "photo_grid_tile" }
-                    ) { photo ->
+                    ) { idx ->
+                        val photo = photos[idx] ?: return@items
                         val file = remember(photo.path) { photo.toFile() }
                         val isSelected = selectedPaths.contains(photo.path)
 
@@ -658,7 +693,7 @@ fun AlbumPhotosGridView(
                             AsyncImage(
                                 model = ImageRequest.Builder(context)
                                     .data(photo.contentUri ?: file)
-                                    .size(260)
+                                    .size(240)
                                     .crossfade(true)
                                     .build(),
                                 contentDescription = photo.name,
@@ -688,9 +723,8 @@ fun AlbumPhotosGridView(
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun VideosBrowserView(
-    videos: List<MediaEntry>,
-    repository: FileManagerRepository,
-    isLoading: Boolean,
+    videos: LazyPagingItems<MediaEntry>,
+    totalCount: Int = 0,
     isMaximized: Boolean,
     onToggleMaximize: (() -> Unit)? = null,
     sortOption: FileSortOption,
@@ -699,49 +733,61 @@ fun VideosBrowserView(
     onBack: () -> Unit,
     onSortChange: (FileSortOption) -> Unit,
     onClearSelection: () -> Unit,
-    onSelectAll: (List<File>) -> Unit,
+    onSelectAllMatching: () -> Unit,
     onRefresh: () -> Unit,
     onToggleSelect: (File) -> Unit,
     onEnsurePathsSelected: (List<String>) -> Unit,
     onDragBannerChange: (Int?) -> Unit = {},
     onOpenMedia: (MediaEntry) -> Unit,
-    onItemAction: ((MediaEntry, BrowserFileAction) -> Unit)? = null
+    onItemAction: ((MediaEntry, BrowserFileAction) -> Unit)? = null,
+    initialScrollIndex: Int = 0,
+    initialScrollOffset: Int = 0,
+    onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> }
 ) {
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
-    val sortedVideos = remember(videos, sortOption) {
-        when (sortOption) {
-            FileSortOption.NAME_ASC -> videos.sortedBy { it.name.lowercase() }
-            FileSortOption.DATE_DESC -> videos.sortedByDescending { it.dateModified }
-            FileSortOption.SIZE_DESC -> videos.sortedByDescending { it.size }
-            FileSortOption.TYPE -> videos.sortedWith(compareBy({ it.extension }, { it.name.lowercase() }))
-        }
+    val isInitialLoading = videos.loadState.refresh is LoadState.Loading && videos.itemCount == 0
+    val subtitleCount = when {
+        videos.loadState.append.endOfPaginationReached -> "${videos.itemCount} videos"
+        totalCount > 0 -> "$totalCount videos"
+        else -> "${videos.itemCount} videos"
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
         FileManagerSubHeader(
             title = "Videos",
-            subtitle = "${sortedVideos.size} videos",
+            subtitle = subtitleCount,
             onBack = onBack,
             isMaximized = isMaximized,
             onToggleMaximize = onToggleMaximize,
             isSelectionMode = isSelectionMode,
             selectedCount = selectedPaths.size,
             onClearSelection = onClearSelection,
-            onSelectAll = { onSelectAll(sortedVideos.map { it.toFile() }) },
+            onSelectAll = onSelectAllMatching,
             sortOption = sortOption,
             onSortChange = onSortChange,
             onRefresh = onRefresh
         )
 
         when {
-            isLoading -> LoadingFileManagerState("Scanning videos…")
-            sortedVideos.isEmpty() -> EmptyFileManagerState(
+            isInitialLoading -> LoadingFileManagerState("Scanning videos…")
+            videos.itemCount == 0 -> EmptyFileManagerState(
                 icon = Icons.Outlined.Videocam,
                 title = "No videos found",
                 subtitle = "Grant video permission or add video files to browse them here."
             )
             else -> {
-                val listState = rememberLazyListState()
+                val listState = rememberLazyListState(
+                    initialFirstVisibleItemIndex = initialScrollIndex,
+                    initialFirstVisibleItemScrollOffset = initialScrollOffset
+                )
+                LaunchedEffect(listState) {
+                    snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                        .distinctUntilChanged()
+                        .collectLatest { (index, offset) ->
+                            onScrollPositionChanged(index, offset)
+                        }
+                }
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(vertical = 8.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
@@ -750,8 +796,8 @@ fun VideosBrowserView(
                         .weight(1f)
                         .dragMultiSelectAndCrossAppDrop(
                             listState = listState,
-                            itemCount = sortedVideos.size,
-                            itemPathAt = { idx -> sortedVideos.getOrNull(idx)?.path },
+                            itemCount = videos.itemCount,
+                            itemPathAt = { idx -> videos.peek(idx)?.path },
                             selectedPaths = selectedPaths,
                             allowCrossAppDrop = true,
                             onEnsurePathsSelected = onEnsurePathsSelected,
@@ -759,17 +805,17 @@ fun VideosBrowserView(
                         )
                 ) {
                     items(
-                        items = sortedVideos,
-                        key = { it.path },
+                        count = videos.itemCount,
+                        key = { idx -> videos.peek(idx)?.path ?: "video_$idx" },
                         contentType = { "video_row" }
-                    ) { video ->
+                    ) { idx ->
+                        val video = videos[idx] ?: return@items
                         val file = remember(video.path) { video.toFile() }
                         val isSelected = selectedPaths.contains(video.path)
-                        var thumb by remember(video.path) { mutableStateOf<Bitmap?>(null) }
-
-                        LaunchedEffect(video.path) {
-                            thumb = repository.loadVideoThumbnail(video)
+                        val thumbKey = remember(video.contentUri, video.path, video.dateModified) {
+                            "${video.contentUri ?: video.path}:${video.dateModified}"
                         }
+                        var thumbFailed by remember(thumbKey) { mutableStateOf(false) }
 
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -804,14 +850,26 @@ fun VideosBrowserView(
                                         .width(if (isMaximized) 88.dp else 68.dp)
                                         .height(if (isMaximized) 58.dp else 48.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(if (thumb != null) Color(0xFF1F1D1B) else Color.Transparent),
+                                        .background(if (!thumbFailed) Color(0xFF1F1D1B) else Color.Transparent),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (thumb != null) {
-                                        Image(
-                                            bitmap = thumb!!.asImageBitmap(),
+                                    if (!thumbFailed) {
+                                        val videoRequest = remember(context, thumbKey) {
+                                            val data: Any = video.contentUri
+                                                ?.takeIf { it.isNotBlank() }
+                                                ?.let(Uri::parse) ?: file
+                                            ImageRequest.Builder(context)
+                                                .data(data)
+                                                .size(240)
+                                                .videoFrameMillis(1_000L)
+                                                .crossfade(true)
+                                                .build()
+                                        }
+                                        AsyncImage(
+                                            model = videoRequest,
                                             contentDescription = video.name,
                                             contentScale = ContentScale.Crop,
+                                            onError = { thumbFailed = true },
                                             modifier = Modifier.fillMaxSize()
                                         )
                                         Box(

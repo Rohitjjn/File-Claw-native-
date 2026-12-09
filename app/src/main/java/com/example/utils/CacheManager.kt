@@ -4,11 +4,13 @@ import android.content.ComponentCallbacks2
 import android.content.Context
 import coil.Coil
 import coil.ImageLoader
+import coil.decode.VideoFrameDecoder
 import coil.disk.DiskCache
 import coil.memory.MemoryCache
 import com.example.ui.preview.docx.DocxCacheManager
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.withContext
 
 /**
@@ -44,8 +46,18 @@ class CacheManager private constructor(private val context: Context) {
     private val legacyDirs
         get() = listOf(File(context.cacheDir, "previews"), File(context.cacheDir, "docs"), File(context.cacheDir, "file_cache"))
 
+    @OptIn(ExperimentalCoroutinesApi::class)
     fun setupCoil() {
+        val throttledIo = Dispatchers.IO.limitedParallelism(3)
         val imageLoader = ImageLoader.Builder(context)
+            .dispatcher(throttledIo)
+            .components {
+                add(VideoFrameDecoder.Factory())
+                add(AudioAlbumArtKeyer())
+                add(AudioAlbumArtFetcher.Factory(context))
+                add(ApkIconKeyer())
+                add(ApkIconFetcher.Factory(context))
+            }
             .memoryCache { MemoryCache.Builder(context).maxSizePercent(0.25).build() }
             .diskCache {
                 DiskCache.Builder()

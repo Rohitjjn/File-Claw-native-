@@ -76,6 +76,24 @@ class FileSystemBrowser(
     }
 
     companion object {
+        const val DEFAULT_CHUNK_SIZE = 120
+
+        fun nextVisibleChunkLimit(
+            totalCount: Int,
+            currentLimit: Int,
+            lastVisibleIndex: Int,
+            chunkSize: Int = DEFAULT_CHUNK_SIZE
+        ): Int {
+            if (totalCount <= 0) return 0
+            val baseline = currentLimit.coerceAtLeast(chunkSize).coerceAtMost(totalCount)
+            if (baseline >= totalCount) return totalCount
+            return if (lastVisibleIndex >= baseline - 24) {
+                (baseline + chunkSize).coerceAtMost(totalCount)
+            } else {
+                baseline
+            }
+        }
+
         fun sortFileItems(items: List<FileItem>, sortOption: FileSortOption): List<FileItem> {
             val comparator = when (sortOption) {
                 FileSortOption.NAME_ASC -> compareBy<FileItem>({ !it.isDirectory }, { it.name.lowercase() })

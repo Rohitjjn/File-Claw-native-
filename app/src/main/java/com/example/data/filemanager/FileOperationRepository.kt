@@ -75,15 +75,20 @@ class FileOperationRepository(
                 val dest = File(parent, safeName)
                 if (dest.exists()) throw IllegalStateException("An item named \"$safeName\" already exists")
 
+                val preCat = if (target.isFile) CategoryStatsCache.classifyExtension(target.extension.lowercase()) else null
+                val preSize = if (target.isFile) target.length().coerceAtLeast(0L) else 0L
                 val prePaths = FileTransferExecutor.collectIndividualFilePaths(listOf(target))
                 if (!target.renameTo(dest)) throw IOException("Rename failed")
                 val postPaths = FileTransferExecutor.collectIndividualFilePaths(listOf(dest))
 
-                // Optimistic cache sync if extension changed
+                // Optimistic cache sync only when extension category actually changes
                 if (dest.isFile) {
-                    categoryEngine.adjustForFiles(listOf(dest), isRemoval = false)
-                } else if (dest.isDirectory) {
-                    categoryEngine.cache.markDirty()
+                    val postCat = CategoryStatsCache.classifyExtension(dest.extension.lowercase())
+                    val postSize = dest.length().coerceAtLeast(0L)
+                    if (preCat != postCat) {
+                        preCat?.let { categoryEngine.applyOptimisticDelta(it, -1, -preSize) }
+                        postCat?.let { categoryEngine.applyOptimisticDelta(it, 1, postSize) }
+                    }
                 }
                 scanPaths((prePaths + postPaths).distinct())
                 dest

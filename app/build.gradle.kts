@@ -141,7 +141,12 @@ dependencies {
 
     // Image loading (Coil)
     implementation(libs.coil.compose)
+    implementation(libs.coil.video)
     implementation(libs.telephoto.zoomable.coil)
+
+    // Paging 3
+    implementation(libs.androidx.paging.runtime.ktx)
+    implementation(libs.androidx.paging.compose)
     implementation("androidx.work:work-runtime-ktx:2.9.0")
     implementation("com.github.mhiew:android-pdf-viewer:3.2.0-beta.3")
     implementation("org.jetbrains:markdown:0.7.3")

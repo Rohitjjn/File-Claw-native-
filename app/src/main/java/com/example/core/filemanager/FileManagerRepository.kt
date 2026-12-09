@@ -6,18 +6,20 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
-import android.media.MediaMetadataRetriever
+import android.graphics.drawable.BitmapDrawable
 import android.media.MediaScannerConnection
-import android.media.ThumbnailUtils
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.os.StatFs
 import android.os.storage.StorageManager
 import android.provider.MediaStore
-import android.util.LruCache
-import android.util.Size
-import androidx.core.content.ContextCompat
+import androidx.paging.Pager
+import androidx.paging.PagingConfig
+import androidx.paging.PagingData
+import coil.Coil
+import coil.request.ImageRequest
+import coil.request.SuccessResult
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import com.example.core.io.BatchFileOperations
@@ -27,9 +29,13 @@ import com.example.data.filemanager.CategoryStatsCache
 import com.example.data.filemanager.FileOperationRepository
 import com.example.data.filemanager.FileSystemBrowser
 import com.example.data.filemanager.MediaStoreCategoryEngine
+import com.example.data.filemanager.MediaStoreEntriesPagingSource
+import com.example.data.filemanager.MediaStorePagingTarget
+import com.example.data.filemanager.MediaStoreQueryBuilder
 import com.example.domain.filemanager.DirectoryListingResult
 import com.example.domain.filemanager.FileItem
 import com.example.domain.filemanager.StoragePermissionManager
+import com.example.ui.filemanager.ApkInstallTab
 import com.example.ui.filemanager.CategoryCounts
 import com.example.ui.filemanager.DEFAULT_FILE_TAGS
 import com.example.ui.filemanager.DashboardSnapshot
@@ -44,6 +50,7 @@ import com.example.ui.filemanager.SearchTypeFilter
 import com.example.ui.filemanager.StorageBreakdown
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
@@ -57,6 +64,13 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class FileManagerRepository(private val context: Context) {
 
+    private data class ApkInspectMeta(
+        val packageName: String,
+        val versionName: String,
+        val isInstalled: Boolean,
+        val lastModified: Long
+    )
+
     private val metaPrefs = context.getSharedPreferences("file_manager_meta", Context.MODE_PRIVATE)
     val vaultAuthManager = VaultAuthManager(context)
     val vaultCrypto = PrivateVaultCrypto(context)
@@ -66,6 +80,8 @@ class FileManagerRepository(private val context: Context) {
     val fileBrowser = FileSystemBrowser(permissionManager)
     val operationRepository = FileOperationRepository(context, categoryEngine)
     private val categoryMemoryCache = ConcurrentHashMap<FileManagerCategory, List<MediaEntry>>()
+    private val apkMetaCache = ConcurrentHashMap<String, ApkInspectMeta>()
+    @Volatile private var cachedInstalledPackages: Pair<Long, Set<String>>? = null
 
     val rootStorageDir: File
         get() = Environment.getExternalStorageDirectory()
@@ -108,44 +124,40 @@ class FileManagerRepository(private val context: Context) {
 
             val localTrashCount = countTrashItems()
             val (localSafeCount, localSafeBytes) = computeLocalSafeStats()
+            val engineStats = categoryEngine.refreshIfNeeded(forceRefresh = forceRefresh || isDirty)
 
             if (!forceRefresh && !isDirty && cached != null && cached.isFresh()) {
-                val updated = cached.copy(
-                    categoryCounts = cached.categoryCounts.copy(
-                        trash = localTrashCount,
-                        safe = localSafeCount
-                    ),
-                    storageBreakdown = cached.storageBreakdown.copy(
-                        safeBytes = localSafeBytes
-                    )
+                val synced = buildDashboardSnapshotFromStats(
+                    storageStats = cached.storageStats,
+                    engineStats = engineStats,
+                    localTrashCount = localTrashCount,
+                    localSafeCount = localSafeCount,
+                    localSafeBytes = localSafeBytes
                 )
-                return@withContext updated
+                if (synced.categoryCounts != cached.categoryCounts || synced.storageBreakdown != cached.storageBreakdown) {
+                    metaPrefs.edit().putString(KEY_DASHBOARD_SNAPSHOT, synced.toJsonString()).apply()
+                }
+                return@withContext synced
             }
 
             val stats = getStorageStats()
-            val engineStats = categoryEngine.refreshIfNeeded(forceRefresh = forceRefresh)
-
-            val needImg = engineStats.images.count == 0
-            val needVid = engineStats.videos.count == 0
-            val needAud = engineStats.audio.count == 0
-            val needDocs = engineStats.documents.count == 0 && engineStats.apks.count == 0 && engineStats.archives.count == 0
-            val fallback = if (needImg || needVid || needAud || needDocs) {
-                scanAllCategoryFallbacksOnce(needImg, needVid, needAud, needDocs)
+            val fallback = if (engineStats.totalCategoryCount == 0) {
+                scanAllCategoryFallbacksOnce(needImg = true, needVid = true, needAud = true, needDocsApksArch = true)
             } else {
                 FallbackCategoryStats()
             }
 
-            val finalPhotosCount = if (!needImg) engineStats.images.count else fallback.photoCount
-            val finalPhotosBytes = if (!needImg) engineStats.images.totalBytes else fallback.photoBytes
-            val finalVideosCount = if (!needVid) engineStats.videos.count else fallback.videoCount
-            val finalVideosBytes = if (!needVid) engineStats.videos.totalBytes else fallback.videoBytes
-            val finalAudioCount = if (!needAud) engineStats.audio.count else fallback.audioCount
-            val finalAudioBytes = if (!needAud) engineStats.audio.totalBytes else fallback.audioBytes
-            val finalDocCount = if (engineStats.documents.count > 0) engineStats.documents.count else fallback.docCount
-            val finalApkCount = if (engineStats.apks.count > 0) engineStats.apks.count else fallback.apkCount
-            val finalArchCount = if (engineStats.archives.count > 0) engineStats.archives.count else fallback.archiveCount
+            val finalPhotosCount = if (engineStats.totalCategoryCount > 0) engineStats.images.count else fallback.photoCount
+            val finalPhotosBytes = if (engineStats.totalCategoryCount > 0) engineStats.images.totalBytes else fallback.photoBytes
+            val finalVideosCount = if (engineStats.totalCategoryCount > 0) engineStats.videos.count else fallback.videoCount
+            val finalVideosBytes = if (engineStats.totalCategoryCount > 0) engineStats.videos.totalBytes else fallback.videoBytes
+            val finalAudioCount = if (engineStats.totalCategoryCount > 0) engineStats.audio.count else fallback.audioCount
+            val finalAudioBytes = if (engineStats.totalCategoryCount > 0) engineStats.audio.totalBytes else fallback.audioBytes
+            val finalDocCount = if (engineStats.totalCategoryCount > 0) engineStats.documents.count else fallback.docCount
+            val finalApkCount = if (engineStats.totalCategoryCount > 0) engineStats.apks.count else fallback.apkCount
+            val finalArchCount = if (engineStats.totalCategoryCount > 0) engineStats.archives.count else fallback.archiveCount
             val engineOtherBytes = engineStats.documents.totalBytes + engineStats.apks.totalBytes + engineStats.archives.totalBytes
-            val finalOtherBytes = if (engineOtherBytes > 0L) {
+            val finalOtherBytes = if (engineStats.totalCategoryCount > 0) {
                 engineOtherBytes
             } else {
                 fallback.docBytes + fallback.apkBytes + fallback.archiveBytes
@@ -178,6 +190,36 @@ class FileManagerRepository(private val context: Context) {
                 .apply()
             snapshot
         }
+
+    private fun buildDashboardSnapshotFromStats(
+        storageStats: DeviceStorageStats,
+        engineStats: com.example.domain.filemanager.CachedCategoryStats,
+        localTrashCount: Int,
+        localSafeCount: Int,
+        localSafeBytes: Long
+    ): DashboardSnapshot {
+        return DashboardSnapshot(
+            storageStats = storageStats,
+            storageBreakdown = StorageBreakdown(
+                photosBytes = engineStats.images.totalBytes,
+                videosBytes = engineStats.videos.totalBytes,
+                audioBytes = engineStats.audio.totalBytes,
+                docsAndOtherBytes = engineStats.documents.totalBytes + engineStats.apks.totalBytes + engineStats.archives.totalBytes,
+                safeBytes = localSafeBytes
+            ),
+            categoryCounts = CategoryCounts(
+                photos = engineStats.images.count,
+                videos = engineStats.videos.count,
+                audio = engineStats.audio.count,
+                documents = engineStats.documents.count,
+                apks = engineStats.apks.count,
+                archives = engineStats.archives.count,
+                trash = localTrashCount,
+                safe = localSafeCount
+            ),
+            updatedAtMs = System.currentTimeMillis()
+        )
+    }
 
     suspend fun getStorageStats(): DeviceStorageStats = withContext(Dispatchers.IO) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -214,11 +256,304 @@ class FileManagerRepository(private val context: Context) {
         refreshDashboardSnapshot(forceRefresh = false).categoryCounts
     }
 
+    fun pagedAlbumPhotosFlow(
+        album: PhotoAlbum,
+        sortOption: FileSortOption = FileSortOption.DATE_DESC
+    ): Flow<PagingData<MediaEntry>> {
+        return Pager(
+            config = PagingConfig(
+                pageSize = MediaStoreQueryBuilder.DEFAULT_PAGE_SIZE,
+                initialLoadSize = MediaStoreQueryBuilder.DEFAULT_PAGE_SIZE,
+                prefetchDistance = 40,
+                enablePlaceholders = false
+            ),
+            pagingSourceFactory = {
+                MediaStoreEntriesPagingSource(
+                    context = context,
+                    target = MediaStorePagingTarget.Album(album),
+                    sortOption = sortOption,
+                    fallbackProvider = {
+                        if (album.id == "__ALL_PHOTOS__") {
+                            scanExtensionFiles(IMAGE_EXTENSIONS).mapIndexed { index, file ->
+                                file.toMediaEntry(index.toLong() + 1L, "Photos")
+                            }
+                        } else {
+                            scanExtensionFiles(IMAGE_EXTENSIONS)
+                                .filter { file ->
+                                    val folder = file.parentFile?.absolutePath.orEmpty()
+                                    val name = file.parentFile?.name.orEmpty()
+                                    folder == album.folderPath || folder == album.id || name == album.name
+                                }
+                                .mapIndexed { index, file ->
+                                    file.toMediaEntry(index.toLong() + 1L, album.name)
+                                }
+                        }
+                    }
+                )
+            }
+        ).flow
+    }
+
+    fun pagedCategoryEntriesFlow(
+        category: FileManagerCategory,
+        sortOption: FileSortOption,
+        docFilter: String = "All",
+        apkTab: ApkInstallTab? = null
+    ): Flow<PagingData<MediaEntry>> {
+        val target = MediaStorePagingTarget.Category(
+            category = category,
+            docFilter = if (category == FileManagerCategory.DOCUMENTS) docFilter else "All"
+        )
+        return Pager(
+            config = PagingConfig(
+                pageSize = MediaStoreQueryBuilder.DEFAULT_PAGE_SIZE,
+                initialLoadSize = MediaStoreQueryBuilder.DEFAULT_PAGE_SIZE,
+                prefetchDistance = 40,
+                enablePlaceholders = false
+            ),
+            pagingSourceFactory = {
+                val installedSet = if (category == FileManagerCategory.APKS) {
+                    getInstalledPackageNamesCached()
+                } else {
+                    emptySet()
+                }
+                MediaStoreEntriesPagingSource(
+                    context = context,
+                    target = target,
+                    sortOption = sortOption,
+                    postProcessPage = { page ->
+                        if (category == FileManagerCategory.APKS) {
+                            val enriched = enrichApkEntries(page, installedSet)
+                            when (apkTab) {
+                                ApkInstallTab.NOT_INSTALLED -> enriched.filter { it.isPackageInstalled != true }
+                                ApkInstallTab.INSTALLED -> enriched.filter { it.isPackageInstalled == true }
+                                null -> enriched
+                            }
+                        } else {
+                            page
+                        }
+                    },
+                    fallbackProvider = {
+                        val exts = when (category) {
+                            FileManagerCategory.PHOTOS -> IMAGE_EXTENSIONS
+                            FileManagerCategory.VIDEOS -> VIDEO_EXTENSIONS
+                            FileManagerCategory.AUDIO -> AUDIO_EXTENSIONS
+                            FileManagerCategory.DOCUMENTS -> MediaStoreEntriesPagingSource.documentFilterSpecs(docFilter).first
+                            FileManagerCategory.APKS -> APK_EXTENSIONS
+                            FileManagerCategory.ARCHIVES -> ARCHIVE_EXTENSIONS
+                        }
+                        scanExtensionFiles(exts).mapIndexed { index, file ->
+                            file.toMediaEntry(index.toLong() + 1L, category.title)
+                        }
+                    }
+                )
+            }
+        ).flow
+    }
+
+    suspend fun queryMatchingPathsForAlbum(album: PhotoAlbum): List<String> = withContext(Dispatchers.IO) {
+        val (sel, args) = MediaStoreQueryBuilder.buildAlbumSelection(album)
+        val fromStore = queryPathsFromMediaStore(
+            contentUri = MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+            selection = sel,
+            selectionArgs = args.takeIf { it.isNotEmpty() }?.toTypedArray()
+        )
+        if (fromStore.isNotEmpty()) return@withContext fromStore
+        scanExtensionFiles(IMAGE_EXTENSIONS)
+            .filter { file ->
+                if (album.id == "__ALL_PHOTOS__") true
+                else {
+                    val folder = file.parentFile?.absolutePath.orEmpty()
+                    folder == album.folderPath || folder == album.id
+                }
+            }
+            .map { it.absolutePath }
+    }
+
+    suspend fun queryMatchingPathsForCategory(
+        category: FileManagerCategory,
+        docFilter: String = "All",
+        apkTab: ApkInstallTab? = null
+    ): List<String> = withContext(Dispatchers.IO) {
+        val fromStore = when (category) {
+            FileManagerCategory.PHOTOS -> queryPathsFromMediaStore(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, null, null)
+            FileManagerCategory.VIDEOS -> queryPathsFromMediaStore(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, null, null)
+            FileManagerCategory.AUDIO -> queryPathsFromMediaStore(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, null, null)
+            FileManagerCategory.DOCUMENTS -> {
+                val (exts, mimes) = MediaStoreEntriesPagingSource.documentFilterSpecs(docFilter)
+                val (sel, args) = MediaStoreQueryBuilder.buildExtensionAndMimeSelection(exts, mimes)
+                queryPathsFromMediaStore(
+                    MediaStore.Files.getContentUri("external"),
+                    sel,
+                    args.takeIf { it.isNotEmpty() }?.toTypedArray()
+                )
+            }
+            FileManagerCategory.APKS -> {
+                val (sel, args) = MediaStoreQueryBuilder.buildExtensionAndMimeSelection(
+                    APK_EXTENSIONS,
+                    listOf("application/vnd.android.package-archive")
+                )
+                queryPathsFromMediaStore(
+                    MediaStore.Files.getContentUri("external"),
+                    sel,
+                    args.takeIf { it.isNotEmpty() }?.toTypedArray()
+                )
+            }
+            FileManagerCategory.ARCHIVES -> {
+                val (sel, args) = MediaStoreQueryBuilder.buildExtensionAndMimeSelection(
+                    ARCHIVE_EXTENSIONS,
+                    MediaStoreEntriesPagingSource.ARCHIVE_MIME_TYPES
+                )
+                queryPathsFromMediaStore(
+                    MediaStore.Files.getContentUri("external"),
+                    sel,
+                    args.takeIf { it.isNotEmpty() }?.toTypedArray()
+                )
+            }
+        }
+        val rawPaths = if (fromStore.isNotEmpty()) {
+            fromStore
+        } else {
+            val exts = when (category) {
+                FileManagerCategory.PHOTOS -> IMAGE_EXTENSIONS
+                FileManagerCategory.VIDEOS -> VIDEO_EXTENSIONS
+                FileManagerCategory.AUDIO -> AUDIO_EXTENSIONS
+                FileManagerCategory.DOCUMENTS -> MediaStoreEntriesPagingSource.documentFilterSpecs(docFilter).first
+                FileManagerCategory.APKS -> APK_EXTENSIONS
+                FileManagerCategory.ARCHIVES -> ARCHIVE_EXTENSIONS
+            }
+            scanExtensionFiles(exts).map { it.absolutePath }
+        }
+        if (category != FileManagerCategory.APKS || apkTab == null) {
+            return@withContext rawPaths
+        }
+        val installedSet = getInstalledPackageNamesCached()
+        rawPaths.filter { path ->
+            val cached = apkMetaCache[path]
+            val isInstalled = if (cached != null) {
+                cached.isInstalled
+            } else {
+                inspectSingleApk(path, 0L, installedSet).isInstalled
+            }
+            if (apkTab == ApkInstallTab.INSTALLED) isInstalled else !isInstalled
+        }
+    }
+
+    private fun queryPathsFromMediaStore(
+        contentUri: Uri,
+        selection: String?,
+        selectionArgs: Array<String>?
+    ): List<String> {
+        val paths = mutableListOf<String>()
+        val projection = arrayOf(MediaStore.MediaColumns.DATA)
+        runCatching {
+            context.contentResolver.query(contentUri, projection, selection, selectionArgs, null)?.use { c ->
+                val dataCol = c.getColumnIndex(MediaStore.MediaColumns.DATA)
+                if (dataCol < 0) return@use
+                while (c.moveToNext()) {
+                    val p = c.getString(dataCol)
+                    if (!p.isNullOrBlank()) paths.add(p)
+                }
+            }
+        }
+        return paths
+    }
+
+    /**
+     * Lightweight single-pass MediaStore query for Photo Albums: reads only `_ID`, `BUCKET_ID`,
+     * `BUCKET_DISPLAY_NAME`, `DATA`, `DATE_MODIFIED` (no full `MediaEntry` allocation, no `File.exists()`).
+     */
     suspend fun loadPhotoAlbums(): List<PhotoAlbum> = withContext(Dispatchers.IO) {
-        groupPhotosIntoAlbums(loadAllPhotos())
+        data class AlbumAcc(
+            val bucketId: String,
+            val name: String,
+            val folderPath: String,
+            val coverPath: String,
+            val coverUri: String,
+            var count: Int,
+            val latestModified: Long
+        )
+
+        val buckets = LinkedHashMap<String, AlbumAcc>()
+        val projection = arrayOf(
+            MediaStore.Images.Media._ID,
+            MediaStore.Images.Media.BUCKET_ID,
+            MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
+            MediaStore.Images.Media.DATA,
+            MediaStore.Images.Media.DATE_MODIFIED
+        )
+        runCatching {
+            context.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                null,
+                null,
+                "${MediaStore.Images.Media.DATE_MODIFIED} DESC"
+            )?.use { c ->
+                val idCol = c.getColumnIndex(MediaStore.Images.Media._ID)
+                val bucketIdCol = c.getColumnIndex(MediaStore.Images.Media.BUCKET_ID)
+                val bucketNameCol = c.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
+                val dataCol = c.getColumnIndex(MediaStore.Images.Media.DATA)
+                val dateCol = c.getColumnIndex(MediaStore.Images.Media.DATE_MODIFIED)
+                while (c.moveToNext()) {
+                    val id = if (idCol >= 0) c.getLong(idCol) else 0L
+                    val path = if (dataCol >= 0) c.getString(dataCol) else null
+                    if (path.isNullOrBlank()) continue
+                    val folderPath = path.substringBeforeLast('/', "")
+                    val rawBucketId = if (bucketIdCol >= 0) c.getString(bucketIdCol) else null
+                    val key = rawBucketId?.takeIf { it.isNotBlank() }
+                        ?: folderPath.ifBlank { "Photos" }
+                    val existing = buckets[key]
+                    if (existing != null) {
+                        existing.count++
+                    } else {
+                        val modifiedMs = if (dateCol >= 0) c.getLong(dateCol).coerceAtLeast(0L) * 1000L else 0L
+                        val albumName = (if (bucketNameCol >= 0) c.getString(bucketNameCol) else null)
+                            ?.takeIf { it.isNotBlank() }
+                            ?: folderPath.substringAfterLast('/', "Photos")
+                        val coverUri = ContentUris.withAppendedId(
+                            MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                            id
+                        ).toString()
+                        buckets[key] = AlbumAcc(
+                            bucketId = rawBucketId.orEmpty(),
+                            name = albumName,
+                            folderPath = folderPath,
+                            coverPath = path,
+                            coverUri = coverUri,
+                            count = 1,
+                            latestModified = modifiedMs
+                        )
+                    }
+                }
+            }
+        }
+        if (buckets.isNotEmpty()) {
+            return@withContext buckets.values.map { acc ->
+                PhotoAlbum(
+                    id = acc.bucketId.ifBlank { acc.folderPath.ifBlank { acc.name } },
+                    name = acc.name,
+                    folderPath = acc.folderPath,
+                    coverPath = acc.coverPath,
+                    coverUri = acc.coverUri,
+                    count = acc.count,
+                    latestModified = acc.latestModified,
+                    bucketId = acc.bucketId.takeIf { it.isNotBlank() }
+                )
+            }.sortedWith(compareByDescending<PhotoAlbum> { it.latestModified }.thenByDescending { it.count })
+        }
+
+        // Filesystem fallback only if MediaStore returned nothing
+        val fallback = scanExtensionFiles(IMAGE_EXTENSIONS).mapIndexed { index, file ->
+            file.toMediaEntry(index.toLong() + 1L, "Photos")
+        }
+        groupPhotosIntoAlbums(fallback)
     }
 
     suspend fun loadPhotosInAlbum(album: PhotoAlbum): List<MediaEntry> = withContext(Dispatchers.IO) {
+        val (sel, args) = MediaStoreQueryBuilder.buildAlbumSelection(album)
+        val fromMediaStore = queryImagesFromMediaStore(sel, args.takeIf { it.isNotEmpty() }?.toTypedArray())
+        if (fromMediaStore.isNotEmpty()) return@withContext fromMediaStore
         loadAllPhotos()
             .filter {
                 val folderKey = it.folderPath.ifBlank { it.albumName.ifBlank { "Pictures" } }
@@ -231,16 +566,7 @@ class FileManagerRepository(private val context: Context) {
         val fromMediaStore = queryImagesFromMediaStore()
         if (fromMediaStore.isNotEmpty()) return@withContext fromMediaStore
         scanExtensionFiles(IMAGE_EXTENSIONS).mapIndexed { index, file ->
-            MediaEntry(
-                id = index.toLong() + 1L,
-                name = file.name,
-                path = file.absolutePath,
-                contentUri = Uri.fromFile(file).toString(),
-                size = file.length(),
-                dateModified = file.lastModified(),
-                albumName = file.parentFile?.name ?: "Photos",
-                folderPath = file.parentFile?.absolutePath ?: ""
-            )
+            file.toMediaEntry(index.toLong() + 1L, "Photos")
         }
     }
 
@@ -248,16 +574,7 @@ class FileManagerRepository(private val context: Context) {
         val fromMediaStore = queryVideosFromMediaStore()
         if (fromMediaStore.isNotEmpty()) return@withContext fromMediaStore
         scanExtensionFiles(VIDEO_EXTENSIONS).mapIndexed { index, file ->
-            MediaEntry(
-                id = index.toLong() + 1L,
-                name = file.name,
-                path = file.absolutePath,
-                contentUri = Uri.fromFile(file).toString(),
-                size = file.length(),
-                dateModified = file.lastModified(),
-                albumName = file.parentFile?.name ?: "Videos",
-                folderPath = file.parentFile?.absolutePath ?: ""
-            )
+            file.toMediaEntry(index.toLong() + 1L, "Videos")
         }
     }
 
@@ -265,16 +582,7 @@ class FileManagerRepository(private val context: Context) {
         val fromMediaStore = queryAudioFromMediaStore()
         if (fromMediaStore.isNotEmpty()) return@withContext fromMediaStore
         scanExtensionFiles(AUDIO_EXTENSIONS).mapIndexed { index, file ->
-            MediaEntry(
-                id = index.toLong() + 1L,
-                name = file.name,
-                path = file.absolutePath,
-                contentUri = Uri.fromFile(file).toString(),
-                size = file.length(),
-                dateModified = file.lastModified(),
-                albumName = file.parentFile?.name ?: "Audio",
-                folderPath = file.parentFile?.absolutePath ?: ""
-            )
+            file.toMediaEntry(index.toLong() + 1L, "Audio")
         }
     }
 
@@ -284,23 +592,48 @@ class FileManagerRepository(private val context: Context) {
             FileManagerCategory.PHOTOS -> loadAllPhotos()
             FileManagerCategory.VIDEOS -> loadAllVideos()
             FileManagerCategory.AUDIO -> loadAllAudio()
-            FileManagerCategory.DOCUMENTS -> mergeAndDedupeFiles(
-                queryFilesByExtensionMediaStore(DOCUMENT_EXTENSIONS),
-                scanExtensionFiles(DOCUMENT_EXTENSIONS)
-            )
-            FileManagerCategory.APKS -> enrichApkEntries(
-                mergeAndDedupeFiles(
-                    queryFilesByExtensionMediaStore(APK_EXTENSIONS),
-                    scanExtensionFiles(APK_EXTENSIONS)
-                )
-            )
-            FileManagerCategory.ARCHIVES -> mergeAndDedupeFiles(
-                queryFilesByExtensionMediaStore(ARCHIVE_EXTENSIONS),
-                scanExtensionFiles(ARCHIVE_EXTENSIONS)
-            )
+            FileManagerCategory.DOCUMENTS -> {
+                val mediaStore = queryFilesByExtensionMediaStore(DOCUMENT_EXTENSIONS)
+                val files = if (mediaStore.isNotEmpty()) mediaStore else scanExtensionFiles(DOCUMENT_EXTENSIONS)
+                files.toMediaEntries()
+            }
+            FileManagerCategory.APKS -> {
+                val mediaStore = queryFilesByExtensionMediaStore(APK_EXTENSIONS)
+                val files = if (mediaStore.isNotEmpty()) mediaStore else scanExtensionFiles(APK_EXTENSIONS)
+                enrichApkEntries(files.toMediaEntries())
+            }
+            FileManagerCategory.ARCHIVES -> {
+                val mediaStore = queryFilesByExtensionMediaStore(ARCHIVE_EXTENSIONS)
+                val files = if (mediaStore.isNotEmpty()) mediaStore else scanExtensionFiles(ARCHIVE_EXTENSIONS)
+                files.toMediaEntries()
+            }
         }
         categoryMemoryCache[category] = result
         result
+    }
+
+    private fun File.toMediaEntry(id: Long, defaultAlbum: String): MediaEntry = MediaEntry(
+        id = id,
+        name = name,
+        path = absolutePath,
+        contentUri = Uri.fromFile(this).toString(),
+        size = length(),
+        dateModified = lastModified(),
+        albumName = parentFile?.name ?: defaultAlbum,
+        folderPath = parentFile?.absolutePath ?: ""
+    )
+
+    private fun List<File>.toMediaEntries(): List<MediaEntry> = mapIndexed { idx, file ->
+        MediaEntry(
+            id = idx.toLong() + 1L,
+            name = file.name,
+            path = file.absolutePath,
+            contentUri = null,
+            size = file.length(),
+            dateModified = file.lastModified(),
+            albumName = file.parentFile?.name.orEmpty(),
+            folderPath = file.parentFile?.absolutePath.orEmpty()
+        )
     }
 
     suspend fun listDirectory(
@@ -555,7 +888,6 @@ class FileManagerRepository(private val context: Context) {
                     "Unable to create folder here"
                 }
             }
-            invalidateDashboardCache()
             folder
         }
     }
@@ -572,6 +904,8 @@ class FileManagerRepository(private val context: Context) {
                 throw IllegalArgumentException("\"$safeName\" already exists")
             }
 
+            val preCat = if (target.isFile) CategoryStatsCache.classifyExtension(target.extension.lowercase()) else null
+            val preSize = if (target.isFile) target.length().coerceAtLeast(0L) else 0L
             val prePaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(listOf(target))
             if (isCaseOnlyChange) {
                 val temp = PathGuard.uniqueFile(parent, ".rename_tmp_${target.name}")
@@ -583,7 +917,14 @@ class FileManagerRepository(private val context: Context) {
             val postPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(listOf(dest))
             scanMediaPaths((prePaths + postPaths).distinct())
             migrateTaggedPath(target.absolutePath, dest.absolutePath)
-            invalidateDashboardCache()
+            if (dest.isFile) {
+                val postCat = CategoryStatsCache.classifyExtension(dest.extension.lowercase())
+                val postSize = dest.length().coerceAtLeast(0L)
+                if (preCat != postCat) {
+                    preCat?.let { categoryEngine.applyOptimisticDelta(it, -1, -preSize) }
+                    postCat?.let { categoryEngine.applyOptimisticDelta(it, 1, postSize) }
+                }
+            }
             dest
         }
     }
@@ -614,7 +955,7 @@ class FileManagerRepository(private val context: Context) {
             val res = BatchFileOperations.copyFiles(files, destinationDir, overwrite = false)
             val destPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(res.affectedFiles)
             scanMediaPaths((sourcePaths + destPaths).distinct())
-            invalidateDashboardCache()
+            categoryEngine.adjustForFiles(res.affectedFiles, isRemoval = false)
             res
         }
 
@@ -624,7 +965,6 @@ class FileManagerRepository(private val context: Context) {
             val res = BatchFileOperations.moveFiles(files, destinationDir, overwrite = false)
             val destPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(res.affectedFiles)
             scanMediaPaths((oldPaths + destPaths).distinct())
-            invalidateDashboardCache()
             res
         }
 
@@ -636,7 +976,7 @@ class FileManagerRepository(private val context: Context) {
         withContext(Dispatchers.IO) {
             val res = BatchFileOperations.compressToZip(files, destinationDir, archiveBaseName)
             scanMediaPaths(com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(res.affectedFiles))
-            invalidateDashboardCache()
+            categoryEngine.adjustForFiles(res.affectedFiles, isRemoval = false)
             res
         }
 
@@ -828,15 +1168,22 @@ class FileManagerRepository(private val context: Context) {
     suspend fun moveToTrash(files: List<File>): BatchFileOperations.BatchOperationResult =
         withContext(Dispatchers.IO) {
             val origins = files.associateBy { it.name }
+            val preFileEntries = files.filter { it.isFile }.map { it.extension.lowercase() to it.length().coerceAtLeast(0L) }
             val oldPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(files)
             val result = BatchFileOperations.moveToTrash(files, trashDir)
             result.affectedFiles.forEach { trashedFile ->
                 val original = origins[trashedFile.name]?.absolutePath
                 recordOriginMetadata(KEY_TRASH_MAP, trashedFile.absolutePath, original)
             }
+            if (result.successfulCount > 0) {
+                preFileEntries.forEach { (ext, size) ->
+                    CategoryStatsCache.classifyExtension(ext)?.let { cat ->
+                        categoryEngine.applyOptimisticDelta(cat, -1, -size)
+                    }
+                }
+            }
             val destPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(result.affectedFiles)
             scanMediaPaths((oldPaths + destPaths).distinct())
-            invalidateDashboardCache()
             result
         }
 
@@ -846,7 +1193,7 @@ class FileManagerRepository(private val context: Context) {
             val res = restoreManagedFiles(files, KEY_TRASH_MAP, resolveDownloadsDir())
             val destPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(res.affectedFiles)
             scanMediaPaths((sourcePaths + destPaths).distinct())
-            invalidateDashboardCache()
+            categoryEngine.adjustForFiles(res.affectedFiles, isRemoval = false)
             res
         }
 
@@ -856,20 +1203,28 @@ class FileManagerRepository(private val context: Context) {
         val result = BatchFileOperations.deleteFiles(items)
         clearMetadata(KEY_TRASH_MAP)
         scanMediaPaths(oldPaths)
-        invalidateDashboardCache()
         result
     }
 
     suspend fun deletePermanently(files: List<File>): BatchFileOperations.BatchOperationResult =
         withContext(Dispatchers.IO) {
+            val trashPrefix = trashDir.absolutePath
+            val externalFiles = files.filter { it.isFile && !it.absolutePath.startsWith(trashPrefix) }
+            val preDeltas = externalFiles.map { it.extension.lowercase() to it.length().coerceAtLeast(0L) }
             val paths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(files)
             val result = BatchFileOperations.deleteFiles(files)
             result.affectedFiles.forEach {
                 removeOriginMetadata(KEY_TRASH_MAP, it.absolutePath)
                 removeOriginMetadata(KEY_SAFE_MAP, it.absolutePath)
             }
+            if (result.successfulCount > 0) {
+                preDeltas.forEach { (ext, size) ->
+                    CategoryStatsCache.classifyExtension(ext)?.let { cat ->
+                        categoryEngine.applyOptimisticDelta(cat, -1, -size)
+                    }
+                }
+            }
             scanMediaPaths(paths)
-            invalidateDashboardCache()
             result
         }
 
@@ -884,6 +1239,8 @@ class FileManagerRepository(private val context: Context) {
 
             for (source in files) {
                 runCatching {
+                    val preCat = if (source.isFile) CategoryStatsCache.classifyExtension(source.extension.lowercase()) else null
+                    val preSize = if (source.isFile) source.length().coerceAtLeast(0L) else 0L
                     val prePaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(listOf(source))
                     val entry = vaultCrypto.encryptToVault(source, privateSafeDir, source.absolutePath)
                     check(vaultCrypto.readVaultHeader(entry.vaultFile) != null) {
@@ -897,6 +1254,9 @@ class FileManagerRepository(private val context: Context) {
                             deleted.errors.firstOrNull() ?: "Could not remove original ${source.name}"
                         )
                     }
+                    if (preCat != null) {
+                        categoryEngine.applyOptimisticDelta(preCat, -1, -preSize)
+                    }
                     encryptedFiles.add(entry.vaultFile)
                     removedPaths.addAll(prePaths)
                 }.onFailure { err ->
@@ -905,7 +1265,6 @@ class FileManagerRepository(private val context: Context) {
             }
 
             scanMediaPaths(removedPaths.distinct())
-            invalidateDashboardCache()
             BatchFileOperations.BatchOperationResult(
                 action = BatchFileOperations.BatchAction.MOVE,
                 totalCount = files.size,
@@ -958,7 +1317,7 @@ class FileManagerRepository(private val context: Context) {
             }
 
             scanMediaPaths(com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(restored))
-            invalidateDashboardCache()
+            categoryEngine.adjustForFiles(restored, isRemoval = false)
             BatchFileOperations.BatchOperationResult(
                 action = BatchFileOperations.BatchAction.MOVE,
                 totalCount = entries.size,
@@ -974,7 +1333,6 @@ class FileManagerRepository(private val context: Context) {
             val files = entries.map { it.vaultFile }
             val result = BatchFileOperations.deleteFiles(files)
             result.affectedFiles.forEach { removeOriginMetadata(KEY_SAFE_MAP, it.absolutePath) }
-            invalidateDashboardCache()
             result
         }
 
@@ -1088,54 +1446,16 @@ class FileManagerRepository(private val context: Context) {
     }
 
     suspend fun loadVideoThumbnail(entry: MediaEntry): Bitmap? = withContext(Dispatchers.IO) {
-        videoThumbCache.get(entry.path)?.let { return@withContext it }
-        val bmp = runCatching {
-            val f = File(entry.path)
-            val raw = when {
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !entry.contentUri.isNullOrBlank() -> {
-                    context.contentResolver.loadThumbnail(Uri.parse(entry.contentUri), Size(280, 220), null)
-                }
-                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && f.exists() -> {
-                    ThumbnailUtils.createVideoThumbnail(f, Size(280, 220), null)
-                }
-                f.exists() -> {
-                    val retriever = MediaMetadataRetriever()
-                    try {
-                        retriever.setDataSource(f.absolutePath)
-                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O_MR1) {
-                            retriever.getScaledFrameAtTime(
-                                1_000_000L,
-                                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                                280,
-                                220
-                            ) ?: retriever.getScaledFrameAtTime(
-                                0L,
-                                MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
-                                280,
-                                220
-                            )
-                        } else {
-                            retriever.getFrameAtTime(1_000_000L) ?: retriever.getFrameAtTime(0L)
-                        }
-                    } finally {
-                        runCatching { retriever.release() }
-                    }
-                }
-                else -> null
-            }
-            if (raw != null && maxOf(raw.width, raw.height) > 320) {
-                val ratio = 320f / maxOf(raw.width, raw.height).toFloat()
-                val dstW = (raw.width * ratio).toInt().coerceAtLeast(1)
-                val dstH = (raw.height * ratio).toInt().coerceAtLeast(1)
-                val scaled = Bitmap.createScaledBitmap(raw, dstW, dstH, true)
-                if (scaled !== raw) raw.recycle()
-                scaled
-            } else {
-                raw
-            }
+        runCatching {
+            val loader = Coil.imageLoader(context)
+            val data: Any = entry.contentUri?.takeIf { it.isNotBlank() }?.let(Uri::parse) ?: File(entry.path)
+            val request = ImageRequest.Builder(context)
+                .data(data)
+                .size(240)
+                .build()
+            val result = loader.execute(request) as? SuccessResult
+            (result?.drawable as? BitmapDrawable)?.bitmap
         }.getOrNull()
-        if (bmp != null) videoThumbCache.put(entry.path, bmp)
-        bmp
     }
 
     private data class FallbackCategoryStats(
@@ -1263,34 +1583,68 @@ class FileManagerRepository(private val context: Context) {
         }.getOrDefault(false)
     }
 
-    private fun enrichApkEntries(entries: List<MediaEntry>): List<MediaEntry> {
-        if (entries.isEmpty()) return entries
+    private fun getInstalledPackageNamesCached(): Set<String> {
+        val now = System.currentTimeMillis()
+        val cached = cachedInstalledPackages
+        if (cached != null && now - cached.first <= 15_000L) {
+            return cached.second
+        }
+        val fresh = getInstalledPackageNames()
+        cachedInstalledPackages = now to fresh
+        return fresh
+    }
+
+    private fun inspectSingleApk(
+        path: String,
+        lastModified: Long,
+        installedSet: Set<String>
+    ): ApkInspectMeta {
+        val cached = apkMetaCache[path]
+        if (cached != null && (lastModified == 0L || cached.lastModified == lastModified)) {
+            return cached
+        }
         val pm = context.packageManager
-        val installedSet = getInstalledPackageNames()
+        val pkgInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getPackageArchiveInfo(path, PackageManager.PackageInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getPackageArchiveInfo(path, 0)
+            }
+        }.getOrNull()
+        val pkgName = pkgInfo?.packageName.orEmpty()
+        val verName = pkgInfo?.versionName.orEmpty()
+        val installed = pkgName.isNotBlank() && isPackageInstalledOnDevice(pkgName, installedSet)
+        return ApkInspectMeta(
+            packageName = pkgName,
+            versionName = verName,
+            isInstalled = installed,
+            lastModified = lastModified
+        ).also { apkMetaCache[path] = it }
+    }
+
+    private fun enrichApkEntries(
+        entries: List<MediaEntry>,
+        installedSet: Set<String> = getInstalledPackageNamesCached()
+    ): List<MediaEntry> {
+        if (entries.isEmpty()) return entries
         return entries.map { entry ->
             if (!entry.extension.equals("apk", ignoreCase = true)) {
                 return@map entry.copy(isPackageInstalled = false)
             }
-            val pkgInfo = runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                    pm.getPackageArchiveInfo(entry.path, PackageManager.PackageInfoFlags.of(0L))
-                } else {
-                    @Suppress("DEPRECATION")
-                    pm.getPackageArchiveInfo(entry.path, 0)
-                }
-            }.getOrNull()
-            val pkgName = pkgInfo?.packageName.orEmpty()
-            val verName = pkgInfo?.versionName.orEmpty()
-            val installed = pkgName.isNotBlank() && isPackageInstalledOnDevice(pkgName, installedSet)
+            val meta = inspectSingleApk(entry.path, entry.dateModified, installedSet)
             entry.copy(
-                packageName = pkgName,
-                versionName = verName,
-                isPackageInstalled = installed
+                packageName = meta.packageName,
+                versionName = meta.versionName,
+                isPackageInstalled = meta.isInstalled
             )
         }
     }
 
-    private fun queryImagesFromMediaStore(): List<MediaEntry> {
+    private fun queryImagesFromMediaStore(
+        selection: String? = null,
+        selectionArgs: Array<String>? = null
+    ): List<MediaEntry> {
         val results = mutableListOf<MediaEntry>()
         val projection = arrayOf(
             MediaStore.Images.Media._ID,
@@ -1304,8 +1658,8 @@ class FileManagerRepository(private val context: Context) {
             context.contentResolver.query(
                 MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
                 projection,
-                null,
-                null,
+                selection,
+                selectionArgs,
                 "${MediaStore.Images.Media.DATE_MODIFIED} DESC"
             )?.use { cursor ->
                 val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
@@ -1317,21 +1671,20 @@ class FileManagerRepository(private val context: Context) {
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
                     val path = cursor.getString(dataCol) ?: continue
-                    val file = File(path)
-                    if (!file.exists()) continue
-                    val name = cursor.getString(nameCol) ?: file.name
+                    val folderPath = path.substringBeforeLast('/', "")
+                    val name = cursor.getString(nameCol) ?: path.substringAfterLast('/')
                     val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id).toString()
-                    val bucket = cursor.getString(bucketCol) ?: file.parentFile?.name ?: "Photos"
+                    val bucket = cursor.getString(bucketCol) ?: folderPath.substringAfterLast('/', "Photos")
                     results.add(
                         MediaEntry(
                             id = id,
                             name = name,
                             path = path,
                             contentUri = uri,
-                            size = cursor.getLong(sizeCol).takeIf { it > 0 } ?: file.length(),
+                            size = cursor.getLong(sizeCol).coerceAtLeast(0L),
                             dateModified = cursor.getLong(dateCol) * 1000L,
                             albumName = bucket,
-                            folderPath = file.parentFile?.absolutePath.orEmpty()
+                            folderPath = folderPath
                         )
                     )
                 }
@@ -1369,9 +1722,8 @@ class FileManagerRepository(private val context: Context) {
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
                     val path = cursor.getString(dataCol) ?: continue
-                    val file = File(path)
-                    if (!file.exists()) continue
-                    val name = cursor.getString(nameCol) ?: file.name
+                    val folderPath = path.substringBeforeLast('/', "")
+                    val name = cursor.getString(nameCol) ?: path.substringAfterLast('/')
                     val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id).toString()
                     results.add(
                         MediaEntry(
@@ -1379,11 +1731,11 @@ class FileManagerRepository(private val context: Context) {
                             name = name,
                             path = path,
                             contentUri = uri,
-                            size = cursor.getLong(sizeCol).takeIf { it > 0 } ?: file.length(),
+                            size = cursor.getLong(sizeCol).coerceAtLeast(0L),
                             dateModified = cursor.getLong(dateCol) * 1000L,
                             durationMs = cursor.getLong(durCol),
-                            albumName = cursor.getString(bucketCol) ?: file.parentFile?.name ?: "Videos",
-                            folderPath = file.parentFile?.absolutePath.orEmpty()
+                            albumName = cursor.getString(bucketCol) ?: folderPath.substringAfterLast('/', "Videos"),
+                            folderPath = folderPath
                         )
                     )
                 }
@@ -1421,9 +1773,8 @@ class FileManagerRepository(private val context: Context) {
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
                     val path = cursor.getString(dataCol) ?: continue
-                    val file = File(path)
-                    if (!file.exists()) continue
-                    val name = cursor.getString(nameCol) ?: file.name
+                    val folderPath = path.substringBeforeLast('/', "")
+                    val name = cursor.getString(nameCol) ?: path.substringAfterLast('/')
                     val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString()
                     val artist = if (artistCol >= 0) cursor.getString(artistCol).orEmpty() else ""
                     results.add(
@@ -1432,10 +1783,10 @@ class FileManagerRepository(private val context: Context) {
                             name = name,
                             path = path,
                             contentUri = uri,
-                            size = cursor.getLong(sizeCol).takeIf { it > 0 } ?: file.length(),
+                            size = cursor.getLong(sizeCol).coerceAtLeast(0L),
                             dateModified = cursor.getLong(dateCol) * 1000L,
                             durationMs = cursor.getLong(durCol),
-                            folderPath = file.parentFile?.absolutePath.orEmpty(),
+                            folderPath = folderPath,
                             artist = artist.takeIf { it != "<unknown>" }.orEmpty()
                         )
                     )
@@ -1448,16 +1799,14 @@ class FileManagerRepository(private val context: Context) {
     private fun queryFilesByExtensionMediaStore(extensions: Set<String>): List<File> {
         val results = mutableListOf<File>()
         val uri = MediaStore.Files.getContentUri("external")
-        val projection = arrayOf(
-            MediaStore.Files.FileColumns.DATA,
-            MediaStore.Files.FileColumns.DISPLAY_NAME
-        )
+        val projection = arrayOf(MediaStore.Files.FileColumns.DATA)
+        val (sel, args) = MediaStoreQueryBuilder.buildExtensionAndMimeSelection(extensions)
         runCatching {
             context.contentResolver.query(
                 uri,
                 projection,
-                null,
-                null,
+                sel,
+                args.takeIf { it.isNotEmpty() }?.toTypedArray(),
                 "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC"
             )?.use { cursor ->
                 val dataCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATA)
@@ -1465,8 +1814,7 @@ class FileManagerRepository(private val context: Context) {
                     val path = cursor.getString(dataCol) ?: continue
                     val ext = path.substringAfterLast('.', "").lowercase()
                     if (ext in extensions) {
-                        val f = File(path)
-                        if (f.exists() && f.isFile) results.add(f)
+                        results.add(File(path))
                     }
                 }
             }
@@ -1501,26 +1849,6 @@ class FileManagerRepository(private val context: Context) {
         return found.values.sortedByDescending { it.lastModified() }
     }
 
-    private fun mergeAndDedupeFiles(primary: List<File>, secondary: List<File>): List<MediaEntry> {
-        val map = LinkedHashMap<String, File>()
-        for (f in primary) map[f.absolutePath] = f
-        for (f in secondary) map.putIfAbsent(f.absolutePath, f)
-        return map.values
-            .sortedByDescending { it.lastModified() }
-            .mapIndexed { idx, file ->
-                MediaEntry(
-                    id = idx.toLong() + 1L,
-                    name = file.name,
-                    path = file.absolutePath,
-                    contentUri = null,
-                    size = file.length(),
-                    dateModified = file.lastModified(),
-                    albumName = file.parentFile?.name.orEmpty(),
-                    folderPath = file.parentFile?.absolutePath.orEmpty()
-                )
-            }
-    }
-
     companion object {
         private const val KEY_TRASH_MAP = "trash_origin_map"
         private const val KEY_SAFE_MAP = "safe_origin_map"
@@ -1530,12 +1858,6 @@ class FileManagerRepository(private val context: Context) {
         private const val KEY_TAGS_LIST = "file_manager_tags_v1"
         private const val KEY_TAG_ASSIGNMENTS = "file_manager_tag_assignments_v1"
         private const val KEY_FILE_SORT_OPTION = "file_manager_sort_option_v1"
-
-        private val videoThumbCache = object : LruCache<String, Bitmap>(6 * 1024) {
-            override fun sizeOf(key: String, value: Bitmap): Int {
-                return (value.allocationByteCount / 1024).coerceAtLeast(1)
-            }
-        }
 
         fun resolveSortOption(raw: String?): FileSortOption {
             if (raw.isNullOrBlank()) return FileSortOption.NAME_ASC

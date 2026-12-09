@@ -37,6 +37,9 @@ class MediaStoreCategoryEngine(
     private val engineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var observerRegistered = false
     private var debounceJob: Job? = null
+    private val observerLock = Any()
+    private val pendingAffectedCategories = mutableSetOf<StorageCategory>()
+    private var pendingNeedsFullRefresh = false
     private var onReconciledListener: (() -> Unit)? = null
 
     private val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -45,7 +48,7 @@ class MediaStoreCategoryEngine(
         }
 
         override fun onChange(selfChange: Boolean, uri: Uri?) {
-            scheduleDebouncedRefresh()
+            scheduleDebouncedRefresh(uri)
         }
     }
 
@@ -72,6 +75,10 @@ class MediaStoreCategoryEngine(
     fun stopObserving() {
         debounceJob?.cancel()
         debounceJob = null
+        synchronized(observerLock) {
+            pendingAffectedCategories.clear()
+            pendingNeedsFullRefresh = false
+        }
         onReconciledListener = null
         if (!observerRegistered) return
         runCatching {
@@ -80,13 +87,81 @@ class MediaStoreCategoryEngine(
         observerRegistered = false
     }
 
-    private fun scheduleDebouncedRefresh() {
+    private fun scheduleDebouncedRefresh(uri: Uri? = null) {
+        val inferredCategory = classifyChangedUri(uri?.toString())
+        synchronized(observerLock) {
+            if (inferredCategory != null) {
+                pendingAffectedCategories.add(inferredCategory)
+            } else {
+                pendingNeedsFullRefresh = true
+            }
+        }
         debounceJob?.cancel()
         debounceJob = engineScope.launch {
             delay(OBSERVER_DEBOUNCE_MS)
-            refreshIfNeeded(forceRefresh = true)
+            val (affected, needsFull) = synchronized(observerLock) {
+                val cats = pendingAffectedCategories.toSet()
+                val full = pendingNeedsFullRefresh
+                pendingAffectedCategories.clear()
+                pendingNeedsFullRefresh = false
+                cats to full
+            }
+            val currentGen = readExternalGenerationToken()
+            val cached = cache.getCurrent()
+            if (!needsFull && cached != null && affected.isNotEmpty()) {
+                var updated: CachedCategoryStats = cached
+                for (category in affected) {
+                    val stat = querySingleCategory(category)
+                    updated = updateCategoryStat(updated, category, stat, currentGen)
+                }
+                cache.saveAndEmit(updated)
+            } else {
+                val queried = queryMediaStoreSinglePass(currentGen)
+                cache.saveAndEmit(queried)
+            }
             onReconciledListener?.invoke()
         }
+    }
+
+    private fun updateCategoryStat(
+        base: CachedCategoryStats,
+        category: StorageCategory,
+        stat: CategoryStat,
+        generationToken: Long
+    ): CachedCategoryStats {
+        val now = System.currentTimeMillis()
+        return when (category) {
+            StorageCategory.IMAGES -> base.copy(images = stat, mediaStoreGeneration = generationToken, updatedAtMs = now)
+            StorageCategory.VIDEOS -> base.copy(videos = stat, mediaStoreGeneration = generationToken, updatedAtMs = now)
+            StorageCategory.AUDIO -> base.copy(audio = stat, mediaStoreGeneration = generationToken, updatedAtMs = now)
+            StorageCategory.DOCUMENTS -> base.copy(documents = stat, mediaStoreGeneration = generationToken, updatedAtMs = now)
+            StorageCategory.APKS -> base.copy(apks = stat, mediaStoreGeneration = generationToken, updatedAtMs = now)
+            StorageCategory.ARCHIVES -> base.copy(archives = stat, mediaStoreGeneration = generationToken, updatedAtMs = now)
+        }
+    }
+
+    private fun querySingleCategory(category: StorageCategory): CategoryStat {
+        val uri = when (category) {
+            StorageCategory.IMAGES -> MediaStore.Images.Media.EXTERNAL_CONTENT_URI
+            StorageCategory.VIDEOS -> MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+            StorageCategory.AUDIO -> MediaStore.Audio.Media.EXTERNAL_CONTENT_URI
+            else -> return queryMediaStoreSinglePass(readExternalGenerationToken()).statFor(category)
+        }
+        var count = 0
+        var bytes = 0L
+        val projection = arrayOf(MediaStore.MediaColumns.SIZE)
+        runCatching {
+            context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
+                val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                while (cursor.moveToNext()) {
+                    count++
+                    if (sizeCol >= 0) {
+                        bytes += cursor.getLong(sizeCol).coerceAtLeast(0L)
+                    }
+                }
+            }
+        }
+        return CategoryStat(count = count, totalBytes = bytes)
     }
 
     fun applyOptimisticDelta(category: StorageCategory, countDelta: Int, bytesDelta: Long) {
@@ -189,6 +264,17 @@ class MediaStoreCategoryEngine(
     companion object {
         const val OBSERVER_DEBOUNCE_MS = 500L
         const val LEGACY_TTL_MS = 30_000L
+
+        fun classifyChangedUri(uriString: String?): StorageCategory? {
+            if (uriString.isNullOrBlank()) return null
+            val lower = uriString.lowercase()
+            return when {
+                "/images" in lower -> StorageCategory.IMAGES
+                "/video" in lower -> StorageCategory.VIDEOS
+                "/audio" in lower -> StorageCategory.AUDIO
+                else -> null
+            }
+        }
 
         private val DOCUMENT_MIME_TYPES = setOf(
             "application/pdf",

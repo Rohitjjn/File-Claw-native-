@@ -1,7 +1,12 @@
 package com.example.ui.filemanager
 
 import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
@@ -251,6 +256,8 @@ fun FileManagerDashboard(
                     )
                 }
 
+                val shimmerBrush = rememberDashboardShimmerBrush(isDark)
+
                 // 1. Library 6 Categories: Total Files header on top, followed directly by the 6 category boxes (no container box)
                 Row(
                     modifier = Modifier
@@ -265,12 +272,23 @@ fun FileManagerDashboard(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Text(
-                        text = if (isLoadingCounts && totalLibraryCount == 0) "Scanning…" else "%,d".format(totalLibraryCount),
-                        fontSize = if (isMaximized) 14.sp else 12.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.primary
-                    )
+                    if (isLoadingCounts && totalLibraryCount == 0) {
+                        Box(
+                            modifier = Modifier
+                                .width(if (isMaximized) 52.dp else 44.dp)
+                                .height(if (isMaximized) 15.dp else 13.dp)
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(shimmerBrush)
+                                .testTag("fm_total_files_shimmer")
+                        )
+                    } else {
+                        Text(
+                            text = "%,d".format(totalLibraryCount),
+                            fontSize = if (isMaximized) 14.sp else 12.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
                 }
 
                 val gap = if (isMaximized) 10.dp else 7.dp
@@ -332,6 +350,7 @@ fun FileManagerDashboard(
                         stats = storageStats,
                         breakdown = storageBreakdown,
                         safeCount = counts.safe,
+                        isLoadingStorage = isLoadingCounts && storageStats.totalBytes == 0L,
                         isDark = isDark,
                         compact = false,
                         onOpenInternalStorage = onOpenInternalStorage,
@@ -367,6 +386,7 @@ fun FileManagerDashboard(
                     stats = storageStats,
                     breakdown = storageBreakdown,
                     safeCount = counts.safe,
+                    isLoadingStorage = isLoadingCounts && storageStats.totalBytes == 0L,
                     isDark = isDark,
                     compact = true,
                     onOpenInternalStorage = onOpenInternalStorage,
@@ -405,6 +425,30 @@ fun FileManagerDashboard(
 }
 
 @Composable
+private fun rememberDashboardShimmerBrush(isDark: Boolean): Brush {
+    val transition = rememberInfiniteTransition(label = "dashboard_shimmer")
+    val progress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1000f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1100, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "dashboard_shimmer_offset"
+    )
+    val colors = if (isDark) {
+        listOf(Color(0xFF2D2B27), Color(0xFF3E3B35), Color(0xFF2D2B27))
+    } else {
+        listOf(Color(0xFFEAE5DC), Color(0xFFF6F3EC), Color(0xFFEAE5DC))
+    }
+    return Brush.linearGradient(
+        colors = colors,
+        start = Offset(progress - 300f, 0f),
+        end = Offset(progress, 200f)
+    )
+}
+
+@Composable
 private fun CategoryGridCard(
     spec: CategoryTileSpec,
     isDark: Boolean,
@@ -413,7 +457,8 @@ private fun CategoryGridCard(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val countText = if (isLoadingCounts && spec.count == 0) "…" else "%,d".format(spec.count)
+    val showSkeleton = isLoadingCounts && spec.count == 0
+    val shimmerBrush = if (showSkeleton) rememberDashboardShimmerBrush(isDark) else null
 
     Surface(
         onClick = onClick,
@@ -456,15 +501,25 @@ private fun CategoryGridCard(
 
             Spacer(modifier = Modifier.height(if (compact) 2.dp else 3.dp))
 
-            Text(
-                text = countText,
-                fontSize = if (compact) 10.sp else 12.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                textAlign = TextAlign.Center,
-                maxLines = 1,
-                softWrap = false
-            )
+            if (shimmerBrush != null) {
+                Box(
+                    modifier = Modifier
+                        .width(if (compact) 28.dp else 36.dp)
+                        .height(if (compact) 10.dp else 12.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(shimmerBrush)
+                )
+            } else {
+                Text(
+                    text = "%,d".format(spec.count),
+                    fontSize = if (compact) 10.sp else 12.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                    textAlign = TextAlign.Center,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
         }
     }
 }
@@ -808,6 +863,7 @@ private fun InteractiveStorageDashboardCard(
     stats: DeviceStorageStats,
     breakdown: StorageBreakdown,
     safeCount: Int,
+    isLoadingStorage: Boolean = false,
     isDark: Boolean,
     compact: Boolean,
     onOpenInternalStorage: () -> Unit,
@@ -815,15 +871,12 @@ private fun InteractiveStorageDashboardCard(
     onOpenPrivateSafe: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val shimmerBrush = if (isLoadingStorage) rememberDashboardShimmerBrush(isDark) else null
     val animatedFraction by animateFloatAsState(
         targetValue = stats.usedFraction.coerceIn(0f, 1f),
         animationSpec = tween(durationMillis = 480, easing = FastOutSlowInEasing),
         label = "storage_bar_fill"
     )
-    val totalSafe = stats.totalBytes.coerceAtLeast(1L).toDouble()
-    val photosFrac = (breakdown.photosBytes / totalSafe).toFloat().coerceIn(0f, 0.45f)
-    val videosFrac = (breakdown.videosBytes / totalSafe).toFloat().coerceIn(0f, 0.45f)
-    val docsFrac = (breakdown.docsAndOtherBytes / totalSafe).toFloat().coerceIn(0f, 0.45f)
     val usedFrac = animatedFraction.coerceAtLeast(0.03f)
 
     Surface(
@@ -854,47 +907,79 @@ private fun InteractiveStorageDashboardCard(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
-                    Text(
-                        text = "${formatStorageGb(stats.freeBytes)} free",
-                        fontSize = if (compact) 10.5.sp else 12.sp,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f)
-                    )
+                    if (shimmerBrush != null) {
+                        Spacer(modifier = Modifier.height(3.dp))
+                        Box(
+                            modifier = Modifier
+                                .width(if (compact) 58.dp else 72.dp)
+                                .height(if (compact) 10.dp else 12.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(shimmerBrush)
+                        )
+                    } else {
+                        Text(
+                            text = "${formatStorageGb(stats.freeBytes)} free",
+                            fontSize = if (compact) 10.5.sp else 12.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f)
+                        )
+                    }
                 }
 
-                Row(verticalAlignment = Alignment.Bottom) {
-                    Text(
-                        text = formatStorageGb(stats.usedBytes),
-                        fontFamily = FontFamily.SansSerif,
-                        fontSize = if (compact) 18.sp else 24.sp,
-                        fontWeight = FontWeight.Bold,
-                        letterSpacing = (-0.5).sp,
-                        color = MaterialTheme.colorScheme.onSurface
+                if (shimmerBrush != null) {
+                    Box(
+                        modifier = Modifier
+                            .width(if (compact) 86.dp else 112.dp)
+                            .height(if (compact) 20.dp else 26.dp)
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(shimmerBrush)
                     )
-                    Spacer(modifier = Modifier.width(3.dp))
-                    Text(
-                        text = "/ ${formatStorageGb(stats.totalBytes)}",
-                        fontSize = if (compact) 10.5.sp else 12.5.sp,
-                        fontWeight = FontWeight.Medium,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                        modifier = Modifier.padding(bottom = 2.dp)
-                    )
+                } else {
+                    Row(verticalAlignment = Alignment.Bottom) {
+                        Text(
+                            text = formatStorageGb(stats.usedBytes),
+                            fontFamily = FontFamily.SansSerif,
+                            fontSize = if (compact) 18.sp else 24.sp,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = (-0.5).sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.width(3.dp))
+                        Text(
+                            text = "/ ${formatStorageGb(stats.totalBytes)}",
+                            fontSize = if (compact) 10.5.sp else 12.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
+                            modifier = Modifier.padding(bottom = 2.dp)
+                        )
+                    }
                 }
             }
 
-            // Solid Claude orange Storage Progress Bar
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(if (compact) 8.dp else 11.dp)
-                    .clip(CircleShape)
-                    .background(if (isDark) Color(0xFF33302B) else Color(0xFFF0EBE1))
-            ) {
+            // Solid Claude orange Storage Progress Bar (or shimmer bar on initial load)
+            if (shimmerBrush != null) {
                 Box(
                     modifier = Modifier
-                        .fillMaxWidth(usedFrac)
-                        .fillMaxHeight()
-                        .background(MaterialTheme.colorScheme.primary)
+                        .fillMaxWidth()
+                        .height(if (compact) 8.dp else 11.dp)
+                        .clip(CircleShape)
+                        .background(shimmerBrush)
+                        .testTag("fm_storage_bar_shimmer")
                 )
+            } else {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (compact) 8.dp else 11.dp)
+                        .clip(CircleShape)
+                        .background(if (isDark) Color(0xFF33302B) else Color(0xFFF0EBE1))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(usedFrac)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
+                }
             }
 
             // Interactive Action Row: Browse Folders + Storage Details + Encrypted Private Safe (all filled with Claude orange)

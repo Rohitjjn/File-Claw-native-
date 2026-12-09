@@ -74,9 +74,11 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -94,17 +96,18 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.core.filemanager.FileManagerRepository
+import androidx.paging.LoadState
+import androidx.paging.compose.LazyPagingItems
 import com.example.core.filemanager.VaultAuthManager
 import com.example.core.filemanager.VaultEntry
 import com.example.core.search.FileSearchRanker
+import com.example.data.filemanager.FileSystemBrowser
 import com.example.domain.filemanager.FileItem
 import com.example.ui.component.FileIcon
 import com.example.ui.component.MediaThumbnailOrIcon
 import com.example.ui.component.formatFileSize
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.ensureActive
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.File
 
 enum class BrowserFileAction {
@@ -295,62 +298,38 @@ fun FileItemDropdownMenu(
 @Composable
 fun MediaCategoryListView(
     category: FileManagerCategory,
-    entries: List<MediaEntry>,
-    isLoading: Boolean,
+    entries: LazyPagingItems<MediaEntry>,
+    totalCount: Int = 0,
     isMaximized: Boolean,
     onToggleMaximize: (() -> Unit)? = null,
     sortOption: FileSortOption,
+    docFilter: String = "All",
+    onDocFilterChange: (String) -> Unit = {},
+    apkTab: ApkInstallTab = ApkInstallTab.NOT_INSTALLED,
+    onApkTabChange: (ApkInstallTab) -> Unit = {},
     selectedPaths: Set<String>,
     isSelectionMode: Boolean,
     onBack: () -> Unit,
     onSortChange: (FileSortOption) -> Unit,
     onClearSelection: () -> Unit,
-    onSelectAll: (List<File>) -> Unit,
+    onSelectAllMatching: () -> Unit,
     onRefresh: () -> Unit,
     onToggleSelect: (File) -> Unit,
     onEnsurePathsSelected: (List<String>) -> Unit,
     onDragBannerChange: (Int?) -> Unit = {},
     onOpenMedia: (MediaEntry) -> Unit,
-    onMediaAction: ((MediaEntry, BrowserFileAction) -> Unit)? = null
+    onMediaAction: ((MediaEntry, BrowserFileAction) -> Unit)? = null,
+    initialScrollIndex: Int = 0,
+    initialScrollOffset: Int = 0,
+    onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> }
 ) {
     val haptic = LocalHapticFeedback.current
-    var docFilter by remember(category) { mutableStateOf("All") }
     val docFilters = listOf("All", "PDF", "Word", "Sheets", "Slides", "Text")
-    var apkTab by remember(category) { mutableStateOf(ApkInstallTab.NOT_INSTALLED) }
-
-    val (notInstalledApks, installedApks) = remember(entries, category) {
-        if (category == FileManagerCategory.APKS) {
-            FileManagerRepository.partitionApkEntries(entries)
-        } else {
-            emptyList<MediaEntry>() to emptyList()
-        }
-    }
-
-    val filteredEntries = remember(entries, category, docFilter, apkTab, sortOption, notInstalledApks, installedApks) {
-        val base = when {
-            category == FileManagerCategory.APKS -> {
-                if (apkTab == ApkInstallTab.NOT_INSTALLED) notInstalledApks else installedApks
-            }
-            category == FileManagerCategory.DOCUMENTS && docFilter != "All" -> {
-                entries.filter { entry ->
-                    when (docFilter) {
-                        "PDF" -> entry.extension == "pdf"
-                        "Word" -> entry.extension in setOf("doc", "docx", "docm", "dotx", "dotm", "rtf", "odt")
-                        "Sheets" -> entry.extension in setOf("xls", "xlsx", "xlsm", "csv", "tsv", "ods")
-                        "Slides" -> entry.extension in setOf("ppt", "pptx", "odp")
-                        "Text" -> entry.extension in setOf("txt", "md", "markdown", "log", "json", "xml", "html", "htm")
-                        else -> true
-                    }
-                }
-            }
-            else -> entries
-        }
-        when (sortOption) {
-            FileSortOption.NAME_ASC -> base.sortedBy { it.name.lowercase() }
-            FileSortOption.DATE_DESC -> base.sortedByDescending { it.dateModified }
-            FileSortOption.SIZE_DESC -> base.sortedByDescending { it.size }
-            FileSortOption.TYPE -> base.sortedWith(compareBy({ it.extension }, { it.name.lowercase() }))
-        }
+    val isInitialLoading = entries.loadState.refresh is LoadState.Loading && entries.itemCount == 0
+    val resolvedCount = when {
+        entries.loadState.append.endOfPaginationReached -> entries.itemCount
+        totalCount > 0 && (category != FileManagerCategory.DOCUMENTS || docFilter == "All") && category != FileManagerCategory.APKS -> totalCount
+        else -> entries.itemCount
     }
 
     val emptyIcon = when (category) {
@@ -364,14 +343,14 @@ fun MediaCategoryListView(
     Column(modifier = Modifier.fillMaxSize()) {
         FileManagerSubHeader(
             title = category.title,
-            subtitle = "${filteredEntries.size} ${if (filteredEntries.size == 1) "file" else "files"}",
+            subtitle = "$resolvedCount ${if (resolvedCount == 1) "file" else "files"}",
             onBack = onBack,
             isMaximized = isMaximized,
             onToggleMaximize = onToggleMaximize,
             isSelectionMode = isSelectionMode,
             selectedCount = selectedPaths.size,
             onClearSelection = onClearSelection,
-            onSelectAll = { onSelectAll(filteredEntries.map { it.toFile() }) },
+            onSelectAll = onSelectAllMatching,
             sortOption = sortOption,
             onSortChange = onSortChange,
             onRefresh = onRefresh
@@ -393,13 +372,13 @@ fun MediaCategoryListView(
                     horizontalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
                     val tabItems = listOf(
-                        Triple(ApkInstallTab.NOT_INSTALLED, notInstalledApks.size, "fm_apk_tab_not_installed"),
-                        Triple(ApkInstallTab.INSTALLED, installedApks.size, "fm_apk_tab_installed")
+                        ApkInstallTab.NOT_INSTALLED to "fm_apk_tab_not_installed",
+                        ApkInstallTab.INSTALLED to "fm_apk_tab_installed"
                     )
-                    tabItems.forEach { (tab, count, tag) ->
+                    tabItems.forEach { (tab, tag) ->
                         val selected = apkTab == tab
                         Surface(
-                            onClick = { apkTab = tab },
+                            onClick = { onApkTabChange(tab) },
                             shape = RoundedCornerShape(9.dp),
                             color = if (selected) MaterialTheme.colorScheme.primary else Color.Transparent,
                             modifier = Modifier
@@ -409,7 +388,7 @@ fun MediaCategoryListView(
                         ) {
                             Box(contentAlignment = Alignment.Center) {
                                 Text(
-                                    text = "${tab.label} · $count",
+                                    text = tab.label,
                                     fontSize = 12.sp,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                     color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
@@ -431,7 +410,7 @@ fun MediaCategoryListView(
                 items(docFilters) { chip ->
                     val selected = chip == docFilter
                     Surface(
-                        onClick = { docFilter = chip },
+                        onClick = { onDocFilterChange(chip) },
                         shape = CircleShape,
                         color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surface,
                         border = BorderStroke(
@@ -452,8 +431,8 @@ fun MediaCategoryListView(
         }
 
         when {
-            isLoading -> LoadingFileManagerState("Scanning ${category.title.lowercase()}…")
-            filteredEntries.isEmpty() -> EmptyFileManagerState(
+            isInitialLoading -> LoadingFileManagerState("Scanning ${category.title.lowercase()}…")
+            entries.itemCount == 0 -> EmptyFileManagerState(
                 icon = emptyIcon,
                 title = if (category == FileManagerCategory.APKS) {
                     if (apkTab == ApkInstallTab.NOT_INSTALLED) "No pending APK installers" else "No installed APKs cached"
@@ -471,7 +450,17 @@ fun MediaCategoryListView(
                 }
             )
             else -> {
-                val listState = rememberLazyListState()
+                val listState = rememberLazyListState(
+                    initialFirstVisibleItemIndex = initialScrollIndex,
+                    initialFirstVisibleItemScrollOffset = initialScrollOffset
+                )
+                LaunchedEffect(listState) {
+                    snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                        .distinctUntilChanged()
+                        .collectLatest { (index, offset) ->
+                            onScrollPositionChanged(index, offset)
+                        }
+                }
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(vertical = 8.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
@@ -480,8 +469,8 @@ fun MediaCategoryListView(
                         .weight(1f)
                         .dragMultiSelectAndCrossAppDrop(
                             listState = listState,
-                            itemCount = filteredEntries.size,
-                            itemPathAt = { idx -> filteredEntries.getOrNull(idx)?.path },
+                            itemCount = entries.itemCount,
+                            itemPathAt = { idx -> entries.peek(idx)?.path },
                             selectedPaths = selectedPaths,
                             allowCrossAppDrop = true,
                             onEnsurePathsSelected = onEnsurePathsSelected,
@@ -489,10 +478,11 @@ fun MediaCategoryListView(
                         )
                 ) {
                     items(
-                        items = filteredEntries,
-                        key = { it.path },
+                        count = entries.itemCount,
+                        key = { idx -> entries.peek(idx)?.path ?: "entry_$idx" },
                         contentType = { "media_entry" }
-                    ) { entry ->
+                    ) { idx ->
+                        val entry = entries[idx] ?: return@items
                         val file = remember(entry.path) { entry.toFile() }
                         val isSelected = selectedPaths.contains(entry.path)
                         val subtitle = buildString {
@@ -523,8 +513,11 @@ fun MediaCategoryListView(
 
                         FileManagerFileRow(
                             file = file,
+                            displayName = entry.name,
+                            isDirectory = false,
                             subtitle = subtitle,
                             contentUri = entry.contentUri,
+                            lastModifiedMs = entry.dateModified,
                             isSelected = isSelected,
                             isSelectionMode = isSelectionMode,
                             canOpenParentFolder = true,
@@ -553,7 +546,7 @@ fun FolderBrowserView(
     currentPath: String,
     rootPath: String,
     title: String,
-    files: List<File>,
+    items: List<FileItem>,
     isLoading: Boolean,
     isMaximized: Boolean,
     onToggleMaximize: (() -> Unit)? = null,
@@ -564,6 +557,7 @@ fun FolderBrowserView(
     isSelectionMode: Boolean,
     onBack: () -> Unit,
     onNavigateFolder: (File) -> Unit,
+    onBreadcrumbClick: (File) -> Unit = onNavigateFolder,
     onSortChange: (FileSortOption) -> Unit,
     onToggleGrid: () -> Unit,
     onToggleHidden: () -> Unit,
@@ -581,33 +575,33 @@ fun FolderBrowserView(
     safItems: List<FileItem> = emptyList(),
     onAuthorizeSaf: (() -> Unit)? = null,
     onOpenSafItem: ((FileItem) -> Unit)? = null,
-    onSafItemProperties: ((FileItem) -> Unit)? = null
+    onSafItemProperties: ((FileItem) -> Unit)? = null,
+    initialScrollIndex: Int = 0,
+    initialScrollOffset: Int = 0,
+    onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> }
 ) {
     val haptic = LocalHapticFeedback.current
     val breadcrumbs = remember(currentPath, rootPath) {
         buildBreadcrumbs(currentPath, rootPath)
     }
-    var folderChildCounts by remember(currentPath, showHiddenFiles) {
-        mutableStateOf<Map<String, Int>>(emptyMap())
-    }
-    LaunchedEffect(files, currentPath, showHiddenFiles) {
-        val dirs = files.filter { it.isDirectory }
-        if (dirs.isEmpty()) {
-            folderChildCounts = emptyMap()
-        } else {
-            folderChildCounts = withContext(Dispatchers.IO) {
-                val out = HashMap<String, Int>(dirs.size)
-                for (dir in dirs) {
-                    ensureActive()
-                    out[dir.absolutePath] = dir.listFiles()?.count { showHiddenFiles || !it.name.startsWith(".") } ?: 0
-                }
-                out
-            }
+    val breadcrumbListState = rememberLazyListState()
+    LaunchedEffect(breadcrumbs.size, currentPath) {
+        if (breadcrumbs.isNotEmpty()) {
+            breadcrumbListState.animateScrollToItem(breadcrumbs.lastIndex)
         }
     }
 
+    var visibleChunkLimit by remember(currentPath, sortOption, showHiddenFiles, items.size) {
+        val minNeeded = (initialScrollIndex + FileSystemBrowser.DEFAULT_CHUNK_SIZE)
+            .coerceAtLeast(FileSystemBrowser.DEFAULT_CHUNK_SIZE)
+        mutableIntStateOf(if (items.isEmpty()) 0 else minNeeded.coerceAtMost(items.size))
+    }
+    val visibleItems = remember(items, visibleChunkLimit) {
+        if (items.size <= visibleChunkLimit) items else items.take(visibleChunkLimit)
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
-        val visibleCount = if (safItems.isNotEmpty()) safItems.size else files.size
+        val visibleCount = if (safItems.isNotEmpty()) safItems.size else items.size
         FileManagerSubHeader(
             title = title,
             subtitle = "$visibleCount ${if (visibleCount == 1) "item" else "items"}",
@@ -617,7 +611,7 @@ fun FolderBrowserView(
             isSelectionMode = isSelectionMode,
             selectedCount = selectedPaths.size,
             onClearSelection = onClearSelection,
-            onSelectAll = { onSelectAll(files) },
+            onSelectAll = { onSelectAll(items.mapNotNull { it.toFileOrNull() ?: File(it.path) }) },
             sortOption = sortOption,
             onSortChange = onSortChange,
             isGridView = isGridView,
@@ -629,8 +623,9 @@ fun FolderBrowserView(
             onRefresh = onRefresh
         )
 
-        // Breadcrumbs bar
+        // Breadcrumbs bar with auto-scroll to active folder
         LazyRow(
+            state = breadcrumbListState,
             contentPadding = PaddingValues(horizontal = if (isMaximized) 14.dp else 4.dp, vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)
@@ -638,7 +633,11 @@ fun FolderBrowserView(
             items(breadcrumbs, key = { it.second.absolutePath }) { (crumbName, crumbFile) ->
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Surface(
-                        onClick = { onNavigateFolder(crumbFile) },
+                        onClick = {
+                            if (crumbFile.absolutePath != currentPath) {
+                                onBreadcrumbClick(crumbFile)
+                            }
+                        },
                         shape = RoundedCornerShape(8.dp),
                         color = if (crumbFile.absolutePath == currentPath) {
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
@@ -671,7 +670,8 @@ fun FolderBrowserView(
         }
 
         when {
-            isLoading -> LoadingFileManagerState("Opening folder…")
+            isLoading && items.isEmpty() && safItems.isEmpty() && !requiresSafAuthorization ->
+                LoadingFileManagerState("Opening folder…")
             requiresSafAuthorization -> Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -721,7 +721,17 @@ fun FolderBrowserView(
                 }
             }
             safItems.isNotEmpty() -> {
-                val listState = rememberLazyListState()
+                val listState = rememberLazyListState(
+                    initialFirstVisibleItemIndex = initialScrollIndex,
+                    initialFirstVisibleItemScrollOffset = initialScrollOffset
+                )
+                LaunchedEffect(listState) {
+                    snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                        .distinctUntilChanged()
+                        .collectLatest { (index, offset) ->
+                            onScrollPositionChanged(index, offset)
+                        }
+                }
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(vertical = 6.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
@@ -765,6 +775,7 @@ fun FolderBrowserView(
                                         path = safItem.path,
                                         extension = safItem.extension,
                                         contentUri = safItem.contentUri,
+                                        lastModifiedMs = safItem.lastModifiedMs,
                                         sizeDp = 38,
                                         cornerRadius = 10.dp
                                     )
@@ -840,14 +851,35 @@ fun FolderBrowserView(
                     }
                 }
             }
-            files.isEmpty() -> EmptyFileManagerState(
+            items.isEmpty() -> EmptyFileManagerState(
                 icon = Icons.Outlined.FolderOpen,
                 title = "Empty folder",
                 subtitle = "No visible files or subfolders in $title."
             )
             isGridView -> {
                 val cols = if (isMaximized) 3 else 2
-                val gridState = rememberLazyGridState()
+                val gridState = rememberLazyGridState(
+                    initialFirstVisibleItemIndex = initialScrollIndex,
+                    initialFirstVisibleItemScrollOffset = initialScrollOffset
+                )
+                LaunchedEffect(gridState, items.size) {
+                    snapshotFlow {
+                        val lastVis = gridState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                        Triple(gridState.firstVisibleItemIndex, gridState.firstVisibleItemScrollOffset, lastVis)
+                    }
+                        .distinctUntilChanged()
+                        .collectLatest { (index, offset, lastVis) ->
+                            onScrollPositionChanged(index, offset)
+                            val nextLimit = FileSystemBrowser.nextVisibleChunkLimit(
+                                totalCount = items.size,
+                                currentLimit = visibleChunkLimit,
+                                lastVisibleIndex = lastVis
+                            )
+                            if (nextLimit > visibleChunkLimit) {
+                                visibleChunkLimit = nextLimit
+                            }
+                        }
+                }
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(cols),
@@ -858,8 +890,8 @@ fun FolderBrowserView(
                         .weight(1f)
                         .dragMultiSelectAndCrossAppDrop(
                             gridState = gridState,
-                            itemCount = files.size,
-                            itemPathAt = { idx -> files.getOrNull(idx)?.absolutePath },
+                            itemCount = visibleItems.size,
+                            itemPathAt = { idx -> visibleItems.getOrNull(idx)?.path },
                             selectedPaths = selectedPaths,
                             allowCrossAppDrop = true,
                             onEnsurePathsSelected = onEnsurePathsSelected,
@@ -867,25 +899,30 @@ fun FolderBrowserView(
                         )
                 ) {
                     items(
-                        items = files,
-                        key = { it.absolutePath },
+                        items = visibleItems,
+                        key = { it.path },
                         contentType = { if (it.isDirectory) "folder_grid" else "file_grid" }
                     ) { item ->
-                        val isSelected = selectedPaths.contains(item.absolutePath)
+                        val file = remember(item.path) { File(item.path) }
+                        val isSelected = selectedPaths.contains(item.path)
                         FileManagerGridCard(
-                            file = item,
-                            folderItemCount = if (item.isDirectory) folderChildCounts[item.absolutePath] else null,
+                            file = file,
+                            displayName = item.name,
+                            isDirectory = item.isDirectory,
+                            extension = item.extension,
+                            sizeBytes = item.sizeBytes,
+                            lastModifiedMs = item.lastModifiedMs,
                             isSelected = isSelected,
                             isSelectionMode = isSelectionMode,
                             onClick = {
-                                if (isSelectionMode) onToggleSelect(item)
-                                else if (item.isDirectory) onNavigateFolder(item)
-                                else onOpenFile(item)
+                                if (isSelectionMode) onToggleSelect(file)
+                                else if (item.isDirectory) onNavigateFolder(file)
+                                else onOpenFile(file)
                             },
                             onLongClick = {
                                 if (!isSelected) {
                                     runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
-                                    onEnsurePathsSelected(listOf(item.absolutePath))
+                                    onEnsurePathsSelected(listOf(item.path))
                                 }
                             }
                         )
@@ -893,7 +930,28 @@ fun FolderBrowserView(
                 }
             }
             else -> {
-                val listState = rememberLazyListState()
+                val listState = rememberLazyListState(
+                    initialFirstVisibleItemIndex = initialScrollIndex,
+                    initialFirstVisibleItemScrollOffset = initialScrollOffset
+                )
+                LaunchedEffect(listState, items.size) {
+                    snapshotFlow {
+                        val lastVis = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                        Triple(listState.firstVisibleItemIndex, listState.firstVisibleItemScrollOffset, lastVis)
+                    }
+                        .distinctUntilChanged()
+                        .collectLatest { (index, offset, lastVis) ->
+                            onScrollPositionChanged(index, offset)
+                            val nextLimit = FileSystemBrowser.nextVisibleChunkLimit(
+                                totalCount = items.size,
+                                currentLimit = visibleChunkLimit,
+                                lastVisibleIndex = lastVis
+                            )
+                            if (nextLimit > visibleChunkLimit) {
+                                visibleChunkLimit = nextLimit
+                            }
+                        }
+                }
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(vertical = 6.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
@@ -902,8 +960,8 @@ fun FolderBrowserView(
                         .weight(1f)
                         .dragMultiSelectAndCrossAppDrop(
                             listState = listState,
-                            itemCount = files.size,
-                            itemPathAt = { idx -> files.getOrNull(idx)?.absolutePath },
+                            itemCount = visibleItems.size,
+                            itemPathAt = { idx -> visibleItems.getOrNull(idx)?.path },
                             selectedPaths = selectedPaths,
                             allowCrossAppDrop = true,
                             onEnsurePathsSelected = onEnsurePathsSelected,
@@ -911,36 +969,36 @@ fun FolderBrowserView(
                         )
                 ) {
                     items(
-                        items = files,
-                        key = { it.absolutePath },
+                        items = visibleItems,
+                        key = { it.path },
                         contentType = { if (it.isDirectory) "folder_row" else "file_row" }
                     ) { item ->
-                        val isSelected = selectedPaths.contains(item.absolutePath)
+                        val file = remember(item.path) { File(item.path) }
+                        val isSelected = selectedPaths.contains(item.path)
                         val subtitle = if (item.isDirectory) {
-                            val children = folderChildCounts[item.absolutePath]
-                            if (children != null) {
-                                "$children ${if (children == 1) "item" else "items"} · ${formatShortDate(item.lastModified())}"
-                            } else {
-                                "Folder · ${formatShortDate(item.lastModified())}"
-                            }
+                            "Folder · ${formatShortDate(item.lastModifiedMs)}"
                         } else {
-                            "${formatFileSize(item.length())} · ${formatShortDate(item.lastModified())}"
+                            "${formatFileSize(item.sizeBytes)} · ${formatShortDate(item.lastModifiedMs)}"
                         }
                         FileManagerFileRow(
-                            file = item,
+                            file = file,
+                            displayName = item.name,
+                            isDirectory = item.isDirectory,
+                            extension = item.extension,
+                            lastModifiedMs = item.lastModifiedMs,
                             subtitle = subtitle,
                             isSelected = isSelected,
                             isSelectionMode = isSelectionMode,
                             onFileAction = onFileAction,
                             onClick = {
-                                if (isSelectionMode) onToggleSelect(item)
-                                else if (item.isDirectory) onNavigateFolder(item)
-                                else onOpenFile(item)
+                                if (isSelectionMode) onToggleSelect(file)
+                                else if (item.isDirectory) onNavigateFolder(file)
+                                else onOpenFile(file)
                             },
                             onLongClick = {
                                 if (!isSelected) {
                                     runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
-                                    onEnsurePathsSelected(listOf(item.absolutePath))
+                                    onEnsurePathsSelected(listOf(item.path))
                                 }
                             }
                         )
@@ -968,7 +1026,10 @@ fun TrashVaultView(
     onEnsurePathsSelected: (List<String>) -> Unit,
     onDragBannerChange: (Int?) -> Unit = {},
     onOpenFile: (File) -> Unit,
-    onFileAction: ((File, BrowserFileAction) -> Unit)? = null
+    onFileAction: ((File, BrowserFileAction) -> Unit)? = null,
+    initialScrollIndex: Int = 0,
+    initialScrollOffset: Int = 0,
+    onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> }
 ) {
     val haptic = LocalHapticFeedback.current
 
@@ -988,14 +1049,24 @@ fun TrashVaultView(
         )
 
         when {
-            isLoading -> LoadingFileManagerState("Loading…")
+            isLoading && files.isEmpty() -> LoadingFileManagerState("Loading…")
             files.isEmpty() -> EmptyFileManagerState(
                 icon = Icons.Outlined.RestoreFromTrash,
                 title = "Trash is empty",
                 subtitle = "Deleted files stay here until you restore or remove them permanently."
             )
             else -> {
-                val listState = rememberLazyListState()
+                val listState = rememberLazyListState(
+                    initialFirstVisibleItemIndex = initialScrollIndex,
+                    initialFirstVisibleItemScrollOffset = initialScrollOffset
+                )
+                LaunchedEffect(listState) {
+                    snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                        .distinctUntilChanged()
+                        .collectLatest { (index, offset) ->
+                            onScrollPositionChanged(index, offset)
+                        }
+                }
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(vertical = 8.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
@@ -1022,6 +1093,7 @@ fun TrashVaultView(
                         FileManagerFileRow(
                             file = item,
                             subtitle = subtitle,
+                            lastModifiedMs = item.lastModified(),
                             isSelected = isSelected,
                             isSelectionMode = isSelectionMode,
                             inTrashOrSafe = true,
@@ -1069,7 +1141,10 @@ fun TagsBrowserView(
     onDragBannerChange: (Int?) -> Unit = {},
     onOpenFolder: (File) -> Unit,
     onOpenFile: (File) -> Unit,
-    onFileAction: ((File, BrowserFileAction) -> Unit)? = null
+    onFileAction: ((File, BrowserFileAction) -> Unit)? = null,
+    initialScrollIndex: Int = 0,
+    initialScrollOffset: Int = 0,
+    onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> }
 ) {
     val haptic = LocalHapticFeedback.current
     var tagToRename by remember { mutableStateOf<FileTag?>(null) }
@@ -1203,14 +1278,24 @@ fun TagsBrowserView(
         }
 
         when {
-            isLoading -> LoadingFileManagerState("Loading tagged files…")
+            isLoading && files.isEmpty() -> LoadingFileManagerState("Loading tagged files…")
             files.isEmpty() -> EmptyFileManagerState(
                 icon = Icons.AutoMirrored.Outlined.Label,
                 title = "No tagged files yet",
                 subtitle = "Long-press any file or folder, then tap Tag in the bottom bar to organize it under Important, Work, Study, or custom tags."
             )
             else -> {
-                val listState = rememberLazyListState()
+                val listState = rememberLazyListState(
+                    initialFirstVisibleItemIndex = initialScrollIndex,
+                    initialFirstVisibleItemScrollOffset = initialScrollOffset
+                )
+                LaunchedEffect(listState) {
+                    snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                        .distinctUntilChanged()
+                        .collectLatest { (index, offset) ->
+                            onScrollPositionChanged(index, offset)
+                        }
+                }
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(vertical = 8.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
@@ -1243,6 +1328,7 @@ fun TagsBrowserView(
                         FileManagerFileRow(
                             file = item,
                             subtitle = subtitle,
+                            lastModifiedMs = item.lastModified(),
                             isSelected = isSelected,
                             isSelectionMode = isSelectionMode,
                             canOpenParentFolder = true,
@@ -1332,7 +1418,10 @@ fun PrivateSafeVaultView(
     onToggleSelect: (VaultEntry) -> Unit,
     onEnsurePathsSelected: (List<String>) -> Unit,
     onOpenEntry: (VaultEntry) -> Unit,
-    onEntryAction: ((VaultEntry, BrowserFileAction) -> Unit)? = null
+    onEntryAction: ((VaultEntry, BrowserFileAction) -> Unit)? = null,
+    initialScrollIndex: Int = 0,
+    initialScrollOffset: Int = 0,
+    onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> }
 ) {
     val haptic = LocalHapticFeedback.current
 
@@ -1458,7 +1547,7 @@ fun PrivateSafeVaultView(
             }
 
             when {
-                isLoading -> LoadingFileManagerState("Decrypting vault index…")
+                isLoading && entries.isEmpty() -> LoadingFileManagerState("Decrypting vault index…")
                 entries.isEmpty() -> Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -1509,7 +1598,17 @@ fun PrivateSafeVaultView(
                     }
                 }
                 else -> {
-                    val listState = rememberLazyListState()
+                    val listState = rememberLazyListState(
+                        initialFirstVisibleItemIndex = initialScrollIndex,
+                        initialFirstVisibleItemScrollOffset = initialScrollOffset
+                    )
+                    LaunchedEffect(listState) {
+                        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                            .distinctUntilChanged()
+                            .collectLatest { (index, offset) ->
+                                onScrollPositionChanged(index, offset)
+                            }
+                    }
                     LazyColumn(
                         state = listState,
                         contentPadding = PaddingValues(vertical = 6.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
@@ -1680,7 +1779,10 @@ fun SearchResultsView(
     onDragBannerChange: (Int?) -> Unit = {},
     onOpenFolder: (File) -> Unit,
     onOpenFile: (File) -> Unit,
-    onFileAction: ((File, BrowserFileAction) -> Unit)? = null
+    onFileAction: ((File, BrowserFileAction) -> Unit)? = null,
+    initialScrollIndex: Int = 0,
+    initialScrollOffset: Int = 0,
+    onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> }
 ) {
     val haptic = LocalHapticFeedback.current
     val hasActiveQueryOrFilter = query.trim().isNotEmpty() || typeFilter != SearchTypeFilter.ALL
@@ -1840,7 +1942,17 @@ fun SearchResultsView(
                 subtitle = "Try another filename, extension like .pdf or .mp4, or switch type filter."
             )
             else -> {
-                val listState = rememberLazyListState()
+                val listState = rememberLazyListState(
+                    initialFirstVisibleItemIndex = initialScrollIndex,
+                    initialFirstVisibleItemScrollOffset = initialScrollOffset
+                )
+                LaunchedEffect(listState) {
+                    snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                        .distinctUntilChanged()
+                        .collectLatest { (index, offset) ->
+                            onScrollPositionChanged(index, offset)
+                        }
+                }
                 LazyColumn(
                     state = listState,
                     contentPadding = PaddingValues(vertical = 8.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
@@ -1867,6 +1979,7 @@ fun SearchResultsView(
                         FileManagerFileRow(
                             file = item,
                             subtitle = subtitle,
+                            lastModifiedMs = item.lastModified(),
                             highlightQuery = query,
                             isSelected = isSelected,
                             isSelectionMode = isSelectionMode,
@@ -2013,6 +2126,10 @@ private fun SearchSuggestionsHub(
 private fun FileManagerFileRow(
     file: File,
     subtitle: String,
+    displayName: String = file.name,
+    isDirectory: Boolean = file.isDirectory,
+    extension: String = file.extension,
+    lastModifiedMs: Long = 0L,
     highlightQuery: String = "",
     contentUri: String? = null,
     isSelected: Boolean,
@@ -2041,7 +2158,7 @@ private fun FileManagerFileRow(
                 .padding(start = 10.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            if (file.isDirectory) {
+            if (isDirectory) {
                 Box(
                     modifier = Modifier
                         .size(38.dp)
@@ -2058,10 +2175,11 @@ private fun FileManagerFileRow(
                 }
             } else {
                 MediaThumbnailOrIcon(
-                    name = file.name,
+                    name = displayName,
                     path = file.absolutePath,
-                    extension = file.extension,
+                    extension = extension,
                     contentUri = contentUri,
+                    lastModifiedMs = lastModifiedMs,
                     sizeDp = 38,
                     cornerRadius = 10.dp
                 )
@@ -2070,7 +2188,7 @@ private fun FileManagerFileRow(
             Spacer(modifier = Modifier.width(10.dp))
 
             Column(modifier = Modifier.weight(1f)) {
-                HighlightedMatchName(name = file.name, query = highlightQuery)
+                HighlightedMatchName(name = displayName, query = highlightQuery)
                 Spacer(modifier = Modifier.height(2.dp))
                 Text(
                     text = subtitle,
@@ -2103,11 +2221,11 @@ private fun FileManagerFileRow(
                         },
                         modifier = Modifier
                             .size(40.dp)
-                            .testTag("fm_row_more_${file.name}")
+                            .testTag("fm_row_more_$displayName")
                     ) {
                         Icon(
                             imageVector = if (onFileAction != null) Icons.Default.MoreVert else Icons.Default.ChevronRight,
-                            contentDescription = "Options for ${file.name}",
+                            contentDescription = "Options for $displayName",
                             tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
                             modifier = Modifier.size(20.dp)
                         )
@@ -2116,7 +2234,7 @@ private fun FileManagerFileRow(
                         FileItemDropdownMenu(
                             expanded = rowMenuExpanded,
                             onDismiss = { rowMenuExpanded = false },
-                            isDirectory = file.isDirectory,
+                            isDirectory = isDirectory,
                             inTrashOrSafe = inTrashOrSafe,
                             canOpenParentFolder = canOpenParentFolder,
                             onAction = { action ->
@@ -2163,7 +2281,11 @@ private fun HighlightedMatchName(name: String, query: String) {
 @Composable
 private fun FileManagerGridCard(
     file: File,
-    folderItemCount: Int? = null,
+    displayName: String = file.name,
+    isDirectory: Boolean = file.isDirectory,
+    extension: String = file.extension,
+    sizeBytes: Long = 0L,
+    lastModifiedMs: Long = 0L,
     isSelected: Boolean,
     isSelectionMode: Boolean,
     onClick: () -> Unit,
@@ -2187,7 +2309,7 @@ private fun FileManagerGridCard(
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Spacer(modifier = Modifier.height(6.dp))
-                if (file.isDirectory) {
+                if (isDirectory) {
                     Icon(
                         imageVector = Icons.Filled.Folder,
                         contentDescription = "Folder",
@@ -2196,16 +2318,17 @@ private fun FileManagerGridCard(
                     )
                 } else {
                     MediaThumbnailOrIcon(
-                        name = file.name,
+                        name = displayName,
                         path = file.absolutePath,
-                        extension = file.extension,
+                        extension = extension,
+                        lastModifiedMs = lastModifiedMs,
                         sizeDp = 42,
                         cornerRadius = 10.dp
                     )
                 }
                 Spacer(modifier = Modifier.height(8.dp))
                 Text(
-                    text = file.name,
+                    text = displayName,
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface,
@@ -2214,11 +2337,7 @@ private fun FileManagerGridCard(
                     textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(2.dp))
-                val metaText = if (file.isDirectory) {
-                    if (folderItemCount != null) "$folderItemCount ${if (folderItemCount == 1) "item" else "items"}" else "Folder"
-                } else {
-                    formatFileSize(file.length())
-                }
+                val metaText = if (isDirectory) "Folder" else formatFileSize(sizeBytes)
                 Text(
                     text = metaText,
                     fontSize = 10.5.sp,

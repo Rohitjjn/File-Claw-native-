@@ -147,7 +147,8 @@ data class PhotoAlbum(
     val coverPath: String,
     val coverUri: String?,
     val count: Int,
-    val latestModified: Long
+    val latestModified: Long,
+    val bucketId: String? = null
 )
 
 data class MediaEntry(
@@ -245,6 +246,7 @@ object FileManagerRouteStackSerializer {
                     appendField(sb, "coverUri", route.album.coverUri ?: "")
                     appendNumberField(sb, "count", route.album.count.toLong())
                     appendNumberField(sb, "latestModified", route.album.latestModified)
+                    appendField(sb, "bucketId", route.album.bucketId ?: "")
                 }
                 is FileManagerRoute.CategoryList -> {
                     appendField(sb, "type", "category_list", first = true)
@@ -289,7 +291,8 @@ object FileManagerRouteStackSerializer {
                                 coverPath = map["coverPath"].orEmpty(),
                                 coverUri = map["coverUri"]?.takeIf { it.isNotBlank() },
                                 count = map["count"]?.toIntOrNull() ?: 0,
-                                latestModified = map["latestModified"]?.toLongOrNull() ?: 0L
+                                latestModified = map["latestModified"]?.toLongOrNull() ?: 0L,
+                                bucketId = map["bucketId"]?.takeIf { it.isNotBlank() }
                             )
                         )
                         "category_list" -> runCatching {
@@ -421,4 +424,46 @@ object FileManagerRouteStackSerializer {
         return list
     }
 }
+
+/**
+ * Resolves the updated [FileManagerRoute] stack when tapping a breadcrumb folder path.
+ * If [targetPath] already exists in [currentStack], pops back to that entry instead of pushing
+ * a duplicate route. Otherwise replaces consecutive trailing FolderBrowser routes starting at
+ * the nearest ancestor (or pushes cleanly onto the stack).
+ */
+fun resolveBreadcrumbPopStack(
+    currentStack: List<FileManagerRoute>,
+    targetPath: String,
+    targetTitle: String
+): List<FileManagerRoute> {
+    val cleanTarget = targetPath.trimEnd('/').ifEmpty { "/" }
+    val existingIndex = currentStack.indexOfLast { route ->
+        route is FileManagerRoute.FolderBrowser &&
+            route.path.trimEnd('/').ifEmpty { "/" } == cleanTarget
+    }
+    if (existingIndex >= 0) {
+        return currentStack.take(existingIndex + 1)
+    }
+
+    val targetRoute = FileManagerRoute.FolderBrowser(
+        path = targetPath,
+        title = targetTitle.ifBlank { File(targetPath).name.ifBlank { "Internal Storage" } }
+    )
+
+    val lastFolderStartIndex = currentStack.indexOfLast { it !is FileManagerRoute.FolderBrowser } + 1
+    if (lastFolderStartIndex < currentStack.size) {
+        val prefix = currentStack.take(lastFolderStartIndex)
+        val folderSegment = currentStack.drop(lastFolderStartIndex)
+        val ancestorIdx = folderSegment.indexOfLast { route ->
+            route is FileManagerRoute.FolderBrowser &&
+                cleanTarget.startsWith(route.path.trimEnd('/') + "/")
+        }
+        if (ancestorIdx >= 0) {
+            return prefix + folderSegment.take(ancestorIdx + 1) + targetRoute
+        }
+        return prefix + targetRoute
+    }
+    return currentStack + targetRoute
+}
+
 

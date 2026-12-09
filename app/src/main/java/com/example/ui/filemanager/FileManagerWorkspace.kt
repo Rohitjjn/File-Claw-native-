@@ -47,9 +47,12 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.Saver
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -71,6 +74,9 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
+import androidx.paging.PagingData
+import androidx.paging.cachedIn
+import androidx.paging.compose.collectAsLazyPagingItems
 import com.example.core.filemanager.FileManagerRepository
 import com.example.core.filemanager.VaultEntry
 import com.example.data.RecentFileEntity
@@ -81,8 +87,49 @@ import com.example.domain.filemanager.StoragePermissionManager
 import com.example.ui.component.FilePropertiesOverlayPanel
 import com.example.ui.component.dismissTextToolbarOnOutsideTap
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import java.io.File
+
+private class RouteScrollCache(
+    val positions: MutableMap<String, Pair<Int, Int>> = HashMap()
+) {
+    fun getIndex(key: String): Int = positions[key]?.first ?: 0
+    fun getOffset(key: String): Int = positions[key]?.second ?: 0
+    fun update(key: String, index: Int, offset: Int) {
+        positions[key] = index to offset
+    }
+
+    companion object {
+        val Saver: Saver<RouteScrollCache, String> = Saver(
+            save = { cache ->
+                val json = JSONObject()
+                cache.positions.forEach { (k, pair) ->
+                    json.put(k, "${pair.first}:${pair.second}")
+                }
+                json.toString()
+            },
+            restore = { raw ->
+                val map = HashMap<String, Pair<Int, Int>>()
+                runCatching {
+                    val json = JSONObject(raw)
+                    val keys = json.keys()
+                    while (keys.hasNext()) {
+                        val k = keys.next()
+                        val parts = json.optString(k).split(':')
+                        if (parts.size == 2) {
+                            val idx = parts[0].toIntOrNull() ?: 0
+                            val off = parts[1].toIntOrNull() ?: 0
+                            map[k] = idx to off
+                        }
+                    }
+                }
+                RouteScrollCache(map)
+            }
+        )
+    }
+}
 
 private data class PendingConflictResolution(
     val operationType: FileOperationType,
@@ -143,12 +190,15 @@ fun FileManagerWorkspace(
     }
     var isLoadingCounts by remember { mutableStateOf(cachedSnapshot == null && engineCategoryStats == null) }
     var refreshTick by remember { mutableIntStateOf(0) }
+    var mutationTick by remember { mutableIntStateOf(0) }
     var forceDashboardRefreshTick by remember { mutableIntStateOf(0) }
     var handledForceTick by remember { mutableIntStateOf(0) }
 
     var sortOption by remember(repository) { mutableStateOf(repository.loadSortOption()) }
     var folderGridView by remember { mutableStateOf(false) }
     var showHiddenFiles by remember { mutableStateOf(false) }
+    var docFilter by rememberSaveable { mutableStateOf("All") }
+    var apkTab by rememberSaveable { mutableStateOf(ApkInstallTab.NOT_INSTALLED) }
 
     // Private Safe PIN lock session state (auto-locks when leaving PrivateSafe)
     var isVaultUnlocked by remember { mutableStateOf(false) }
@@ -171,26 +221,37 @@ fun FileManagerWorkspace(
     var tagTargetFiles by remember { mutableStateOf<List<File>?>(null) }
     var showAddToSafePicker by remember { mutableStateOf(false) }
 
-    // Tags & Sub-screen data caches
+    // Per-route scroll positions (survives Back, breadcrumb pops & rotation without recomposition jank)
+    val scrollCache = rememberSaveable(saver = RouteScrollCache.Saver) { RouteScrollCache() }
+
+    // Bounded cached Paging flows keyed by route + query options
+    val pagingFlowCache = remember {
+        object : LinkedHashMap<String, Flow<PagingData<MediaEntry>>>(8, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Flow<PagingData<MediaEntry>>>?): Boolean {
+                return size > 8
+            }
+        }
+    }
+    val pagingLastMutationTick = remember { HashMap<String, Int>() }
+
+    // Per-route data caches (prevent Back / navigation from clobbering sibling route data)
     var allTags by remember { mutableStateOf(repository.loadTags()) }
     var taggedCount by remember { mutableIntStateOf(repository.countAllTaggedFiles()) }
-    var taggedFiles by remember { mutableStateOf<List<File>>(emptyList()) }
+    val taggedFilesByRoute = remember { mutableStateMapOf<String, List<File>>() }
     var photoAlbums by remember { mutableStateOf<List<PhotoAlbum>>(emptyList()) }
-    var albumPhotos by remember { mutableStateOf<List<MediaEntry>>(emptyList()) }
-    var categoryEntries by remember { mutableStateOf<List<MediaEntry>>(emptyList()) }
-    var folderFiles by remember { mutableStateOf<List<File>>(emptyList()) }
-    var folderListing by remember { mutableStateOf(DirectoryListingResult(emptyList())) }
+    val folderListingByRoute = remember { mutableStateMapOf<String, DirectoryListingResult>() }
     var trashFiles by remember { mutableStateOf<List<File>>(emptyList()) }
     var vaultEntries by remember { mutableStateOf<List<VaultEntry>>(emptyList()) }
     var isSubLoading by remember { mutableStateOf(false) }
 
-    fun triggerDataRefresh(invalidateDashboard: Boolean = true) {
+    fun triggerDataRefresh(invalidateDashboard: Boolean = false) {
         if (invalidateDashboard) {
             repository.invalidateDashboardCache()
             forceDashboardRefreshTick++
         }
         allTags = repository.loadTags()
         taggedCount = repository.countAllTaggedFiles()
+        mutationTick++
         refreshTick++
     }
 
@@ -329,7 +390,10 @@ fun FileManagerWorkspace(
                     hasMediaPermission = repository.hasStorageOrMediaPermission()
                     hasFullFileAccess = repository.hasFullFileAccess()
                     if (isWorkspaceVisible) {
-                        repository.categoryEngine.startObserving { refreshTick++ }
+                        repository.categoryEngine.startObserving {
+                            mutationTick++
+                            refreshTick++
+                        }
                     }
                     refreshTick++
                 }
@@ -340,7 +404,10 @@ fun FileManagerWorkspace(
             }
         }
         if (isWorkspaceVisible && lifecycleOwner.lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) {
-            repository.categoryEngine.startObserving { refreshTick++ }
+            repository.categoryEngine.startObserving {
+                mutationTick++
+                refreshTick++
+            }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
@@ -352,7 +419,7 @@ fun FileManagerWorkspace(
     // Emit instant optimistic/cached stats updates whenever MediaStoreCategoryEngine emits
     LaunchedEffect(engineCategoryStats) {
         val stats = engineCategoryStats ?: return@LaunchedEffect
-        if (stats.totalCategoryCount > 0) {
+        if (stats.updatedAtMs > 0L) {
             categoryCounts = categoryCounts.copy(
                 photos = stats.images.count,
                 videos = stats.videos.count,
@@ -422,42 +489,26 @@ fun FileManagerWorkspace(
         isSearching = false
     }
 
-    // Load data for active sub-route safely with cancellation cleanup
+    // Load cached/live data for active non-paged sub-route safely with cancellation cleanup
     LaunchedEffect(currentRoute, sortOption, showHiddenFiles, isVaultUnlocked, refreshTick) {
         when (val route = currentRoute) {
-            is FileManagerRoute.Dashboard, is FileManagerRoute.SearchResults -> {
+            is FileManagerRoute.Dashboard,
+            is FileManagerRoute.SearchResults,
+            is FileManagerRoute.AlbumPhotos,
+            is FileManagerRoute.CategoryList -> {
                 isSubLoading = false
             }
             is FileManagerRoute.PhotoAlbums -> {
-                isSubLoading = true
+                isSubLoading = photoAlbums.isEmpty()
                 try {
                     photoAlbums = repository.loadPhotoAlbums()
                 } finally {
                     isSubLoading = false
                 }
             }
-            is FileManagerRoute.AlbumPhotos -> {
-                isSubLoading = true
-                try {
-                    albumPhotos = if (route.album.id == "__ALL_PHOTOS__") {
-                        repository.loadAllPhotos()
-                    } else {
-                        repository.loadPhotosInAlbum(route.album)
-                    }
-                } finally {
-                    isSubLoading = false
-                }
-            }
-            is FileManagerRoute.CategoryList -> {
-                isSubLoading = true
-                try {
-                    categoryEntries = repository.loadCategoryEntries(route.category)
-                } finally {
-                    isSubLoading = false
-                }
-            }
             is FileManagerRoute.FolderBrowser -> {
-                isSubLoading = true
+                val routeKey = route.stateKey()
+                isSubLoading = folderListingByRoute[routeKey] == null
                 try {
                     val dir = File(route.path)
                     val isRestricted = StoragePermissionManager.isScopedRestrictedDirectoryPath(route.path)
@@ -467,26 +518,20 @@ fun FileManagerWorkspace(
                                 route.path == repository.resolveBluetoothDir().absolutePath
                             )
                     ) {
-                        folderListing = DirectoryListingResult(emptyList())
-                        folderFiles = emptyList()
+                        folderListingByRoute[routeKey] = DirectoryListingResult(emptyList())
                     } else {
-                        val listing = repository.listDirectoryItems(dir, sortOption, showHiddenFiles)
-                        folderListing = listing
-                        folderFiles = if (listing.activeSafUri != null) {
-                            emptyList()
-                        } else {
-                            listing.items.mapNotNull { it.toFileOrNull() }
-                        }
+                        folderListingByRoute[routeKey] = repository.listDirectoryItems(dir, sortOption, showHiddenFiles)
                     }
                 } finally {
                     isSubLoading = false
                 }
             }
             is FileManagerRoute.Tags -> {
-                isSubLoading = true
+                val routeKey = route.stateKey()
+                isSubLoading = taggedFilesByRoute[routeKey] == null
                 try {
                     allTags = repository.loadTags()
-                    taggedFiles = repository.getFilesForTag(route.selectedTagId, sortOption)
+                    taggedFilesByRoute[routeKey] = repository.getFilesForTag(route.selectedTagId, sortOption)
                     taggedCount = repository.countAllTaggedFiles()
                 } finally {
                     isSubLoading = false
@@ -494,7 +539,7 @@ fun FileManagerWorkspace(
             }
             is FileManagerRoute.PrivateSafe -> {
                 if (isVaultUnlocked) {
-                    isSubLoading = true
+                    isSubLoading = vaultEntries.isEmpty()
                     try {
                         vaultEntries = repository.listVaultEntries(sortOption)
                     } finally {
@@ -506,7 +551,7 @@ fun FileManagerWorkspace(
                 }
             }
             is FileManagerRoute.Trash -> {
-                isSubLoading = true
+                isSubLoading = trashFiles.isEmpty()
                 try {
                     trashFiles = repository.listDirectory(repository.trashDir, sortOption, showHidden = true)
                 } finally {
@@ -515,6 +560,7 @@ fun FileManagerWorkspace(
             }
         }
     }
+
 
     val handleOpenVaultEntry: (VaultEntry) -> Unit = { entry ->
         if (entry.isDirectory) {
@@ -590,7 +636,7 @@ fun FileManagerWorkspace(
                             else -> "${opType.label} complete (${finished.successfulCount} item(s))"
                         }
                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                        triggerDataRefresh(invalidateDashboard = true)
+                        triggerDataRefresh(invalidateDashboard = false)
                     }
                 )
             }
@@ -615,7 +661,7 @@ fun FileManagerWorkspace(
                         res.errors.firstOrNull() ?: "Encryption failed"
                     }
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                    triggerDataRefresh(invalidateDashboard = true)
+                    triggerDataRefresh(invalidateDashboard = false)
                 }
             }
             BrowserFileAction.RESTORE -> {
@@ -627,7 +673,7 @@ fun FileManagerWorkspace(
                         res.errors.firstOrNull() ?: "Restore failed"
                     }
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                    triggerDataRefresh(invalidateDashboard = true)
+                    triggerDataRefresh(invalidateDashboard = false)
                 }
             }
             BrowserFileAction.PROPERTIES -> propertiesEntity = file.toRecentFileEntity()
@@ -647,7 +693,7 @@ fun FileManagerWorkspace(
                         res.errors.firstOrNull() ?: "Restore failed"
                     }
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                    triggerDataRefresh(invalidateDashboard = true)
+                    triggerDataRefresh(invalidateDashboard = false)
                 }
             }
             BrowserFileAction.PROPERTIES -> {
@@ -735,7 +781,8 @@ fun FileManagerWorkspace(
                     }
                 )
         ) {
-            saveableStateHolder.SaveableStateProvider(key = currentRoute.stateKey()) {
+            val routeKey = currentRoute.stateKey()
+            saveableStateHolder.SaveableStateProvider(key = routeKey) {
             when (val route = currentRoute) {
                 is FileManagerRoute.Dashboard -> {
                     val tagSummary = remember(allTags) {
@@ -807,36 +854,94 @@ fun FileManagerWorkspace(
                         },
                         onOpenAlbum = { album ->
                             pushRoute(FileManagerRoute.AlbumPhotos(album))
-                        }
+                        },
+                        initialScrollIndex = scrollCache.getIndex(routeKey),
+                        initialScrollOffset = scrollCache.getOffset(routeKey),
+                        onScrollPositionChanged = { idx, off -> scrollCache.update(routeKey, idx, off) }
                     )
                 }
 
                 is FileManagerRoute.AlbumPhotos -> {
+                    val pagingKey = "${routeKey}|$sortOption"
+                    val albumFlow = remember(pagingKey) {
+                        pagingFlowCache.getOrPut(pagingKey) {
+                            pagingLastMutationTick[pagingKey] = mutationTick
+                            repository.pagedAlbumPhotosFlow(route.album, sortOption).cachedIn(scope)
+                        }
+                    }
+                    val lazyPhotos = albumFlow.collectAsLazyPagingItems()
+                    LaunchedEffect(mutationTick, pagingKey) {
+                        val lastSeen = pagingLastMutationTick[pagingKey] ?: mutationTick
+                        if (mutationTick > lastSeen) {
+                            pagingLastMutationTick[pagingKey] = mutationTick
+                            lazyPhotos.refresh()
+                        }
+                    }
                     AlbumPhotosGridView(
                         title = route.album.name,
-                        photos = albumPhotos,
-                        isLoading = isSubLoading,
+                        photos = lazyPhotos,
+                        totalCount = if (route.album.id == "__ALL_PHOTOS__") categoryCounts.photos else route.album.count,
                         isMaximized = isMaximized,
                         onToggleMaximize = onToggleMaximize,
                         selectedPaths = selectedPaths,
                         isSelectionMode = isSelectionMode,
                         onBack = ::popRoute,
                         onClearSelection = ::clearSelection,
-                        onSelectAll = ::selectAll,
-                        onRefresh = { triggerDataRefresh(invalidateDashboard = true) },
+                        onSelectAllMatching = {
+                            scope.launch {
+                                selectAllPaths(repository.queryMatchingPathsForAlbum(route.album))
+                            }
+                        },
+                        onRefresh = {
+                            pagingLastMutationTick[pagingKey] = mutationTick
+                            lazyPhotos.refresh()
+                            triggerDataRefresh(invalidateDashboard = true)
+                        },
                         onToggleSelect = ::toggleSelect,
                         onEnsurePathsSelected = ::ensurePathsSelected,
                         onDragBannerChange = { activeDragBannerCount = it },
-                        onOpenMedia = handleOpenMedia
+                        onOpenMedia = handleOpenMedia,
+                        initialScrollIndex = scrollCache.getIndex(routeKey),
+                        initialScrollOffset = scrollCache.getOffset(routeKey),
+                        onScrollPositionChanged = { idx, off -> scrollCache.update(routeKey, idx, off) }
                     )
                 }
 
                 is FileManagerRoute.CategoryList -> {
+                    val activeDocFilter = if (route.category == FileManagerCategory.DOCUMENTS) docFilter else "All"
+                    val activeApkTab = if (route.category == FileManagerCategory.APKS) apkTab else null
+                    val pagingKey = "${routeKey}|$sortOption|$activeDocFilter|${activeApkTab?.name.orEmpty()}"
+                    val categoryFlow = remember(pagingKey) {
+                        pagingFlowCache.getOrPut(pagingKey) {
+                            pagingLastMutationTick[pagingKey] = mutationTick
+                            repository.pagedCategoryEntriesFlow(
+                                category = route.category,
+                                sortOption = sortOption,
+                                docFilter = activeDocFilter,
+                                apkTab = activeApkTab
+                            ).cachedIn(scope)
+                        }
+                    }
+                    val lazyEntries = categoryFlow.collectAsLazyPagingItems()
+                    LaunchedEffect(mutationTick, pagingKey) {
+                        val lastSeen = pagingLastMutationTick[pagingKey] ?: mutationTick
+                        if (mutationTick > lastSeen) {
+                            pagingLastMutationTick[pagingKey] = mutationTick
+                            lazyEntries.refresh()
+                        }
+                    }
+                    val expectedTotal = when (route.category) {
+                        FileManagerCategory.PHOTOS -> categoryCounts.photos
+                        FileManagerCategory.VIDEOS -> categoryCounts.videos
+                        FileManagerCategory.AUDIO -> categoryCounts.audio
+                        FileManagerCategory.DOCUMENTS -> categoryCounts.documents
+                        FileManagerCategory.APKS -> categoryCounts.apks
+                        FileManagerCategory.ARCHIVES -> categoryCounts.archives
+                    }
                     if (route.category == FileManagerCategory.VIDEOS) {
                         VideosBrowserView(
-                            videos = categoryEntries,
-                            repository = repository,
-                            isLoading = isSubLoading,
+                            videos = lazyEntries,
+                            totalCount = expectedTotal,
                             isMaximized = isMaximized,
                             sortOption = sortOption,
                             selectedPaths = selectedPaths,
@@ -847,8 +952,16 @@ fun FileManagerWorkspace(
                                 repository.saveSortOption(it)
                             },
                             onClearSelection = ::clearSelection,
-                            onSelectAll = ::selectAll,
-                            onRefresh = { triggerDataRefresh(invalidateDashboard = true) },
+                            onSelectAllMatching = {
+                                scope.launch {
+                                    selectAllPaths(repository.queryMatchingPathsForCategory(FileManagerCategory.VIDEOS))
+                                }
+                            },
+                            onRefresh = {
+                                pagingLastMutationTick[pagingKey] = mutationTick
+                                lazyEntries.refresh()
+                                triggerDataRefresh(invalidateDashboard = true)
+                            },
                             onToggleSelect = ::toggleSelect,
                             onEnsurePathsSelected = ::ensurePathsSelected,
                             onDragBannerChange = { activeDragBannerCount = it },
@@ -859,15 +972,22 @@ fun FileManagerWorkspace(
                                 } else {
                                     handleBrowserFileAction(entry.toFile(), action)
                                 }
-                            }
+                            },
+                            initialScrollIndex = scrollCache.getIndex(routeKey),
+                            initialScrollOffset = scrollCache.getOffset(routeKey),
+                            onScrollPositionChanged = { idx, off -> scrollCache.update(routeKey, idx, off) }
                         )
                     } else {
                         MediaCategoryListView(
                             category = route.category,
-                            entries = categoryEntries,
-                            isLoading = isSubLoading,
+                            entries = lazyEntries,
+                            totalCount = expectedTotal,
                             isMaximized = isMaximized,
                             sortOption = sortOption,
+                            docFilter = docFilter,
+                            onDocFilterChange = { docFilter = it },
+                            apkTab = apkTab,
+                            onApkTabChange = { apkTab = it },
                             selectedPaths = selectedPaths,
                             isSelectionMode = isSelectionMode,
                             onBack = ::popRoute,
@@ -876,8 +996,22 @@ fun FileManagerWorkspace(
                                 repository.saveSortOption(it)
                             },
                             onClearSelection = ::clearSelection,
-                            onSelectAll = ::selectAll,
-                            onRefresh = { triggerDataRefresh(invalidateDashboard = true) },
+                            onSelectAllMatching = {
+                                scope.launch {
+                                    selectAllPaths(
+                                        repository.queryMatchingPathsForCategory(
+                                            category = route.category,
+                                            docFilter = activeDocFilter,
+                                            apkTab = activeApkTab
+                                        )
+                                    )
+                                }
+                            },
+                            onRefresh = {
+                                pagingLastMutationTick[pagingKey] = mutationTick
+                                lazyEntries.refresh()
+                                triggerDataRefresh(invalidateDashboard = true)
+                            },
                             onToggleSelect = ::toggleSelect,
                             onEnsurePathsSelected = ::ensurePathsSelected,
                             onDragBannerChange = { activeDragBannerCount = it },
@@ -888,17 +1022,23 @@ fun FileManagerWorkspace(
                                 } else {
                                     handleBrowserFileAction(entry.toFile(), action)
                                 }
-                            }
+                            },
+                            initialScrollIndex = scrollCache.getIndex(routeKey),
+                            initialScrollOffset = scrollCache.getOffset(routeKey),
+                            onScrollPositionChanged = { idx, off -> scrollCache.update(routeKey, idx, off) }
                         )
                     }
                 }
 
                 is FileManagerRoute.FolderBrowser -> {
+                    val activeListing = folderListingByRoute[routeKey] ?: DirectoryListingResult(emptyList())
+                    val directItems = if (activeListing.activeSafUri != null) emptyList() else activeListing.items
+                    val safItems = if (activeListing.activeSafUri != null) activeListing.items else emptyList()
                     FolderBrowserView(
                         currentPath = route.path,
                         rootPath = repository.rootStorageDir.absolutePath,
                         title = route.title,
-                        files = folderFiles,
+                        items = directItems,
                         isLoading = isSubLoading,
                         isMaximized = isMaximized,
                         sortOption = sortOption,
@@ -908,6 +1048,16 @@ fun FileManagerWorkspace(
                         isSelectionMode = isSelectionMode,
                         onBack = ::popRoute,
                         onNavigateFolder = { dir -> openFolderRoute(dir, dir.name) },
+                        onBreadcrumbClick = { dir ->
+                            clearSelection()
+                            onRouteStackChange(
+                                resolveBreadcrumbPopStack(
+                                    currentStack = routeStack,
+                                    targetPath = dir.absolutePath,
+                                    targetTitle = dir.name
+                                )
+                            )
+                        },
                         onSortChange = {
                             sortOption = it
                             repository.saveSortOption(it)
@@ -924,8 +1074,8 @@ fun FileManagerWorkspace(
                         onDragBannerChange = { activeDragBannerCount = it },
                         onOpenFile = handleOpenFile,
                         onFileAction = handleBrowserFileAction,
-                        requiresSafAuthorization = folderListing.requiresSafAuthorization,
-                        safItems = if (folderListing.activeSafUri != null) folderListing.items else emptyList(),
+                        requiresSafAuthorization = activeListing.requiresSafAuthorization,
+                        safItems = safItems,
                         onAuthorizeSaf = {
                             val rel = StoragePermissionManager.extractRestrictedRelativePath(route.path)
                             safTreeLauncher.launch(repository.permissionManager.buildOpenDocumentTreeIntent(rel))
@@ -956,16 +1106,20 @@ fun FileManagerWorkspace(
                                 lastOpened = item.lastModifiedMs,
                                 sourceUri = item.contentUri
                             )
-                        }
+                        },
+                        initialScrollIndex = scrollCache.getIndex(routeKey),
+                        initialScrollOffset = scrollCache.getOffset(routeKey),
+                        onScrollPositionChanged = { idx, off -> scrollCache.update(routeKey, idx, off) }
                     )
                 }
 
                 is FileManagerRoute.Tags -> {
                     val tagNameMap = remember(allTags) { allTags.associate { it.id to it.name } }
+                    val routeTaggedFiles = taggedFilesByRoute[routeKey].orEmpty()
                     TagsBrowserView(
                         tags = allTags,
                         selectedTagId = route.selectedTagId,
-                        files = taggedFiles,
+                        files = routeTaggedFiles,
                         tagNamesForPath = { path ->
                             repository.getTagsForPath(path).mapNotNull { tagNameMap[it] }
                         },
@@ -999,7 +1153,10 @@ fun FileManagerWorkspace(
                         onDragBannerChange = { activeDragBannerCount = it },
                         onOpenFolder = { dir -> openFolderRoute(dir, dir.name) },
                         onOpenFile = handleOpenFile,
-                        onFileAction = handleBrowserFileAction
+                        onFileAction = handleBrowserFileAction,
+                        initialScrollIndex = scrollCache.getIndex(routeKey),
+                        initialScrollOffset = scrollCache.getOffset(routeKey),
+                        onScrollPositionChanged = { idx, off -> scrollCache.update(routeKey, idx, off) }
                     )
                 }
 
@@ -1032,7 +1189,10 @@ fun FileManagerWorkspace(
                         onToggleSelect = { entry -> toggleSelectPath(entry.vaultFile.absolutePath) },
                         onEnsurePathsSelected = ::ensurePathsSelected,
                         onOpenEntry = handleOpenVaultEntry,
-                        onEntryAction = handleVaultEntryAction
+                        onEntryAction = handleVaultEntryAction,
+                        initialScrollIndex = scrollCache.getIndex(routeKey),
+                        initialScrollOffset = scrollCache.getOffset(routeKey),
+                        onScrollPositionChanged = { idx, off -> scrollCache.update(routeKey, idx, off) }
                     )
                 }
 
@@ -1052,7 +1212,10 @@ fun FileManagerWorkspace(
                         onEnsurePathsSelected = ::ensurePathsSelected,
                         onDragBannerChange = { activeDragBannerCount = it },
                         onOpenFile = handleOpenFile,
-                        onFileAction = handleBrowserFileAction
+                        onFileAction = handleBrowserFileAction,
+                        initialScrollIndex = scrollCache.getIndex(routeKey),
+                        initialScrollOffset = scrollCache.getOffset(routeKey),
+                        onScrollPositionChanged = { idx, off -> scrollCache.update(routeKey, idx, off) }
                     )
                 }
 
@@ -1112,7 +1275,10 @@ fun FileManagerWorkspace(
                             }
                             handleOpenFile(file)
                         },
-                        onFileAction = handleBrowserFileAction
+                        onFileAction = handleBrowserFileAction,
+                        initialScrollIndex = scrollCache.getIndex(routeKey),
+                        initialScrollOffset = scrollCache.getOffset(routeKey),
+                        onScrollPositionChanged = { idx, off -> scrollCache.update(routeKey, idx, off) }
                     )
                 }
             }
@@ -1166,7 +1332,7 @@ fun FileManagerWorkspace(
                         }
                         Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                         clearSelection()
-                        triggerDataRefresh(invalidateDashboard = true)
+                        triggerDataRefresh(invalidateDashboard = false)
                     }
                 },
                 onDelete = {
@@ -1230,7 +1396,7 @@ fun FileManagerWorkspace(
                     repository.createFolder(currentDir, folderName)
                         .onSuccess {
                             Toast.makeText(context, "Created \"$folderName\"", Toast.LENGTH_SHORT).show()
-                            triggerDataRefresh(invalidateDashboard = true)
+                            triggerDataRefresh(invalidateDashboard = false)
                         }
                         .onFailure { err ->
                             Toast.makeText(context, err.message ?: "Could not create folder", Toast.LENGTH_SHORT).show()
@@ -1251,7 +1417,7 @@ fun FileManagerWorkspace(
                         .onSuccess {
                             Toast.makeText(context, "Renamed to $newName", Toast.LENGTH_SHORT).show()
                             clearSelection()
-                            triggerDataRefresh(invalidateDashboard = true)
+                            triggerDataRefresh(invalidateDashboard = false)
                         }
                         .onFailure { err ->
                             Toast.makeText(context, err.message ?: "Rename failed", Toast.LENGTH_SHORT).show()
@@ -1278,7 +1444,7 @@ fun FileManagerWorkspace(
                     }
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     clearSelection()
-                    triggerDataRefresh(invalidateDashboard = true)
+                    triggerDataRefresh(invalidateDashboard = false)
                 }
             },
             onDeletePermanently = {
@@ -1290,7 +1456,7 @@ fun FileManagerWorkspace(
                             .onSuccess {
                                 Toast.makeText(context, "Deleted ${single.name}", Toast.LENGTH_SHORT).show()
                                 clearSelection()
-                                triggerDataRefresh(invalidateDashboard = true)
+                                triggerDataRefresh(invalidateDashboard = false)
                             }
                             .onFailure { err ->
                                 Toast.makeText(context, err.message ?: "Delete failed", Toast.LENGTH_SHORT).show()
@@ -1320,7 +1486,7 @@ fun FileManagerWorkspace(
                     }
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     clearSelection()
-                    triggerDataRefresh(invalidateDashboard = true)
+                    triggerDataRefresh(invalidateDashboard = false)
                 }
             }
         )
@@ -1338,7 +1504,7 @@ fun FileManagerWorkspace(
                         scope.launch {
                             val res = repository.emptyTrash()
                             Toast.makeText(context, "Removed ${res.successfulCount} item(s)", Toast.LENGTH_SHORT).show()
-                            triggerDataRefresh(invalidateDashboard = true)
+                            triggerDataRefresh(invalidateDashboard = false)
                         }
                     },
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828))
@@ -1396,7 +1562,7 @@ fun FileManagerWorkspace(
                             }
                             Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                             clearSelection()
-                            triggerDataRefresh(invalidateDashboard = true)
+                            triggerDataRefresh(invalidateDashboard = false)
                         }
                     }
                 }
@@ -1439,7 +1605,7 @@ fun FileManagerWorkspace(
                     }
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
                     clearSelection()
-                    triggerDataRefresh(invalidateDashboard = true)
+                    triggerDataRefresh(invalidateDashboard = false)
                 }
             },
             onSelectFolder = {
@@ -1477,7 +1643,7 @@ fun FileManagerWorkspace(
                         res.errors.firstOrNull() ?: "Encryption failed"
                     }
                     Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                    triggerDataRefresh(invalidateDashboard = true)
+                    triggerDataRefresh(invalidateDashboard = false)
                 }
             }
         )
