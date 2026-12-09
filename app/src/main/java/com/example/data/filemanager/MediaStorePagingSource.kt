@@ -45,6 +45,11 @@ object MediaStoreQueryBuilder {
         FileSortOption.TYPE -> MediaStore.MediaColumns.MIME_TYPE to true
     }
 
+    fun buildSortColumns(sortColumn: String): List<String> {
+        val idCol = MediaStore.MediaColumns._ID
+        return if (sortColumn == idCol) listOf(idCol) else listOf(sortColumn, idCol)
+    }
+
     fun buildLegacySortOrderWithLimit(
         sortColumn: String,
         ascending: Boolean,
@@ -54,7 +59,9 @@ object MediaStoreQueryBuilder {
         val dir = if (ascending) "ASC" else "DESC"
         val safeLimit = limit.coerceAtLeast(1)
         val safeOffset = offset.coerceAtLeast(0)
-        return "$sortColumn $dir LIMIT $safeLimit OFFSET $safeOffset"
+        val idCol = MediaStore.MediaColumns._ID
+        val sortExpr = if (sortColumn == idCol) "$idCol $dir" else "$sortColumn $dir, $idCol ASC"
+        return "$sortExpr LIMIT $safeLimit OFFSET $safeOffset"
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
@@ -62,7 +69,10 @@ object MediaStoreQueryBuilder {
         return Bundle().apply {
             putInt(ContentResolver.QUERY_ARG_LIMIT, spec.limit.coerceAtLeast(1))
             putInt(ContentResolver.QUERY_ARG_OFFSET, spec.offset.coerceAtLeast(0))
-            putStringArray(ContentResolver.QUERY_ARG_SORT_COLUMNS, arrayOf(spec.sortColumn))
+            putStringArray(
+                ContentResolver.QUERY_ARG_SORT_COLUMNS,
+                buildSortColumns(spec.sortColumn).toTypedArray()
+            )
             putInt(
                 ContentResolver.QUERY_ARG_SORT_DIRECTION,
                 if (spec.ascending) {
@@ -147,6 +157,8 @@ class MediaStoreEntriesPagingSource(
     private val fallbackProvider: (suspend () -> List<MediaEntry>)? = null
 ) : PagingSource<Int, MediaEntry>() {
 
+    private val seenIds: MutableSet<Long> = java.util.Collections.synchronizedSet(HashSet())
+
     override fun getRefreshKey(state: PagingState<Int, MediaEntry>): Int? {
         val anchor = state.anchorPosition ?: return null
         val page = state.closestPageToPosition(anchor)
@@ -158,6 +170,9 @@ class MediaStoreEntriesPagingSource(
         withContext(Dispatchers.IO) {
             runCatching {
                 val offset = (params.key ?: 0).coerceAtLeast(0)
+                if (offset == 0) {
+                    seenIds.clear()
+                }
                 val limit = params.loadSize.coerceIn(30, MediaStoreQueryBuilder.DEFAULT_PAGE_SIZE)
                 val (sortCol, ascending) = MediaStoreQueryBuilder.resolveSortColumnAndDirection(sortOption)
                 val queryConfig = resolveQueryConfig(target)
@@ -171,10 +186,12 @@ class MediaStoreEntriesPagingSource(
                     offset = offset
                 )
 
-                val rawRows = queryPage(queryConfig, spec)
-                if (offset == 0 && rawRows.isEmpty() && fallbackProvider != null) {
+                val rawResult = queryPage(queryConfig, spec)
+                if (offset == 0 && rawResult.cursorRowCount == 0 && fallbackProvider != null) {
                     val fallbackRows = sortFallback(fallbackProvider.invoke(), sortOption)
-                    val processedFallback = postProcessPage(fallbackRows)
+                        .filterNot { isExcludedTrashPath(it.path) }
+                    val dedupedFallback = deduplicateById(fallbackRows, seenIds)
+                    val processedFallback = postProcessPage(dedupedFallback)
                     return@withContext LoadResult.Page(
                         data = processedFallback,
                         prevKey = null,
@@ -182,10 +199,11 @@ class MediaStoreEntriesPagingSource(
                     )
                 }
 
-                val processed = postProcessPage(rawRows)
+                val dedupedRows = deduplicateById(rawResult.entries, seenIds)
+                val processed = postProcessPage(dedupedRows)
                 val nextKey = MediaStoreQueryBuilder.computeNextOffsetKey(
                     offset = offset,
-                    loadedCount = rawRows.size,
+                    loadedCount = rawResult.cursorRowCount,
                     requestedLimit = limit
                 )
                 LoadResult.Page(
@@ -361,8 +379,14 @@ class MediaStoreEntriesPagingSource(
         }
     }
 
-    private fun queryPage(config: QueryConfig, spec: MediaStorePageQuerySpec): List<MediaEntry> {
+    private data class PageQueryResult(
+        val entries: List<MediaEntry>,
+        val cursorRowCount: Int
+    )
+
+    private fun queryPage(config: QueryConfig, spec: MediaStorePageQuerySpec): PageQueryResult {
         val rows = ArrayList<MediaEntry>(spec.limit)
+        var cursorRowCount = 0
         val cursor = if (MediaStoreQueryBuilder.shouldUseApi30QueryBundle(Build.VERSION.SDK_INT)) {
             val bundle = MediaStoreQueryBuilder.buildApi30QueryArgsBundle(spec)
             context.contentResolver.query(config.contentUri, config.projection, bundle, null)
@@ -393,9 +417,10 @@ class MediaStoreEntriesPagingSource(
             val artistCol = if (config.hasArtist) c.getColumnIndex(MediaStore.Audio.AudioColumns.ARTIST) else -1
 
             while (c.moveToNext()) {
+                cursorRowCount++
                 val id = if (idCol >= 0) c.getLong(idCol) else 0L
                 val path = if (dataCol >= 0) c.getString(dataCol) else null
-                if (path.isNullOrBlank()) continue
+                if (path.isNullOrBlank() || isExcludedTrashPath(path)) continue
                 val name = (if (nameCol >= 0) c.getString(nameCol) else null)
                     ?.takeIf { it.isNotBlank() }
                     ?: path.substringAfterLast('/')
@@ -435,7 +460,7 @@ class MediaStoreEntriesPagingSource(
                 )
             }
         }
-        return rows
+        return PageQueryResult(entries = rows, cursorRowCount = cursorRowCount)
     }
 
     private fun sortFallback(entries: List<MediaEntry>, sortOption: FileSortOption): List<MediaEntry> {
@@ -448,6 +473,29 @@ class MediaStoreEntriesPagingSource(
     }
 
     companion object {
+        fun deduplicateById(
+            entries: List<MediaEntry>,
+            seenIds: MutableSet<Long> = HashSet()
+        ): List<MediaEntry> {
+            if (entries.isEmpty()) return entries
+            val deduped = ArrayList<MediaEntry>(entries.size)
+            for (entry in entries) {
+                if (entry.id <= 0L || seenIds.add(entry.id)) {
+                    deduped.add(entry)
+                }
+            }
+            return deduped
+        }
+
+        fun isExcludedTrashPath(path: String?): Boolean {
+            if (path.isNullOrBlank()) return false
+            val normalized = path.replace('\\', '/')
+            return normalized.contains("/.FileClawTrash/", ignoreCase = true) ||
+                normalized.endsWith("/.FileClawTrash", ignoreCase = true) ||
+                normalized.contains("/file_trash/", ignoreCase = true) ||
+                normalized.endsWith("/file_trash", ignoreCase = true)
+        }
+
         val APK_EXTS = setOf("apk", "aab", "apks", "xapk")
         val ARCHIVE_EXTS = setOf("zip", "rar", "7z", "tar", "gz", "bz2", "xz", "cbz", "jar")
         val ARCHIVE_MIME_TYPES = listOf(

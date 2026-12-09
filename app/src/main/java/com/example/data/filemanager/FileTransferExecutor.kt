@@ -32,7 +32,8 @@ object FileTransferExecutor {
         val affectedFiles: List<File>,
         val errors: List<String>,
         val isCancelled: Boolean = false,
-        val scannedPaths: List<String> = emptyList()
+        val scannedPaths: List<String> = emptyList(),
+        val movedPairs: List<Pair<String, String>> = emptyList()
     )
 
     fun executeBatch(
@@ -83,6 +84,7 @@ object FileTransferExecutor {
         var failed = 0
         var wasCancelled = false
         val affected = mutableListOf<File>()
+        val movedPairs = mutableListOf<Pair<String, String>>()
         val errors = mutableListOf<String>()
         val scannedPaths = LinkedHashSet<String>()
 
@@ -314,6 +316,7 @@ object FileTransferExecutor {
 
                         succeeded++
                         affected.add(target)
+                        movedPairs.add(source.absolutePath to target.absolutePath)
                         scannedPaths.addAll(preSourceFilePaths)
                         scannedPaths.addAll(collectIndividualFilePaths(listOf(target)))
                     }
@@ -338,7 +341,8 @@ object FileTransferExecutor {
             affectedFiles = affected,
             errors = errors,
             isCancelled = wasCancelled,
-            scannedPaths = scannedPaths.toList()
+            scannedPaths = scannedPaths.toList(),
+            movedPairs = movedPairs
         )
     }
 

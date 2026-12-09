@@ -19,7 +19,9 @@ class FileSystemBrowser(
     suspend fun listDirectory(
         dir: File,
         sortOption: FileSortOption = FileSortOption.NAME_ASC,
-        showHidden: Boolean = false
+        showHidden: Boolean = false,
+        safVolumeId: String? = null,
+        safVolumeRoot: String? = null
     ): DirectoryListingResult = withContext(Dispatchers.IO) {
         val isRestricted = StoragePermissionManager.isScopedRestrictedDirectoryPath(dir.absolutePath)
 
@@ -41,7 +43,19 @@ class FileSystemBrowser(
             dir.listFiles()
         }
 
-        if (rawFiles == null && isRestricted) {
+        if (rawFiles == null && (isRestricted || !safVolumeId.isNullOrBlank())) {
+            if (!safVolumeId.isNullOrBlank() && !safVolumeRoot.isNullOrBlank()) {
+                val safVolDir = permissionManager.resolveAuthorizedSafVolumeDirectory(dir, safVolumeId, safVolumeRoot)
+                if (safVolDir != null) {
+                    val safItems = permissionManager.listSafDirectory(safVolDir, showHidden)
+                    return@withContext DirectoryListingResult(
+                        items = sortFileItems(safItems, sortOption),
+                        isRestrictedPath = true,
+                        requiresSafAuthorization = false,
+                        activeSafUri = safVolDir.uri.toString()
+                    )
+                }
+            }
             return@withContext DirectoryListingResult(
                 items = emptyList(),
                 isRestrictedPath = true,
@@ -53,6 +67,7 @@ class FileSystemBrowser(
         val items = (rawFiles ?: emptyArray())
             .asSequence()
             .filter { showHidden || !it.name.startsWith(".") }
+            .filterNot { TrashVaultPolicy.isTrashPath(it.absolutePath) }
             .map { file ->
                 val isDir = file.isDirectory
                 FileItem(

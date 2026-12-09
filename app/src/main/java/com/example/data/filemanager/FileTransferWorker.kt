@@ -114,15 +114,28 @@ class FileTransferWorker(
         // Clean up temporary manifest file
         manifestPath?.let { runCatching { File(it).delete() } }
 
+        val isTrashMove = inputData.getBoolean(KEY_IS_TRASH_MOVE, false)
+        if (isTrashMove && summary.movedPairs.isNotEmpty()) {
+            TrashVaultPolicy.recordTrashedItems(applicationContext, summary.movedPairs)
+        }
+
+        val affectedManifestPath = if (summary.affectedFiles.isNotEmpty()) {
+            writeAffectedManifest(summary.affectedFiles.map { it.absolutePath })
+        } else {
+            ""
+        }
+
         // Notify MediaStore for all individual source and destination files
         scanIndividualPaths(summary.scannedPaths)
 
         // Keep MediaStore category cache immediately in sync after background mutations
         val cache = CategoryStatsCache(applicationContext)
-        when (opType) {
-            FileOperationType.DELETE -> cache.adjustForFiles(summary.affectedFiles, isRemoval = true)
-            FileOperationType.COPY -> cache.adjustForFiles(summary.affectedFiles, isRemoval = false)
-            FileOperationType.MOVE -> Unit // Moving existing files preserves category totals; MediaStore generation token reconciles
+        when {
+            opType == FileOperationType.DELETE || isTrashMove -> {
+                cache.adjustForFiles(summary.affectedFiles, isRemoval = true)
+            }
+            opType == FileOperationType.COPY -> cache.adjustForFiles(summary.affectedFiles, isRemoval = false)
+            opType == FileOperationType.MOVE -> Unit // Moving existing files preserves category totals; MediaStore generation token reconciles
         }
 
         val outputData: Data = workDataOf(
@@ -132,7 +145,8 @@ class FileTransferWorker(
             KEY_RESULT_ERROR to summary.errors.firstOrNull().orEmpty(),
             KEY_RESULT_CANCELLED to (summary.isCancelled || isStopped),
             KEY_COPIED_BYTES to lastCopiedBytes,
-            KEY_TOTAL_BYTES to lastTotalBytes
+            KEY_TOTAL_BYTES to lastTotalBytes,
+            KEY_RESULT_AFFECTED_MANIFEST to affectedManifestPath
         )
 
         if (summary.failedCount > 0 && summary.successfulCount == 0 && summary.skippedCount == 0) {
@@ -140,6 +154,17 @@ class FileTransferWorker(
         } else {
             Result.success(outputData)
         }
+    }
+
+    private fun writeAffectedManifest(paths: List<String>): String {
+        return runCatching {
+            val dir = File(applicationContext.cacheDir, "work_manifests").apply { if (!exists()) mkdirs() }
+            val out = File(dir, "affected_${id}.json")
+            val arr = JSONArray()
+            paths.forEach { arr.put(it) }
+            out.writeText(arr.toString())
+            out.absolutePath
+        }.getOrDefault("")
     }
 
     private fun scanIndividualPaths(paths: List<String>) {
@@ -237,6 +262,7 @@ class FileTransferWorker(
         const val KEY_DEST_DIR = "dest_dir"
         const val KEY_CONFLICT_POLICY = "conflict_policy"
         const val KEY_MANIFEST_PATH = "manifest_path"
+        const val KEY_IS_TRASH_MOVE = "is_trash_move"
 
         const val KEY_PROGRESS_COMPLETED = "progress_completed"
         const val KEY_PROGRESS_TOTAL = "progress_total"
@@ -250,5 +276,6 @@ class FileTransferWorker(
         const val KEY_RESULT_FAILED = "result_failed"
         const val KEY_RESULT_ERROR = "result_error"
         const val KEY_RESULT_CANCELLED = "result_cancelled"
+        const val KEY_RESULT_AFFECTED_MANIFEST = "result_affected_manifest"
     }
 }

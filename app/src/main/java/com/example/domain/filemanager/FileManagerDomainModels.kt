@@ -125,7 +125,8 @@ data class FileOperationProgress(
     val successfulCount: Int = 0,
     val skippedCount: Int = 0,
     val failedCount: Int = 0,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val affectedPaths: List<String> = emptyList()
 )
 
 /**

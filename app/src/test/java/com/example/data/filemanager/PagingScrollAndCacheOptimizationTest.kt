@@ -1,10 +1,12 @@
 package com.example.data.filemanager
 
+import com.example.domain.filemanager.BoundedLruCache
 import com.example.domain.filemanager.StorageCategory
 import com.example.ui.filemanager.FileManagerCategory
 import com.example.ui.filemanager.FileManagerRoute
 import com.example.ui.filemanager.FileManagerRouteStackSerializer
 import com.example.ui.filemanager.FileSortOption
+import com.example.ui.filemanager.MediaEntry
 import com.example.ui.filemanager.PhotoAlbum
 import com.example.ui.filemanager.resolveBreadcrumbPopStack
 import com.example.utils.ApkIconModel
@@ -28,9 +30,11 @@ class PagingScrollAndCacheOptimizationTest {
         val (col, asc) = MediaStoreQueryBuilder.resolveSortColumnAndDirection(FileSortOption.DATE_DESC)
         assertFalse(asc)
         assertEquals(
-            "$col DESC LIMIT 120 OFFSET 240",
+            "$col DESC, _id ASC LIMIT 120 OFFSET 240",
             MediaStoreQueryBuilder.buildLegacySortOrderWithLimit(col, asc, limit = 120, offset = 240)
         )
+        assertEquals(listOf(col, "_id"), MediaStoreQueryBuilder.buildSortColumns(col))
+        assertEquals(listOf("_id"), MediaStoreQueryBuilder.buildSortColumns("_id"))
 
         val (sel, args) = MediaStoreQueryBuilder.buildExtensionAndMimeSelection(
             extensions = listOf("pdf", ".epub"),
@@ -172,5 +176,52 @@ class PagingScrollAndCacheOptimizationTest {
             lastModifiedMs = 200L
         )
         assertNotEquals(audioA, audioB)
+    }
+
+    @Test
+    fun mediaStoreEntriesPagingSource_deduplicatesByIdAcrossPages() {
+        fun entry(id: Long, name: String) = MediaEntry(
+            id = id,
+            name = name,
+            path = "/storage/emulated/0/Download/$name",
+            contentUri = if (id > 0L) "content://media/external/file/$id" else null,
+            size = 1024L,
+            dateModified = 1000L
+        )
+        val seenIds = HashSet<Long>()
+        val page1 = MediaStoreEntriesPagingSource.deduplicateById(
+            listOf(entry(10L, "a.jpg"), entry(11L, "b.jpg"), entry(10L, "a-dup.jpg")),
+            seenIds
+        )
+        assertEquals(listOf(10L, 11L), page1.map { it.id })
+
+        val page2 = MediaStoreEntriesPagingSource.deduplicateById(
+            listOf(entry(11L, "b-overlap.jpg"), entry(12L, "c.jpg"), entry(0L, "filesystem-fallback.jpg")),
+            seenIds
+        )
+        assertEquals(listOf(12L, 0L), page2.map { it.id })
+    }
+
+    @Test
+    fun boundedLruCache_evictsLeastRecentlyUsedAndFiresOnEvictOnCapacityAndRemoval() {
+        val evictedKeys = mutableListOf<String>()
+        val cache = BoundedLruCache<String, Int>(maxEntries = 6) { key, _ ->
+            evictedKeys += key
+        }
+        (1..6).forEach { i -> cache.put("route_$i", i) }
+        // Touch route_1 so route_2 becomes the least recently used entry
+        assertEquals(1, cache.get("route_1"))
+
+        // Adding route_7 should evict route_2, not route_1
+        cache.put("route_7", 7)
+        assertEquals(6, cache.size())
+        assertEquals(listOf("route_2"), evictedKeys)
+        assertNull(cache.peek("route_2"))
+        assertEquals(1, cache.peek("route_1"))
+
+        // Explicit removal on route pop also triggers onEvict (e.g. child scope cancellation)
+        cache.remove("route_7")
+        assertEquals(listOf("route_2", "route_7"), evictedKeys)
+        assertEquals(5, cache.size())
     }
 }

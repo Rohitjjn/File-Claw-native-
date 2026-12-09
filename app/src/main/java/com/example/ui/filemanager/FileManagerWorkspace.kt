@@ -1,7 +1,10 @@
 package com.example.ui.filemanager
 
 import android.Manifest
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
@@ -38,6 +41,10 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.SnackbarDuration
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.SnackbarResult
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -51,6 +58,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
@@ -72,6 +80,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.paging.PagingData
@@ -80,17 +89,24 @@ import androidx.paging.compose.collectAsLazyPagingItems
 import com.example.core.filemanager.FileManagerRepository
 import com.example.core.filemanager.VaultEntry
 import com.example.data.RecentFileEntity
+import com.example.data.filemanager.StorageVolumeInfo
+import com.example.domain.filemanager.BoundedLruCache
 import com.example.domain.filemanager.ConflictPolicy
 import com.example.domain.filemanager.DirectoryListingResult
 import com.example.domain.filemanager.FileOperationType
 import com.example.domain.filemanager.StoragePermissionManager
 import com.example.ui.component.FilePropertiesOverlayPanel
 import com.example.ui.component.dismissTextToolbarOnOutsideTap
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 import java.io.File
+import java.util.Collections
 
 private class RouteScrollCache(
     val positions: MutableMap<String, Pair<Int, Int>> = HashMap()
@@ -137,6 +153,70 @@ private data class PendingConflictResolution(
     val destinationDir: File,
     val conflictNames: List<String>
 )
+
+private data class ManagedPagingFlowEntry(
+    val flow: Flow<PagingData<MediaEntry>>,
+    val childScope: CoroutineScope
+)
+
+private class ManagedPagingFlowCache(
+    maxEntries: Int,
+    private val parentScope: CoroutineScope
+) {
+    private val lru = BoundedLruCache<String, ManagedPagingFlowEntry>(maxEntries) { _, evicted ->
+        evicted.childScope.cancel()
+    }
+
+    fun getOrPut(
+        key: String,
+        factory: () -> Flow<PagingData<MediaEntry>>
+    ): Flow<PagingData<MediaEntry>> {
+        return lru.getOrPut(key) {
+            val childScope = CoroutineScope(
+                parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job])
+            )
+            ManagedPagingFlowEntry(
+                flow = factory().cachedIn(childScope),
+                childScope = childScope
+            )
+        }.flow
+    }
+
+    fun removeByRoutePrefix(routeKey: String) {
+        val prefix = "$routeKey|"
+        val matching = lru.keysSnapshot().filter { it == routeKey || it.startsWith(prefix) }
+        matching.forEach { lru.remove(it) }
+    }
+
+    fun clear() {
+        lru.clear()
+    }
+}
+
+private class LruSnapshotStateCache<T>(maxEntries: Int = 6) {
+    private val stateMap = mutableStateMapOf<String, T>()
+    private val lru = BoundedLruCache<String, Unit>(maxEntries) { evictedKey, _ ->
+        stateMap.remove(evictedKey)
+    }
+
+    operator fun get(key: String): T? = stateMap[key]
+
+    fun touch(key: String) {
+        if (stateMap.containsKey(key)) {
+            lru.put(key, Unit)
+        }
+    }
+
+    operator fun set(key: String, value: T) {
+        stateMap[key] = value
+        lru.put(key, Unit)
+    }
+
+    fun remove(key: String) {
+        lru.remove(key)
+        stateMap.remove(key)
+    }
+}
 
 @Composable
 fun FileManagerWorkspace(
@@ -188,11 +268,15 @@ fun FileManagerWorkspace(
             } ?: CategoryCounts()
         )
     }
+    var removableVolumes by remember(repository) { mutableStateOf(repository.getRemovableVolumes()) }
     var isLoadingCounts by remember { mutableStateOf(cachedSnapshot == null && engineCategoryStats == null) }
     var refreshTick by remember { mutableIntStateOf(0) }
     var mutationTick by remember { mutableIntStateOf(0) }
     var forceDashboardRefreshTick by remember { mutableIntStateOf(0) }
     var handledForceTick by remember { mutableIntStateOf(0) }
+
+    val snackbarHostState = remember { SnackbarHostState() }
+    var undoSnackbarJob by remember { mutableStateOf<Job?>(null) }
 
     var sortOption by remember(repository) { mutableStateOf(repository.loadSortOption()) }
     var folderGridView by remember { mutableStateOf(false) }
@@ -224,25 +308,34 @@ fun FileManagerWorkspace(
     // Per-route scroll positions (survives Back, breadcrumb pops & rotation without recomposition jank)
     val scrollCache = rememberSaveable(saver = RouteScrollCache.Saver) { RouteScrollCache() }
 
-    // Bounded cached Paging flows keyed by route + query options
-    val pagingFlowCache = remember {
-        object : LinkedHashMap<String, Flow<PagingData<MediaEntry>>>(8, 0.75f, true) {
-            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Flow<PagingData<MediaEntry>>>?): Boolean {
-                return size > 8
-            }
-        }
-    }
+    // Bounded cached Paging flows keyed by route + query options; evicted flows cancel their own child scopes
+    val pagingFlowCache = remember(scope) { ManagedPagingFlowCache(maxEntries = 8, parentScope = scope) }
     val pagingLastMutationTick = remember { HashMap<String, Int>() }
+    DisposableEffect(pagingFlowCache) {
+        onDispose { pagingFlowCache.clear() }
+    }
 
-    // Per-route data caches (prevent Back / navigation from clobbering sibling route data)
+    // Bounded LRU (max 6) per-route data caches (prevent unbounded retention across navigation)
     var allTags by remember { mutableStateOf(repository.loadTags()) }
     var taggedCount by remember { mutableIntStateOf(repository.countAllTaggedFiles()) }
-    val taggedFilesByRoute = remember { mutableStateMapOf<String, List<File>>() }
+    val taggedFilesByRoute = remember { LruSnapshotStateCache<List<File>>(maxEntries = 6) }
     var photoAlbums by remember { mutableStateOf<List<PhotoAlbum>>(emptyList()) }
-    val folderListingByRoute = remember { mutableStateMapOf<String, DirectoryListingResult>() }
-    var trashFiles by remember { mutableStateOf<List<File>>(emptyList()) }
+    val folderListingByRoute = remember { LruSnapshotStateCache<DirectoryListingResult>(maxEntries = 6) }
+    var trashEntries by remember { mutableStateOf<List<FileManagerRepository.TrashItemEntry>>(emptyList()) }
     var vaultEntries by remember { mutableStateOf<List<VaultEntry>>(emptyList()) }
     var isSubLoading by remember { mutableStateOf(false) }
+
+    fun dropRouteCaches(droppedRoutes: List<FileManagerRoute>) {
+        droppedRoutes.forEach { dropped ->
+            val key = dropped.stateKey()
+            folderListingByRoute.remove(key)
+            taggedFilesByRoute.remove(key)
+            pagingFlowCache.removeByRoutePrefix(key)
+            val prefix = "$key|"
+            pagingLastMutationTick.keys.filter { it == key || it.startsWith(prefix) }
+                .forEach { pagingLastMutationTick.remove(it) }
+        }
+    }
 
     fun triggerDataRefresh(invalidateDashboard: Boolean = false) {
         if (invalidateDashboard) {
@@ -251,6 +344,7 @@ fun FileManagerWorkspace(
         }
         allTags = repository.loadTags()
         taggedCount = repository.countAllTaggedFiles()
+        removableVolumes = repository.getRemovableVolumes()
         mutationTick++
         refreshTick++
     }
@@ -278,6 +372,7 @@ fun FileManagerWorkspace(
             repository.clearVaultTempPreviews()
         }
         if (routeStack.size > 1) {
+            dropRouteCaches(listOf(currentRoute))
             onRouteStackChange(routeStack.dropLast(1))
         }
     }
@@ -389,6 +484,7 @@ fun FileManagerWorkspace(
                 Lifecycle.Event.ON_RESUME -> {
                     hasMediaPermission = repository.hasStorageOrMediaPermission()
                     hasFullFileAccess = repository.hasFullFileAccess()
+                    removableVolumes = repository.getRemovableVolumes()
                     if (isWorkspaceVisible) {
                         repository.categoryEngine.startObserving {
                             mutationTick++
@@ -413,6 +509,51 @@ fun FileManagerWorkspace(
         onDispose {
             repository.categoryEngine.stopObserving()
             lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    // Listen for SD card / USB OTG mount & unmount events only while FileManagerWorkspace is visible
+    val latestRouteStack by rememberUpdatedState(routeStack)
+    val latestOnRouteStackChange by rememberUpdatedState(onRouteStackChange)
+    DisposableEffect(context, isWorkspaceVisible) {
+        if (!isWorkspaceVisible) {
+            onDispose {}
+        } else {
+            val mediaVolumeReceiver = object : BroadcastReceiver() {
+                override fun onReceive(ctx: Context?, intent: Intent?) {
+                    val action = intent?.action ?: return
+                    removableVolumes = repository.getRemovableVolumes()
+                    val internalRootClean = repository.rootStorageDir.absolutePath.trimEnd('/')
+                    val stackSnapshot = latestRouteStack
+                    val unmountedRoutes = stackSnapshot.filterIsInstance<FileManagerRoute.FolderBrowser>().filter { r ->
+                        val clean = r.path.trimEnd('/')
+                        val isInternal = clean == internalRootClean || clean.startsWith("$internalRootClean/")
+                        !isInternal && repository.volumeResolver.findVolumeForPath(r.path) == null
+                    }
+                    if (unmountedRoutes.isNotEmpty()) {
+                        val droppedKeys = unmountedRoutes.map { it.stateKey() }.toSet()
+                        dropRouteCaches(unmountedRoutes)
+                        clearSelection()
+                        val remaining = stackSnapshot.filter { it.stateKey() !in droppedKeys }
+                            .ifEmpty { listOf(FileManagerRoute.Dashboard) }
+                        latestOnRouteStackChange(remaining)
+                        Toast.makeText(context, "External storage disconnected", Toast.LENGTH_SHORT).show()
+                    } else if (action == Intent.ACTION_MEDIA_MOUNTED) {
+                        removableVolumes = repository.getRemovableVolumes()
+                    }
+                    triggerDataRefresh(invalidateDashboard = true)
+                }
+            }
+            val filter = IntentFilter().apply {
+                addAction(Intent.ACTION_MEDIA_MOUNTED)
+                addAction(Intent.ACTION_MEDIA_EJECT)
+                addAction(Intent.ACTION_MEDIA_REMOVED)
+                addDataScheme("file")
+            }
+            ContextCompat.registerReceiver(context, mediaVolumeReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
+            onDispose {
+                runCatching { context.unregisterReceiver(mediaVolumeReceiver) }
+            }
         }
     }
 
@@ -456,6 +597,7 @@ fun FileManagerWorkspace(
                 searchQuery = ""
                 if (currentRoute is FileManagerRoute.SearchResults && routeStack.size > 1) {
                     searchTypeFilter = SearchTypeFilter.ALL
+                    dropRouteCaches(listOf(currentRoute))
                     onRouteStackChange(routeStack.dropLast(1))
                 }
             }
@@ -472,6 +614,7 @@ fun FileManagerWorkspace(
         storageStats = snapshot.storageStats
         storageBreakdown = snapshot.storageBreakdown
         categoryCounts = snapshot.categoryCounts
+        removableVolumes = repository.getRemovableVolumes()
         isLoadingCounts = false
     }
 
@@ -508,11 +651,18 @@ fun FileManagerWorkspace(
             }
             is FileManagerRoute.FolderBrowser -> {
                 val routeKey = route.stateKey()
+                folderListingByRoute.touch(routeKey)
                 isSubLoading = folderListingByRoute[routeKey] == null
                 try {
                     val dir = File(route.path)
+                    val internalClean = repository.rootStorageDir.absolutePath.trimEnd('/')
+                    val cleanRoutePath = route.path.trimEnd('/')
+                    val isInternalPath = cleanRoutePath == internalClean || cleanRoutePath.startsWith("$internalClean/")
                     val isRestricted = StoragePermissionManager.isScopedRestrictedDirectoryPath(route.path)
-                    if (!dir.exists() && !isRestricted && (
+                    val mountedVolume = if (isInternalPath) null else repository.volumeResolver.findVolumeForPath(route.path)
+                    if (!isInternalPath && mountedVolume == null && !isRestricted) {
+                        folderListingByRoute[routeKey] = DirectoryListingResult(emptyList())
+                    } else if (!dir.exists() && !isRestricted && (
                             route.path == repository.resolveWhatsAppDir().absolutePath ||
                                 route.path == repository.resolveDownloadsDir().absolutePath ||
                                 route.path == repository.resolveBluetoothDir().absolutePath
@@ -528,6 +678,7 @@ fun FileManagerWorkspace(
             }
             is FileManagerRoute.Tags -> {
                 val routeKey = route.stateKey()
+                taggedFilesByRoute.touch(routeKey)
                 isSubLoading = taggedFilesByRoute[routeKey] == null
                 try {
                     allTags = repository.loadTags()
@@ -551,9 +702,9 @@ fun FileManagerWorkspace(
                 }
             }
             is FileManagerRoute.Trash -> {
-                isSubLoading = trashFiles.isEmpty()
+                isSubLoading = trashEntries.isEmpty()
                 try {
-                    trashFiles = repository.listDirectory(repository.trashDir, sortOption, showHidden = true)
+                    trashEntries = repository.listTrashEntries(sortOption)
                 } finally {
                     isSubLoading = false
                 }
@@ -824,6 +975,17 @@ fun FileManagerWorkspace(
                         },
                         onOpenInternalStorage = {
                             openFolderRoute(repository.rootStorageDir, "Internal Storage")
+                        },
+                        removableVolumes = removableVolumes,
+                        onOpenVolume = { vol ->
+                            val latestVol = repository.getRemovableVolumes().firstOrNull { it.rootPath == vol.rootPath }
+                            val volDir = File(vol.rootPath)
+                            if (latestVol == null || !latestVol.isMounted || !volDir.exists()) {
+                                removableVolumes = repository.getRemovableVolumes()
+                                Toast.makeText(context, "${vol.label} is not mounted", Toast.LENGTH_SHORT).show()
+                            } else {
+                                openFolderRoute(volDir, vol.label)
+                            }
                         }
                     )
                 }
@@ -866,7 +1028,7 @@ fun FileManagerWorkspace(
                     val albumFlow = remember(pagingKey) {
                         pagingFlowCache.getOrPut(pagingKey) {
                             pagingLastMutationTick[pagingKey] = mutationTick
-                            repository.pagedAlbumPhotosFlow(route.album, sortOption).cachedIn(scope)
+                            repository.pagedAlbumPhotosFlow(route.album, sortOption)
                         }
                     }
                     val lazyPhotos = albumFlow.collectAsLazyPagingItems()
@@ -919,7 +1081,7 @@ fun FileManagerWorkspace(
                                 sortOption = sortOption,
                                 docFilter = activeDocFilter,
                                 apkTab = activeApkTab
-                            ).cachedIn(scope)
+                            )
                         }
                     }
                     val lazyEntries = categoryFlow.collectAsLazyPagingItems()
@@ -1034,9 +1196,15 @@ fun FileManagerWorkspace(
                     val activeListing = folderListingByRoute[routeKey] ?: DirectoryListingResult(emptyList())
                     val directItems = if (activeListing.activeSafUri != null) emptyList() else activeListing.items
                     val safItems = if (activeListing.activeSafUri != null) activeListing.items else emptyList()
+                    val activeVolume = remember(route.path, removableVolumes) {
+                        repository.volumeResolver.findVolumeForPath(route.path)
+                    }
+                    val browserRootPath = activeVolume?.rootPath ?: repository.rootStorageDir.absolutePath
+                    val browserRootLabel = activeVolume?.label ?: "Internal Storage"
                     FolderBrowserView(
                         currentPath = route.path,
-                        rootPath = repository.rootStorageDir.absolutePath,
+                        rootPath = browserRootPath,
+                        rootLabel = browserRootLabel,
                         title = route.title,
                         items = directItems,
                         isLoading = isSubLoading,
@@ -1050,13 +1218,14 @@ fun FileManagerWorkspace(
                         onNavigateFolder = { dir -> openFolderRoute(dir, dir.name) },
                         onBreadcrumbClick = { dir ->
                             clearSelection()
-                            onRouteStackChange(
-                                resolveBreadcrumbPopStack(
-                                    currentStack = routeStack,
-                                    targetPath = dir.absolutePath,
-                                    targetTitle = dir.name
-                                )
+                            val nextStack = resolveBreadcrumbPopStack(
+                                currentStack = routeStack,
+                                targetPath = dir.absolutePath,
+                                targetTitle = dir.name
                             )
+                            val nextKeys = nextStack.map { it.stateKey() }.toSet()
+                            dropRouteCaches(routeStack.filter { it.stateKey() !in nextKeys })
+                            onRouteStackChange(nextStack)
                         },
                         onSortChange = {
                             sortOption = it
@@ -1078,7 +1247,12 @@ fun FileManagerWorkspace(
                         safItems = safItems,
                         onAuthorizeSaf = {
                             val rel = StoragePermissionManager.extractRestrictedRelativePath(route.path)
-                            safTreeLauncher.launch(repository.permissionManager.buildOpenDocumentTreeIntent(rel))
+                            val intent = if (rel != null) {
+                                repository.permissionManager.buildOpenDocumentTreeIntent(rel)
+                            } else {
+                                repository.permissionManager.buildOpenVolumeTreeIntent(activeVolume?.uuid ?: activeVolume?.id)
+                            }
+                            safTreeLauncher.launch(intent)
                         },
                         onOpenSafItem = { item ->
                             if (item.isDirectory) {
@@ -1129,6 +1303,7 @@ fun FileManagerWorkspace(
                         selectedPaths = selectedPaths,
                         isSelectionMode = isSelectionMode,
                         onSelectTag = { nextTagId ->
+                            dropRouteCaches(listOf(route))
                             val updatedStack = routeStack.dropLast(1) + FileManagerRoute.Tags(nextTagId)
                             onRouteStackChange(updatedStack)
                         },
@@ -1197,8 +1372,13 @@ fun FileManagerWorkspace(
                 }
 
                 is FileManagerRoute.Trash -> {
+                    val trashFiles = remember(trashEntries) { trashEntries.map { it.file } }
+                    val trashedAtByPath = remember(trashEntries) {
+                        trashEntries.associate { it.file.absolutePath to it.trashedAtMs }
+                    }
                     TrashVaultView(
                         files = trashFiles,
+                        trashedAtByPath = trashedAtByPath,
                         isLoading = isSubLoading,
                         isMaximized = isMaximized,
                         selectedPaths = selectedPaths,
@@ -1364,6 +1544,16 @@ fun FileManagerWorkspace(
             )
         }
 
+        SnackbarHost(
+            hostState = snackbarHostState,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .padding(
+                    horizontal = 16.dp,
+                    vertical = if (isSelectionMode || activeOperationProgress != null) 80.dp else 16.dp
+                )
+        )
+
         propertiesEntity?.let { entity ->
             FilePropertiesOverlayPanel(
                 fileEntity = entity,
@@ -1371,6 +1561,30 @@ fun FileManagerWorkspace(
                 applyNavigationBarsPadding = isMaximized,
                 modifier = Modifier.align(Alignment.BottomCenter)
             )
+        }
+    }
+
+    val showTrashUndoSnackbar: (List<File>) -> Unit = { trashedItems ->
+        if (trashedItems.isNotEmpty()) {
+            undoSnackbarJob?.cancel()
+            snackbarHostState.currentSnackbarData?.dismiss()
+            undoSnackbarJob = scope.launch {
+                val res = snackbarHostState.showSnackbar(
+                    message = "Moved ${trashedItems.size} item(s) to Trash",
+                    actionLabel = "UNDO",
+                    duration = SnackbarDuration.Long
+                )
+                if (res == SnackbarResult.ActionPerformed) {
+                    val restored = repository.restoreFromTrash(trashedItems)
+                    val msg = if (restored.successfulCount > 0) {
+                        "Restored ${restored.successfulCount} item(s)"
+                    } else {
+                        restored.errors.firstOrNull() ?: "Restore failed"
+                    }
+                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    triggerDataRefresh(invalidateDashboard = false)
+                }
+            }
         }
     }
 
@@ -1436,15 +1650,45 @@ fun FileManagerWorkspace(
             onMoveToTrash = {
                 pendingDeleteTargets = null
                 scope.launch {
-                    val res = repository.moveToTrash(targets)
-                    val msg = if (res.successfulCount > 0) {
-                        "Moved ${res.successfulCount} item(s) to Trash"
-                    } else {
-                        res.errors.firstOrNull() ?: "Move to Trash failed"
-                    }
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                    val outcome = repository.moveToTrashWithPlan(targets)
+                    val movedImmediately = outcome.immediateResult.affectedFiles
+                    val undoBatch = Collections.synchronizedList(mutableListOf<File>())
+                    undoBatch.addAll(movedImmediately)
                     clearSelection()
                     triggerDataRefresh(invalidateDashboard = false)
+                    if (movedImmediately.isNotEmpty()) {
+                        showTrashUndoSnackbar(synchronized(undoBatch) { undoBatch.toList() })
+                    } else if (outcome.fallbackGroups.isEmpty()) {
+                        Toast.makeText(
+                            context,
+                            outcome.immediateResult.errors.firstOrNull() ?: "Move to Trash failed",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                    outcome.fallbackGroups.forEach { (destTrashDir, fallbackSources) ->
+                        repository.operationRepository.enqueueBatchOperation(
+                            type = FileOperationType.MOVE,
+                            sources = fallbackSources,
+                            destinationDir = destTrashDir,
+                            conflictPolicy = ConflictPolicy.KEEP_BOTH,
+                            isTrashMove = true,
+                            onCompleted = { finished ->
+                                val movedNow = finished.affectedPaths.map(::File).filter { it.exists() }
+                                if (movedNow.isNotEmpty()) {
+                                    undoBatch.addAll(movedNow)
+                                    showTrashUndoSnackbar(synchronized(undoBatch) { undoBatch.toList() })
+                                } else if (finished.failedCount > 0 || finished.isCancelled) {
+                                    val msg = if (finished.isCancelled) {
+                                        "Move to Trash cancelled"
+                                    } else {
+                                        "Move to Trash failed (${finished.failedCount})"
+                                    }
+                                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                                }
+                                triggerDataRefresh(invalidateDashboard = false)
+                            }
+                        )
+                    }
                 }
             },
             onDeletePermanently = {

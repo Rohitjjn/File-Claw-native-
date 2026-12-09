@@ -32,6 +32,8 @@ import com.example.data.filemanager.MediaStoreCategoryEngine
 import com.example.data.filemanager.MediaStoreEntriesPagingSource
 import com.example.data.filemanager.MediaStorePagingTarget
 import com.example.data.filemanager.MediaStoreQueryBuilder
+import com.example.data.filemanager.StorageVolumeResolver
+import com.example.data.filemanager.TrashVaultPolicy
 import com.example.domain.filemanager.DirectoryListingResult
 import com.example.domain.filemanager.FileItem
 import com.example.domain.filemanager.StoragePermissionManager
@@ -64,6 +66,11 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class FileManagerRepository(private val context: Context) {
 
+    data class CachedApkMeta(
+        val packageName: String,
+        val versionName: String
+    )
+
     private data class ApkInspectMeta(
         val packageName: String,
         val versionName: String,
@@ -71,23 +78,41 @@ class FileManagerRepository(private val context: Context) {
         val lastModified: Long
     )
 
-    private val metaPrefs = context.getSharedPreferences("file_manager_meta", Context.MODE_PRIVATE)
+    data class TrashItemEntry(
+        val file: File,
+        val originalPath: String,
+        val trashedAtMs: Long
+    )
+
+    data class MoveToTrashOutcome(
+        val immediateResult: BatchFileOperations.BatchOperationResult,
+        val fallbackGroups: Map<File, List<File>> = emptyMap()
+    )
+
+    private val metaPrefs = context.getSharedPreferences(TrashVaultPolicy.META_PREFS_NAME, Context.MODE_PRIVATE)
     val vaultAuthManager = VaultAuthManager(context)
     val vaultCrypto = PrivateVaultCrypto(context)
     val permissionManager = StoragePermissionManager(context)
+    val volumeResolver = StorageVolumeResolver(context)
     val statsCache = CategoryStatsCache(context)
     val categoryEngine = MediaStoreCategoryEngine(context, statsCache)
     val fileBrowser = FileSystemBrowser(permissionManager)
     val operationRepository = FileOperationRepository(context, categoryEngine)
     private val categoryMemoryCache = ConcurrentHashMap<FileManagerCategory, List<MediaEntry>>()
-    private val apkMetaCache = ConcurrentHashMap<String, ApkInspectMeta>()
+    private val apkCacheLock = Any()
+    private val persistedApkCache: LinkedHashMap<String, CachedApkMeta> by lazy {
+        decodeApkMetaCacheJson(metaPrefs.getString(KEY_APK_META_CACHE, null))
+    }
+    @Volatile private var apkCacheDirty = false
     @Volatile private var cachedInstalledPackages: Pair<Long, Set<String>>? = null
 
     val rootStorageDir: File
         get() = Environment.getExternalStorageDirectory()
 
     val trashDir: File
-        get() = File(context.filesDir, "file_trash").apply { if (!exists()) mkdirs() }
+        get() = File(context.filesDir, TrashVaultPolicy.LEGACY_TRASH_DIR_NAME).apply {
+            StorageVolumeResolver.ensureHiddenTrashDirectory(this)
+        }
 
     val privateSafeDir: File
         get() = File(context.filesDir, "private_safe").apply { if (!exists()) mkdirs() }
@@ -99,6 +124,12 @@ class FileManagerRepository(private val context: Context) {
 
     fun hasFullFileAccess(): Boolean = permissionManager.isFullStorageAccessGranted()
 
+    fun getMountedVolumes(): List<com.example.data.filemanager.StorageVolumeInfo> =
+        volumeResolver.getMountedVolumes()
+
+    fun getRemovableVolumes(): List<com.example.data.filemanager.StorageVolumeInfo> =
+        volumeResolver.getRemovableVolumes()
+
     fun getCachedDashboardSnapshot(): DashboardSnapshot? {
         return DashboardSnapshot.fromJsonString(metaPrefs.getString(KEY_DASHBOARD_SNAPSHOT, null))
     }
@@ -107,6 +138,7 @@ class FileManagerRepository(private val context: Context) {
         metaPrefs.edit().putBoolean(KEY_DASHBOARD_DIRTY, true).apply()
         statsCache.markDirty()
         categoryMemoryCache.clear()
+        cachedInstalledPackages = null
     }
 
     fun loadSortOption(): FileSortOption {
@@ -428,15 +460,13 @@ class FileManagerRepository(private val context: Context) {
             return@withContext rawPaths
         }
         val installedSet = getInstalledPackageNamesCached()
-        rawPaths.filter { path ->
-            val cached = apkMetaCache[path]
-            val isInstalled = if (cached != null) {
-                cached.isInstalled
-            } else {
-                inspectSingleApk(path, 0L, installedSet).isInstalled
-            }
+        val filtered = rawPaths.filter { path ->
+            val f = File(path)
+            val isInstalled = inspectSingleApk(path, f.length(), f.lastModified(), installedSet).isInstalled
             if (apkTab == ApkInstallTab.INSTALLED) isInstalled else !isInstalled
         }
+        flushApkCacheIfDirty()
+        return@withContext filtered
     }
 
     private fun queryPathsFromMediaStore(
@@ -452,7 +482,9 @@ class FileManagerRepository(private val context: Context) {
                 if (dataCol < 0) return@use
                 while (c.moveToNext()) {
                     val p = c.getString(dataCol)
-                    if (!p.isNullOrBlank()) paths.add(p)
+                    if (!p.isNullOrBlank() && !com.example.data.filemanager.TrashVaultPolicy.isTrashPath(p)) {
+                        paths.add(p)
+                    }
                 }
             }
         }
@@ -498,7 +530,7 @@ class FileManagerRepository(private val context: Context) {
                 while (c.moveToNext()) {
                     val id = if (idCol >= 0) c.getLong(idCol) else 0L
                     val path = if (dataCol >= 0) c.getString(dataCol) else null
-                    if (path.isNullOrBlank()) continue
+                    if (path.isNullOrBlank() || com.example.data.filemanager.TrashVaultPolicy.isTrashPath(path)) continue
                     val folderPath = path.substringBeforeLast('/', "")
                     val rawBucketId = if (bucketIdCol >= 0) c.getString(bucketIdCol) else null
                     val key = rawBucketId?.takeIf { it.isNotBlank() }
@@ -649,7 +681,12 @@ class FileManagerRepository(private val context: Context) {
         dir: File,
         sort: FileSortOption,
         showHidden: Boolean = false
-    ): DirectoryListingResult = fileBrowser.listDirectory(dir, sort, showHidden)
+    ): DirectoryListingResult {
+        val vol = volumeResolver.findVolumeForPath(dir.absolutePath)
+        val safVolId = if (vol != null && vol.isRemovable) vol.id else null
+        val safVolRoot = if (vol != null && vol.isRemovable) vol.rootPath else null
+        return fileBrowser.listDirectory(dir, sort, showHidden, safVolId, safVolRoot)
+    }
 
     suspend fun prepareSafPreviewEntity(item: FileItem): Result<RecentFileEntity> =
         withContext(Dispatchers.IO) {
@@ -735,7 +772,10 @@ class FileManagerRepository(private val context: Context) {
 
         fun isProtectedInternal(f: File): Boolean {
             val c = runCatching { f.canonicalPath }.getOrElse { f.absolutePath }
-            return c.startsWith(privateCanonical) || c.startsWith(trashCanonical) || c.startsWith(previewTmpCanonical)
+            return c.startsWith(privateCanonical) ||
+                c.startsWith(trashCanonical) ||
+                c.startsWith(previewTmpCanonical) ||
+                com.example.data.filemanager.TrashVaultPolicy.isTrashPath(c)
         }
 
         val matches = LinkedHashMap<String, File>()
@@ -773,11 +813,13 @@ class FileManagerRepository(private val context: Context) {
             }
         }
 
-        // Supplement with direct filesystem walk
-        val scanRoots = listOfNotNull(
-            rootStorageDir.takeIf { it.exists() },
-            context.filesDir
-        )
+        // Supplement with direct filesystem walk across all mounted storage volumes
+        val scanRoots = (
+            volumeResolver.getMountedVolumes().map { File(it.rootPath) } +
+                listOfNotNull(rootStorageDir.takeIf { it.exists() }, context.filesDir)
+            )
+            .filter { it.exists() && it.isDirectory }
+            .distinctBy { rootDir -> runCatching { rootDir.canonicalPath }.getOrElse { rootDir.absolutePath } }
         for (root in scanRoots) {
             coroutineContext.ensureActive()
             if (matches.size >= 400) break
@@ -1166,25 +1208,125 @@ class FileManagerRepository(private val context: Context) {
         }
 
     suspend fun moveToTrash(files: List<File>): BatchFileOperations.BatchOperationResult =
+        moveToTrashWithPlan(files).immediateResult
+
+    /**
+     * Performs instant same-volume rename into each file's volume `.FileClawTrash` (with `.nomedia`).
+     * Any items whose rename fails (e.g. cross-volume or restricted paths) are returned in
+     * [MoveToTrashOutcome.fallbackGroups] for execution via [FileOperationRepository].
+     */
+    suspend fun moveToTrashWithPlan(files: List<File>): MoveToTrashOutcome =
         withContext(Dispatchers.IO) {
-            val origins = files.associateBy { it.name }
-            val preFileEntries = files.filter { it.isFile }.map { it.extension.lowercase() to it.length().coerceAtLeast(0L) }
-            val oldPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(files)
-            val result = BatchFileOperations.moveToTrash(files, trashDir)
-            result.affectedFiles.forEach { trashedFile ->
-                val original = origins[trashedFile.name]?.absolutePath
-                recordOriginMetadata(KEY_TRASH_MAP, trashedFile.absolutePath, original)
+            if (files.isEmpty()) {
+                return@withContext MoveToTrashOutcome(
+                    immediateResult = BatchFileOperations.BatchOperationResult(
+                        BatchFileOperations.BatchAction.TRASH,
+                        0, 0, 0, emptyList(), emptyList()
+                    ),
+                    fallbackGroups = emptyMap()
+                )
             }
-            if (result.successfulCount > 0) {
+            val nowMs = System.currentTimeMillis()
+            val trashedFiles = mutableListOf<File>()
+            val movedPairs = mutableListOf<Pair<String, String>>()
+            val fallbackGroups = LinkedHashMap<File, MutableList<File>>()
+            val errors = mutableListOf<String>()
+            val scannedSourcePaths = LinkedHashSet<String>()
+            val preFileEntries = mutableListOf<Pair<String, Long>>()
+
+            for (source in files) {
+                if (!source.exists()) {
+                    errors.add("${source.name}: File does not exist")
+                    continue
+                }
+                val targetTrashDir = volumeResolver.resolveTrashDirForFile(source, trashDir)
+                if (PathGuard.isInside(source, targetTrashDir) ||
+                    com.example.data.filemanager.TrashVaultPolicy.isTrashPath(source.absolutePath)
+                ) {
+                    errors.add("${source.name}: Already in Trash")
+                    continue
+                }
+
+                val prePaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(listOf(source))
+                val renameResult = BatchFileOperations.moveToTrash(listOf(source), targetTrashDir)
+                val destFile = renameResult.affectedFiles.firstOrNull()
+                if (destFile != null && renameResult.successfulCount > 0) {
+                    trashedFiles.add(destFile)
+                    movedPairs.add(source.absolutePath to destFile.absolutePath)
+                    scannedSourcePaths.addAll(prePaths)
+                    if (destFile.isFile) {
+                        preFileEntries.add(destFile.extension.lowercase() to destFile.length().coerceAtLeast(0L))
+                    }
+                } else {
+                    fallbackGroups.getOrPut(targetTrashDir) { mutableListOf() }.add(source)
+                }
+            }
+
+            if (movedPairs.isNotEmpty()) {
+                val originMap = loadTrashOriginMap()
+                movedPairs.forEach { (orig, trashedPath) ->
+                    originMap[trashedPath] = com.example.data.filemanager.TrashOriginRecord(
+                        originalPath = orig,
+                        trashedAtMs = nowMs
+                    )
+                }
+                saveTrashOriginMap(originMap)
+            }
+
+            if (trashedFiles.isNotEmpty()) {
                 preFileEntries.forEach { (ext, size) ->
                     CategoryStatsCache.classifyExtension(ext)?.let { cat ->
                         categoryEngine.applyOptimisticDelta(cat, -1, -size)
                     }
                 }
+                val destPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(trashedFiles)
+                scanMediaPaths((scannedSourcePaths + destPaths).distinct())
             }
-            val destPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(result.affectedFiles)
-            scanMediaPaths((oldPaths + destPaths).distinct())
-            result
+
+            val immediateResult = BatchFileOperations.BatchOperationResult(
+                action = BatchFileOperations.BatchAction.TRASH,
+                totalCount = files.size,
+                successfulCount = trashedFiles.size,
+                failedCount = errors.size,
+                errors = errors,
+                affectedFiles = trashedFiles
+            )
+            MoveToTrashOutcome(
+                immediateResult = immediateResult,
+                fallbackGroups = fallbackGroups
+            )
+        }
+
+    suspend fun listTrashEntries(sort: FileSortOption = FileSortOption.DATE_DESC): List<TrashItemEntry> =
+        withContext(Dispatchers.IO) {
+            val nowMs = System.currentTimeMillis()
+            val originMap = loadTrashOriginMap()
+            val dirs = volumeResolver.getAllVolumeTrashDirectories(trashDir)
+            val rawFiles = mutableListOf<File>()
+            val seenPaths = HashSet<String>()
+            for (dir in dirs) {
+                if (!dir.exists() || !dir.isDirectory) continue
+                dir.listFiles()?.forEach { f ->
+                    if (f.name == ".nomedia") return@forEach
+                    val canon = runCatching { f.canonicalPath }.getOrElse { f.absolutePath }
+                    if (seenPaths.add(canon)) {
+                        rawFiles.add(f)
+                    }
+                }
+            }
+            val sortedFiles = sortFileList(rawFiles, sort)
+            sortedFiles.map { f ->
+                val rec = originMap[f.absolutePath]
+                TrashItemEntry(
+                    file = f,
+                    originalPath = rec?.originalPath.orEmpty(),
+                    trashedAtMs = com.example.data.filemanager.TrashVaultPolicy.effectiveTrashedAtMs(
+                        record = rec,
+                        fileLastModifiedMs = f.lastModified(),
+                        fallbackNowMs = nowMs
+                    )
+                )
+            }
         }
 
     suspend fun restoreFromTrash(files: List<File>): BatchFileOperations.BatchOperationResult =
@@ -1198,7 +1340,10 @@ class FileManagerRepository(private val context: Context) {
         }
 
     suspend fun emptyTrash(): BatchFileOperations.BatchOperationResult = withContext(Dispatchers.IO) {
-        val items = trashDir.listFiles()?.toList().orEmpty()
+        val dirs = volumeResolver.getAllVolumeTrashDirectories(trashDir)
+        val items = dirs.flatMap { dir ->
+            dir.listFiles()?.filter { it.name != ".nomedia" }.orEmpty()
+        }
         val oldPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(items)
         val result = BatchFileOperations.deleteFiles(items)
         clearMetadata(KEY_TRASH_MAP)
@@ -1208,14 +1353,20 @@ class FileManagerRepository(private val context: Context) {
 
     suspend fun deletePermanently(files: List<File>): BatchFileOperations.BatchOperationResult =
         withContext(Dispatchers.IO) {
-            val trashPrefix = trashDir.absolutePath
-            val externalFiles = files.filter { it.isFile && !it.absolutePath.startsWith(trashPrefix) }
+            val externalFiles = files.filter {
+                it.isFile && !com.example.data.filemanager.TrashVaultPolicy.isTrashPath(it.absolutePath)
+            }
             val preDeltas = externalFiles.map { it.extension.lowercase() to it.length().coerceAtLeast(0L) }
             val paths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(files)
             val result = BatchFileOperations.deleteFiles(files)
-            result.affectedFiles.forEach {
-                removeOriginMetadata(KEY_TRASH_MAP, it.absolutePath)
-                removeOriginMetadata(KEY_SAFE_MAP, it.absolutePath)
+            if (result.affectedFiles.isNotEmpty()) {
+                val trashMap = loadTrashOriginMap()
+                var trashChanged = false
+                result.affectedFiles.forEach { f ->
+                    if (trashMap.remove(f.absolutePath) != null) trashChanged = true
+                    removeOriginMetadata(KEY_SAFE_MAP, f.absolutePath)
+                }
+                if (trashChanged) saveTrashOriginMap(trashMap)
             }
             if (result.successfulCount > 0) {
                 preDeltas.forEach { (ext, size) ->
@@ -1401,17 +1552,43 @@ class FileManagerRepository(private val context: Context) {
         }
         val restored = mutableListOf<File>()
         val errors = mutableListOf<String>()
+        val trashMap = if (mapKey == KEY_TRASH_MAP) loadTrashOriginMap() else null
+        var trashMapChanged = false
+
         for (item in files) {
-            val recordedOrigin = getOriginMetadata(mapKey, item.absolutePath)
+            val recordedOrigin = if (trashMap != null) {
+                trashMap[item.absolutePath]?.originalPath?.takeIf { it.isNotBlank() }
+            } else {
+                getOriginMetadata(mapKey, item.absolutePath)
+            }
             val destParent = recordedOrigin?.let { File(it).parentFile }?.takeIf { it.exists() || it.mkdirs() }
                 ?: fallbackDir.apply { if (!exists()) mkdirs() }
-            val result = BatchFileOperations.moveFiles(listOf(item), destParent, overwrite = false)
-            if (result.successfulCount > 0) {
-                restored.addAll(result.affectedFiles)
-                removeOriginMetadata(mapKey, item.absolutePath)
-            } else {
-                errors.addAll(result.errors)
+
+            val target = com.example.domain.filemanager.ConflictNameResolver.resolveTargetFile(
+                destinationDir = destParent,
+                originalName = item.name,
+                policy = com.example.domain.filemanager.ConflictPolicy.KEEP_BOTH,
+                isDirectory = item.isDirectory
+            ) ?: PathGuard.uniqueFile(destParent, item.name)
+
+            runCatching {
+                com.example.data.filemanager.FileTransferExecutor.moveWithCrossVolumeFallback(
+                    source = item,
+                    target = target,
+                    conflictPolicy = com.example.domain.filemanager.ConflictPolicy.KEEP_BOTH
+                )
+                restored.add(target)
+                if (trashMap != null) {
+                    if (trashMap.remove(item.absolutePath) != null) trashMapChanged = true
+                } else {
+                    removeOriginMetadata(mapKey, item.absolutePath)
+                }
+            }.onFailure { err ->
+                errors.add("${item.name}: ${err.message ?: "Restore failed"}")
             }
+        }
+        if (trashMap != null && trashMapChanged) {
+            saveTrashOriginMap(trashMap)
         }
         return BatchFileOperations.BatchOperationResult(
             action = BatchFileOperations.BatchAction.MOVE,
@@ -1421,6 +1598,18 @@ class FileManagerRepository(private val context: Context) {
             errors = errors,
             affectedFiles = restored
         )
+    }
+
+    private fun loadTrashOriginMap(): MutableMap<String, com.example.data.filemanager.TrashOriginRecord> {
+        return com.example.data.filemanager.TrashVaultPolicy.parseTrashOriginMap(
+            metaPrefs.getString(KEY_TRASH_MAP, null)
+        )
+    }
+
+    private fun saveTrashOriginMap(map: Map<String, com.example.data.filemanager.TrashOriginRecord>) {
+        metaPrefs.edit()
+            .putString(KEY_TRASH_MAP, com.example.data.filemanager.TrashVaultPolicy.encodeTrashOriginMap(map))
+            .apply()
     }
 
     private fun recordOriginMetadata(prefKey: String, managedPath: String, originalPath: String?) {
@@ -1474,7 +1663,9 @@ class FileManagerRepository(private val context: Context) {
     )
 
     private fun countTrashItems(): Int {
-        return trashDir.listFiles()?.count { !it.name.startsWith(".") } ?: 0
+        return volumeResolver.getAllVolumeTrashDirectories(trashDir).sumOf { dir ->
+            dir.listFiles()?.count { it.name != ".nomedia" } ?: 0
+        }
     }
 
     private fun computeLocalSafeStats(): Pair<Int, Long> {
@@ -1512,7 +1703,8 @@ class FileManagerRepository(private val context: Context) {
                         val n = dir.name
                         !n.startsWith(".") &&
                             !n.equals("Android", ignoreCase = true) &&
-                            !n.contains("cache", ignoreCase = true)
+                            !n.contains("cache", ignoreCase = true) &&
+                            !com.example.data.filemanager.TrashVaultPolicy.isTrashPath(dir.absolutePath)
                     }
                     .filter { it.isFile }
                     .take(6000)
@@ -1596,12 +1788,21 @@ class FileManagerRepository(private val context: Context) {
 
     private fun inspectSingleApk(
         path: String,
+        size: Long,
         lastModified: Long,
         installedSet: Set<String>
     ): ApkInspectMeta {
-        val cached = apkMetaCache[path]
-        if (cached != null && (lastModified == 0L || cached.lastModified == lastModified)) {
-            return cached
+        val cacheKey = buildApkCacheKey(path, size, lastModified)
+        val cached = synchronized(apkCacheLock) { persistedApkCache[cacheKey] }
+        if (cached != null) {
+            val installed = cached.packageName.isNotBlank() &&
+                isPackageInstalledOnDevice(cached.packageName, installedSet)
+            return ApkInspectMeta(
+                packageName = cached.packageName,
+                versionName = cached.versionName,
+                isInstalled = installed,
+                lastModified = lastModified
+            )
         }
         val pm = context.packageManager
         val pkgInfo = runCatching {
@@ -1614,13 +1815,30 @@ class FileManagerRepository(private val context: Context) {
         }.getOrNull()
         val pkgName = pkgInfo?.packageName.orEmpty()
         val verName = pkgInfo?.versionName.orEmpty()
+        synchronized(apkCacheLock) {
+            persistedApkCache[cacheKey] = CachedApkMeta(
+                packageName = pkgName,
+                versionName = verName
+            )
+            apkCacheDirty = true
+        }
         val installed = pkgName.isNotBlank() && isPackageInstalledOnDevice(pkgName, installedSet)
         return ApkInspectMeta(
             packageName = pkgName,
             versionName = verName,
             isInstalled = installed,
             lastModified = lastModified
-        ).also { apkMetaCache[path] = it }
+        )
+    }
+
+    private fun flushApkCacheIfDirty() {
+        if (!apkCacheDirty) return
+        val encoded = synchronized(apkCacheLock) {
+            if (!apkCacheDirty) return
+            apkCacheDirty = false
+            encodeApkMetaCacheJson(persistedApkCache)
+        }
+        metaPrefs.edit().putString(KEY_APK_META_CACHE, encoded).apply()
     }
 
     private fun enrichApkEntries(
@@ -1628,17 +1846,19 @@ class FileManagerRepository(private val context: Context) {
         installedSet: Set<String> = getInstalledPackageNamesCached()
     ): List<MediaEntry> {
         if (entries.isEmpty()) return entries
-        return entries.map { entry ->
+        val out = entries.map { entry ->
             if (!entry.extension.equals("apk", ignoreCase = true)) {
                 return@map entry.copy(isPackageInstalled = false)
             }
-            val meta = inspectSingleApk(entry.path, entry.dateModified, installedSet)
+            val meta = inspectSingleApk(entry.path, entry.size, entry.dateModified, installedSet)
             entry.copy(
                 packageName = meta.packageName,
                 versionName = meta.versionName,
                 isPackageInstalled = meta.isInstalled
             )
         }
+        flushApkCacheIfDirty()
+        return out
     }
 
     private fun queryImagesFromMediaStore(
@@ -1671,6 +1891,7 @@ class FileManagerRepository(private val context: Context) {
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
                     val path = cursor.getString(dataCol) ?: continue
+                    if (com.example.data.filemanager.TrashVaultPolicy.isTrashPath(path)) continue
                     val folderPath = path.substringBeforeLast('/', "")
                     val name = cursor.getString(nameCol) ?: path.substringAfterLast('/')
                     val uri = ContentUris.withAppendedId(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, id).toString()
@@ -1722,6 +1943,7 @@ class FileManagerRepository(private val context: Context) {
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
                     val path = cursor.getString(dataCol) ?: continue
+                    if (com.example.data.filemanager.TrashVaultPolicy.isTrashPath(path)) continue
                     val folderPath = path.substringBeforeLast('/', "")
                     val name = cursor.getString(nameCol) ?: path.substringAfterLast('/')
                     val uri = ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id).toString()
@@ -1773,6 +1995,7 @@ class FileManagerRepository(private val context: Context) {
                 while (cursor.moveToNext()) {
                     val id = cursor.getLong(idCol)
                     val path = cursor.getString(dataCol) ?: continue
+                    if (com.example.data.filemanager.TrashVaultPolicy.isTrashPath(path)) continue
                     val folderPath = path.substringBeforeLast('/', "")
                     val name = cursor.getString(nameCol) ?: path.substringAfterLast('/')
                     val uri = ContentUris.withAppendedId(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, id).toString()
@@ -1812,6 +2035,7 @@ class FileManagerRepository(private val context: Context) {
                 val dataCol = cursor.getColumnIndexOrThrow(MediaStore.Files.FileColumns.DATA)
                 while (cursor.moveToNext() && results.size < 3000) {
                     val path = cursor.getString(dataCol) ?: continue
+                    if (com.example.data.filemanager.TrashVaultPolicy.isTrashPath(path)) continue
                     val ext = path.substringAfterLast('.', "").lowercase()
                     if (ext in extensions) {
                         results.add(File(path))
@@ -1837,7 +2061,8 @@ class FileManagerRepository(private val context: Context) {
                         val n = dir.name
                         !n.startsWith(".") &&
                             !n.equals("Android", ignoreCase = true) &&
-                            !n.contains("cache", ignoreCase = true)
+                            !n.contains("cache", ignoreCase = true) &&
+                            !com.example.data.filemanager.TrashVaultPolicy.isTrashPath(dir.absolutePath)
                     }
                     .filter { it.isFile && it.extension.lowercase() in extensions }
                     .take(2500)
@@ -1850,7 +2075,7 @@ class FileManagerRepository(private val context: Context) {
     }
 
     companion object {
-        private const val KEY_TRASH_MAP = "trash_origin_map"
+        private const val KEY_TRASH_MAP = com.example.data.filemanager.TrashVaultPolicy.KEY_TRASH_MAP
         private const val KEY_SAFE_MAP = "safe_origin_map"
         private const val KEY_RECENT_SEARCHES = "recent_search_queries"
         private const val KEY_DASHBOARD_SNAPSHOT = "dashboard_stats_snapshot_v1"
@@ -1858,6 +2083,46 @@ class FileManagerRepository(private val context: Context) {
         private const val KEY_TAGS_LIST = "file_manager_tags_v1"
         private const val KEY_TAG_ASSIGNMENTS = "file_manager_tag_assignments_v1"
         private const val KEY_FILE_SORT_OPTION = "file_manager_sort_option_v1"
+        private const val KEY_APK_META_CACHE = "apk_meta_cache_v1"
+        private const val MAX_APK_META_CACHE_ENTRIES = 500
+
+        fun buildApkCacheKey(path: String, size: Long, lastModified: Long): String =
+            "$path|$size|$lastModified"
+
+        fun decodeApkMetaCacheJson(raw: String?): LinkedHashMap<String, CachedApkMeta> {
+            val out = object : LinkedHashMap<String, CachedApkMeta>(64, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, CachedApkMeta>?): Boolean {
+                    return size > MAX_APK_META_CACHE_ENTRIES
+                }
+            }
+            val parsed = TrashVaultPolicy.parseJsonObject(raw) ?: return out
+            parsed.forEach { (key, value) ->
+                val obj = value as? Map<*, *> ?: return@forEach
+                out[key] = CachedApkMeta(
+                    packageName = (obj["packageName"] as? String).orEmpty(),
+                    versionName = (obj["versionName"] as? String).orEmpty()
+                )
+            }
+            return out
+        }
+
+        fun encodeApkMetaCacheJson(cache: Map<String, CachedApkMeta>): String {
+            val sb = StringBuilder(cache.size * 96 + 4)
+            sb.append('{')
+            var first = true
+            cache.entries.toList().takeLast(MAX_APK_META_CACHE_ENTRIES).forEach { (key, meta) ->
+                if (!first) sb.append(',')
+                first = false
+                TrashVaultPolicy.appendJsonString(sb, key)
+                sb.append(":{\"packageName\":")
+                TrashVaultPolicy.appendJsonString(sb, meta.packageName)
+                sb.append(",\"versionName\":")
+                TrashVaultPolicy.appendJsonString(sb, meta.versionName)
+                sb.append('}')
+            }
+            sb.append('}')
+            return sb.toString()
+        }
 
         fun resolveSortOption(raw: String?): FileSortOption {
             if (raw.isNullOrBlank()) return FileSortOption.NAME_ASC

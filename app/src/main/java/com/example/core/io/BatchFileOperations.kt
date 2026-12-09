@@ -250,16 +250,15 @@ object BatchFileOperations {
                 }
 
                 val targetFile = PathGuard.uniqueFile(trashDir, file.name)
-                val success = file.renameTo(targetFile) || run {
-                    if (file.isDirectory) copyDirectoryRecursively(file, targetFile)
-                    else copySingleFile(file, targetFile)
-                    deleteRecursively(file)
-                }
+                val success = file.renameTo(targetFile) || runCatching {
+                    Files.move(file.toPath(), targetFile.toPath(), StandardCopyOption.ATOMIC_MOVE)
+                    true
+                }.getOrDefault(false)
 
                 if (success) {
                     trashed.add(targetFile)
                 } else {
-                    errors.add("${file.name}: Could not move to trash")
+                    errors.add("${file.name}: Same-volume rename to trash failed")
                 }
             } catch (e: Exception) {
                 errors.add("${file.name}: ${e.message ?: "Failed to trash"}")

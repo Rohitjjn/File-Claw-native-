@@ -578,11 +578,12 @@ fun FolderBrowserView(
     onSafItemProperties: ((FileItem) -> Unit)? = null,
     initialScrollIndex: Int = 0,
     initialScrollOffset: Int = 0,
-    onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> }
+    onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> },
+    rootLabel: String = "Internal Storage"
 ) {
     val haptic = LocalHapticFeedback.current
-    val breadcrumbs = remember(currentPath, rootPath) {
-        buildBreadcrumbs(currentPath, rootPath)
+    val breadcrumbs = remember(currentPath, rootPath, rootLabel) {
+        buildBreadcrumbs(currentPath, rootPath, rootLabel)
     }
     val breadcrumbListState = rememberLazyListState()
     LaunchedEffect(breadcrumbs.size, currentPath) {
@@ -694,15 +695,21 @@ fun FolderBrowserView(
                             modifier = Modifier.size(34.dp)
                         )
                         Spacer(modifier = Modifier.height(10.dp))
+                        val isScopedData = com.example.domain.filemanager.StoragePermissionManager
+                            .extractRestrictedRelativePath(currentPath) != null
                         Text(
-                            text = "Restricted Scoped Folder",
+                            text = if (isScopedData) "Restricted Scoped Folder" else "Folder Authorization Needed",
                             fontSize = 15.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Android 11+ requires explicit folder authorization to view Android/data or Android/obb contents.",
+                            text = if (isScopedData) {
+                                "Android 11+ requires explicit folder authorization to view Android/data or Android/obb contents."
+                            } else {
+                                "Grant folder authorization to access this storage drive or directory."
+                            },
                             fontSize = 12.5.sp,
                             lineHeight = 18.sp,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
@@ -1029,7 +1036,8 @@ fun TrashVaultView(
     onFileAction: ((File, BrowserFileAction) -> Unit)? = null,
     initialScrollIndex: Int = 0,
     initialScrollOffset: Int = 0,
-    onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> }
+    onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> },
+    trashedAtByPath: Map<String, Long> = emptyMap()
 ) {
     val haptic = LocalHapticFeedback.current
 
@@ -1053,7 +1061,7 @@ fun TrashVaultView(
             files.isEmpty() -> EmptyFileManagerState(
                 icon = Icons.Outlined.RestoreFromTrash,
                 title = "Trash is empty",
-                subtitle = "Deleted files stay here until you restore or remove them permanently."
+                subtitle = "Deleted items auto-delete permanently after 30 days."
             )
             else -> {
                 val listState = rememberLazyListState(
@@ -1085,10 +1093,13 @@ fun TrashVaultView(
                 ) {
                     items(files, key = { it.absolutePath }) { item ->
                         val isSelected = selectedPaths.contains(item.absolutePath)
+                        val trashedAt = trashedAtByPath[item.absolutePath] ?: item.lastModified()
+                        val autoDeleteText = com.example.data.filemanager.TrashVaultPolicy
+                            .formatAutoDeleteLabel(trashedAt)
                         val subtitle = if (item.isDirectory) {
-                            "Folder · ${formatShortDate(item.lastModified())}"
+                            "$autoDeleteText · Folder"
                         } else {
-                            "${formatFileSize(item.length())} · ${formatShortDate(item.lastModified())}"
+                            "$autoDeleteText · ${formatFileSize(item.length())}"
                         }
                         FileManagerFileRow(
                             file = item,
@@ -2359,7 +2370,11 @@ private fun FileManagerGridCard(
     }
 }
 
-private fun buildBreadcrumbs(currentPath: String, rootPath: String): List<Pair<String, File>> {
+private fun buildBreadcrumbs(
+    currentPath: String,
+    rootPath: String,
+    rootLabel: String = "Internal Storage"
+): List<Pair<String, File>> {
     val rootFile = File(rootPath)
     val currentFile = File(currentPath)
     val rootCanonical = runCatching { rootFile.canonicalPath }.getOrElse { rootFile.absolutePath }
@@ -2367,7 +2382,7 @@ private fun buildBreadcrumbs(currentPath: String, rootPath: String): List<Pair<S
     if (!curCanonical.startsWith(rootCanonical)) {
         return listOf((currentFile.name.ifBlank { currentPath }) to currentFile)
     }
-    val crumbs = mutableListOf("Internal Storage" to rootFile)
+    val crumbs = mutableListOf(rootLabel to rootFile)
     val rel = curCanonical.removePrefix(rootCanonical).trimStart(File.separatorChar)
     if (rel.isNotEmpty()) {
         var acc = rootFile

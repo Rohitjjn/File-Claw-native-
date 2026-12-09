@@ -42,7 +42,10 @@ import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
+import androidx.compose.material.icons.outlined.SdStorage
 import androidx.compose.material.icons.outlined.Security
+import androidx.compose.material.icons.outlined.Usb
+import com.example.data.filemanager.StorageVolumeInfo
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -122,6 +125,8 @@ fun FileManagerDashboard(
     onOpenPrivateSafe: () -> Unit,
     onOpenTrash: () -> Unit,
     onOpenInternalStorage: () -> Unit,
+    removableVolumes: List<StorageVolumeInfo> = emptyList(),
+    onOpenVolume: (StorageVolumeInfo) -> Unit = {},
     tagSummary: String = "Important, Work, Study",
     taggedCount: Int = 0,
     modifier: Modifier = Modifier
@@ -357,6 +362,15 @@ fun FileManagerDashboard(
                         onOpenStorageDetails = { showStorageDetailsDialog = true },
                         onOpenPrivateSafe = onOpenPrivateSafe
                     )
+
+                    removableVolumes.forEach { volume ->
+                        RemovableVolumeCard(
+                            volume = volume,
+                            isDark = isDark,
+                            compact = false,
+                            onClick = { onOpenVolume(volume) }
+                        )
+                    }
                 } else {
                     Column(
                         modifier = Modifier.fillMaxWidth(),
@@ -380,7 +394,7 @@ fun FileManagerDashboard(
                 }
             }
 
-            // Compact Sidebar keeps Device Storage anchored at drawer bottom for 1-tap access
+            // Compact Sidebar keeps Device Storage (and any mounted SD/USB drives) anchored at drawer bottom
             if (!isMaximized) {
                 InteractiveStorageDashboardCard(
                     stats = storageStats,
@@ -393,6 +407,14 @@ fun FileManagerDashboard(
                     onOpenStorageDetails = { showStorageDetailsDialog = true },
                     onOpenPrivateSafe = onOpenPrivateSafe
                 )
+                removableVolumes.forEach { volume ->
+                    RemovableVolumeCard(
+                        volume = volume,
+                        isDark = isDark,
+                        compact = true,
+                        onClick = { onOpenVolume(volume) }
+                    )
+                }
             }
         }
     }
@@ -1078,6 +1100,124 @@ private fun InteractiveStorageDashboardCard(
                             maxLines = 1
                         )
                     }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RemovableVolumeCard(
+    volume: StorageVolumeInfo,
+    isDark: Boolean,
+    compact: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val isUsb = volume.label.contains("usb", ignoreCase = true) ||
+        volume.label.contains("otg", ignoreCase = true) ||
+        volume.rootPath.contains("usb", ignoreCase = true)
+    val animatedFraction by animateFloatAsState(
+        targetValue = volume.usedFraction.coerceIn(0f, 1f),
+        animationSpec = tween(durationMillis = 420, easing = FastOutSlowInEasing),
+        label = "volume_bar_fill"
+    )
+    val usedFrac = if (volume.totalBytes > 0L) animatedFraction.coerceAtLeast(0.03f) else 0f
+
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(if (compact) 16.dp else 20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.62f)),
+        shadowElevation = 0.75.dp,
+        modifier = modifier
+            .fillMaxWidth()
+            .testTag("fm_volume_card_${volume.id}")
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = if (compact) 11.dp else 16.dp, vertical = if (compact) 9.dp else 13.dp),
+            verticalArrangement = Arrangement.spacedBy(if (compact) 6.dp else 8.dp)
+        ) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(if (compact) 30.dp else 36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = if (isUsb) Icons.Outlined.Usb else Icons.Outlined.SdStorage,
+                        contentDescription = volume.label,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(if (compact) 17.dp else 20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(if (compact) 9.dp else 12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = volume.label,
+                        fontSize = if (compact) 12.5.sp else 14.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = if (volume.totalBytes > 0L) {
+                            "${formatStorageGb(volume.freeBytes)} free · ${if (isUsb) "USB Drive" else "SD Card"}"
+                        } else {
+                            if (isUsb) "USB Drive · Mounted" else "SD Card · Mounted"
+                        },
+                        fontSize = if (compact) 10.sp else 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (volume.totalBytes > 0L) {
+                    Column(horizontalAlignment = Alignment.End) {
+                        Text(
+                            text = formatStorageGb(volume.usedBytes),
+                            fontSize = if (compact) 12.sp else 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "/ ${formatStorageGb(volume.totalBytes)}",
+                            fontSize = if (compact) 9.5.sp else 11.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                }
+                Icon(
+                    imageVector = Icons.Default.ChevronRight,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.36f),
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+
+            if (volume.totalBytes > 0L) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(if (compact) 6.dp else 8.dp)
+                        .clip(CircleShape)
+                        .background(if (isDark) Color(0xFF33302B) else Color(0xFFF0EBE1))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth(usedFrac)
+                            .fillMaxHeight()
+                            .background(MaterialTheme.colorScheme.primary)
+                    )
                 }
             }
         }

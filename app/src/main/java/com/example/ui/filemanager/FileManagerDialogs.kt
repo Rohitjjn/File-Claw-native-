@@ -1130,13 +1130,23 @@ fun FolderDestinationPickerDialog(
     onSelectDestination: (File) -> Unit
 ) {
     val root = remember { repository.rootStorageDir }
-    val quickRoots = remember {
-        listOf(
-            "Internal Storage" to root,
-            "Downloads" to repository.resolveDownloadsDir(),
-            "Documents" to File(root, "Documents"),
-            "Pictures" to File(root, "Pictures")
-        ).filter { it.second.exists() && it.second.isDirectory }
+    val removableRoots = remember(repository) {
+        repository.getRemovableVolumes()
+            .filter { File(it.rootPath).exists() && File(it.rootPath).isDirectory }
+            .map { it.label to File(it.rootPath) }
+    }
+    val quickRoots = remember(root, removableRoots) {
+        (
+            listOf(
+                "Internal Storage" to root,
+                "Downloads" to repository.resolveDownloadsDir(),
+                "Documents" to File(root, "Documents"),
+                "Pictures" to File(root, "Pictures")
+            ).filter { it.second.exists() && it.second.isDirectory } + removableRoots
+            ).distinctBy { it.second.absolutePath }
+    }
+    val volumeRoots = remember(root, removableRoots) {
+        (listOf("Internal Storage" to root) + removableRoots).distinctBy { it.second.absolutePath }
     }
 
     var currentDir by remember { mutableStateOf(root) }
@@ -1144,6 +1154,14 @@ fun FolderDestinationPickerDialog(
     var refreshTick by remember { mutableIntStateOf(0) }
     var showCreateFolder by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
+
+    val activeVolume = remember(currentDir.absolutePath, volumeRoots) {
+        volumeRoots.firstOrNull { (_, volDir) ->
+            val p = currentDir.absolutePath.trimEnd('/')
+            val v = volDir.absolutePath.trimEnd('/')
+            p == v || p.startsWith("$v/")
+        } ?: ("Internal Storage" to root)
+    }
 
     LaunchedEffect(currentDir.absolutePath, refreshTick) {
         folders = repository.listDirectory(currentDir, FileSortOption.NAME_ASC).filter { it.isDirectory }
@@ -1173,9 +1191,9 @@ fun FolderDestinationPickerDialog(
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        if (currentDir.absolutePath != root.absolutePath && currentDir.parentFile != null) {
+                        if (currentDir.absolutePath != activeVolume.second.absolutePath && currentDir.parentFile != null) {
                             IconButton(
-                                onClick = { currentDir = currentDir.parentFile ?: root },
+                                onClick = { currentDir = currentDir.parentFile ?: activeVolume.second },
                                 modifier = Modifier.size(40.dp)
                             ) {
                                 Icon(
@@ -1185,7 +1203,11 @@ fun FolderDestinationPickerDialog(
                             }
                         }
                         Text(
-                            text = if (currentDir.absolutePath == root.absolutePath) "Internal Storage" else currentDir.name,
+                            text = if (currentDir.absolutePath == activeVolume.second.absolutePath) {
+                                activeVolume.first
+                            } else {
+                                currentDir.name
+                            },
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 16.sp,
                             maxLines = 1,

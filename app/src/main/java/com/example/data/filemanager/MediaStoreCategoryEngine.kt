@@ -149,11 +149,17 @@ class MediaStoreCategoryEngine(
         }
         var count = 0
         var bytes = 0L
-        val projection = arrayOf(MediaStore.MediaColumns.SIZE)
+        val projection = arrayOf(
+            MediaStore.MediaColumns.SIZE,
+            MediaStore.MediaColumns.DATA
+        )
         runCatching {
             context.contentResolver.query(uri, projection, null, null, null)?.use { cursor ->
                 val sizeCol = cursor.getColumnIndex(MediaStore.MediaColumns.SIZE)
+                val dataCol = cursor.getColumnIndex(MediaStore.MediaColumns.DATA)
                 while (cursor.moveToNext()) {
+                    val path = if (dataCol >= 0) cursor.getString(dataCol) else null
+                    if (TrashVaultPolicy.isTrashPath(path)) continue
                     count++
                     if (sizeCol >= 0) {
                         bytes += cursor.getLong(sizeCol).coerceAtLeast(0L)
@@ -231,7 +237,9 @@ class MediaStoreCategoryEngine(
                 while (cursor.moveToNext()) {
                     val mediaType = if (typeCol >= 0) cursor.getInt(typeCol) else MediaStore.Files.FileColumns.MEDIA_TYPE_NONE
                     val mime = if (mimeCol >= 0) cursor.getString(mimeCol).orEmpty() else ""
-                    val pathOrName = (if (dataCol >= 0) cursor.getString(dataCol) else null)
+                    val rawPath = if (dataCol >= 0) cursor.getString(dataCol) else null
+                    if (TrashVaultPolicy.isTrashPath(rawPath)) continue
+                    val pathOrName = rawPath
                         ?: (if (nameCol >= 0) cursor.getString(nameCol) else null)
                         ?: ""
                     val size = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L

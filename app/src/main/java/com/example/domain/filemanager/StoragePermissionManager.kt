@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
+import android.os.storage.StorageManager
 import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.core.content.ContextCompat
@@ -121,6 +122,45 @@ class StoragePermissionManager(private val context: Context) {
     }
 
     /**
+     * Builds a SAF `ACTION_OPEN_DOCUMENT_TREE` intent pre-hinted at a removable SD card or USB OTG volume.
+     */
+    fun buildOpenVolumeTreeIntent(volumeUuid: String? = null): Intent {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !volumeUuid.isNullOrBlank()) {
+            val sm = context.getSystemService(Context.STORAGE_SERVICE) as? StorageManager
+            val matched = runCatching {
+                sm?.storageVolumes?.firstOrNull {
+                    it.uuid.equals(volumeUuid, ignoreCase = true)
+                }
+            }.getOrNull()
+            if (matched != null) {
+                return matched.createOpenDocumentTreeIntent().apply {
+                    addFlags(
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                            Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                            Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+                    )
+                }
+            }
+        }
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                    Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION or
+                    Intent.FLAG_GRANT_PREFIX_URI_PERMISSION
+            )
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && !volumeUuid.isNullOrBlank()) {
+            val uri = Uri.parse(
+                "content://com.android.externalstorage.documents/document/${Uri.encode("$volumeUuid:")}"
+            )
+            intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, uri)
+        }
+        return intent
+    }
+
+    /**
      * Persists read/write permissions returned from `ActivityResultContracts.OpenDocumentTree`.
      */
     fun persistTreePermission(treeUri: Uri): Boolean {
@@ -208,6 +248,48 @@ class StoragePermissionManager(private val context: Context) {
                         if (walked != null) return walked
                     }
                 }
+            }
+        }
+        return null
+    }
+
+    /**
+     * Resolves a persisted SAF [DocumentFile] node inside a removable volume root (SD card / USB OTG)
+     * when direct filesystem listing is restricted.
+     */
+    fun resolveAuthorizedSafVolumeDirectory(
+        targetDir: File,
+        volumeId: String,
+        volumeRootPath: String
+    ): DocumentFile? {
+        if (volumeId.isBlank() || volumeRootPath.isBlank()) return null
+        val persisted = runCatching { context.contentResolver.persistedUriPermissions }
+            .getOrDefault(emptyList())
+        if (persisted.isEmpty()) return null
+        val cleanTarget = targetDir.absolutePath.replace('\\', '/').trimEnd('/')
+        val cleanRoot = volumeRootPath.replace('\\', '/').trimEnd('/')
+        if (cleanTarget != cleanRoot && !cleanTarget.startsWith("$cleanRoot/")) return null
+        val relTail = cleanTarget.removePrefix(cleanRoot).trim('/')
+        val docSegments = relTail.split('/').filter { it.isNotBlank() }
+
+        val prefixMarker = "${volumeId.lowercase()}:"
+        for (perm in persisted) {
+            if (!perm.isReadPermission) continue
+            val decoded = Uri.decode(perm.uri.toString()).lowercase()
+            val afterDocId = decoded.substringAfterLast("/document/", "")
+                .ifBlank { decoded.substringAfterLast("/tree/", "") }
+            if (!afterDocId.startsWith(prefixMarker)) continue
+            val rootDoc = runCatching { DocumentFile.fromTreeUri(context, perm.uri) }.getOrNull() ?: continue
+            val grantedSub = afterDocId.removePrefix(prefixMarker).trim('/')
+            if (grantedSub.isEmpty()) {
+                return if (docSegments.isEmpty()) rootDoc else walkDocumentSegments(rootDoc, docSegments)
+            }
+            val grantedSegs = grantedSub.split('/').filter { it.isNotBlank() }
+            if (docSegments.size >= grantedSegs.size &&
+                docSegments.take(grantedSegs.size).map { it.lowercase() } == grantedSegs.map { it.lowercase() }
+            ) {
+                val remaining = docSegments.drop(grantedSegs.size)
+                return if (remaining.isEmpty()) rootDoc else walkDocumentSegments(rootDoc, remaining)
             }
         }
         return null

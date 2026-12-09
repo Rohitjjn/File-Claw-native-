@@ -127,6 +127,7 @@ class FileOperationRepository(
         sources: List<File>,
         destinationDir: File? = null,
         conflictPolicy: ConflictPolicy = ConflictPolicy.KEEP_BOTH,
+        isTrashMove: Boolean = false,
         onCompleted: ((FileOperationProgress) -> Unit)? = null
     ): UUID = withContext(Dispatchers.IO) {
         val manifestFile = writeManifestFile(sources)
@@ -137,7 +138,8 @@ class FileOperationRepository(
                     FileTransferWorker.KEY_OPERATION_TYPE to type.name,
                     FileTransferWorker.KEY_DEST_DIR to (destinationDir?.absolutePath ?: ""),
                     FileTransferWorker.KEY_CONFLICT_POLICY to conflictPolicy.name,
-                    FileTransferWorker.KEY_MANIFEST_PATH to manifestFile.absolutePath
+                    FileTransferWorker.KEY_MANIFEST_PATH to manifestFile.absolutePath,
+                    FileTransferWorker.KEY_IS_TRASH_MOVE to isTrashMove
                 )
             )
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
@@ -193,6 +195,10 @@ class FileOperationRepository(
                     )
                 }
             )
+            if (isTrashMove && summary.movedPairs.isNotEmpty()) {
+                TrashVaultPolicy.recordTrashedItems(context, summary.movedPairs)
+                categoryEngine.adjustForFiles(summary.affectedFiles, isRemoval = true)
+            }
             scanPaths(summary.scannedPaths)
             val finished = initial.copy(
                 completedCount = summary.totalCount,
@@ -209,7 +215,8 @@ class FileOperationRepository(
                 successfulCount = summary.successfulCount,
                 skippedCount = summary.skippedCount,
                 failedCount = summary.failedCount,
-                errorMessage = summary.errors.firstOrNull()
+                errorMessage = summary.errors.firstOrNull(),
+                affectedPaths = summary.affectedFiles.map { it.absolutePath }
             )
             _operationProgress.value = finished
             onCompleted?.invoke(finished)
@@ -290,6 +297,8 @@ class FileOperationRepository(
                         } else {
                             FileTransferExecutor.computePercent(finalCopied, finalTotal, completed, totalCount)
                         }
+                        val affectedManifestPath = info.outputData.getString(FileTransferWorker.KEY_RESULT_AFFECTED_MANIFEST)
+                        val affectedPaths = readAndDeleteAffectedManifest(affectedManifestPath)
                         val finished = FileOperationProgress(
                             workId = workId.toString(),
                             operationType = opType,
@@ -305,7 +314,8 @@ class FileOperationRepository(
                             successfulCount = succeeded,
                             skippedCount = skipped,
                             failedCount = failed,
-                            errorMessage = err
+                            errorMessage = err,
+                            affectedPaths = affectedPaths
                         )
                         _operationProgress.value = finished
                         detachObserver()
@@ -335,6 +345,23 @@ class FileOperationRepository(
         sources.forEach { array.put(it.absolutePath) }
         manifest.writeText(array.toString())
         return manifest
+    }
+
+    private fun readAndDeleteAffectedManifest(path: String?): List<String> {
+        if (path.isNullOrBlank()) return emptyList()
+        val file = File(path)
+        if (!file.exists()) return emptyList()
+        val parsed = runCatching {
+            val arr = JSONArray(file.readText())
+            buildList(arr.length()) {
+                for (i in 0 until arr.length()) {
+                    val p = arr.optString(i)
+                    if (p.isNotBlank()) add(p)
+                }
+            }
+        }.getOrDefault(emptyList())
+        runCatching { file.delete() }
+        return parsed
     }
 
     private fun scanPaths(paths: List<String>) {
