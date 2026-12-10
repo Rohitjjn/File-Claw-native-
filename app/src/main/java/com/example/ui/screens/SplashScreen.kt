@@ -120,7 +120,7 @@ fun SplashScreen(
 
             // Footer version
             Text(
-                text = "v1.0.0",
+                text = "v${com.example.BuildConfig.VERSION_NAME}",
                 fontSize = 12.sp,
                 color = subTextColor.copy(alpha = 0.4f),
                 modifier = Modifier

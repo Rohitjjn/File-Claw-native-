@@ -108,6 +108,10 @@ class FileManagerRepository(private val context: Context) {
     }
     @Volatile private var apkCacheDirty = false
     @Volatile private var cachedInstalledPackages: Pair<Long, Set<String>>? = null
+    private val tagsLock = Any()
+    @Volatile private var cachedTags: List<FileTag>? = null
+    @Volatile private var cachedTagAssignments: Map<String, Set<String>>? = null
+    @Volatile private var cachedTaggedCount: Int? = null
 
     val rootStorageDir: File
         get() = Environment.getExternalStorageDirectory()
@@ -1028,39 +1032,50 @@ class FileManagerRepository(private val context: Context) {
     // ---- Tags Persistence & Filtering ----
 
     fun loadTags(): List<FileTag> {
-        val raw = metaPrefs.getString(KEY_TAGS_LIST, null)
-        if (raw.isNullOrBlank()) {
-            saveTags(DEFAULT_FILE_TAGS)
-            return DEFAULT_FILE_TAGS
-        }
-        val parsed = runCatching {
-            val arr = JSONArray(raw)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val id = obj.optString("id").trim()
-                    val name = obj.optString("name").trim()
-                    if (id.isNotEmpty() && name.isNotEmpty()) {
-                        add(
-                            FileTag(
-                                id = id,
-                                name = name,
-                                colorArgb = obj.optLong("colorArgb", 0xFFCC785CL),
-                                isDefault = obj.optBoolean("isDefault", false)
+        cachedTags?.let { return it }
+        synchronized(tagsLock) {
+            cachedTags?.let { return it }
+            val raw = metaPrefs.getString(KEY_TAGS_LIST, null)
+            if (raw.isNullOrBlank()) {
+                saveTags(DEFAULT_FILE_TAGS)
+                return DEFAULT_FILE_TAGS
+            }
+            val parsed = runCatching {
+                val arr = JSONArray(raw)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val obj = arr.optJSONObject(i) ?: continue
+                        val id = obj.optString("id").trim()
+                        val name = obj.optString("name").trim()
+                        if (id.isNotEmpty() && name.isNotEmpty()) {
+                            add(
+                                FileTag(
+                                    id = id,
+                                    name = name,
+                                    colorArgb = obj.optLong("colorArgb", 0xFFCC785CL),
+                                    isDefault = obj.optBoolean("isDefault", false)
+                                )
                             )
-                        )
+                        }
                     }
                 }
+            }.getOrDefault(emptyList())
+            val resolved = if (parsed.isEmpty()) {
+                saveTags(DEFAULT_FILE_TAGS)
+                DEFAULT_FILE_TAGS
+            } else {
+                parsed
             }
-        }.getOrDefault(emptyList())
-        if (parsed.isEmpty()) {
-            saveTags(DEFAULT_FILE_TAGS)
-            return DEFAULT_FILE_TAGS
+            cachedTags = resolved
+            return resolved
         }
-        return parsed
     }
 
     private fun saveTags(tags: List<FileTag>) {
+        synchronized(tagsLock) {
+            cachedTags = tags
+            cachedTaggedCount = null
+        }
         val arr = JSONArray()
         tags.forEach { tag ->
             arr.put(
@@ -1125,49 +1140,67 @@ class FileManagerRepository(private val context: Context) {
         return updated
     }
 
-    private fun loadTagAssignmentMap(): MutableMap<String, MutableSet<String>> {
-        val raw = metaPrefs.getString(KEY_TAG_ASSIGNMENTS, "{}") ?: "{}"
-        val out = LinkedHashMap<String, MutableSet<String>>()
-        runCatching {
-            val json = JSONObject(raw)
-            val keys = json.keys()
-            while (keys.hasNext()) {
-                val path = keys.next()
-                val arr = json.optJSONArray(path) ?: continue
-                val set = LinkedHashSet<String>()
-                for (i in 0 until arr.length()) {
-                    val id = arr.optString(i).trim()
-                    if (id.isNotEmpty()) set.add(id)
+    private fun readTagAssignmentMapSnapshot(): Map<String, Set<String>> {
+        cachedTagAssignments?.let { return it }
+        synchronized(tagsLock) {
+            cachedTagAssignments?.let { return it }
+            val raw = metaPrefs.getString(KEY_TAG_ASSIGNMENTS, "{}") ?: "{}"
+            val out = LinkedHashMap<String, Set<String>>()
+            runCatching {
+                val json = JSONObject(raw)
+                val keys = json.keys()
+                while (keys.hasNext()) {
+                    val path = keys.next()
+                    val arr = json.optJSONArray(path) ?: continue
+                    val set = LinkedHashSet<String>()
+                    for (i in 0 until arr.length()) {
+                        val id = arr.optString(i).trim()
+                        if (id.isNotEmpty()) set.add(id)
+                    }
+                    if (set.isNotEmpty()) out[path] = set
                 }
-                if (set.isNotEmpty()) out[path] = set
             }
+            cachedTagAssignments = out
+            return out
         }
-        return out
+    }
+
+    private fun loadTagAssignmentMap(): MutableMap<String, MutableSet<String>> {
+        val snap = readTagAssignmentMapSnapshot()
+        val copy = LinkedHashMap<String, MutableSet<String>>(snap.size)
+        snap.forEach { (path, ids) -> copy[path] = ids.toMutableSet() }
+        return copy
     }
 
     private fun saveTagAssignmentMap(map: Map<String, Set<String>>) {
-        val json = JSONObject()
+        val immutableSnapshot = LinkedHashMap<String, Set<String>>(map.size)
         map.forEach { (path, ids) ->
-            if (ids.isNotEmpty()) {
-                val arr = JSONArray()
-                ids.forEach { arr.put(it) }
-                json.put(path, arr)
-            }
+            if (ids.isNotEmpty()) immutableSnapshot[path] = ids.toSet()
+        }
+        synchronized(tagsLock) {
+            cachedTagAssignments = immutableSnapshot
+            cachedTaggedCount = null
+        }
+        val json = JSONObject()
+        immutableSnapshot.forEach { (path, ids) ->
+            val arr = JSONArray()
+            ids.forEach { arr.put(it) }
+            json.put(path, arr)
         }
         metaPrefs.edit().putString(KEY_TAG_ASSIGNMENTS, json.toString()).apply()
     }
 
     fun getTagsForPaths(paths: List<String>): Set<String> {
         if (paths.isEmpty()) return emptySet()
-        val map = loadTagAssignmentMap()
+        val map = readTagAssignmentMapSnapshot()
         val firstTags = map[paths.first()] ?: return emptySet()
-        return paths.drop(1).fold(firstTags.toSet()) { acc, p ->
+        return paths.drop(1).fold(firstTags) { acc, p ->
             acc.intersect(map[p] ?: emptySet())
         }
     }
 
     fun getTagsForPath(path: String): Set<String> {
-        return loadTagAssignmentMap()[path]?.toSet() ?: emptySet()
+        return readTagAssignmentMapSnapshot()[path] ?: emptySet()
     }
 
     fun setTagForPaths(paths: List<String>, tagId: String, assigned: Boolean) {
@@ -1188,12 +1221,31 @@ class FileManagerRepository(private val context: Context) {
         saveTagAssignmentMap(map)
     }
 
+    fun getCachedTaggedCount(): Int = cachedTaggedCount ?: 0
+
     fun countAllTaggedFiles(): Int {
+        cachedTaggedCount?.let { return it }
         val validTagIds = loadTags().map { it.id }.toSet()
-        return loadTagAssignmentMap().count { (path, ids) ->
+        val computed = readTagAssignmentMapSnapshot().count { (path, ids) ->
             ids.any { it in validTagIds } && File(path).exists()
         }
+        cachedTaggedCount = computed
+        return computed
     }
+
+    suspend fun countAllTaggedFilesAsync(forceRecheck: Boolean = false): Int =
+        withContext(Dispatchers.IO) {
+            if (!forceRecheck) {
+                cachedTaggedCount?.let { return@withContext it }
+            }
+            val validTagIds = loadTags().map { it.id }.toSet()
+            val snapshot = readTagAssignmentMapSnapshot()
+            val count = snapshot.count { (path, ids) ->
+                ids.any { it in validTagIds } && File(path).exists()
+            }
+            cachedTaggedCount = count
+            count
+        }
 
     suspend fun getFilesForTag(tagId: String?, sort: FileSortOption = FileSortOption.NAME_ASC): List<File> =
         withContext(Dispatchers.IO) {

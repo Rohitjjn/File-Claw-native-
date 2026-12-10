@@ -51,6 +51,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val fileManager = FileManager()
     private val repository: AppRepository
 
+    val fileManagerSession: com.example.ui.filemanager.FileManagerWorkspaceSession by lazy {
+        com.example.ui.filemanager.FileManagerWorkspaceSession(application)
+    }
+
     // Indexing for super-fast search
     private val allIndexedFiles = java.util.Collections.synchronizedList(mutableListOf<String>())
     
@@ -1725,6 +1729,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _currentFileState.value = FileContentState.Error("Failed to open local file: ${e.message}")
             }
         }
+    }
+
+    override fun onCleared() {
+        fileManagerSession.close()
+        super.onCleared()
     }
 
     private companion object {

@@ -316,6 +316,7 @@ fun MediaCategoryListView(
     onRefresh: () -> Unit,
     onToggleSelect: (File) -> Unit,
     onEnsurePathsSelected: (List<String>) -> Unit,
+    onSelectionChanged: ((Set<String>) -> Unit)? = null,
     onDragBannerChange: (Int?) -> Unit = {},
     onOpenMedia: (MediaEntry) -> Unit,
     onMediaAction: ((MediaEntry, BrowserFileAction) -> Unit)? = null,
@@ -474,6 +475,7 @@ fun MediaCategoryListView(
                             selectedPaths = selectedPaths,
                             allowCrossAppDrop = true,
                             onEnsurePathsSelected = onEnsurePathsSelected,
+                            onSelectionChanged = onSelectionChanged,
                             onDragBannerChange = onDragBannerChange
                         )
                 ) {
@@ -568,6 +570,9 @@ fun FolderBrowserView(
     onRefresh: () -> Unit,
     onToggleSelect: (File) -> Unit,
     onEnsurePathsSelected: (List<String>) -> Unit,
+    onSelectionChanged: ((Set<String>) -> Unit)? = null,
+    onDropItemsToFolder: ((List<File>, File) -> Unit)? = null,
+    onFolderDropRejected: ((String) -> Unit)? = null,
     onDragBannerChange: (Int?) -> Unit = {},
     onOpenFile: (File) -> Unit,
     onFileAction: ((File, BrowserFileAction) -> Unit)? = null,
@@ -632,25 +637,44 @@ fun FolderBrowserView(
             horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             items(breadcrumbs, key = { it.second.absolutePath }) { (crumbName, crumbFile) ->
+                val isCurrentCrumb = crumbFile.absolutePath == currentPath
+                var crumbDropHighlighted by remember(crumbFile.absolutePath) { mutableStateOf(false) }
+                val crumbDropModifier = if (!isCurrentCrumb && onDropItemsToFolder != null) {
+                    Modifier.folderDropTarget(
+                        destinationDir = crumbFile,
+                        enabled = true,
+                        onDropHighlightChange = { crumbDropHighlighted = it },
+                        onDropRejected = { msg -> onFolderDropRejected?.invoke(msg) },
+                        onDropFiles = { sources, dest -> onDropItemsToFolder(sources, dest) }
+                    )
+                } else {
+                    Modifier
+                }
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Surface(
                         onClick = {
-                            if (crumbFile.absolutePath != currentPath) {
+                            if (!isCurrentCrumb) {
                                 onBreadcrumbClick(crumbFile)
                             }
                         },
                         shape = RoundedCornerShape(8.dp),
-                        color = if (crumbFile.absolutePath == currentPath) {
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        color = when {
+                            crumbDropHighlighted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.22f)
+                            isCurrentCrumb -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            else -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                        },
+                        border = if (crumbDropHighlighted) {
+                            BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
                         } else {
-                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f)
-                        }
+                            null
+                        },
+                        modifier = crumbDropModifier
                     ) {
                         Text(
                             text = crumbName,
                             fontSize = 11.5.sp,
-                            fontWeight = if (crumbFile.absolutePath == currentPath) FontWeight.SemiBold else FontWeight.Medium,
-                            color = if (crumbFile.absolutePath == currentPath) {
+                            fontWeight = if (isCurrentCrumb || crumbDropHighlighted) FontWeight.SemiBold else FontWeight.Medium,
+                            color = if (isCurrentCrumb || crumbDropHighlighted) {
                                 MaterialTheme.colorScheme.primary
                             } else {
                                 MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
@@ -658,7 +682,7 @@ fun FolderBrowserView(
                             modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                         )
                     }
-                    if (crumbFile.absolutePath != currentPath) {
+                    if (!isCurrentCrumb) {
                         Icon(
                             imageVector = Icons.Default.ChevronRight,
                             contentDescription = null,
@@ -672,7 +696,7 @@ fun FolderBrowserView(
 
         when {
             isLoading && items.isEmpty() && safItems.isEmpty() && !requiresSafAuthorization ->
-                LoadingFileManagerState("Opening folder…")
+                FileListSkeletonState(isMaximized = isMaximized)
             requiresSafAuthorization -> Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -902,6 +926,7 @@ fun FolderBrowserView(
                             selectedPaths = selectedPaths,
                             allowCrossAppDrop = true,
                             onEnsurePathsSelected = onEnsurePathsSelected,
+                            onSelectionChanged = onSelectionChanged,
                             onDragBannerChange = onDragBannerChange
                         )
                 ) {
@@ -912,6 +937,19 @@ fun FolderBrowserView(
                     ) { item ->
                         val file = remember(item.path) { File(item.path) }
                         val isSelected = selectedPaths.contains(item.path)
+                        var isDropHighlighted by remember(item.path) { mutableStateOf(false) }
+                        val dropModifier = if (item.isDirectory && onDropItemsToFolder != null) {
+                            Modifier.folderDropTarget(
+                                destinationDir = file,
+                                enabled = !selectedPaths.contains(item.path),
+                                isSafDirectory = item.isSafDocument,
+                                onDropHighlightChange = { isDropHighlighted = it },
+                                onDropRejected = { msg -> onFolderDropRejected?.invoke(msg) },
+                                onDropFiles = { sources, dest -> onDropItemsToFolder(sources, dest) }
+                            )
+                        } else {
+                            Modifier
+                        }
                         FileManagerGridCard(
                             file = file,
                             displayName = item.name,
@@ -921,6 +959,8 @@ fun FolderBrowserView(
                             lastModifiedMs = item.lastModifiedMs,
                             isSelected = isSelected,
                             isSelectionMode = isSelectionMode,
+                            isDropHighlighted = isDropHighlighted,
+                            dropModifier = dropModifier,
                             onClick = {
                                 if (isSelectionMode) onToggleSelect(file)
                                 else if (item.isDirectory) onNavigateFolder(file)
@@ -972,6 +1012,7 @@ fun FolderBrowserView(
                             selectedPaths = selectedPaths,
                             allowCrossAppDrop = true,
                             onEnsurePathsSelected = onEnsurePathsSelected,
+                            onSelectionChanged = onSelectionChanged,
                             onDragBannerChange = onDragBannerChange
                         )
                 ) {
@@ -982,6 +1023,19 @@ fun FolderBrowserView(
                     ) { item ->
                         val file = remember(item.path) { File(item.path) }
                         val isSelected = selectedPaths.contains(item.path)
+                        var isDropHighlighted by remember(item.path) { mutableStateOf(false) }
+                        val dropModifier = if (item.isDirectory && onDropItemsToFolder != null) {
+                            Modifier.folderDropTarget(
+                                destinationDir = file,
+                                enabled = !selectedPaths.contains(item.path),
+                                isSafDirectory = item.isSafDocument,
+                                onDropHighlightChange = { isDropHighlighted = it },
+                                onDropRejected = { msg -> onFolderDropRejected?.invoke(msg) },
+                                onDropFiles = { sources, dest -> onDropItemsToFolder(sources, dest) }
+                            )
+                        } else {
+                            Modifier
+                        }
                         val subtitle = if (item.isDirectory) {
                             "Folder · ${formatShortDate(item.lastModifiedMs)}"
                         } else {
@@ -996,6 +1050,8 @@ fun FolderBrowserView(
                             subtitle = subtitle,
                             isSelected = isSelected,
                             isSelectionMode = isSelectionMode,
+                            isDropHighlighted = isDropHighlighted,
+                            dropModifier = dropModifier,
                             onFileAction = onFileAction,
                             onClick = {
                                 if (isSelectionMode) onToggleSelect(file)
@@ -1031,6 +1087,7 @@ fun TrashVaultView(
     onRefresh: () -> Unit,
     onToggleSelect: (File) -> Unit,
     onEnsurePathsSelected: (List<String>) -> Unit,
+    onSelectionChanged: ((Set<String>) -> Unit)? = null,
     onDragBannerChange: (Int?) -> Unit = {},
     onOpenFile: (File) -> Unit,
     onFileAction: ((File, BrowserFileAction) -> Unit)? = null,
@@ -1057,7 +1114,7 @@ fun TrashVaultView(
         )
 
         when {
-            isLoading && files.isEmpty() -> LoadingFileManagerState("Loading…")
+            isLoading && files.isEmpty() -> FileListSkeletonState(isMaximized = isMaximized)
             files.isEmpty() -> EmptyFileManagerState(
                 icon = Icons.Outlined.RestoreFromTrash,
                 title = "Trash is empty",
@@ -1088,6 +1145,7 @@ fun TrashVaultView(
                             selectedPaths = selectedPaths,
                             allowCrossAppDrop = true,
                             onEnsurePathsSelected = onEnsurePathsSelected,
+                            onSelectionChanged = onSelectionChanged,
                             onDragBannerChange = onDragBannerChange
                         )
                 ) {
@@ -1149,6 +1207,7 @@ fun TagsBrowserView(
     onRefresh: () -> Unit,
     onToggleSelect: (File) -> Unit,
     onEnsurePathsSelected: (List<String>) -> Unit,
+    onSelectionChanged: ((Set<String>) -> Unit)? = null,
     onDragBannerChange: (Int?) -> Unit = {},
     onOpenFolder: (File) -> Unit,
     onOpenFile: (File) -> Unit,
@@ -1320,6 +1379,7 @@ fun TagsBrowserView(
                             selectedPaths = selectedPaths,
                             allowCrossAppDrop = true,
                             onEnsurePathsSelected = onEnsurePathsSelected,
+                            onSelectionChanged = onSelectionChanged,
                             onDragBannerChange = onDragBannerChange
                         )
                 ) {
@@ -1428,6 +1488,7 @@ fun PrivateSafeVaultView(
     onRefresh: () -> Unit,
     onToggleSelect: (VaultEntry) -> Unit,
     onEnsurePathsSelected: (List<String>) -> Unit,
+    onSelectionChanged: ((Set<String>) -> Unit)? = null,
     onOpenEntry: (VaultEntry) -> Unit,
     onEntryAction: ((VaultEntry, BrowserFileAction) -> Unit)? = null,
     initialScrollIndex: Int = 0,
@@ -1632,7 +1693,8 @@ fun PrivateSafeVaultView(
                                 itemPathAt = { idx -> entries.getOrNull(idx)?.vaultFile?.absolutePath },
                                 selectedPaths = selectedPaths,
                                 allowCrossAppDrop = false,
-                                onEnsurePathsSelected = onEnsurePathsSelected
+                                onEnsurePathsSelected = onEnsurePathsSelected,
+                                onSelectionChanged = onSelectionChanged
                             )
                     ) {
                         items(entries, key = { it.vaultFile.absolutePath }) { entry ->
@@ -1787,6 +1849,7 @@ fun SearchResultsView(
     onSelectAll: (List<File>) -> Unit,
     onToggleSelect: (File) -> Unit,
     onEnsurePathsSelected: (List<String>) -> Unit,
+    onSelectionChanged: ((Set<String>) -> Unit)? = null,
     onDragBannerChange: (Int?) -> Unit = {},
     onOpenFolder: (File) -> Unit,
     onOpenFile: (File) -> Unit,
@@ -1977,6 +2040,7 @@ fun SearchResultsView(
                             selectedPaths = selectedPaths,
                             allowCrossAppDrop = true,
                             onEnsurePathsSelected = onEnsurePathsSelected,
+                            onSelectionChanged = onSelectionChanged,
                             onDragBannerChange = onDragBannerChange
                         )
                 ) {
@@ -2147,19 +2211,29 @@ private fun FileManagerFileRow(
     isSelectionMode: Boolean,
     inTrashOrSafe: Boolean = false,
     canOpenParentFolder: Boolean = false,
+    isDropHighlighted: Boolean = false,
+    dropModifier: Modifier = Modifier,
     onFileAction: ((File, BrowserFileAction) -> Unit)? = null,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
+        color = when {
+            isDropHighlighted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+            isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
+            else -> MaterialTheme.colorScheme.surface
+        },
         border = BorderStroke(
-            1.dp,
-            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+            width = if (isDropHighlighted) 1.8.dp else 1.dp,
+            color = when {
+                isDropHighlighted || isSelected -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+            }
         ),
         modifier = Modifier
             .fillMaxWidth()
+            .then(dropModifier)
             .clip(RoundedCornerShape(14.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {
@@ -2299,18 +2373,28 @@ private fun FileManagerGridCard(
     lastModifiedMs: Long = 0L,
     isSelected: Boolean,
     isSelectionMode: Boolean,
+    isDropHighlighted: Boolean = false,
+    dropModifier: Modifier = Modifier,
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(14.dp),
-        color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
+        color = when {
+            isDropHighlighted -> MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+            isSelected -> MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)
+            else -> MaterialTheme.colorScheme.surface
+        },
         border = BorderStroke(
-            1.dp,
-            if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+            width = if (isDropHighlighted) 1.8.dp else 1.dp,
+            color = when {
+                isDropHighlighted || isSelected -> MaterialTheme.colorScheme.primary
+                else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+            }
         ),
         modifier = Modifier
             .fillMaxWidth()
+            .then(dropModifier)
             .clip(RoundedCornerShape(14.dp))
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
     ) {

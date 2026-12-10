@@ -57,9 +57,11 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -98,7 +100,6 @@ fun HomeScreen(
 ) {
     val coroutineScope = rememberCoroutineScope()
     val isFileManagerMaximized by viewModel.isFileManagerMaximized.collectAsState()
-    val fileManagerRouteStack by viewModel.fileManagerRouteStack.collectAsState()
     val isFileManagerViewerOpen by viewModel.fileManagerViewerOpen.collectAsState()
     val selectedDrawerTab by viewModel.homeDrawerTab.collectAsState()
     val initialDrawerOpen = remember {
@@ -161,6 +162,16 @@ fun HomeScreen(
         animationSpec = tween(durationMillis = 320, easing = FastOutSlowInEasing),
         label = "fm_maximize_progress"
     )
+    val isMaximizedOverlayActive = maxProgress > 0.005f
+
+    var hasActivatedFileManager by rememberSaveable {
+        mutableStateOf(selectedDrawerTab == 1 || isFileManagerMaximized)
+    }
+    LaunchedEffect(selectedDrawerTab, isFileManagerMaximized) {
+        if (selectedDrawerTab == 1 || isFileManagerMaximized) {
+            hasActivatedFileManager = true
+        }
+    }
 
     val minimizeToOpenSidebar: () -> Unit = {
         coroutineScope.launch {
@@ -168,6 +179,29 @@ fun HomeScreen(
             viewModel.setHomeDrawerOpen(true)
             drawerState.snapTo(DrawerValue.Open)
             viewModel.setFileManagerMaximized(false)
+        }
+    }
+
+    val sharedFileManagerWorkspace = remember(viewModel) {
+        movableContentOf<Boolean, Boolean, Modifier> { maximizedSlot, visibleSlot, slotModifier ->
+            val currentRouteStack by viewModel.fileManagerRouteStack.collectAsState()
+            com.example.ui.filemanager.FileManagerWorkspace(
+                routeStack = currentRouteStack,
+                onRouteStackChange = { viewModel.updateFileManagerRouteStack(it) },
+                isMaximized = maximizedSlot,
+                onToggleMaximize = {
+                    if (viewModel.isFileManagerMaximized.value) {
+                        minimizeToOpenSidebar()
+                    } else {
+                        viewModel.setHomeDrawerTab(1)
+                        viewModel.setFileManagerMaximized(true)
+                    }
+                },
+                onOpenFileEntity = { entity -> viewModel.openFileInFileManager(entity) },
+                isWorkspaceVisible = visibleSlot,
+                session = viewModel.fileManagerSession,
+                modifier = slotModifier
+            )
         }
     }
 
@@ -234,15 +268,13 @@ fun HomeScreen(
                             onNavigateToSettings()
                         }
                     },
-                    onMaximizeFileManager = {
-                        viewModel.setHomeDrawerTab(1)
-                        viewModel.setFileManagerMaximized(true)
-                    },
                     isDrawerOpen = !isFileManagerMaximized && drawerState.isOpen,
-                    fileManagerRouteStack = fileManagerRouteStack,
-                    onFileManagerRouteStackChange = { viewModel.updateFileManagerRouteStack(it) },
-                    onOpenFileManagerFile = { entity -> viewModel.openFileInFileManager(entity) },
-                    isFileManagerViewerOpen = isFileManagerViewerOpen
+                    isFileManagerViewerOpen = isFileManagerViewerOpen,
+                    isMaximizedOverlayActive = isMaximizedOverlayActive,
+                    hasActivatedFileManager = hasActivatedFileManager,
+                    renderFileManagerWorkspace = { maximizedSlot, visibleSlot, slotModifier ->
+                        sharedFileManagerWorkspace(maximizedSlot, visibleSlot, slotModifier)
+                    }
                 )
             }
         ) {
@@ -934,7 +966,7 @@ fun HomeScreen(
             )
         }
 
-        if (maxProgress > 0.005f) {
+        if (isMaximizedOverlayActive) {
             val currentWidth = androidx.compose.ui.unit.lerp(drawerTargetWidth, fullWidth, maxProgress)
             val endCorner = androidx.compose.ui.unit.lerp(18.dp, 0.dp, maxProgress)
             Box(
@@ -951,14 +983,10 @@ fun HomeScreen(
                         .width(currentWidth)
                         .fillMaxHeight()
                 ) {
-                    com.example.ui.filemanager.FileManagerWorkspace(
-                        routeStack = fileManagerRouteStack,
-                        onRouteStackChange = { viewModel.updateFileManagerRouteStack(it) },
-                        isMaximized = true,
-                        onToggleMaximize = minimizeToOpenSidebar,
-                        onOpenFileEntity = { entity -> viewModel.openFileInFileManager(entity) },
-                        isWorkspaceVisible = isFileManagerMaximized && !isFileManagerViewerOpen,
-                        modifier = Modifier.fillMaxSize()
+                    sharedFileManagerWorkspace(
+                        true,
+                        isFileManagerMaximized && !isFileManagerViewerOpen,
+                        Modifier.fillMaxSize()
                     )
                 }
             }
@@ -1019,12 +1047,11 @@ private fun HomeSidebarDrawer(
     onImportClick: () -> Unit,
     onSearchClick: () -> Unit,
     onSettingsClick: () -> Unit,
-    onMaximizeFileManager: () -> Unit,
     isDrawerOpen: Boolean,
-    fileManagerRouteStack: List<com.example.ui.filemanager.FileManagerRoute>,
-    onFileManagerRouteStackChange: (List<com.example.ui.filemanager.FileManagerRoute>) -> Unit,
-    onOpenFileManagerFile: (RecentFileEntity) -> Unit,
-    isFileManagerViewerOpen: Boolean = false
+    isFileManagerViewerOpen: Boolean = false,
+    isMaximizedOverlayActive: Boolean = false,
+    hasActivatedFileManager: Boolean = false,
+    renderFileManagerWorkspace: @Composable (maximized: Boolean, visible: Boolean, modifier: Modifier) -> Unit = { _, _, _ -> }
 ) {
     var selectedSidebarIds by remember { mutableStateOf(setOf<Int>()) }
     var drawerPropertiesFile by remember { mutableStateOf<RecentFileEntity?>(null) }
@@ -1411,17 +1438,31 @@ private fun HomeSidebarDrawer(
                                 modifier = Modifier.align(Alignment.BottomCenter)
                             )
                         }
+
+                        if (!isMaximizedOverlayActive && hasActivatedFileManager) {
+                            Box(
+                                modifier = Modifier
+                                    .matchParentSize()
+                                    .clearAndSetSemantics {}
+                                    .layout { measurable, constraints ->
+                                        measurable.measure(constraints)
+                                        layout(0, 0) {}
+                                    }
+                            ) {
+                                renderFileManagerWorkspace(false, false, Modifier.fillMaxSize())
+                            }
+                        }
                     }
                 } else {
-                    com.example.ui.filemanager.FileManagerWorkspace(
-                        routeStack = fileManagerRouteStack,
-                        onRouteStackChange = onFileManagerRouteStackChange,
-                        isMaximized = false,
-                        onToggleMaximize = onMaximizeFileManager,
-                        onOpenFileEntity = onOpenFileManagerFile,
-                        isWorkspaceVisible = isDrawerOpen && selectedDrawerTab == 1 && !isFileManagerViewerOpen,
-                        modifier = Modifier.weight(1f)
-                    )
+                    if (!isMaximizedOverlayActive) {
+                        renderFileManagerWorkspace(
+                            false,
+                            isDrawerOpen && selectedDrawerTab == 1 && !isFileManagerViewerOpen,
+                            Modifier.weight(1f)
+                        )
+                    } else {
+                        Spacer(modifier = Modifier.weight(1f))
+                    }
                 }
 
                 if (selectedDrawerTab == 0) {
@@ -1456,7 +1497,7 @@ private fun HomeSidebarDrawer(
                             )
                         }
                         Text(
-                            text = "v1.4.0",
+                            text = "v${com.example.BuildConfig.VERSION_NAME}",
                             fontSize = 11.5.sp,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
                         )

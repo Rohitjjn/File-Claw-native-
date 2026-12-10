@@ -513,12 +513,20 @@ fun PhotoAlbumsView(
                                         .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    AsyncImage(
-                                        model = ImageRequest.Builder(context)
+                                    val allCoverRequest = remember(
+                                        context,
+                                        firstCover.coverUri,
+                                        firstCover.coverPath,
+                                        firstCover.latestModified
+                                    ) {
+                                        ImageRequest.Builder(context)
                                             .data(firstCover.coverUri ?: File(firstCover.coverPath))
                                             .size(240)
                                             .crossfade(true)
-                                            .build(),
+                                            .build()
+                                    }
+                                    AsyncImage(
+                                        model = allCoverRequest,
                                         contentDescription = "All Photos",
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
@@ -569,12 +577,21 @@ fun PhotoAlbumsView(
                             modifier = Modifier.testTag("fm_album_${album.name}")
                         ) {
                             Column {
-                                AsyncImage(
-                                    model = ImageRequest.Builder(context)
+                                val albumCoverRequest = remember(
+                                    context,
+                                    album.id,
+                                    album.coverUri,
+                                    album.coverPath,
+                                    album.latestModified
+                                ) {
+                                    ImageRequest.Builder(context)
                                         .data(album.coverUri ?: File(album.coverPath))
                                         .size(240)
                                         .crossfade(true)
-                                        .build(),
+                                        .build()
+                                }
+                                AsyncImage(
+                                    model = albumCoverRequest,
                                     contentDescription = album.name,
                                     contentScale = ContentScale.Crop,
                                     modifier = Modifier
@@ -623,6 +640,7 @@ fun AlbumPhotosGridView(
     onRefresh: () -> Unit,
     onToggleSelect: (File) -> Unit,
     onEnsurePathsSelected: (List<String>) -> Unit,
+    onSelectionChanged: ((Set<String>) -> Unit)? = null,
     onDragBannerChange: (Int?) -> Unit = {},
     onOpenMedia: (MediaEntry) -> Unit,
     initialScrollIndex: Int = 0,
@@ -686,6 +704,7 @@ fun AlbumPhotosGridView(
                             selectedPaths = selectedPaths,
                             allowCrossAppDrop = true,
                             onEnsurePathsSelected = onEnsurePathsSelected,
+                            onSelectionChanged = onSelectionChanged,
                             onDragBannerChange = onDragBannerChange
                         )
                 ) {
@@ -715,12 +734,15 @@ fun AlbumPhotosGridView(
                                     }
                                 )
                         ) {
-                            AsyncImage(
-                                model = ImageRequest.Builder(context)
+                            val photoRequest = remember(context, photo.contentUri, photo.path, photo.dateModified) {
+                                ImageRequest.Builder(context)
                                     .data(photo.contentUri ?: file)
                                     .size(240)
                                     .crossfade(true)
-                                    .build(),
+                                    .build()
+                            }
+                            AsyncImage(
+                                model = photoRequest,
                                 contentDescription = photo.name,
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
@@ -762,6 +784,7 @@ fun VideosBrowserView(
     onRefresh: () -> Unit,
     onToggleSelect: (File) -> Unit,
     onEnsurePathsSelected: (List<String>) -> Unit,
+    onSelectionChanged: ((Set<String>) -> Unit)? = null,
     onDragBannerChange: (Int?) -> Unit = {},
     onOpenMedia: (MediaEntry) -> Unit,
     onItemAction: ((MediaEntry, BrowserFileAction) -> Unit)? = null,
@@ -826,6 +849,7 @@ fun VideosBrowserView(
                             selectedPaths = selectedPaths,
                             allowCrossAppDrop = true,
                             onEnsurePathsSelected = onEnsurePathsSelected,
+                            onSelectionChanged = onSelectionChanged,
                             onDragBannerChange = onDragBannerChange
                         )
                 ) {
