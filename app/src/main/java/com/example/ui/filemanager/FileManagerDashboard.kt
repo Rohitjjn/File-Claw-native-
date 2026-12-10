@@ -37,6 +37,7 @@ import androidx.compose.material.icons.automirrored.outlined.Label
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.FolderOpen
@@ -124,6 +125,8 @@ fun FileManagerDashboard(
     onOpenTags: () -> Unit,
     onOpenPrivateSafe: () -> Unit,
     onOpenTrash: () -> Unit,
+    onOpenClean: () -> Unit = {},
+    cleanSubtitle: String = "Find large files, duplicates & junk",
     onOpenInternalStorage: () -> Unit,
     removableVolumes: List<StorageVolumeInfo> = emptyList(),
     onOpenVolume: (StorageVolumeInfo) -> Unit = {},
@@ -324,6 +327,18 @@ fun FileManagerDashboard(
 
                 // 2. Quick Destinations: Vertical List when Maximized, compact 2x2 pills in Sidebar
                 if (isMaximized) {
+                    val maximizedDestinations = quickDestinations + QuickDestinationSpec(
+                        label = "Clean",
+                        subtitle = cleanSubtitle,
+                        badge = null,
+                        icon = Icons.Outlined.CleaningServices,
+                        lightBg = Color(0xFFE6F4EA),
+                        lightFg = Color(0xFF188038),
+                        darkBg = Color(0xFF1A3324),
+                        darkFg = Color(0xFF81C995),
+                        testTag = "fm_row_clean",
+                        onClick = onOpenClean
+                    )
                     Surface(
                         shape = RoundedCornerShape(20.dp),
                         color = MaterialTheme.colorScheme.surface,
@@ -334,12 +349,12 @@ fun FileManagerDashboard(
                             .testTag("fm_vertical_quick_list")
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
-                            quickDestinations.forEachIndexed { index, item ->
+                            maximizedDestinations.forEachIndexed { index, item ->
                                 VerticalQuickOptionRow(
                                     item = item,
                                     isDark = isDark
                                 )
-                                if (index < quickDestinations.lastIndex) {
+                                if (index < maximizedDestinations.lastIndex) {
                                     HorizontalDivider(
                                         thickness = 0.75.dp,
                                         color = MaterialTheme.colorScheme.outline.copy(alpha = 0.42f),

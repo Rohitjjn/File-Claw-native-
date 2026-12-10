@@ -68,12 +68,14 @@ class FileManagerRepository(private val context: Context) {
 
     data class CachedApkMeta(
         val packageName: String,
-        val versionName: String
+        val versionName: String,
+        val versionCode: Long = 0L
     )
 
     private data class ApkInspectMeta(
         val packageName: String,
         val versionName: String,
+        val versionCode: Long,
         val isInstalled: Boolean,
         val lastModified: Long
     )
@@ -1841,6 +1843,29 @@ class FileManagerRepository(private val context: Context) {
         return fresh
     }
 
+    fun getInstalledPackageVersionCodes(): Map<String, Long> {
+        val pm = context.packageManager
+        val out = HashMap<String, Long>()
+        runCatching {
+            val pkgs = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getInstalledPackages(PackageManager.PackageInfoFlags.of(0L))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledPackages(0)
+            }
+            pkgs.forEach { pkg ->
+                val code = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                    pkg.longVersionCode
+                } else {
+                    @Suppress("DEPRECATION")
+                    pkg.versionCode.toLong()
+                }
+                out[pkg.packageName] = code
+            }
+        }
+        return out
+    }
+
     private fun inspectSingleApk(
         path: String,
         size: Long,
@@ -1855,6 +1880,7 @@ class FileManagerRepository(private val context: Context) {
             return ApkInspectMeta(
                 packageName = cached.packageName,
                 versionName = cached.versionName,
+                versionCode = cached.versionCode,
                 isInstalled = installed,
                 lastModified = lastModified
             )
@@ -1870,10 +1896,21 @@ class FileManagerRepository(private val context: Context) {
         }.getOrNull()
         val pkgName = pkgInfo?.packageName.orEmpty()
         val verName = pkgInfo?.versionName.orEmpty()
+        val verCode = if (pkgInfo != null) {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                pkgInfo.longVersionCode
+            } else {
+                @Suppress("DEPRECATION")
+                pkgInfo.versionCode.toLong()
+            }
+        } else {
+            0L
+        }
         synchronized(apkCacheLock) {
             persistedApkCache[cacheKey] = CachedApkMeta(
                 packageName = pkgName,
-                versionName = verName
+                versionName = verName,
+                versionCode = verCode
             )
             apkCacheDirty = true
         }
@@ -1881,10 +1918,64 @@ class FileManagerRepository(private val context: Context) {
         return ApkInspectMeta(
             packageName = pkgName,
             versionName = verName,
+            versionCode = verCode,
             isInstalled = installed,
             lastModified = lastModified
         )
     }
+
+    suspend fun findInstalledCleanApkCandidates(): List<com.example.domain.filemanager.CleanCandidateItem> =
+        withContext(Dispatchers.IO) {
+            val installedVersions = getInstalledPackageVersionCodes()
+            val installedNames = installedVersions.keys
+            val rawFiles = (queryFilesByExtensionMediaStore(setOf("apk")) + scanExtensionFiles(setOf("apk")))
+                .distinctBy { it.absolutePath }
+                .filter {
+                    it.exists() &&
+                        it.isFile &&
+                        !com.example.domain.filemanager.CleanScanRules.isProtectedPath(
+                            path = it.absolutePath,
+                            privateSafeDirPath = privateSafeDir.absolutePath
+                        )
+                }
+            val result = ArrayList<com.example.domain.filemanager.CleanCandidateItem>()
+            for (file in rawFiles) {
+                val size = file.length().coerceAtLeast(0L)
+                val mod = file.lastModified()
+                val meta = inspectSingleApk(file.absolutePath, size, mod, installedNames)
+                val installedCode = installedVersions[meta.packageName]
+                if (com.example.domain.filemanager.CleanScanRules.shouldSuggestInstalledApk(
+                        apkPackageName = meta.packageName,
+                        apkVersionCode = meta.versionCode,
+                        installedVersionCode = installedCode
+                    )
+                ) {
+                    val verLabel = if (meta.versionName.isNotBlank()) "v${meta.versionName}" else ""
+                    result.add(
+                        com.example.domain.filemanager.CleanCandidateItem(
+                            name = file.name,
+                            path = file.absolutePath,
+                            sizeBytes = size,
+                            lastModifiedMs = mod,
+                            isDirectory = false,
+                            mimeType = "application/vnd.android.package-archive",
+                            category = com.example.domain.filemanager.CleanCategoryType.INSTALLED_APKS,
+                            apkPackageName = meta.packageName,
+                            apkVersionName = meta.versionName,
+                            apkVersionCode = meta.versionCode,
+                            installedVersionCode = installedCode,
+                            extraLabel = if (verLabel.isNotBlank()) {
+                                "${meta.packageName} · $verLabel installed"
+                            } else {
+                                "${meta.packageName} installed"
+                            }
+                        )
+                    )
+                }
+            }
+            flushApkCacheIfDirty()
+            result.sortedByDescending { it.sizeBytes }
+        }
 
     private fun flushApkCacheIfDirty() {
         if (!apkCacheDirty) return
@@ -2153,16 +2244,23 @@ class FileManagerRepository(private val context: Context) {
             val parsed = TrashVaultPolicy.parseJsonObject(raw) ?: return out
             parsed.forEach { (key, value) ->
                 val obj = value as? Map<*, *> ?: return@forEach
+                val verCodeRaw = obj["versionCode"]
+                val verCode = when (verCodeRaw) {
+                    is Number -> verCodeRaw.toLong()
+                    is String -> verCodeRaw.toLongOrNull() ?: 0L
+                    else -> 0L
+                }
                 out[key] = CachedApkMeta(
                     packageName = (obj["packageName"] as? String).orEmpty(),
-                    versionName = (obj["versionName"] as? String).orEmpty()
+                    versionName = (obj["versionName"] as? String).orEmpty(),
+                    versionCode = verCode
                 )
             }
             return out
         }
 
         fun encodeApkMetaCacheJson(cache: Map<String, CachedApkMeta>): String {
-            val sb = StringBuilder(cache.size * 96 + 4)
+            val sb = StringBuilder(cache.size * 112 + 4)
             sb.append('{')
             var first = true
             cache.entries.toList().takeLast(MAX_APK_META_CACHE_ENTRIES).forEach { (key, meta) ->
@@ -2173,6 +2271,8 @@ class FileManagerRepository(private val context: Context) {
                 TrashVaultPolicy.appendJsonString(sb, meta.packageName)
                 sb.append(",\"versionName\":")
                 TrashVaultPolicy.appendJsonString(sb, meta.versionName)
+                sb.append(",\"versionCode\":")
+                sb.append(meta.versionCode)
                 sb.append('}')
             }
             sb.append('}')

@@ -112,23 +112,9 @@ jobs:
             echo "FILECLAW_STORE_PASSWORD=android" >> $GITHUB_ENV
             echo "FILECLAW_KEY_ALIAS=androiddebugkey" >> $GITHUB_ENV
             echo "FILECLAW_KEY_PASSWORD=android" >> $GITHUB_ENV
-          elif [ -f "debug.keystore" ]; then
-            echo "Using existing repository debug.keystore..."
-            echo "FILECLAW_KEYSTORE=$GITHUB_WORKSPACE/debug.keystore" >> $GITHUB_ENV
-            echo "FILECLAW_STORE_PASSWORD=android" >> $GITHUB_ENV
-            echo "FILECLAW_KEY_ALIAS=androiddebugkey" >> $GITHUB_ENV
-            echo "FILECLAW_KEY_PASSWORD=android" >> $GITHUB_ENV
           else
-            echo "Generating fallback CI signing keystore..."
-            KEYSTORE_PATH="$RUNNER_TEMP/ci-release.keystore"
-            keytool -genkey -v -keystore "$KEYSTORE_PATH" \
-              -alias ci_release -keyalg RSA -keysize 2048 -validity 10000 \
-              -storepass fileclawpass -keypass fileclawpass \
-              -dname "CN=FileClaw, OU=Android, O=FileClaw, L=CI, ST=Release, C=US"
-            echo "FILECLAW_KEYSTORE=$KEYSTORE_PATH" >> $GITHUB_ENV
-            echo "FILECLAW_STORE_PASSWORD=fileclawpass" >> $GITHUB_ENV
-            echo "FILECLAW_KEY_ALIAS=ci_release" >> $GITHUB_ENV
-            echo "FILECLAW_KEY_PASSWORD=fileclawpass" >> $GITHUB_ENV
+            echo "Error: Neither FILECLAW_KEYSTORE_BASE64 secret nor debug.keystore.base64 found! Refusing to generate a random signing key."
+            exit 1
           fi
 
       - name: Determine Version Name and Code
@@ -139,10 +125,10 @@ jobs:
           VERSION_NAME="${VERSION_NAME#v}"
           VERSION_NAME="${VERSION_NAME#V}"
           
-          # If version code is empty, generate from run number + offset
+          # If version code is empty, generate minutes since Unix epoch
           INPUT_VERSION_CODE="${{ inputs.version_code }}"
           if [ -z "$INPUT_VERSION_CODE" ]; then
-            VERSION_CODE=$(( ${{ github.run_number }} + 10 ))
+            VERSION_CODE=$(( $(date +%s) / 60 ))
           else
             VERSION_CODE="$INPUT_VERSION_CODE"
           fi
@@ -201,6 +187,23 @@ jobs:
           fi
           
           if [ -n "$APK_SRC" ] && [ -f "$APK_SRC" ]; then
+            APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name "apksigner" | sort -V | tail -n 1)
+            if [ -z "$APKSIGNER" ]; then
+              echo "Error: apksigner not found under $ANDROID_HOME/build-tools"
+              exit 1
+            fi
+            CERT_OUTPUT=$("$APKSIGNER" verify --print-certs "$APK_SRC")
+            echo "$CERT_OUTPUT"
+            RAW_CERT_SHA256=$(echo "$CERT_OUTPUT" | grep -m1 "certificate SHA-256 digest:" | awk -F': ' '{print $2}' | tr -d '[:space:]' | tr '[:lower:]' '[:upper:]')
+            FORMATTED_CERT_SHA256=$(echo "$RAW_CERT_SHA256" | sed 's/../&:/g;s/:$//')
+            EXPECTED_CERT_SHA256="66:E6:DB:F5:86:4A:BA:CC:50:14:00:9B:D6:88:A6:61:49:0A:FF:39:8D:43:6C:47:7B:A3:DE:39:DB:D4:0C:E1"
+            echo "APK Signing Certificate SHA-256: $FORMATTED_CERT_SHA256"
+            if [ -z "${{ secrets.FILECLAW_KEYSTORE_BASE64 || secrets.RELEASE_KEYSTORE_BASE64 }}" ] && [ "$FORMATTED_CERT_SHA256" != "$EXPECTED_CERT_SHA256" ]; then
+              echo "Error: APK signing certificate SHA-256 ($FORMATTED_CERT_SHA256) does not match expected permanent key ($EXPECTED_CERT_SHA256)!"
+              exit 1
+            fi
+            echo "CERT_SHA256=$FORMATTED_CERT_SHA256" >> $GITHUB_ENV
+
             APK_DEST="release-artifacts/FileClaw-v${{ env.VERSION_NAME }}-${BUILD_TYPE}.apk"
             cp "$APK_SRC" "$APK_DEST"
             echo "Copied APK: $APK_DEST"
@@ -249,6 +252,7 @@ jobs:
           - **Version Name:** `${{ env.VERSION_NAME }}`
           - **Version Code:** `${{ env.VERSION_CODE }}`
           - **Build Type:** `${{ inputs.build_type }}`
+          - **Signing Cert (SHA-256):** `${{ env.CERT_SHA256 }}`
           - **Architectures:** Universal (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`)
           - **Commit:** `${{ github.sha }}`
           

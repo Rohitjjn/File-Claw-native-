@@ -104,7 +104,8 @@ enum class ConflictPolicy(val title: String, val subtitle: String) {
 enum class FileOperationType(val label: String) {
     COPY("Copying"),
     MOVE("Moving"),
-    DELETE("Deleting")
+    DELETE("Deleting"),
+    EXTRACT("Extracting")
 }
 
 /**
@@ -126,7 +127,8 @@ data class FileOperationProgress(
     val skippedCount: Int = 0,
     val failedCount: Int = 0,
     val errorMessage: String? = null,
-    val affectedPaths: List<String> = emptyList()
+    val affectedPaths: List<String> = emptyList(),
+    val extractedDestPath: String? = null
 )
 
 /**

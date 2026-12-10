@@ -224,6 +224,132 @@ class FileOperationRepository(
         request.id
     }
 
+    suspend fun enqueueExtractOperation(
+        archives: List<File>,
+        destinationParentDir: File? = null,
+        password: String? = null,
+        onCompleted: ((FileOperationProgress) -> Unit)? = null
+    ): UUID = withContext(Dispatchers.IO) {
+        val manifestFile = writeManifestFile(archives)
+        val estimatedTotalBytes = archives.sumOf { f ->
+            runCatching { ArchiveExtractor.inspectArchive(f).declaredUncompressedBytes }.getOrDefault(f.length())
+        }.coerceAtLeast(archives.sumOf { it.length() }.coerceAtLeast(1L))
+        val request = OneTimeWorkRequestBuilder<FileTransferWorker>()
+            .setInputData(
+                workDataOf(
+                    FileTransferWorker.KEY_OPERATION_TYPE to FileOperationType.EXTRACT.name,
+                    FileTransferWorker.KEY_DEST_DIR to (destinationParentDir?.absolutePath ?: ""),
+                    FileTransferWorker.KEY_CONFLICT_POLICY to ConflictPolicy.KEEP_BOTH.name,
+                    FileTransferWorker.KEY_MANIFEST_PATH to manifestFile.absolutePath,
+                    FileTransferWorker.KEY_ARCHIVE_PASSWORD to (password ?: "")
+                )
+            )
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .build()
+
+        val initial = FileOperationProgress(
+            workId = request.id.toString(),
+            operationType = FileOperationType.EXTRACT,
+            totalCount = archives.size,
+            completedCount = 0,
+            copiedBytes = 0L,
+            totalBytes = estimatedTotalBytes,
+            currentFileName = archives.firstOrNull()?.name.orEmpty(),
+            progressPercent = 0,
+            isRunning = true,
+            isFinished = false
+        )
+        _operationProgress.value = initial
+
+        val wm = workManager
+        if (wm != null) {
+            observeWorkOnMain(wm, request.id, FileOperationType.EXTRACT, archives.size, estimatedTotalBytes, onCompleted)
+            wm.enqueueUniqueWork(
+                "file_op_${request.id}",
+                ExistingWorkPolicy.REPLACE,
+                request
+            )
+        } else {
+            var lastCopied = 0L
+            var lastTotal = estimatedTotalBytes
+            var succeeded = 0
+            var failed = 0
+            var cancelled = false
+            val extractedFilesAll = ArrayList<File>()
+            val destFolders = ArrayList<File>()
+            val errors = ArrayList<String>()
+
+            for ((index, archive) in archives.withIndex()) {
+                val targetFolder = if (destinationParentDir != null) {
+                    ArchiveExtractor.resolveDestinationSubfolder(archive, destinationParentDir)
+                } else {
+                    ArchiveExtractor.resolveExtractHereFolder(archive)
+                }
+                val baseOffset = lastCopied
+                try {
+                    val res = ArchiveExtractor.extractArchive(
+                        archiveFile = archive,
+                        destinationFolder = targetFolder,
+                        password = password,
+                        onByteProgress = { bytesExtracted, _, _, _, entryName ->
+                            lastCopied = baseOffset + bytesExtracted
+                            lastTotal = maxOf(estimatedTotalBytes, lastCopied)
+                            val pct = FileTransferExecutor.computePercent(lastCopied, lastTotal, index, archives.size)
+                            _operationProgress.value = initial.copy(
+                                completedCount = index,
+                                totalCount = archives.size,
+                                copiedBytes = lastCopied,
+                                totalBytes = lastTotal,
+                                currentFileName = entryName,
+                                progressPercent = pct
+                            )
+                        }
+                    )
+                    lastCopied = baseOffset + res.totalBytesExtracted
+                    lastTotal = maxOf(estimatedTotalBytes, lastCopied)
+                    succeeded++
+                    extractedFilesAll.addAll(res.extractedFiles)
+                    destFolders.add(res.destinationFolder)
+                } catch (_: InterruptedException) {
+                    cancelled = true
+                    break
+                } catch (t: Throwable) {
+                    failed++
+                    errors.add(t.message ?: "Could not extract ${archive.name}")
+                }
+            }
+
+            runCatching { manifestFile.delete() }
+            val extractedPaths = extractedFilesAll.map { it.absolutePath }
+            scanPaths(extractedPaths)
+            if (extractedFilesAll.isNotEmpty()) {
+                categoryEngine.adjustForFiles(extractedFilesAll, isRemoval = false)
+            }
+            val finished = initial.copy(
+                completedCount = archives.size,
+                copiedBytes = lastCopied,
+                totalBytes = lastTotal,
+                progressPercent = if (cancelled) {
+                    FileTransferExecutor.computePercent(lastCopied, lastTotal, succeeded, archives.size)
+                } else {
+                    100
+                },
+                isRunning = false,
+                isFinished = true,
+                isCancelled = cancelled,
+                successfulCount = succeeded,
+                skippedCount = 0,
+                failedCount = failed,
+                errorMessage = errors.firstOrNull(),
+                affectedPaths = extractedPaths,
+                extractedDestPath = destFolders.firstOrNull()?.absolutePath
+            )
+            _operationProgress.value = finished
+            onCompleted?.invoke(finished)
+        }
+        request.id
+    }
+
     fun cancelActiveOperation() {
         val workId = activeWorkId ?: return
         workManager?.cancelWorkById(workId)
@@ -299,6 +425,8 @@ class FileOperationRepository(
                         }
                         val affectedManifestPath = info.outputData.getString(FileTransferWorker.KEY_RESULT_AFFECTED_MANIFEST)
                         val affectedPaths = readAndDeleteAffectedManifest(affectedManifestPath)
+                        val extractedDestPath = info.outputData.getString(FileTransferWorker.KEY_RESULT_EXTRACTED_DEST)
+                            ?.takeIf { it.isNotBlank() }
                         val finished = FileOperationProgress(
                             workId = workId.toString(),
                             operationType = opType,
@@ -315,7 +443,8 @@ class FileOperationRepository(
                             skippedCount = skipped,
                             failedCount = failed,
                             errorMessage = err,
-                            affectedPaths = affectedPaths
+                            affectedPaths = affectedPaths,
+                            extractedDestPath = extractedDestPath
                         )
                         _operationProgress.value = finished
                         detachObserver()

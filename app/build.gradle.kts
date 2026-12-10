@@ -1,3 +1,4 @@
+import java.security.MessageDigest
 import java.util.Base64
 
 plugins {
@@ -8,19 +9,28 @@ plugins {
     jacoco
 }
 
-// Triggering fresh build packaging and clearing build state artifacts for successful installation
-// Decode debug.keystore from base64 if it does not exist to ensure consistent signing across container instances
-val keystoreFile = rootProject.file("debug.keystore")
 val base64File = rootProject.file("debug.keystore.base64")
-if (base64File.exists() && !keystoreFile.exists()) {
-    try {
-        val base64Content = base64File.readText().trim().replace("\\s".toRegex(), "")
-        val decoded = Base64.getDecoder().decode(base64Content)
-        keystoreFile.writeBytes(decoded)
-        logger.quiet("Successfully decoded debug.keystore from debug.keystore.base64")
-    } catch (e: Exception) {
-        logger.error("Failed to decode debug.keystore: ${e.message}", e)
+val decodedKeystoreFile = layout.buildDirectory.file("signing/repo-debug.keystore").get().asFile
+val hasRepoBase64Key = base64File.exists()
+var decodedRepoKeySha256: String? = null
+if (hasRepoBase64Key) {
+    val base64Content = base64File.readText().trim().replace("\\s".toRegex(), "")
+    val decoded = Base64.getDecoder().decode(base64Content)
+    decodedRepoKeySha256 = MessageDigest.getInstance("SHA-256")
+        .digest(decoded)
+        .joinToString("") { "%02x".format(it) }
+    decodedKeystoreFile.parentFile?.mkdirs()
+    if (!decodedKeystoreFile.exists() || !decodedKeystoreFile.readBytes().contentEquals(decoded)) {
+        decodedKeystoreFile.writeBytes(decoded)
     }
+    logger.quiet("Prepared signing keystore from debug.keystore.base64 (SHA-256: $decodedRepoKeySha256)")
+}
+
+val releaseKeystore: String? = System.getenv("FILECLAW_KEYSTORE")?.takeIf { it.isNotBlank() }
+if (releaseKeystore == null && !hasRepoBase64Key) {
+    throw GradleException(
+        "Missing signing key: add debug.keystore.base64 in the repo root or set FILECLAW_KEYSTORE environment variables."
+    )
 }
 
 android {
@@ -31,7 +41,9 @@ android {
         applicationId = "com.aistudio.filesclaw.apxqzy"
         minSdk = 26
         targetSdk = 34
-        versionCode = (project.findProperty("versionCode") ?: project.findProperty("appVersionCode"))?.toString()?.toIntOrNull() ?: 4
+        val epochMinutesVersionCode = (System.currentTimeMillis() / 60000L).toInt().coerceAtLeast(1)
+        versionCode = (project.findProperty("versionCode") ?: project.findProperty("appVersionCode"))?.toString()?.toIntOrNull()
+            ?: epochMinutesVersionCode
         versionName = (project.findProperty("versionName") ?: project.findProperty("appVersionName"))?.toString() ?: "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -40,36 +52,32 @@ android {
         }
     }
 
-    // A project-level debug key is optional (decoded from debug.keystore.base64 above). When it is absent,
-    // the Android Gradle Plugin's own debug keystore is used, so a fresh clone still builds.
-    val hasProjectDebugKey = keystoreFile.exists()
     signingConfigs {
-        if (hasProjectDebugKey) {
+        if (hasRepoBase64Key) {
             register("debugSigning") {
-                storeFile = keystoreFile
+                storeFile = decodedKeystoreFile
                 storePassword = "android"
                 keyAlias = "androiddebugkey"
                 keyPassword = "android"
             }
         }
-    }
-
-    // Real release signing comes from the environment so no secret is ever committed:
-    //   FILECLAW_KEYSTORE, FILECLAW_STORE_PASSWORD, FILECLAW_KEY_ALIAS, FILECLAW_KEY_PASSWORD
-    // Without them the release build falls back to the debug key (fine for sideloading, not for Play).
-    val releaseKeystore: String? = System.getenv("FILECLAW_KEYSTORE")
-    if (releaseKeystore != null) {
-        signingConfigs.register("release") {
-            storeFile = file(releaseKeystore)
-            storePassword = System.getenv("FILECLAW_STORE_PASSWORD")
-            keyAlias = System.getenv("FILECLAW_KEY_ALIAS")
-            keyPassword = System.getenv("FILECLAW_KEY_PASSWORD")
+        if (releaseKeystore != null) {
+            register("release") {
+                storeFile = file(releaseKeystore)
+                storePassword = System.getenv("FILECLAW_STORE_PASSWORD")
+                keyAlias = System.getenv("FILECLAW_KEY_ALIAS")
+                keyPassword = System.getenv("FILECLAW_KEY_PASSWORD")
+            }
         }
     }
 
     buildTypes {
         getByName("debug") {
-            if (hasProjectDebugKey) signingConfig = signingConfigs.getByName("debugSigning")
+            signingConfig = when {
+                hasRepoBase64Key -> signingConfigs.getByName("debugSigning")
+                releaseKeystore != null -> signingConfigs.getByName("release")
+                else -> throw GradleException("No signingConfig available for debug build.")
+            }
             enableUnitTestCoverage = true
         }
         getByName("release") {
@@ -81,8 +89,8 @@ android {
             )
             signingConfig = when {
                 releaseKeystore != null -> signingConfigs.getByName("release")
-                hasProjectDebugKey -> signingConfigs.getByName("debugSigning")
-                else -> signingConfigs.getByName("debug")
+                hasRepoBase64Key -> signingConfigs.getByName("debugSigning")
+                else -> throw GradleException("No signingConfig available for release build.")
             }
         }
     }

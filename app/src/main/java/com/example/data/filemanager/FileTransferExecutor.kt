@@ -320,6 +320,32 @@ object FileTransferExecutor {
                         scannedPaths.addAll(preSourceFilePaths)
                         scannedPaths.addAll(collectIndividualFilePaths(listOf(target)))
                     }
+
+                    FileOperationType.EXTRACT -> {
+                        val destFolder = if (destinationDir != null) {
+                            ArchiveExtractor.resolveDestinationSubfolder(source, destinationDir)
+                        } else {
+                            ArchiveExtractor.resolveExtractHereFolder(source)
+                        }
+                        val extractRes = ArchiveExtractor.extractArchive(
+                            archiveFile = source,
+                            destinationFolder = destFolder,
+                            isCancelled = isCancelled,
+                            onByteProgress = { bytesExtracted, _, _, _, entryName ->
+                                onByteProgress(
+                                    copiedBytes + bytesExtracted,
+                                    maxOf(totalBytes, copiedBytes + bytesExtracted),
+                                    completed,
+                                    total,
+                                    entryName
+                                )
+                            }
+                        )
+                        copiedBytes += extractRes.totalBytesExtracted
+                        succeeded++
+                        affected.addAll(extractRes.extractedFiles)
+                        scannedPaths.addAll(extractRes.extractedFiles.map { it.absolutePath })
+                    }
                 }
             } catch (_: OperationCancelledException) {
                 wasCancelled = true

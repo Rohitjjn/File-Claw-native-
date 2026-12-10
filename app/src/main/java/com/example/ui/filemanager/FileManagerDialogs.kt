@@ -47,6 +47,7 @@ import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.RestoreFromTrash
@@ -88,6 +89,7 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -108,11 +110,13 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 sealed interface PendingFolderAction {
     data class Copy(val files: List<File>) : PendingFolderAction
     data class Move(val files: List<File>) : PendingFolderAction
     data class Compress(val files: List<File>) : PendingFolderAction
+    data class Extract(val files: List<File>) : PendingFolderAction
 }
 
 fun File.toRecentFileEntity(): RecentFileEntity = RecentFileEntity(
@@ -227,6 +231,8 @@ fun FileManagerBatchActionBar(
     onMove: () -> Unit,
     onRename: () -> Unit,
     onCompress: () -> Unit,
+    onExtractHere: () -> Unit = {},
+    onExtractTo: () -> Unit = {},
     onOpenWith: () -> Unit,
     onProperties: () -> Unit,
     onRestore: () -> Unit,
@@ -374,6 +380,40 @@ fun FileManagerBatchActionBar(
                                     onClick = {
                                         moreExpanded = false
                                         onRename()
+                                    }
+                                )
+                            }
+                            if (menuPolicy.showExtractHere) {
+                                DropdownMenuItem(
+                                    text = { Text("Extract here", color = menuTint, fontWeight = FontWeight.Medium) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Outlined.FolderZip,
+                                            contentDescription = null,
+                                            tint = menuTint,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        moreExpanded = false
+                                        onExtractHere()
+                                    }
+                                )
+                            }
+                            if (menuPolicy.showExtractTo) {
+                                DropdownMenuItem(
+                                    text = { Text("Extract to…", color = menuTint, fontWeight = FontWeight.Medium) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.Outlined.FolderOpen,
+                                            contentDescription = null,
+                                            tint = menuTint,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        moreExpanded = false
+                                        onExtractTo()
                                     }
                                 )
                             }
@@ -1171,6 +1211,7 @@ fun FolderDestinationPickerDialog(
         is PendingFolderAction.Copy -> "Copy here"
         is PendingFolderAction.Move -> "Move here"
         is PendingFolderAction.Compress -> "Compress here"
+        is PendingFolderAction.Extract -> "Extract here"
     }
 
     Dialog(onDismissRequest = onDismiss) {
@@ -1520,4 +1561,90 @@ fun FileOperationProgressBanner(
         }
     }
 }
+
+@Composable
+fun ArchivePasswordDialog(
+    archiveName: String,
+    attemptsRemaining: Int,
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onSubmit: (String) -> Unit
+) {
+    var password by remember(archiveName) { mutableStateOf("") }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Encrypted Archive", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    text = "Enter the password to extract \"$archiveName\" ($attemptsRemaining ${if (attemptsRemaining == 1) "try" else "tries"} left).",
+                    fontSize = 13.5.sp
+                )
+                OutlinedTextField(
+                    value = password,
+                    onValueChange = { password = it },
+                    label = { Text("Password") },
+                    singleLine = true,
+                    visualTransformation = PasswordVisualTransformation(),
+                    isError = !errorMessage.isNullOrBlank(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("fm_archive_password_input")
+                )
+                if (!errorMessage.isNullOrBlank()) {
+                    Text(
+                        text = errorMessage,
+                        color = MaterialTheme.colorScheme.error,
+                        fontSize = 12.sp
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onSubmit(password) },
+                enabled = password.isNotEmpty(),
+                modifier = Modifier.testTag("fm_archive_password_confirm")
+            ) {
+                Text("Extract")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
+@Composable
+fun ArchiveRatioWarningDialog(
+    archiveName: String,
+    maxRatio: Double,
+    declaredBytes: Long,
+    onDismiss: () -> Unit,
+    onProceed: () -> Unit
+) {
+    val ratioRounded = maxRatio.roundToInt().coerceAtLeast(100)
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Large Expansion Ratio", fontWeight = FontWeight.SemiBold) },
+        text = {
+            Text(
+                text = "\"$archiveName\" has a high compression ratio (~${ratioRounded}:1, estimated ${formatFileSize(declaredBytes)} uncompressed). Continue extracting?",
+                fontSize = 13.5.sp
+            )
+        },
+        confirmButton = {
+            Button(
+                onClick = onProceed,
+                modifier = Modifier.testTag("fm_archive_ratio_proceed")
+            ) {
+                Text("Continue")
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Cancel") }
+        }
+    )
+}
+
 

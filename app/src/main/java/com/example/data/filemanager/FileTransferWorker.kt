@@ -56,6 +56,136 @@ class FileTransferWorker(
 
         val notificationId = NOTIFICATION_ID_BASE + (id.hashCode() and 0x0FFF)
         val total = sourceFiles.size.coerceAtLeast(1)
+        if (opType == FileOperationType.EXTRACT) {
+            val password = inputData.getString(KEY_ARCHIVE_PASSWORD)
+            val estTotal = sourceFiles.sumOf { f ->
+                runCatching { ArchiveExtractor.inspectArchive(f).declaredUncompressedBytes }.getOrDefault(f.length())
+            }.coerceAtLeast(1L)
+            var lastCopiedBytes = 0L
+            var lastTotalBytes = estTotal
+
+            runCatching {
+                setForeground(
+                    createForegroundInfo(
+                        notificationId = notificationId,
+                        opType = opType,
+                        copiedBytes = 0L,
+                        totalBytes = estTotal,
+                        completed = 0,
+                        total = total,
+                        currentFile = sourceFiles.firstOrNull()?.name.orEmpty()
+                    )
+                )
+            }
+
+            var accumulatedBytes = 0L
+            var succeeded = 0
+            var failed = 0
+            var cancelled = false
+            val extractedFilesAll = ArrayList<File>()
+            val extractedDestDirs = ArrayList<File>()
+            val errors = ArrayList<String>()
+
+            for ((index, archive) in sourceFiles.withIndex()) {
+                if (isStopped) {
+                    cancelled = true
+                    break
+                }
+                val targetFolder = if (destDir != null) {
+                    ArchiveExtractor.resolveDestinationSubfolder(archive, destDir)
+                } else {
+                    ArchiveExtractor.resolveExtractHereFolder(archive)
+                }
+                val baseOffset = accumulatedBytes
+                try {
+                    val res = ArchiveExtractor.extractArchive(
+                        archiveFile = archive,
+                        destinationFolder = targetFolder,
+                        password = password,
+                        isCancelled = { isStopped },
+                        onByteProgress = { bytesExtracted, _, _, _, entryName ->
+                            val currentTotal = baseOffset + bytesExtracted
+                            lastCopiedBytes = currentTotal
+                            lastTotalBytes = maxOf(estTotal, currentTotal)
+                            val pct = FileTransferExecutor.computePercent(
+                                lastCopiedBytes,
+                                lastTotalBytes,
+                                index,
+                                total
+                            )
+                            setProgressAsync(
+                                workDataOf(
+                                    KEY_PROGRESS_COMPLETED to index,
+                                    KEY_PROGRESS_TOTAL to total,
+                                    KEY_COPIED_BYTES to lastCopiedBytes,
+                                    KEY_TOTAL_BYTES to lastTotalBytes,
+                                    KEY_PROGRESS_PERCENT to pct,
+                                    KEY_CURRENT_FILE to entryName,
+                                    KEY_OPERATION_TYPE to opType.name
+                                )
+                            )
+                            runCatching {
+                                setForegroundAsync(
+                                    createForegroundInfo(
+                                        notificationId = notificationId,
+                                        opType = opType,
+                                        copiedBytes = lastCopiedBytes,
+                                        totalBytes = lastTotalBytes,
+                                        completed = index,
+                                        total = total,
+                                        currentFile = entryName
+                                    )
+                                )
+                            }
+                        }
+                    )
+                    accumulatedBytes += res.totalBytesExtracted
+                    lastCopiedBytes = accumulatedBytes
+                    lastTotalBytes = maxOf(estTotal, accumulatedBytes)
+                    succeeded++
+                    extractedFilesAll.addAll(res.extractedFiles)
+                    extractedDestDirs.add(res.destinationFolder)
+                } catch (ie: InterruptedException) {
+                    cancelled = true
+                    break
+                } catch (t: Throwable) {
+                    failed++
+                    errors.add(t.message ?: "Could not extract ${archive.name}")
+                }
+            }
+
+            manifestPath?.let { runCatching { File(it).delete() } }
+
+            val extractedPaths = extractedFilesAll.map { it.absolutePath }
+            val affectedManifestPath = if (extractedPaths.isNotEmpty()) {
+                writeAffectedManifest(extractedPaths)
+            } else {
+                ""
+            }
+            scanIndividualPaths(extractedPaths)
+            if (extractedFilesAll.isNotEmpty()) {
+                CategoryStatsCache(applicationContext).adjustForFiles(extractedFilesAll, isRemoval = false)
+            }
+
+            val outputData: Data = workDataOf(
+                KEY_RESULT_SUCCEEDED to succeeded,
+                KEY_RESULT_SKIPPED to 0,
+                KEY_RESULT_FAILED to failed,
+                KEY_RESULT_ERROR to errors.firstOrNull().orEmpty(),
+                KEY_RESULT_CANCELLED to (cancelled || isStopped),
+                KEY_COPIED_BYTES to lastCopiedBytes,
+                KEY_TOTAL_BYTES to lastTotalBytes,
+                KEY_RESULT_AFFECTED_MANIFEST to affectedManifestPath,
+                KEY_RESULT_EXTRACTED_DEST to (extractedDestDirs.firstOrNull()?.absolutePath ?: "")
+            )
+
+            return@withContext if (failed > 0 && succeeded == 0 && !cancelled) {
+                Result.failure(outputData)
+            } else {
+                Result.success(outputData)
+            }
+        }
+
         val initialTotalBytes = sourceFiles.sumOf { FileTransferExecutor.computeRecursiveSize(it) }
         var lastCopiedBytes = 0L
         var lastTotalBytes = initialTotalBytes
@@ -263,6 +393,7 @@ class FileTransferWorker(
         const val KEY_CONFLICT_POLICY = "conflict_policy"
         const val KEY_MANIFEST_PATH = "manifest_path"
         const val KEY_IS_TRASH_MOVE = "is_trash_move"
+        const val KEY_ARCHIVE_PASSWORD = "archive_password"
 
         const val KEY_PROGRESS_COMPLETED = "progress_completed"
         const val KEY_PROGRESS_TOTAL = "progress_total"
@@ -277,5 +408,6 @@ class FileTransferWorker(
         const val KEY_RESULT_ERROR = "result_error"
         const val KEY_RESULT_CANCELLED = "result_cancelled"
         const val KEY_RESULT_AFFECTED_MANIFEST = "result_affected_manifest"
+        const val KEY_RESULT_EXTRACTED_DEST = "result_extracted_dest"
     }
 }

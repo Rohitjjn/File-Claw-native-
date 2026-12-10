@@ -10,8 +10,10 @@ import androidx.paging.PagingData
 import androidx.paging.cachedIn
 import com.example.core.filemanager.FileManagerRepository
 import com.example.core.filemanager.VaultEntry
+import com.example.data.filemanager.CleanScanEngine
 import com.example.data.filemanager.StorageVolumeInfo
 import com.example.domain.filemanager.BoundedLruCache
+import com.example.domain.filemanager.CleanDetailSort
 import com.example.domain.filemanager.DirectoryListingResult
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -105,7 +107,11 @@ class LruSnapshotStateCache<T>(maxEntries: Int = 6) {
 class FileManagerWorkspaceSession(appContext: Context) {
 
     val repository = FileManagerRepository(appContext.applicationContext)
+    val cleanScanEngine by lazy { CleanScanEngine(appContext.applicationContext, repository) }
     val sessionScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    var cleanSortOption by mutableStateOf(CleanDetailSort.SIZE_DESC)
+    var cleanSelectedPaths by mutableStateOf<Set<String>>(emptySet())
 
     val pagingFlowCache = ManagedPagingFlowCache(maxEntries = 8, parentScope = sessionScope)
     val pagingLastMutationTick = HashMap<String, Int>()
@@ -231,6 +237,7 @@ class FileManagerWorkspaceSession(appContext: Context) {
     }
 
     fun close() {
+        cleanScanEngine.clearResources()
         repository.categoryEngine.stopObserving()
         repository.clearVaultTempPreviews()
         pagingFlowCache.clear()

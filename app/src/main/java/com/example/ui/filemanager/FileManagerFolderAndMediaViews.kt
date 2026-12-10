@@ -113,6 +113,8 @@ import java.io.File
 enum class BrowserFileAction {
     OPEN,
     OPEN_FOLDER,
+    EXTRACT_HERE,
+    EXTRACT_TO,
     SHARE,
     RENAME,
     COPY,
@@ -130,6 +132,7 @@ fun FileItemDropdownMenu(
     isDirectory: Boolean,
     inTrashOrSafe: Boolean = false,
     canOpenParentFolder: Boolean = false,
+    canExtract: Boolean = false,
     onAction: (BrowserFileAction) -> Unit
 ) {
     val activeCharcoal = MaterialTheme.colorScheme.onSurface
@@ -204,6 +207,32 @@ fun FileItemDropdownMenu(
                 onClick = { onAction(BrowserFileAction.DELETE) }
             )
         } else {
+            if (canExtract && !isDirectory) {
+                DropdownMenuItem(
+                    text = { Text("Extract here", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Outlined.FolderZip,
+                            contentDescription = null,
+                            tint = activeCharcoal,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    onClick = { onAction(BrowserFileAction.EXTRACT_HERE) }
+                )
+                DropdownMenuItem(
+                    text = { Text("Extract to…", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Outlined.FolderOpen,
+                            contentDescription = null,
+                            tint = activeCharcoal,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    onClick = { onAction(BrowserFileAction.EXTRACT_TO) }
+                )
+            }
             if (!isDirectory) {
                 DropdownMenuItem(
                     text = { Text("Share", color = activeCharcoal, fontWeight = FontWeight.Medium) },
@@ -2322,6 +2351,8 @@ private fun FileManagerFileRow(
                             isDirectory = isDirectory,
                             inTrashOrSafe = inTrashOrSafe,
                             canOpenParentFolder = canOpenParentFolder,
+                            canExtract = !isDirectory && !inTrashOrSafe &&
+                                com.example.data.filemanager.ArchiveExtractor.isSupportedArchiveName(displayName),
                             onAction = { action ->
                                 rowMenuExpanded = false
                                 onFileAction(file, action)

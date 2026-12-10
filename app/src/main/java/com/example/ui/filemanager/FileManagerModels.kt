@@ -1,5 +1,6 @@
 package com.example.ui.filemanager
 
+import com.example.domain.filemanager.CleanCategoryType
 import org.json.JSONObject
 import java.io.File
 
@@ -187,6 +188,8 @@ data class SelectionMoreMenuPolicy(
     val showCopy: Boolean,
     val showRename: Boolean,
     val showCompress: Boolean,
+    val showExtractHere: Boolean = false,
+    val showExtractTo: Boolean = false,
     val showOpenWith: Boolean,
     val showProperties: Boolean
 )
@@ -194,10 +197,15 @@ data class SelectionMoreMenuPolicy(
 fun computeSelectionMoreMenuPolicy(selectedFiles: List<File>): SelectionMoreMenuPolicy {
     val count = selectedFiles.size
     val single = if (count == 1) selectedFiles.firstOrNull() else null
+    val allSupportedArchives = count >= 1 && selectedFiles.all {
+        com.example.data.filemanager.ArchiveExtractor.isSupportedArchive(it)
+    }
     return SelectionMoreMenuPolicy(
         showCopy = count > 0,
         showRename = count == 1,
         showCompress = count > 0,
+        showExtractHere = allSupportedArchives,
+        showExtractTo = allSupportedArchives,
         showOpenWith = count == 1 && single != null && single.isFile && !single.isDirectory,
         showProperties = count == 1
     )
@@ -212,6 +220,8 @@ sealed interface FileManagerRoute {
     data class Tags(val selectedTagId: String? = null) : FileManagerRoute
     data object PrivateSafe : FileManagerRoute
     data object Trash : FileManagerRoute
+    data object Clean : FileManagerRoute
+    data class CleanDetail(val category: CleanCategoryType) : FileManagerRoute
     data class SearchResults(val query: String) : FileManagerRoute
 
     fun stateKey(): String = when (this) {
@@ -223,6 +233,8 @@ sealed interface FileManagerRoute {
         is Tags -> "fm_tags:${selectedTagId.orEmpty()}"
         is PrivateSafe -> "fm_private_safe"
         is Trash -> "fm_trash"
+        is Clean -> "fm_clean"
+        is CleanDetail -> "fm_clean_detail:${category.name}"
         is SearchResults -> "fm_search"
     }
 }
@@ -263,6 +275,11 @@ object FileManagerRouteStackSerializer {
                 }
                 is FileManagerRoute.PrivateSafe -> appendField(sb, "type", "private_safe", first = true)
                 is FileManagerRoute.Trash -> appendField(sb, "type", "trash", first = true)
+                is FileManagerRoute.Clean -> appendField(sb, "type", "clean", first = true)
+                is FileManagerRoute.CleanDetail -> {
+                    appendField(sb, "type", "clean_detail", first = true)
+                    appendField(sb, "category", route.category.name)
+                }
                 is FileManagerRoute.SearchResults -> {
                     appendField(sb, "type", "search_results", first = true)
                     appendField(sb, "query", route.query)
@@ -305,6 +322,10 @@ object FileManagerRouteStackSerializer {
                         "tags" -> FileManagerRoute.Tags(map["selectedTagId"]?.takeIf { it.isNotBlank() })
                         "private_safe" -> FileManagerRoute.PrivateSafe
                         "trash" -> FileManagerRoute.Trash
+                        "clean" -> FileManagerRoute.Clean
+                        "clean_detail" -> runCatching {
+                            FileManagerRoute.CleanDetail(CleanCategoryType.valueOf(map["category"].orEmpty()))
+                        }.getOrNull()
                         "search_results" -> FileManagerRoute.SearchResults(map["query"].orEmpty())
                         else -> null
                     }
