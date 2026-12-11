@@ -20,9 +20,21 @@ enum class ApkInstallTab(val label: String) {
 
 enum class FileSortOption(val label: String) {
     NAME_ASC("Name (A–Z)"),
-    DATE_DESC("Newest first"),
+    DATE_DESC("Date modified"),
     SIZE_DESC("Largest first"),
     TYPE("Type")
+}
+
+enum class CategoryViewMode(val label: String) {
+    LIST("List view"),
+    GRID("Grid view")
+}
+
+enum class TrashSortOption(val label: String) {
+    TIME_TO_DELETE("Time to deletion"),
+    DATE_DELETED_DESC("Recently deleted"),
+    NAME_ASC("Name (A–Z)"),
+    SIZE_DESC("Largest first")
 }
 
 data class DeviceStorageStats(

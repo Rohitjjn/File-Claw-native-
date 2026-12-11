@@ -73,11 +73,12 @@ object FileTransferExecutor {
             )
         }
 
-        if (destinationDir != null && (type == FileOperationType.COPY || (type == FileOperationType.MOVE && !isTrashMove) || type == FileOperationType.EXTRACT)) {
+        if (destinationDir != null && (type == FileOperationType.COPY || (type == FileOperationType.MOVE && !isTrashMove) || type == FileOperationType.EXTRACT || type == FileOperationType.COMPRESS)) {
             val destOp = when (type) {
                 FileOperationType.COPY -> PathMutationOp.COPY_DEST
                 FileOperationType.MOVE -> PathMutationOp.MOVE_DEST
                 FileOperationType.EXTRACT -> PathMutationOp.EXTRACT_DEST
+                FileOperationType.COMPRESS -> PathMutationOp.COPY_DEST
                 FileOperationType.DELETE -> PathMutationOp.DELETE
             }
             val destVerdict = PathGuard.evaluateMutationTarget(destinationDir, destOp)
@@ -394,6 +395,12 @@ object FileTransferExecutor {
                         succeeded++
                         affected.addAll(extractRes.extractedFiles)
                         scannedPaths.addAll(extractRes.extractedFiles.map { it.absolutePath })
+                    }
+
+                    FileOperationType.COMPRESS -> {
+                        // Compression is handled by FileTransferWorker/BatchFileOperations with byte progress.
+                        failed++
+                        errors.add("${source.name}: Compression must be started via archive operation")
                     }
                 }
             } catch (_: OperationCancelledException) {

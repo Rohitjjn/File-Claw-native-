@@ -1,5 +1,6 @@
 package com.example.ui.filemanager
 
+import android.graphics.BitmapFactory
 import android.provider.Settings
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
@@ -15,13 +16,18 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -30,9 +36,11 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
@@ -40,13 +48,68 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.domain.filemanager.CleanCategoryType
 import com.example.ui.theme.ClaudeOnyx
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
+
+/**
+ * Clean-specific palette. Strictly no orange/amber/tangerine/coral.
+ * Allowed: black/white/neutral greys, blue, green, red (where appropriate).
+ */
+object CleanPalette {
+    fun isDark(): @Composable () -> Boolean = { MaterialTheme.colorScheme.background == ClaudeOnyx }
+
+    @Composable
+    fun accent(): Color {
+        val dark = MaterialTheme.colorScheme.background == ClaudeOnyx
+        return if (dark) Color(0xFF5B9BFF) else Color(0xFF1E63D8)
+    }
+
+    @Composable
+    fun accentSoft(): Color {
+        val dark = MaterialTheme.colorScheme.background == ClaudeOnyx
+        return if (dark) Color(0xFF1B2D45) else Color(0xFFDCEBFF)
+    }
+
+    @Composable
+    fun success(): Color {
+        val dark = MaterialTheme.colorScheme.background == ClaudeOnyx
+        return if (dark) Color(0xFF56C288) else Color(0xFF2E7D5B)
+    }
+
+    @Composable
+    fun successSoft(): Color {
+        val dark = MaterialTheme.colorScheme.background == ClaudeOnyx
+        return if (dark) Color(0xFF173328) else Color(0xFFDDF5E8)
+    }
+
+    @Composable
+    fun danger(): Color {
+        val dark = MaterialTheme.colorScheme.background == ClaudeOnyx
+        return if (dark) Color(0xFFEF5350) else Color(0xFFD93025)
+    }
+
+    @Composable
+    fun track(): Color {
+        val dark = MaterialTheme.colorScheme.background == ClaudeOnyx
+        return if (dark) Color(0xFF3A3D42) else Color(0xFFD7DDE3)
+    }
+
+    @Composable
+    fun surfaceMuted(): Color {
+        val dark = MaterialTheme.colorScheme.background == ClaudeOnyx
+        return if (dark) Color(0xFF23262B) else Color(0xFFF3F6F9)
+    }
+}
 
 @Composable
 fun rememberCleanAnimationsEnabled(): Boolean {
@@ -62,6 +125,82 @@ fun rememberCleanAnimationsEnabled(): Boolean {
     }
 }
 
+/**
+ * Renders an offline-rendered 3D sprite-sheet animation (exported via Three.js pipeline).
+ * Falls back to a static poster frame when animations are disabled (reduced motion) or
+ * when the sprite sheet fails to decode.
+ */
+@Composable
+fun AnimatedSpriteImage(
+    spriteSheetResId: Int,
+    posterResId: Int,
+    frameCount: Int,
+    columns: Int,
+    frameDurationMs: Int,
+    contentDescription: String?,
+    modifier: Modifier = Modifier,
+    animationsEnabled: Boolean = true
+) {
+    val context = LocalContext.current
+    val spriteBitmap by produceState<ImageBitmap?>(initialValue = null, spriteSheetResId) {
+        value = withContext(Dispatchers.IO) {
+            runCatching {
+                BitmapFactory.decodeResource(context.resources, spriteSheetResId)?.asImageBitmap()
+            }.getOrNull()
+        }
+    }
+
+    if (!animationsEnabled || spriteBitmap == null || frameCount <= 1) {
+        // Static poster (or fallback while sheet loads)
+        Image(
+            painter = painterResource(id = posterResId),
+            contentDescription = contentDescription,
+            contentScale = ContentScale.Crop,
+            modifier = modifier
+        )
+        return
+    }
+
+    val sheet = spriteBitmap!!
+    val rows = (frameCount + columns - 1) / columns
+    val frameW = sheet.width / columns
+    val frameH = sheet.height / rows
+    var frameIndex by remember(spriteSheetResId) { mutableIntStateOf(0) }
+
+    LaunchedEffect(spriteSheetResId, animationsEnabled, frameCount, frameDurationMs) {
+        if (!animationsEnabled || frameCount <= 1) return@LaunchedEffect
+        val frameNanos = frameDurationMs * 1_000_000L
+        var lastFrameNanos = 0L
+        var acc = 0L
+        while (isActive) {
+            val now = withFrameNanos { it }
+            if (lastFrameNanos == 0L) {
+                lastFrameNanos = now
+            } else {
+                acc += (now - lastFrameNanos)
+                lastFrameNanos = now
+                if (acc >= frameNanos) {
+                    val steps = (acc / frameNanos).toInt().coerceAtLeast(1)
+                    acc -= frameNanos * steps
+                    frameIndex = (frameIndex + steps) % frameCount
+                }
+            }
+        }
+    }
+
+    val srcX = (frameIndex % columns) * frameW
+    val srcY = (frameIndex / columns) * frameH
+
+    Canvas(modifier = modifier) {
+        drawImage(
+            image = sheet,
+            srcOffset = IntOffset(srcX, srcY),
+            srcSize = IntSize(frameW, frameH),
+            dstSize = IntSize(size.width.toInt().coerceAtLeast(1), size.height.toInt().coerceAtLeast(1))
+        )
+    }
+}
+
 @Composable
 fun CleanHeroBroomRingIllustration(
     progressFraction: Float,
@@ -70,16 +209,16 @@ fun CleanHeroBroomRingIllustration(
     size: Dp = 116.dp
 ) {
     val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
-    val primary = MaterialTheme.colorScheme.primary
-    val sage = if (isDark) Color(0xFF56C288) else Color(0xFF2E7D5B)
-    val trackColor = MaterialTheme.colorScheme.outline.copy(alpha = if (isDark) 0.45f else 0.35f)
-    val innerBg = if (isDark) Color(0xFF242320) else Color(0xFFF6F2EA)
+    val accent = CleanPalette.accent()
+    val success = CleanPalette.success()
+    val trackColor = CleanPalette.track()
+    val innerBg = if (isDark) Color(0xFF1E242B) else Color(0xFFF1F6FA)
 
     val pulseScale = if (animationsEnabled) {
         val infinite = rememberInfiniteTransition(label = "clean_hero_pulse")
         val value by infinite.animateFloat(
-            initialValue = 0.98f,
-            targetValue = 1.02f,
+            initialValue = 0.985f,
+            targetValue = 1.015f,
             animationSpec = infiniteRepeatable(
                 animation = tween(durationMillis = 2400, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse
@@ -104,12 +243,12 @@ fun CleanHeroBroomRingIllustration(
                 }
         ) {
             val w = this.size.width
-            val ringStroke = w * 0.075f
+            val ringStroke = w * 0.072f
             val arcPad = ringStroke * 0.72f
             val arcSize = Size(w - arcPad * 2f, w - arcPad * 2f)
 
             drawArc(
-                color = trackColor,
+                color = trackColor.copy(alpha = 0.55f),
                 startAngle = -90f,
                 sweepAngle = 360f,
                 useCenter = false,
@@ -121,7 +260,7 @@ fun CleanHeroBroomRingIllustration(
             val sweep = (progressFraction.coerceIn(0.16f, 1f)) * 360f
             drawArc(
                 brush = Brush.sweepGradient(
-                    colors = listOf(primary, sage, primary)
+                    colors = listOf(accent, success, accent)
                 ),
                 startAngle = -90f,
                 sweepAngle = sweep,
@@ -137,13 +276,17 @@ fun CleanHeroBroomRingIllustration(
                 .size(size * 0.74f)
                 .clip(CircleShape)
                 .background(innerBg)
-                .border(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f), CircleShape),
+                .border(1.dp, accent.copy(alpha = 0.22f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.clean_3d_idle),
+            AnimatedSpriteImage(
+                spriteSheetResId = R.drawable.clean_3d_idle_sheet,
+                posterResId = R.drawable.clean_3d_idle,
+                frameCount = 12,
+                columns = 4,
+                frameDurationMs = 90,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
+                animationsEnabled = animationsEnabled,
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
@@ -159,9 +302,9 @@ fun CleanRadarScanIllustration(
     size: Dp = 116.dp
 ) {
     val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
-    val primary = MaterialTheme.colorScheme.primary
-    val sage = if (isDark) Color(0xFF56C288) else Color(0xFF2E7D5B)
-    val innerBg = if (isDark) Color(0xFF242320) else Color(0xFFF6F2EA)
+    val accent = CleanPalette.accent()
+    val success = CleanPalette.success()
+    val innerBg = if (isDark) Color(0xFF1C232C) else Color(0xFFF0F6FB)
 
     val sweepAngle = if (animationsEnabled) {
         val infinite = rememberInfiniteTransition(label = "clean_radar")
@@ -179,6 +322,20 @@ fun CleanRadarScanIllustration(
         35f
     }
 
+    val pulse = if (animationsEnabled) {
+        val infinite = rememberInfiniteTransition(label = "clean_radar_pulse")
+        val v by infinite.animateFloat(
+            initialValue = 0.92f,
+            targetValue = 1.0f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 1200, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "clean_radar_pulse_v"
+        )
+        v
+    } else 1f
+
     Box(
         modifier = modifier.size(size),
         contentAlignment = Alignment.Center
@@ -187,16 +344,16 @@ fun CleanRadarScanIllustration(
             val w = this.size.width
             val cx = w / 2f
             val cy = this.size.height / 2f
-            val stroke = w * 0.024f
+            val stroke = w * 0.022f
 
             drawCircle(
-                color = primary.copy(alpha = 0.08f),
-                radius = w * 0.46f,
+                color = accent.copy(alpha = 0.08f),
+                radius = w * 0.46f * pulse,
                 center = Offset(cx, cy)
             )
-            listOf(0.45f, 0.39f).forEachIndexed { idx, frac ->
+            listOf(0.45f, 0.36f, 0.27f).forEachIndexed { idx, frac ->
                 drawCircle(
-                    color = primary.copy(alpha = 0.24f + idx * 0.14f),
+                    color = accent.copy(alpha = 0.16f + (2 - idx) * 0.07f),
                     radius = w * frac,
                     center = Offset(cx, cy),
                     style = Stroke(width = stroke)
@@ -207,9 +364,7 @@ fun CleanRadarScanIllustration(
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
-                .graphicsLayer {
-                    rotationZ = sweepAngle
-                }
+                .graphicsLayer { rotationZ = sweepAngle }
         ) {
             val w = this.size.width
             val stroke = w * 0.065f
@@ -217,8 +372,8 @@ fun CleanRadarScanIllustration(
             drawArc(
                 brush = Brush.sweepGradient(
                     0.0f to Color.Transparent,
-                    0.70f to sage.copy(alpha = 0.25f),
-                    1.0f to primary
+                    0.70f to success.copy(alpha = 0.20f),
+                    1.0f to accent.copy(alpha = 0.95f)
                 ),
                 startAngle = -90f,
                 sweepAngle = 110f,
@@ -234,13 +389,17 @@ fun CleanRadarScanIllustration(
                 .size(size * 0.72f)
                 .clip(CircleShape)
                 .background(innerBg)
-                .border(1.dp, primary.copy(alpha = 0.32f), CircleShape),
+                .border(1.dp, accent.copy(alpha = 0.28f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.clean_3d_scanning),
+            AnimatedSpriteImage(
+                spriteSheetResId = R.drawable.clean_3d_scanning_sheet,
+                posterResId = R.drawable.clean_3d_scanning,
+                frameCount = 12,
+                columns = 4,
+                frameDurationMs = 85,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
+                animationsEnabled = animationsEnabled,
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
@@ -256,17 +415,17 @@ fun CleanAllClearCelebrationIllustration(
     size: Dp = 112.dp
 ) {
     val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
-    val emerald = if (isDark) Color(0xFF56C288) else Color(0xFF2E7D5B)
-    val warmGold = MaterialTheme.colorScheme.primary
-    val innerBg = if (isDark) Color(0xFF212B25) else Color(0xFFF0F6F2)
+    val success = CleanPalette.success()
+    val accent = CleanPalette.accent()
+    val innerBg = if (isDark) Color(0xFF1A2A23) else Color(0xFFF0F8F4)
 
     val bobScale = if (animationsEnabled) {
         val infinite = rememberInfiniteTransition(label = "clean_celebration")
         val value by infinite.animateFloat(
-            initialValue = 0.97f,
-            targetValue = 1.03f,
+            initialValue = 0.975f,
+            targetValue = 1.025f,
             animationSpec = infiniteRepeatable(
-                animation = tween(durationMillis = 2000, easing = FastOutSlowInEasing),
+                animation = tween(durationMillis = 1800, easing = FastOutSlowInEasing),
                 repeatMode = RepeatMode.Reverse
             ),
             label = "clean_celebration_scale"
@@ -294,25 +453,30 @@ fun CleanAllClearCelebrationIllustration(
             val cy = h / 2f
 
             drawCircle(
-                color = emerald.copy(alpha = 0.14f),
-                radius = w * 0.45f,
+                color = success.copy(alpha = 0.14f),
+                radius = w * 0.46f,
                 center = Offset(cx, cy)
             )
             drawCircle(
-                color = emerald.copy(alpha = 0.35f),
+                color = success.copy(alpha = 0.34f),
                 radius = w * 0.41f,
                 center = Offset(cx, cy),
-                style = Stroke(width = w * 0.028f)
+                style = Stroke(width = w * 0.026f)
             )
             drawSparkleStar(
                 center = Offset(cx - w * 0.36f, cy - h * 0.30f),
                 radius = w * 0.058f,
-                color = warmGold
+                color = accent
             )
             drawSparkleStar(
                 center = Offset(cx + w * 0.37f, cy - h * 0.27f),
                 radius = w * 0.050f,
-                color = emerald
+                color = success
+            )
+            drawSparkleStar(
+                center = Offset(cx + w * 0.34f, cy + h * 0.34f),
+                radius = w * 0.038f,
+                color = accent.copy(alpha = 0.75f)
             )
         }
 
@@ -321,13 +485,17 @@ fun CleanAllClearCelebrationIllustration(
                 .size(size * 0.74f)
                 .clip(CircleShape)
                 .background(innerBg)
-                .border(1.5.dp, emerald.copy(alpha = 0.42f), CircleShape),
+                .border(1.5.dp, success.copy(alpha = 0.40f), CircleShape),
             contentAlignment = Alignment.Center
         ) {
-            Image(
-                painter = painterResource(id = R.drawable.clean_3d_all_clean),
+            AnimatedSpriteImage(
+                spriteSheetResId = R.drawable.clean_3d_all_clean_sheet,
+                posterResId = R.drawable.clean_3d_all_clean,
+                frameCount = 12,
+                columns = 4,
+                frameDurationMs = 90,
                 contentDescription = null,
-                contentScale = ContentScale.Crop,
+                animationsEnabled = animationsEnabled,
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
@@ -359,8 +527,10 @@ fun CleanCategoryIllustration(
         val bgColor = when (category) {
             CleanCategoryType.LARGE_FILES -> if (isDark) Color(0xFF9E86FF) else Color(0xFF5E35B1)
             CleanCategoryType.DUPLICATES -> if (isDark) Color(0xFF7BA9F7) else Color(0xFF1A73E8)
-            CleanCategoryType.JUNK_AND_EMPTY -> if (isDark) Color(0xFFF0916D) else Color(0xFFD97736)
-            CleanCategoryType.OLD_DOWNLOADS -> Color(0xFFCC785C)
+            // Junk uses red (appropriate for destructive/junk) — NO orange.
+            CleanCategoryType.JUNK_AND_EMPTY -> if (isDark) Color(0xFFEF5350) else Color(0xFFD93025)
+            // Old downloads uses blue — NO orange/coral.
+            CleanCategoryType.OLD_DOWNLOADS -> if (isDark) Color(0xFF5B9BFF) else Color(0xFF1E63D8)
             CleanCategoryType.INSTALLED_APKS -> if (isDark) Color(0xFF56C288) else Color(0xFF2E7D5B)
             CleanCategoryType.SCREENSHOTS_AND_WHATSAPP -> if (isDark) Color(0xFF4DB6AC) else Color(0xFF00897B)
         }
@@ -576,6 +746,57 @@ fun CleanCategoryIllustration(
                 )
             }
         }
+    }
+}
+
+@Composable
+fun SafeGuardianIllustration(
+    animationsEnabled: Boolean,
+    modifier: Modifier = Modifier,
+    size: Dp = 72.dp
+) {
+    val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
+    val accent = if (isDark) Color(0xFF5B9BFF) else Color(0xFF1E63D8)
+    val innerBg = if (isDark) Color(0xFF1D242C) else Color(0xFFF0F5FA)
+
+    val breathe = if (animationsEnabled) {
+        val infinite = rememberInfiniteTransition(label = "safe_guardian_breathe")
+        val v by infinite.animateFloat(
+            initialValue = 0.985f,
+            targetValue = 1.015f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(durationMillis = 2600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse
+            ),
+            label = "safe_guardian_scale"
+        )
+        v
+    } else 1f
+
+    Box(
+        modifier = modifier
+            .size(size)
+            .graphicsLayer {
+                scaleX = breathe
+                scaleY = breathe
+            }
+            .clip(RoundedCornerShape(size * 0.28f))
+            .background(innerBg)
+            .border(1.dp, accent.copy(alpha = 0.22f), RoundedCornerShape(size * 0.28f)),
+        contentAlignment = Alignment.Center
+    ) {
+        AnimatedSpriteImage(
+            spriteSheetResId = R.drawable.safe_3d_guardian_sheet,
+            posterResId = R.drawable.safe_3d_guardian,
+            frameCount = 12,
+            columns = 4,
+            frameDurationMs = 110,
+            contentDescription = null,
+            animationsEnabled = animationsEnabled,
+            modifier = Modifier
+                .fillMaxSize()
+                .clip(RoundedCornerShape(size * 0.28f))
+        )
     }
 }
 

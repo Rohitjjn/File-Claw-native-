@@ -143,8 +143,17 @@ class FileManagerWorkspaceSession(appContext: Context) {
     var forceDashboardRefreshTick by mutableIntStateOf(0)
     var handledForceTick by mutableIntStateOf(0)
 
-    var sortOption by mutableStateOf(FileSortOption.NAME_ASC)
-    var folderGridView by mutableStateOf(false)
+    // Internal Storage (folder browser) has its own independent preferences.
+    var internalStorageSort by mutableStateOf(FileSortOption.NAME_ASC)
+    var internalStorageViewMode by mutableStateOf(CategoryViewMode.LIST)
+
+    // Six dashboard categories each have independent sort + view mode preferences.
+    var categorySorts by mutableStateOf<Map<FileManagerCategory, FileSortOption>>(emptyMap())
+    var categoryViewModes by mutableStateOf<Map<FileManagerCategory, CategoryViewMode>>(emptyMap())
+
+    // Trash has its own independent sort preference.
+    var trashSort by mutableStateOf(TrashSortOption.TIME_TO_DELETE)
+
     var showHiddenFiles by mutableStateOf(false)
     var whatsAppShowHiddenFiles by mutableStateOf(true)
     var docFilter by mutableStateOf("All")
@@ -169,11 +178,29 @@ class FileManagerWorkspaceSession(appContext: Context) {
     @Volatile
     var resolvedBluetoothPath: String? = null
 
+    fun sortForCategory(category: FileManagerCategory): FileSortOption =
+        categorySorts[category] ?: FileSortOption.DATE_DESC
+
+    fun viewModeForCategory(category: FileManagerCategory): CategoryViewMode =
+        categoryViewModes[category] ?: CategoryViewMode.LIST
+
+    fun setCategorySort(category: FileManagerCategory, sort: FileSortOption) {
+        categorySorts = categorySorts + (category to sort)
+    }
+
+    fun setCategoryViewMode(category: FileManagerCategory, mode: CategoryViewMode) {
+        categoryViewModes = categoryViewModes + (category to mode)
+    }
+
     private data class InitialHydrationSnapshot(
         val mediaPerm: Boolean,
         val fullAccess: Boolean,
         val dashboardSnapshot: DashboardSnapshot?,
-        val sort: FileSortOption,
+        val internalSort: FileSortOption,
+        val internalViewMode: CategoryViewMode,
+        val categorySorts: Map<FileManagerCategory, FileSortOption>,
+        val categoryViewModes: Map<FileManagerCategory, CategoryViewMode>,
+        val trashSort: TrashSortOption,
         val recentSearches: List<String>,
         val tags: List<FileTag>,
         val taggedCount: Int,
@@ -186,11 +213,17 @@ class FileManagerWorkspaceSession(appContext: Context) {
     suspend fun hydrateInitialStateIfNeeded() {
         if (hasHydratedInitialState) return
         val snap = withContext(Dispatchers.IO) {
+            val catSorts = FileManagerCategory.entries.associateWith { repository.loadCategorySort(it) }
+            val catViews = FileManagerCategory.entries.associateWith { repository.loadCategoryViewMode(it) }
             InitialHydrationSnapshot(
                 mediaPerm = repository.hasStorageOrMediaPermission(),
                 fullAccess = repository.hasFullFileAccess(),
                 dashboardSnapshot = repository.getCachedDashboardSnapshot(),
-                sort = repository.loadSortOption(),
+                internalSort = repository.loadInternalStorageSort(),
+                internalViewMode = repository.loadInternalStorageViewMode(),
+                categorySorts = catSorts,
+                categoryViewModes = catViews,
+                trashSort = repository.loadTrashSort(),
                 recentSearches = repository.loadRecentSearchQueries(),
                 tags = repository.loadTags(),
                 taggedCount = repository.countAllTaggedFilesAsync(forceRecheck = false),
@@ -209,7 +242,11 @@ class FileManagerWorkspaceSession(appContext: Context) {
             categoryCounts = cached.categoryCounts
             isLoadingCounts = false
         }
-        sortOption = snap.sort
+        internalStorageSort = snap.internalSort
+        internalStorageViewMode = snap.internalViewMode
+        categorySorts = snap.categorySorts
+        categoryViewModes = snap.categoryViewModes
+        trashSort = snap.trashSort
         recentSearches = snap.recentSearches
         allTags = snap.tags
         taggedCount = snap.taggedCount

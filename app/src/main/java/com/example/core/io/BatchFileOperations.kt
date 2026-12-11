@@ -278,11 +278,16 @@ object BatchFileOperations {
     /**
      * Compresses [sources] (files and/or directories recursively) into a unique `.zip`
      * archive inside [destinationDir].
+     *
+     * Reports real byte progress and supports cancellation. On cancellation/failure the
+     * incomplete temp archive is deleted and source files are left untouched.
      */
     fun compressToZip(
         sources: List<File>,
         destinationDir: File,
-        archiveBaseName: String? = null
+        archiveBaseName: String? = null,
+        isCancelled: () -> Boolean = { false },
+        onProgress: (bytesWritten: Long, totalBytes: Long, currentName: String, completedSources: Int, totalSources: Int) -> Unit = { _, _, _, _, _ -> }
     ): BatchOperationResult {
         if (sources.isEmpty()) {
             return BatchOperationResult(BatchAction.COMPRESS, 0, 0, 0, emptyList(), emptyList())
@@ -317,14 +322,23 @@ object BatchFileOperations {
             .ifBlank { "Archive" }
         val targetZip = PathGuard.uniqueFile(destinationDir, "$safeBase.zip")
         val targetCanonical = runCatching { targetZip.canonicalPath }.getOrElse { targetZip.absolutePath }
+        val tempZip = File(targetZip.parentFile, "${targetZip.nameWithoutExtension}.tmp-${System.currentTimeMillis()}.zip")
 
+        val totalBytes = sources.sumOf { computeFileTreeBytes(it) }.coerceAtLeast(0L)
+        var bytesWritten = 0L
         val errors = mutableListOf<String>()
         var packedCount = 0
         val seenEntryPaths = HashSet<String>()
 
+        fun emitProgress(currentName: String, completedSources: Int) {
+            onProgress(bytesWritten.coerceAtLeast(0L), totalBytes.coerceAtLeast(1L), currentName, completedSources, sources.size)
+        }
+
         try {
-            java.util.zip.ZipOutputStream(targetZip.outputStream().buffered(64 * 1024)).use { zos ->
-                for (source in sources) {
+            emitProgress(sources.firstOrNull()?.name.orEmpty(), 0)
+            java.util.zip.ZipOutputStream(tempZip.outputStream().buffered(64 * 1024)).use { zos ->
+                for ((index, source) in sources.withIndex()) {
+                    if (isCancelled()) throw InterruptedException("Compression cancelled")
                     try {
                         if (!source.exists()) {
                             errors.add("${source.name}: File does not exist")
@@ -334,21 +348,102 @@ object BatchFileOperations {
                         if (srcCanonical == targetCanonical) {
                             continue
                         }
-                        addToZipRecursive(
+                        bytesWritten = addToZipRecursive(
                             source = source,
                             entryName = source.name,
                             targetCanonical = targetCanonical,
                             seenEntryPaths = seenEntryPaths,
-                            zos = zos
+                            zos = zos,
+                            bytesWritten = bytesWritten,
+                            totalBytes = totalBytes,
+                            completedSources = index,
+                            totalSources = sources.size,
+                            isCancelled = isCancelled,
+                            onProgress = onProgress
                         )
                         packedCount++
+                        emitProgress(source.name, packedCount)
+                    } catch (ie: InterruptedException) {
+                        throw ie
                     } catch (e: Exception) {
                         errors.add("${source.name}: ${e.message ?: "Compression failed"}")
                     }
                 }
             }
+
+            if (isCancelled()) {
+                runCatching { tempZip.delete() }
+                return BatchOperationResult(
+                    action = BatchAction.COMPRESS,
+                    totalCount = sources.size,
+                    successfulCount = 0,
+                    failedCount = 0,
+                    errors = emptyList(),
+                    affectedFiles = emptyList()
+                ).copy(failedCount = 0)
+            }
+
+            if (packedCount == 0) {
+                runCatching { tempZip.delete() }
+                return BatchOperationResult(
+                    action = BatchAction.COMPRESS,
+                    totalCount = sources.size,
+                    successfulCount = 0,
+                    failedCount = sources.size,
+                    errors = errors.ifEmpty { listOf("No valid files to compress") },
+                    affectedFiles = emptyList()
+                )
+            }
+
+            val renamed = tempZip.renameTo(targetZip) || runCatching {
+                java.nio.file.Files.move(
+                    tempZip.toPath(),
+                    targetZip.toPath(),
+                    java.nio.file.StandardCopyOption.ATOMIC_MOVE
+                )
+                true
+            }.getOrDefault(false)
+            if (!renamed) {
+                // fallback copy then delete temp
+                runCatching {
+                    tempZip.inputStream().buffered(64 * 1024).use { input ->
+                        targetZip.outputStream().buffered(64 * 1024).use { output -> input.copyTo(output) }
+                    }
+                    tempZip.delete()
+                }.onFailure {
+                    runCatching { tempZip.delete() }
+                    runCatching { targetZip.delete() }
+                    return BatchOperationResult(
+                        action = BatchAction.COMPRESS,
+                        totalCount = sources.size,
+                        successfulCount = 0,
+                        failedCount = sources.size,
+                        errors = listOf("Could not finalize archive"),
+                        affectedFiles = emptyList()
+                    )
+                }
+            }
+
+            return BatchOperationResult(
+                action = BatchAction.COMPRESS,
+                totalCount = sources.size,
+                successfulCount = packedCount,
+                failedCount = sources.size - packedCount,
+                errors = errors,
+                affectedFiles = listOf(targetZip)
+            )
+        } catch (_: InterruptedException) {
+            runCatching { tempZip.delete() }
+            return BatchOperationResult(
+                action = BatchAction.COMPRESS,
+                totalCount = sources.size,
+                successfulCount = 0,
+                failedCount = 0,
+                errors = emptyList(),
+                affectedFiles = emptyList()
+            )
         } catch (e: Exception) {
-            targetZip.delete()
+            runCatching { tempZip.delete() }
             return BatchOperationResult(
                 action = BatchAction.COMPRESS,
                 totalCount = sources.size,
@@ -358,27 +453,16 @@ object BatchFileOperations {
                 affectedFiles = emptyList()
             )
         }
+    }
 
-        if (packedCount == 0) {
-            targetZip.delete()
-            return BatchOperationResult(
-                action = BatchAction.COMPRESS,
-                totalCount = sources.size,
-                successfulCount = 0,
-                failedCount = sources.size,
-                errors = errors.ifEmpty { listOf("No valid files to compress") },
-                affectedFiles = emptyList()
-            )
+    private fun computeFileTreeBytes(file: File): Long {
+        if (!file.exists()) return 0L
+        if (file.isFile) return file.length().coerceAtLeast(0L)
+        var total = 0L
+        file.listFiles()?.forEach { child ->
+            total += computeFileTreeBytes(child)
         }
-
-        return BatchOperationResult(
-            action = BatchAction.COMPRESS,
-            totalCount = sources.size,
-            successfulCount = packedCount,
-            failedCount = sources.size - packedCount,
-            errors = errors,
-            affectedFiles = listOf(targetZip)
-        )
+        return total
     }
 
     private fun addToZipRecursive(
@@ -386,15 +470,23 @@ object BatchFileOperations {
         entryName: String,
         targetCanonical: String,
         seenEntryPaths: MutableSet<String>,
-        zos: java.util.zip.ZipOutputStream
-    ) {
+        zos: java.util.zip.ZipOutputStream,
+        bytesWritten: Long,
+        totalBytes: Long,
+        completedSources: Int,
+        totalSources: Int,
+        isCancelled: () -> Boolean,
+        onProgress: (bytesWritten: Long, totalBytes: Long, currentName: String, completedSources: Int, totalSources: Int) -> Unit
+    ): Long {
+        if (isCancelled()) throw InterruptedException("Compression cancelled")
+        var written = bytesWritten
         val canonical = runCatching { source.canonicalPath }.getOrElse { source.absolutePath }
-        if (canonical == targetCanonical) return
+        if (canonical == targetCanonical) return written
 
         val normalizedEntry = entryName.replace('\\', '/').trimStart('/')
         if (source.isDirectory) {
             val dirEntry = if (normalizedEntry.endsWith("/")) normalizedEntry else "$normalizedEntry/"
-            val children = source.listFiles()?.toList().orEmpty()
+            val children = source.listFiles()?.sortedBy { it.name.lowercase() }.orEmpty()
             if (children.isEmpty()) {
                 if (seenEntryPaths.add(dirEntry)) {
                     zos.putNextEntry(java.util.zip.ZipEntry(dirEntry))
@@ -402,30 +494,45 @@ object BatchFileOperations {
                 }
             } else {
                 for (child in children) {
-                    addToZipRecursive(
+                    written = addToZipRecursive(
                         source = child,
                         entryName = "$dirEntry${child.name}",
                         targetCanonical = targetCanonical,
                         seenEntryPaths = seenEntryPaths,
-                        zos = zos
+                        zos = zos,
+                        bytesWritten = written,
+                        totalBytes = totalBytes,
+                        completedSources = completedSources,
+                        totalSources = totalSources,
+                        isCancelled = isCancelled,
+                        onProgress = onProgress
                     )
                 }
             }
         } else {
-            if (!seenEntryPaths.add(normalizedEntry)) return
+            if (!seenEntryPaths.add(normalizedEntry)) return written
             val entry = java.util.zip.ZipEntry(normalizedEntry).apply {
                 val mod = source.lastModified()
                 if (mod > 0L) time = mod
             }
             zos.putNextEntry(entry)
             source.inputStream().buffered(64 * 1024).use { input ->
-                input.copyTo(zos)
+                val buffer = ByteArray(DEFAULT_BUFFER_SIZE)
+                while (true) {
+                    if (isCancelled()) throw InterruptedException("Compression cancelled")
+                    val read = input.read(buffer)
+                    if (read <= 0) break
+                    zos.write(buffer, 0, read)
+                    written += read.toLong()
+                    onProgress(written, totalBytes.coerceAtLeast(1L), source.name, completedSources, totalSources)
+                }
             }
             zos.closeEntry()
         }
+        return written
     }
 
-    private fun copySingleFile(source: File, target: File) {
+    private fun copySingleFile(source: File, target: File) {    private fun copySingleFile(source: File, target: File) {
         target.parentFile?.mkdirs()
         source.inputStream().buffered(64 * 1024).use { input ->
             target.outputStream().buffered(64 * 1024).use { output ->

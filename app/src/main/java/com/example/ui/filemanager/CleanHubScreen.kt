@@ -67,6 +67,7 @@ import com.example.domain.filemanager.CleanEngineUiState
 import com.example.domain.filemanager.CleanHeroState
 import com.example.ui.component.formatFileSize
 import com.example.ui.theme.ClaudeOnyx
+import com.example.ui.filemanager.CleanPalette
 
 @Composable
 fun CleanHubScreen(
@@ -145,7 +146,7 @@ fun CleanHubScreen(
                 Icon(
                     imageVector = Icons.Outlined.Refresh,
                     contentDescription = if (state.heroState == CleanHeroState.SCANNING) "Cancel scan" else "Rescan storage",
-                    tint = MaterialTheme.colorScheme.primary
+                    tint = CleanPalette.accent()
                 )
             }
         }
@@ -190,7 +191,7 @@ fun CleanHubScreen(
                             text = "${formatFileSize(state.totalCleanableBytes)} found",
                             fontSize = 11.5.sp,
                             fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary
+                            color = CleanPalette.accent()
                         )
                     }
                 }
@@ -231,6 +232,7 @@ fun CleanHubScreen(
                         showQuickCleanConfirm = false
                         onQuickCleanConfirmed()
                     },
+                    colors = ButtonDefaults.buttonColors(containerColor = CleanPalette.danger(), contentColor = Color.White),
                     modifier = Modifier.testTag("clean_quick_confirm_btn")
                 ) {
                     Text("Move to Trash")
@@ -309,6 +311,7 @@ private fun CleanHeroCard(
                     Button(
                         onClick = onStartScan,
                         shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = CleanPalette.accent(), contentColor = Color.White),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
@@ -343,6 +346,8 @@ private fun CleanHeroCard(
                     )
                     LinearProgressIndicator(
                         progress = { state.scanProgressFraction.coerceIn(0.05f, 1f) },
+                        color = CleanPalette.accent(),
+                        trackColor = CleanPalette.track().copy(alpha = 0.45f),
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
@@ -351,6 +356,8 @@ private fun CleanHeroCard(
                     OutlinedButton(
                         onClick = onCancelScan,
                         shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.onSurface),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
@@ -401,6 +408,7 @@ private fun CleanHeroCard(
                         Button(
                             onClick = onQuickCleanClick,
                             shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = CleanPalette.accent(), contentColor = Color.White),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
@@ -421,6 +429,8 @@ private fun CleanHeroCard(
                         OutlinedButton(
                             onClick = onStartScan,
                             shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, CleanPalette.accent().copy(alpha = 0.5f)),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = CleanPalette.accent()),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
@@ -454,7 +464,8 @@ private fun CleanHeroCard(
                     OutlinedButton(
                         onClick = onStartScan,
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(),
+                        border = BorderStroke(1.dp, CleanPalette.success().copy(alpha = 0.5f)),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = CleanPalette.success()),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
@@ -498,8 +509,8 @@ private fun StorageUsageSummaryPill(
         }
         LinearProgressIndicator(
             progress = { usedFraction },
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+            color = CleanPalette.accent(),
+            trackColor = CleanPalette.track().copy(alpha = 0.45f),
             modifier = Modifier
                 .fillMaxWidth()
                 .height(5.dp)
@@ -591,7 +602,7 @@ private fun CleanCategoryCard(
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
                         color = if (summary.totalBytes > 0L) {
-                            MaterialTheme.colorScheme.primary
+                            CleanPalette.accent()
                         } else {
                             sageColor
                         }

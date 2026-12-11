@@ -167,6 +167,7 @@ class FileTransferWorker(
                 CategoryStatsCache(applicationContext).adjustForFiles(extractedFilesAll, isRemoval = false)
             }
 
+            val extractedDest = extractedDestDirs.firstOrNull()?.absolutePath ?: ""
             val outputData: Data = workDataOf(
                 KEY_RESULT_SUCCEEDED to succeeded,
                 KEY_RESULT_SKIPPED to 0,
@@ -176,10 +177,111 @@ class FileTransferWorker(
                 KEY_COPIED_BYTES to lastCopiedBytes,
                 KEY_TOTAL_BYTES to lastTotalBytes,
                 KEY_RESULT_AFFECTED_MANIFEST to affectedManifestPath,
-                KEY_RESULT_EXTRACTED_DEST to (extractedDestDirs.firstOrNull()?.absolutePath ?: "")
+                KEY_RESULT_EXTRACTED_DEST to extractedDest
             )
 
+            if (!cancelled && !isStopped && succeeded > 0 && extractedDest.isNotBlank()) {
+                runCatching { showCompletionNotification(notificationId, opType, extractedDest) }
+            }
+
             return@withContext if (failed > 0 && succeeded == 0 && !cancelled) {
+                Result.failure(outputData)
+            } else {
+                Result.success(outputData)
+            }
+        }
+
+        if (opType == FileOperationType.COMPRESS) {
+            val estTotal = sourceFiles.sumOf { FileTransferExecutor.computeRecursiveSize(it) }.coerceAtLeast(1L)
+            var lastCopiedBytes = 0L
+            var lastTotalBytes = estTotal
+
+            runCatching {
+                setForeground(
+                    createForegroundInfo(
+                        notificationId = notificationId,
+                        opType = opType,
+                        copiedBytes = 0L,
+                        totalBytes = estTotal,
+                        completed = 0,
+                        total = total,
+                        currentFile = sourceFiles.firstOrNull()?.name.orEmpty()
+                    )
+                )
+            }
+
+            val dest = destDir ?: sourceFiles.firstOrNull()?.parentFile ?: applicationContext.cacheDir
+            val res = try {
+                com.example.core.io.BatchFileOperations.compressToZip(
+                    sources = sourceFiles,
+                    destinationDir = dest,
+                    archiveBaseName = null,
+                    isCancelled = { isStopped },
+                    onProgress = { bytesWritten, bytesTotal, currentName, completedSources, totalSources ->
+                        lastCopiedBytes = bytesWritten
+                        lastTotalBytes = bytesTotal.coerceAtLeast(1L)
+                        val pct = FileTransferExecutor.computePercent(lastCopiedBytes, lastTotalBytes, completedSources, totalSources)
+                        setProgressAsync(
+                            workDataOf(
+                                KEY_PROGRESS_COMPLETED to completedSources,
+                                KEY_PROGRESS_TOTAL to totalSources,
+                                KEY_COPIED_BYTES to lastCopiedBytes,
+                                KEY_TOTAL_BYTES to lastTotalBytes,
+                                KEY_PROGRESS_PERCENT to pct,
+                                KEY_CURRENT_FILE to currentName,
+                                KEY_OPERATION_TYPE to opType.name
+                            )
+                        )
+                        runCatching {
+                            setForegroundAsync(
+                                createForegroundInfo(
+                                    notificationId = notificationId,
+                                    opType = opType,
+                                    copiedBytes = lastCopiedBytes,
+                                    totalBytes = lastTotalBytes,
+                                    completed = completedSources,
+                                    total = totalSources,
+                                    currentFile = currentName
+                                )
+                            )
+                        }
+                    }
+                )
+            } catch (_: InterruptedException) {
+                com.example.core.io.BatchFileOperations.BatchOperationResult(
+                    action = com.example.core.io.BatchFileOperations.BatchAction.COMPRESS,
+                    totalCount = sourceFiles.size,
+                    successfulCount = 0,
+                    failedCount = 0,
+                    errors = emptyList(),
+                    affectedFiles = emptyList()
+                )
+            }
+
+            manifestPath?.let { runCatching { File(it).delete() } }
+            val affectedPaths = res.affectedFiles.map { it.absolutePath }
+            val affectedManifestPath = if (affectedPaths.isNotEmpty()) writeAffectedManifest(affectedPaths) else ""
+            scanIndividualPaths(affectedPaths)
+            if (res.affectedFiles.isNotEmpty()) {
+                CategoryStatsCache(applicationContext).adjustForFiles(res.affectedFiles, isRemoval = false)
+            }
+            val wasCancelled = isStopped
+            val compressDest = res.affectedFiles.firstOrNull()?.parentFile?.absolutePath ?: dest.absolutePath
+            val outputData: Data = workDataOf(
+                KEY_RESULT_SUCCEEDED to res.successfulCount,
+                KEY_RESULT_SKIPPED to 0,
+                KEY_RESULT_FAILED to res.failedCount,
+                KEY_RESULT_ERROR to res.errors.firstOrNull().orEmpty(),
+                KEY_RESULT_CANCELLED to wasCancelled,
+                KEY_COPIED_BYTES to lastCopiedBytes,
+                KEY_TOTAL_BYTES to lastTotalBytes,
+                KEY_RESULT_AFFECTED_MANIFEST to affectedManifestPath,
+                KEY_RESULT_EXTRACTED_DEST to compressDest
+            )
+            if (!wasCancelled && res.successfulCount > 0) {
+                runCatching { showCompletionNotification(notificationId, opType, compressDest) }
+            }
+            return@withContext if (res.failedCount > 0 && res.successfulCount == 0 && !wasCancelled) {
                 Result.failure(outputData)
             } else {
                 Result.success(outputData)
@@ -327,6 +429,49 @@ class FileTransferWorker(
         }.getOrDefault(emptyList())
     }
 
+    private fun showCompletionNotification(
+        notificationId: Int,
+        opType: FileOperationType,
+        destPath: String?
+    ) {
+        if (destPath.isNullOrBlank()) return
+        val title = when (opType) {
+            FileOperationType.EXTRACT -> "Extraction complete · Tap to open"
+            FileOperationType.COMPRESS -> "Compression complete · Tap to open"
+            else -> "${opType.label} complete · Tap to open"
+        }
+        val content = File(destPath).name.ifBlank { "Open folder" }
+
+        val launchIntent = applicationContext.packageManager
+            .getLaunchIntentForPackage(applicationContext.packageName)
+            ?.apply {
+                flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                    android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(EXTRA_OPEN_FOLDER_PATH, destPath)
+                putExtra(EXTRA_OPERATION_TYPE, opType.name)
+            }
+        val pendingIntent = if (launchIntent != null) {
+            android.app.PendingIntent.getActivity(
+                applicationContext,
+                notificationId + 10000,
+                launchIntent,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+        } else null
+
+        val builder = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle(title)
+            .setContentText(content)
+            .setAutoCancel(true)
+            .setOngoing(false)
+            .setProgress(0, 0, false)
+        if (pendingIntent != null) builder.setContentIntent(pendingIntent)
+        // Update the same ongoing notification (same ID) so it becomes a completed notification.
+        notificationManager.notify(notificationId, builder.build())
+    }
+
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val existing = notificationManager.getNotificationChannel(CHANNEL_ID)
@@ -364,7 +509,25 @@ class FileTransferWorker(
 
         val cancelIntent = WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
 
-        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+        val launchIntent = applicationContext.packageManager
+            .getLaunchIntentForPackage(applicationContext.packageName)
+            ?.apply {
+                flags = android.content.Intent.FLAG_ACTIVITY_NEW_TASK or
+                    android.content.Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP
+                putExtra(EXTRA_RESTORE_OPERATION_ID, id.toString())
+                putExtra(EXTRA_OPERATION_TYPE, opType.name)
+            }
+        val contentPendingIntent = launchIntent?.let {
+            android.app.PendingIntent.getActivity(
+                applicationContext,
+                notificationId,
+                it,
+                android.app.PendingIntent.FLAG_UPDATE_CURRENT or android.app.PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+
+        val builder = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
             .setContentText(content)
@@ -372,7 +535,8 @@ class FileTransferWorker(
             .setOnlyAlertOnce(true)
             .setProgress(100, pct, false)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancelIntent)
-            .build()
+        if (contentPendingIntent != null) builder.setContentIntent(contentPendingIntent)
+        val notification = builder.build()
 
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ForegroundInfo(
@@ -410,5 +574,9 @@ class FileTransferWorker(
         const val KEY_RESULT_CANCELLED = "result_cancelled"
         const val KEY_RESULT_AFFECTED_MANIFEST = "result_affected_manifest"
         const val KEY_RESULT_EXTRACTED_DEST = "result_extracted_dest"
+
+        const val EXTRA_OPEN_FOLDER_PATH = "com.example.fm.OPEN_FOLDER_PATH"
+        const val EXTRA_OPERATION_TYPE = "com.example.fm.OPERATION_TYPE"
+        const val EXTRA_RESTORE_OPERATION_ID = "com.example.fm.RESTORE_OPERATION_ID"
     }
 }

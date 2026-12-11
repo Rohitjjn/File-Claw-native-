@@ -91,6 +91,7 @@ import com.example.domain.filemanager.JunkGroupType
 import com.example.domain.filemanager.LargeFileTypeFilter
 import com.example.ui.component.formatFileSize
 import com.example.ui.theme.ClaudeOnyx
+import com.example.ui.filemanager.CleanPalette
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
@@ -122,7 +123,9 @@ fun CleanerDetailScreen(
 ) {
     val animationsEnabled = rememberCleanAnimationsEnabled()
     val summary = state.summaries[category]
-    var showSortMenu by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
+    var showSortSubmenu by remember { mutableStateOf(false) }
+    var showFilterDialog by remember { mutableStateOf(false) }
     var showTrashConfirm by remember { mutableStateOf(false) }
     var showKeepFolderDialog by remember { mutableStateOf(false) }
 
@@ -233,51 +236,91 @@ fun CleanerDetailScreen(
 
                 Box {
                     IconButton(
-                        onClick = { showSortMenu = true },
+                        onClick = { showOverflowMenu = true },
                         modifier = Modifier
                             .size(48.dp)
-                            .testTag("cleaner_detail_sort")
+                            .testTag("cleaner_detail_menu")
                     ) {
                         Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.Sort,
-                            contentDescription = "Sort options"
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = "More options"
                         )
                     }
                     DropdownMenu(
-                        expanded = showSortMenu,
-                        onDismissRequest = { showSortMenu = false }
-                    ) {
-                        CleanDetailSort.entries.forEach { option ->
-                            DropdownMenuItem(
-                                text = {
-                                    Text(
-                                        text = if (option == sortOption) "✓ ${option.label}" else option.label,
-                                        fontWeight = if (option == sortOption) FontWeight.SemiBold else FontWeight.Normal
-                                    )
-                                },
-                                onClick = {
-                                    showSortMenu = false
-                                    onSortChange(option)
-                                }
-                            )
+                        expanded = showOverflowMenu,
+                        onDismissRequest = {
+                            showOverflowMenu = false
+                            showSortSubmenu = false
                         }
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text("Sort")
+                                    Icon(
+                                        imageVector = if (showSortSubmenu) Icons.Filled.ExpandLess else Icons.Filled.ExpandMore,
+                                        contentDescription = null,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            },
+                            onClick = { showSortSubmenu = !showSortSubmenu },
+                            leadingIcon = {
+                                Icon(Icons.AutoMirrored.Outlined.Sort, contentDescription = null)
+                            },
+                            modifier = Modifier.testTag("cleaner_menu_sort")
+                        )
+                        if (showSortSubmenu) {
+                            CleanDetailSort.entries.forEach { option ->
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            text = if (option == sortOption) "✓ ${option.label}" else option.label,
+                                            fontWeight = if (option == sortOption) FontWeight.SemiBold else FontWeight.Normal,
+                                            color = if (option == sortOption) CleanPalette.accent() else MaterialTheme.colorScheme.onSurface
+                                        )
+                                    },
+                                    onClick = {
+                                        showOverflowMenu = false
+                                        showSortSubmenu = false
+                                        onSortChange(option)
+                                    },
+                                    modifier = Modifier
+                                        .padding(start = 12.dp)
+                                        .testTag("cleaner_sort_${option.name.lowercase()}")
+                                )
+                            }
+                        }
+                        DropdownMenuItem(
+                            text = { Text("Refresh") },
+                            onClick = {
+                                showOverflowMenu = false
+                                showSortSubmenu = false
+                                onRescan()
+                            },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Refresh, contentDescription = null)
+                            },
+                            modifier = Modifier.testTag("cleaner_menu_refresh")
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Filters") },
+                            onClick = {
+                                showOverflowMenu = false
+                                showSortSubmenu = false
+                                showFilterDialog = true
+                            },
+                            modifier = Modifier.testTag("cleaner_menu_filters")
+                        )
                     }
-                }
-
-                IconButton(
-                    onClick = onRescan,
-                    modifier = Modifier
-                        .size(48.dp)
-                        .testTag("cleaner_detail_rescan")
-                ) {
-                    Icon(
-                        imageVector = Icons.Outlined.Refresh,
-                        contentDescription = "Rescan"
-                    )
                 }
             }
 
-            // Category filter controls + Select All / Extras bar
+            // Selection controls (filters moved to 3-dot menu -> Filters dialog)
             CleanerControlsStrip(
                 category = category,
                 state = state,
@@ -286,16 +329,6 @@ fun CleanerDetailScreen(
                     CleanCategoryType.LARGE_FILES -> (largeFilesPaging?.itemCount ?: 0) > 0
                     CleanCategoryType.DUPLICATES -> state.duplicateGroups.isNotEmpty()
                     else -> sortedDirectItems.isNotEmpty()
-                },
-                onLargeFiltersChange = onLargeFiltersChange,
-                onOldDownloadsDaysChange = onOldDownloadsDaysChange,
-                onMediaCleanupDaysChange = onMediaCleanupDaysChange,
-                onDuplicateKeepRuleClick = { rule ->
-                    if (rule == DuplicateKeepRule.IN_FOLDER) {
-                        showKeepFolderDialog = true
-                    } else {
-                        onDuplicateKeepRuleChange(rule, state.duplicateKeepFolderPath)
-                    }
                 },
                 onSelectExtrasDuplicates = {
                     val extras = CleanScanRules.selectExtraDuplicatePaths(
@@ -546,6 +579,10 @@ fun CleanerDetailScreen(
                     Button(
                         onClick = { showTrashConfirm = true },
                         shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = CleanPalette.danger(),
+                            contentColor = Color.White
+                        ),
                         modifier = Modifier
                             .heightIn(min = 48.dp)
                             .testTag("clean_move_to_trash_button")
@@ -579,6 +616,10 @@ fun CleanerDetailScreen(
                         val targets = selectedPaths.map { File(it) }
                         onMoveSelectedToTrash(targets, selectedTotalBytes)
                     },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CleanPalette.danger(),
+                        contentColor = Color.White
+                    ),
                     modifier = Modifier.testTag("clean_trash_confirm_button")
                 ) {
                     Text("Move to Trash")
@@ -588,6 +629,39 @@ fun CleanerDetailScreen(
                 TextButton(onClick = { showTrashConfirm = false }) {
                     Text("Cancel")
                 }
+            }
+        )
+    }
+
+    if (showFilterDialog) {
+        CleanerFilterDialog(
+            category = category,
+            state = state,
+            onDismiss = { showFilterDialog = false },
+            onLargeFiltersChange = { mb, filter ->
+                onLargeFiltersChange(mb, filter)
+            },
+            onOldDownloadsDaysChange = { days ->
+                onOldDownloadsDaysChange(days)
+            },
+            onMediaCleanupDaysChange = { days ->
+                onMediaCleanupDaysChange(days)
+            },
+            onDuplicateKeepRuleClick = { rule ->
+                if (rule == DuplicateKeepRule.IN_FOLDER) {
+                    showFilterDialog = false
+                    showKeepFolderDialog = true
+                } else {
+                    onDuplicateKeepRuleChange(rule, state.duplicateKeepFolderPath)
+                }
+            },
+            onSelectExtrasDuplicates = {
+                val extras = CleanScanRules.selectExtraDuplicatePaths(
+                    groups = state.duplicateGroups,
+                    keepRule = state.duplicateKeepRule,
+                    keepFolderPath = state.duplicateKeepFolderPath
+                )
+                onReplaceSelectedPaths(extras)
             }
         )
     }
@@ -617,7 +691,8 @@ fun CleanerDetailScreen(
                     onClick = {
                         showKeepFolderDialog = false
                         onDuplicateKeepRuleChange(DuplicateKeepRule.IN_FOLDER, folderInput.trim())
-                    }
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = CleanPalette.accent(), contentColor = Color.White)
                 ) {
                     Text("Apply")
                 }
@@ -637,120 +712,40 @@ private fun CleanerControlsStrip(
     state: CleanEngineUiState,
     selectedCount: Int,
     hasItems: Boolean,
-    onLargeFiltersChange: (Int, LargeFileTypeFilter) -> Unit,
-    onOldDownloadsDaysChange: (Int) -> Unit,
-    onMediaCleanupDaysChange: (Int) -> Unit,
-    onDuplicateKeepRuleClick: (DuplicateKeepRule) -> Unit,
     onSelectExtrasDuplicates: () -> Unit,
     onToggleSelectAll: () -> Unit
 ) {
+    // Inline filters removed from main screen to reduce clutter.
+    // Filters are available via the 3-dot menu -> Filters dialog.
+    if (!hasItems && category != CleanCategoryType.DUPLICATES) return
+
     Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        when (category) {
-            CleanCategoryType.LARGE_FILES -> {
-                Row(
+        if (category == CleanCategoryType.DUPLICATES && hasItems) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                FilledTonalButton(
+                    onClick = onSelectExtrasDuplicates,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .heightIn(min = 40.dp)
+                        .testTag("clean_select_extras_button")
                 ) {
-                    listOf(20, 50, 100, 500).forEach { mb ->
-                        FilterChip(
-                            selected = state.largeThresholdMb == mb,
-                            onClick = { onLargeFiltersChange(mb, state.largeTypeFilter) },
-                            label = { Text(">= $mb MB") }
-                        )
-                    }
-                }
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    LargeFileTypeFilter.entries.forEach { filter ->
-                        FilterChip(
-                            selected = state.largeTypeFilter == filter,
-                            onClick = { onLargeFiltersChange(state.largeThresholdMb, filter) },
-                            label = { Text(filter.label) }
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Outlined.AutoAwesome,
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text("Select extras")
                 }
             }
-
-            CleanCategoryType.DUPLICATES -> {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    DuplicateKeepRule.entries.forEach { rule ->
-                        FilterChip(
-                            selected = state.duplicateKeepRule == rule,
-                            onClick = { onDuplicateKeepRuleClick(rule) },
-                            label = { Text("Keep ${rule.label}") }
-                        )
-                    }
-                    if (hasItems) {
-                        FilledTonalButton(
-                            onClick = onSelectExtrasDuplicates,
-                            modifier = Modifier
-                                .heightIn(min = 40.dp)
-                                .testTag("clean_select_extras_button")
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.AutoAwesome,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Select extras")
-                        }
-                    }
-                }
-            }
-
-            CleanCategoryType.OLD_DOWNLOADS -> {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(30, 60, 90, 180).forEach { days ->
-                        FilterChip(
-                            selected = state.oldDownloadsDays == days,
-                            onClick = { onOldDownloadsDaysChange(days) },
-                            label = { Text("${days}d+") }
-                        )
-                    }
-                }
-            }
-
-            CleanCategoryType.SCREENSHOTS_AND_WHATSAPP -> {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf(30, 90).forEach { days ->
-                        FilterChip(
-                            selected = state.mediaCleanupDays == days,
-                            onClick = { onMediaCleanupDaysChange(days) },
-                            label = { Text("Older than ${days}d") }
-                        )
-                    }
-                }
-            }
-
-            else -> Unit
         }
 
         if (hasItems) {
@@ -773,6 +768,184 @@ private fun CleanerControlsStrip(
             }
         }
     }
+}
+
+@Composable
+private fun CleanerFilterDialog(
+    category: CleanCategoryType,
+    state: CleanEngineUiState,
+    onDismiss: () -> Unit,
+    onLargeFiltersChange: (Int, LargeFileTypeFilter) -> Unit,
+    onOldDownloadsDaysChange: (Int) -> Unit,
+    onMediaCleanupDaysChange: (Int) -> Unit,
+    onDuplicateKeepRuleClick: (DuplicateKeepRule) -> Unit,
+    onSelectExtrasDuplicates: () -> Unit
+) {
+    val hasFilters = when (category) {
+        CleanCategoryType.LARGE_FILES,
+        CleanCategoryType.DUPLICATES,
+        CleanCategoryType.OLD_DOWNLOADS,
+        CleanCategoryType.SCREENSHOTS_AND_WHATSAPP -> true
+        else -> false
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("Filters") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (!hasFilters) {
+                    Text(
+                        text = "No filters available for this cleaner.",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                when (category) {
+                    CleanCategoryType.LARGE_FILES -> {
+                        Text(
+                            text = "Minimum size",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(20, 50, 100, 500).forEach { mb ->
+                                FilterChip(
+                                    selected = state.largeThresholdMb == mb,
+                                    onClick = { onLargeFiltersChange(mb, state.largeTypeFilter) },
+                                    label = { Text(">= $mb MB") }
+                                )
+                            }
+                        }
+                        Text(
+                            text = "File type",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            LargeFileTypeFilter.entries.forEach { filter ->
+                                FilterChip(
+                                    selected = state.largeTypeFilter == filter,
+                                    onClick = { onLargeFiltersChange(state.largeThresholdMb, filter) },
+                                    label = { Text(filter.label) }
+                                )
+                            }
+                        }
+                    }
+
+                    CleanCategoryType.DUPLICATES -> {
+                        Text(
+                            text = "Keep rule",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            DuplicateKeepRule.entries.forEach { rule ->
+                                FilterChip(
+                                    selected = state.duplicateKeepRule == rule,
+                                    onClick = { onDuplicateKeepRuleClick(rule) },
+                                    label = { Text("Keep ${rule.label}") }
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(2.dp))
+                        FilledTonalButton(
+                            onClick = {
+                                onSelectExtrasDuplicates()
+                                onDismiss()
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 44.dp)
+                                .testTag("clean_filter_select_extras_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.AutoAwesome,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Select extras")
+                        }
+                        Text(
+                            text = "Selects duplicate copies for cleanup while keeping the original based on the rule above.",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.66f)
+                        )
+                    }
+
+                    CleanCategoryType.OLD_DOWNLOADS -> {
+                        Text(
+                            text = "Age",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(30, 60, 90, 180).forEach { days ->
+                                FilterChip(
+                                    selected = state.oldDownloadsDays == days,
+                                    onClick = { onOldDownloadsDaysChange(days) },
+                                    label = { Text("${days}d+") }
+                                )
+                            }
+                        }
+                    }
+
+                    CleanCategoryType.SCREENSHOTS_AND_WHATSAPP -> {
+                        Text(
+                            text = "Age",
+                            fontSize = 12.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            listOf(30, 90).forEach { days ->
+                                FilterChip(
+                                    selected = state.mediaCleanupDays == days,
+                                    onClick = { onMediaCleanupDaysChange(days) },
+                                    label = { Text("Older than ${days}d") }
+                                )
+                            }
+                        }
+                    }
+
+                    else -> Unit
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Done") }
+        }
+    )
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -817,7 +990,7 @@ private fun DuplicateGroupsList(
                             text = "Save ${formatFileSize(group.reclaimableBytes)}",
                             fontSize = 12.sp,
                             fontWeight = FontWeight.Bold,
-                            color = MaterialTheme.colorScheme.primary
+                            color = CleanPalette.success()
                         )
                     }
                 }
@@ -860,14 +1033,14 @@ private fun CleanerCandidateRow(
     Surface(
         shape = RoundedCornerShape(16.dp),
         color = if (selected) {
-            MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.40f)
+            CleanPalette.accentSoft().copy(alpha = 0.55f)
         } else {
             MaterialTheme.colorScheme.surface
         },
         border = BorderStroke(
             width = if (selected) 1.4.dp else 1.dp,
             color = if (selected) {
-                MaterialTheme.colorScheme.primary
+                CleanPalette.accent()
             } else {
                 MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
             }
@@ -894,7 +1067,7 @@ private fun CleanerCandidateRow(
                 Icon(
                     imageVector = if (selected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
                     contentDescription = if (selected) "Deselect ${item.name}" else "Select ${item.name}",
-                    tint = if (selected) MaterialTheme.colorScheme.primary else secondaryColor
+                    tint = if (selected) CleanPalette.accent() else secondaryColor
                 )
             }
 
@@ -1035,7 +1208,7 @@ private fun CandidateThumbnail(item: CleanCandidateItem) {
             Icon(
                 imageVector = icon,
                 contentDescription = item.name,
-                tint = MaterialTheme.colorScheme.primary,
+                tint = CleanPalette.accent(),
                 modifier = Modifier.size(22.dp)
             )
         }

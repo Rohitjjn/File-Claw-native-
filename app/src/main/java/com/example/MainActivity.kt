@@ -79,6 +79,12 @@ class MainActivity : ComponentActivity() {
 
     /** Runs exactly once per delivered intent (never on configuration changes). */
     private fun handleIncomingIntent(actIntent: android.content.Intent) {
+        actIntent.getStringExtra("com.example.fm.OPEN_FOLDER_PATH")?.takeIf { it.isNotBlank() }?.let {
+            com.example.ui.filemanager.FileManagerNavBridge.pendingOpenFolderPath.value = it
+        }
+        actIntent.getStringExtra("com.example.fm.RESTORE_OPERATION_ID")?.takeIf { it.isNotBlank() }?.let {
+            com.example.ui.filemanager.FileManagerNavBridge.pendingRestoreOperationId.value = it
+        }
         if (actIntent.action == android.content.Intent.ACTION_VIEW) {
             actIntent.data?.let { uri ->
                 // Opening a content:// document needs no broad storage permission at all.

@@ -138,14 +138,13 @@ private data class PendingExtractRatioState(
     val inspection: ArchiveInspectionResult
 )
 
-private class ExtractDualActionSnackbarVisuals(
+private class ExtractCompletionSnackbarVisuals(
     override val message: String,
-    val destFolder: File,
-    val extractedPaths: List<String>
+    val destFolder: File
 ) : SnackbarVisuals {
     override val actionLabel: String = "OPEN"
     override val withDismissAction: Boolean = false
-    override val duration: SnackbarDuration = SnackbarDuration.Long
+    override val duration: SnackbarDuration = SnackbarDuration.Indefinite
 }
 
 @Composable
@@ -205,6 +204,8 @@ fun FileManagerWorkspace(
     var showExtractProgressModal by remember { mutableStateOf(false) }
     var trackedExtractArchiveName by remember { mutableStateOf("") }
     var isLaunchingExtract by remember { mutableStateOf(false) }
+
+    var backgroundedArchiveWorkId by remember { mutableStateOf<String?>(null) }
 
     val scrollCache = activeSession.scrollCache
     val pagingFlowCache = activeSession.pagingFlowCache
@@ -559,7 +560,8 @@ fun FileManagerWorkspace(
     // Load cached/live data for active non-paged sub-route safely with cancellation cleanup
     LaunchedEffect(
         currentRoute,
-        activeSession.sortOption,
+        activeSession.internalStorageSort,
+        activeSession.trashSort,
         activeSession.showHiddenFiles,
         activeSession.whatsAppShowHiddenFiles,
         activeSession.isVaultUnlocked,
@@ -613,7 +615,7 @@ fun FileManagerWorkspace(
                                 ) ->
                                 DirectoryListingResult(emptyList())
                             else ->
-                                repository.listDirectoryItems(dir, activeSession.sortOption, effectiveShowHidden)
+                                repository.listDirectoryItems(dir, activeSession.internalStorageSort, effectiveShowHidden)
                         }
                     }
                     val remDelay = CacheMissSkeletonPolicy.remainingSkeletonDelayMs(
@@ -634,7 +636,7 @@ fun FileManagerWorkspace(
                 try {
                     val (tags, taggedFiles, count) = withContext(Dispatchers.IO) {
                         val t = repository.loadTags()
-                        val files = repository.getFilesForTag(route.selectedTagId, activeSession.sortOption)
+                        val files = repository.getFilesForTag(route.selectedTagId, activeSession.internalStorageSort)
                         val c = repository.countAllTaggedFilesAsync(forceRecheck = false)
                         Triple(t, files, c)
                     }
@@ -649,7 +651,7 @@ fun FileManagerWorkspace(
                 if (activeSession.isVaultUnlocked) {
                     isSubLoading = activeSession.vaultEntries.isEmpty()
                     try {
-                        activeSession.vaultEntries = repository.listVaultEntries(activeSession.sortOption)
+                        activeSession.vaultEntries = repository.listVaultEntries(activeSession.internalStorageSort)
                     } finally {
                         isSubLoading = false
                     }
@@ -668,7 +670,7 @@ fun FileManagerWorkspace(
                 isSubLoading = wasCacheMiss && activeSession.trashEntries.isEmpty()
                 val startMs = System.currentTimeMillis()
                 try {
-                    val loaded = repository.listTrashEntries(activeSession.sortOption)
+                    val loaded = repository.listTrashEntries(activeSession.trashSort)
                     val remDelay = CacheMissSkeletonPolicy.remainingSkeletonDelayMs(
                         isTargetRoute = true,
                         wasCacheMiss = wasCacheMiss,
@@ -783,13 +785,6 @@ fun FileManagerWorkspace(
         }
     }
 
-    LaunchedEffect(activeOperationProgress?.isRunning, activeOperationProgress?.operationType) {
-        val op = activeOperationProgress
-        if (op == null || !op.isRunning || op.operationType != FileOperationType.EXTRACT) {
-            showExtractProgressModal = false
-            isLaunchingExtract = false
-        }
-    }
 
     val launchExtractWorker: (List<File>, File?, String?) -> Unit = { archives, destParentDir, password ->
         val runningOp = activeOperationProgress
@@ -828,12 +823,16 @@ fun FileManagerWorkspace(
                                     undoSnackbarJob?.cancel()
                                     snackbarHostState.currentSnackbarData?.dismiss()
                                     undoSnackbarJob = scope.launch {
-                                        val visuals = ExtractDualActionSnackbarVisuals(
+                                        val visuals = ExtractCompletionSnackbarVisuals(
                                             message = "Extracted to ${destFolder.name}",
-                                            destFolder = destFolder,
-                                            extractedPaths = finished.affectedPaths
+                                            destFolder = destFolder
                                         )
+                                        val autoDismiss = launch {
+                                            delay(4000)
+                                            snackbarHostState.currentSnackbarData?.dismiss()
+                                        }
                                         val res = snackbarHostState.showSnackbar(visuals)
+                                        autoDismiss.cancel()
                                         if (res == SnackbarResult.ActionPerformed) {
                                             openFolderRoute(destFolder, destFolder.name)
                                         }
@@ -1201,12 +1200,24 @@ fun FileManagerWorkspace(
                 }
 
                 is FileManagerRoute.PhotoAlbums -> {
+                    val categorySort = activeSession.getCategorySort(FileManagerCategory.PHOTOS)
+                    val categoryViewMode = activeSession.getCategoryViewMode(FileManagerCategory.PHOTOS)
                     PhotoAlbumsView(
                         albums = activeSession.photoAlbums,
                         totalPhotos = activeSession.categoryCounts.photos,
                         isLoading = isSubLoading,
                         isMaximized = isMaximized,
                         onToggleMaximize = onToggleMaximize,
+                        sortOption = categorySort,
+                        viewMode = categoryViewMode,
+                        onSortChange = {
+                            activeSession.setCategorySort(FileManagerCategory.PHOTOS, it)
+                            repository.saveCategorySort(FileManagerCategory.PHOTOS, it)
+                        },
+                        onViewModeChange = {
+                            activeSession.setCategoryViewMode(FileManagerCategory.PHOTOS, it)
+                            repository.saveCategoryViewMode(FileManagerCategory.PHOTOS, it)
+                        },
                         onBack = ::popRoute,
                         onRefresh = { triggerDataRefresh(invalidateDashboard = true) },
                         onOpenAllPhotos = {
@@ -1234,11 +1245,13 @@ fun FileManagerWorkspace(
                 }
 
                 is FileManagerRoute.AlbumPhotos -> {
-                    val pagingKey = "${routeKey}|${activeSession.sortOption}"
+                    val photosSort = activeSession.getCategorySort(FileManagerCategory.PHOTOS)
+                    val photosViewMode = activeSession.getCategoryViewMode(FileManagerCategory.PHOTOS)
+                    val pagingKey = "${routeKey}|${photosSort}"
                     val albumFlow = remember(pagingKey) {
                         pagingFlowCache.getOrPut(pagingKey) {
                             pagingLastMutationTick[pagingKey] = activeSession.mutationTick
-                            repository.pagedAlbumPhotosFlow(route.album, activeSession.sortOption)
+                            repository.pagedAlbumPhotosFlow(route.album, photosSort)
                         }
                     }
                     val lazyPhotos = albumFlow.collectAsLazyPagingItems()
@@ -1255,6 +1268,16 @@ fun FileManagerWorkspace(
                         totalCount = if (route.album.id == "__ALL_PHOTOS__") activeSession.categoryCounts.photos else route.album.count,
                         isMaximized = isMaximized,
                         onToggleMaximize = onToggleMaximize,
+                        sortOption = photosSort,
+                        viewMode = photosViewMode,
+                        onSortChange = {
+                            activeSession.setCategorySort(FileManagerCategory.PHOTOS, it)
+                            repository.saveCategorySort(FileManagerCategory.PHOTOS, it)
+                        },
+                        onViewModeChange = {
+                            activeSession.setCategoryViewMode(FileManagerCategory.PHOTOS, it)
+                            repository.saveCategoryViewMode(FileManagerCategory.PHOTOS, it)
+                        },
                         selectedPaths = activeSession.selectedPaths,
                         isSelectionMode = activeSession.isSelectionMode,
                         onBack = ::popRoute,
@@ -1283,13 +1306,15 @@ fun FileManagerWorkspace(
                 is FileManagerRoute.CategoryList -> {
                     val activeDocFilter = if (route.category == FileManagerCategory.DOCUMENTS) activeSession.docFilter else "All"
                     val activeApkTab = if (route.category == FileManagerCategory.APKS) activeSession.apkTab else null
-                    val pagingKey = "${routeKey}|${activeSession.sortOption}|$activeDocFilter|${activeApkTab?.name.orEmpty()}"
+                    val categorySort = activeSession.sortForCategory(route.category)
+                    val categoryViewMode = activeSession.viewModeForCategory(route.category)
+                    val pagingKey = "${routeKey}|$categorySort|$activeDocFilter|${activeApkTab?.name.orEmpty()}"
                     val categoryFlow = remember(pagingKey) {
                         pagingFlowCache.getOrPut(pagingKey) {
                             pagingLastMutationTick[pagingKey] = activeSession.mutationTick
                             repository.pagedCategoryEntriesFlow(
                                 category = route.category,
-                                sortOption = activeSession.sortOption,
+                                sortOption = categorySort,
                                 docFilter = activeDocFilter,
                                 apkTab = activeApkTab
                             )
@@ -1316,13 +1341,18 @@ fun FileManagerWorkspace(
                             videos = lazyEntries,
                             totalCount = expectedTotal,
                             isMaximized = isMaximized,
-                            sortOption = activeSession.sortOption,
+                            sortOption = categorySort,
+                            viewMode = categoryViewMode,
                             selectedPaths = activeSession.selectedPaths,
                             isSelectionMode = activeSession.isSelectionMode,
                             onBack = ::popRoute,
                             onSortChange = {
-                                activeSession.sortOption = it
-                                repository.saveSortOption(it)
+                                activeSession.setCategorySort(route.category, it)
+                                repository.saveCategorySort(route.category, it)
+                            },
+                            onViewModeChange = {
+                                activeSession.setCategoryViewMode(route.category, it)
+                                repository.saveCategoryViewMode(route.category, it)
                             },
                             onClearSelection = ::clearSelection,
                             onSelectAllMatching = {
@@ -1357,7 +1387,8 @@ fun FileManagerWorkspace(
                             entries = lazyEntries,
                             totalCount = expectedTotal,
                             isMaximized = isMaximized,
-                            sortOption = activeSession.sortOption,
+                            sortOption = categorySort,
+                            viewMode = categoryViewMode,
                             docFilter = activeSession.docFilter,
                             onDocFilterChange = { activeSession.docFilter = it },
                             apkTab = activeSession.apkTab,
@@ -1366,8 +1397,12 @@ fun FileManagerWorkspace(
                             isSelectionMode = activeSession.isSelectionMode,
                             onBack = ::popRoute,
                             onSortChange = {
-                                activeSession.sortOption = it
-                                repository.saveSortOption(it)
+                                activeSession.setCategorySort(route.category, it)
+                                repository.saveCategorySort(route.category, it)
+                            },
+                            onViewModeChange = {
+                                activeSession.setCategoryViewMode(route.category, it)
+                                repository.saveCategoryViewMode(route.category, it)
                             },
                             onClearSelection = ::clearSelection,
                             onSelectAllMatching = {
@@ -1428,8 +1463,8 @@ fun FileManagerWorkspace(
                         items = directItems,
                         isLoading = isSubLoading,
                         isMaximized = isMaximized,
-                        sortOption = activeSession.sortOption,
-                        isGridView = activeSession.folderGridView,
+                        sortOption = activeSession.internalStorageSort,
+                        isGridView = activeSession.internalStorageViewMode == CategoryViewMode.GRID,
                         showHiddenFiles = effectiveShowHidden,
                         selectedPaths = activeSession.selectedPaths,
                         isSelectionMode = activeSession.isSelectionMode,
@@ -1447,10 +1482,14 @@ fun FileManagerWorkspace(
                             onRouteStackChange(nextStack)
                         },
                         onSortChange = {
-                            activeSession.sortOption = it
-                            repository.saveSortOption(it)
+                            activeSession.internalStorageSort = it
+                            repository.saveInternalStorageSort(it)
                         },
-                        onToggleGrid = { activeSession.folderGridView = !activeSession.folderGridView },
+                        onToggleGrid = {
+                            val next = if (activeSession.internalStorageViewMode == CategoryViewMode.GRID) CategoryViewMode.LIST else CategoryViewMode.GRID
+                            activeSession.internalStorageViewMode = next
+                            repository.saveInternalStorageViewMode(next)
+                        },
                         onToggleHidden = {
                             if (isWhatsAppFolder) {
                                 activeSession.whatsAppShowHiddenFiles = !activeSession.whatsAppShowHiddenFiles
@@ -1545,7 +1584,7 @@ fun FileManagerWorkspace(
                         },
                         isLoading = isSubLoading,
                         isMaximized = isMaximized,
-                        sortOption = activeSession.sortOption,
+                        sortOption = activeSession.internalStorageSort,
                         selectedPaths = activeSession.selectedPaths,
                         isSelectionMode = activeSession.isSelectionMode,
                         onSelectTag = { nextTagId ->
@@ -1563,8 +1602,8 @@ fun FileManagerWorkspace(
                         },
                         onBack = ::popRoute,
                         onSortChange = {
-                            activeSession.sortOption = it
-                            repository.saveSortOption(it)
+                            activeSession.internalStorageSort = it
+                            repository.saveInternalStorageSort(it)
                         },
                         onClearSelection = ::clearSelection,
                         onSelectAll = ::selectAll,
@@ -1629,10 +1668,17 @@ fun FileManagerWorkspace(
                         trashedAtByPath = trashedAtByPath,
                         isLoading = isSubLoading,
                         isMaximized = isMaximized,
+                        sortOption = activeSession.trashSort,
                         selectedPaths = activeSession.selectedPaths,
                         isSelectionMode = activeSession.isSelectionMode,
                         onBack = ::popRoute,
+                        onSortChange = { next ->
+                            activeSession.trashSort = next
+                            repository.saveTrashSort(next)
+                            activeSession.refreshTick++
+                        },
                         onClearSelection = ::clearSelection,
+                        onEnterSelectionMode = { activeSession.isSelectionMode = true },
                         onSelectAll = ::selectAll,
                         onEmptyTrash = { showEmptyTrashConfirm = true },
                         onRefresh = { triggerDataRefresh(invalidateDashboard = true) },
@@ -1672,11 +1718,16 @@ fun FileManagerWorkspace(
                                         undoSnackbarJob?.cancel()
                                         snackbarHostState.currentSnackbarData?.dismiss()
                                         undoSnackbarJob = scope.launch {
+                                            val autoDismiss = launch {
+                                                delay(3000)
+                                                snackbarHostState.currentSnackbarData?.dismiss()
+                                            }
                                             val res = snackbarHostState.showSnackbar(
                                                 message = "Moved ${immediate.affectedFiles.size} item(s) to Trash",
                                                 actionLabel = "UNDO",
-                                                duration = SnackbarDuration.Long
+                                                duration = SnackbarDuration.Indefinite
                                             )
+                                            autoDismiss.cancel()
                                             if (res == SnackbarResult.ActionPerformed) {
                                                 repository.restoreFromTrash(immediate.affectedFiles)
                                                 activeSession.cleanScanEngine.startScan()
@@ -1997,10 +2048,10 @@ fun FileManagerWorkspace(
         )
 
         activeOperationProgress?.let { opProgress ->
-            val hideBannerForExtractModal = showExtractProgressModal &&
-                opProgress.operationType == FileOperationType.EXTRACT &&
-                opProgress.isRunning
-            if (!hideBannerForExtractModal) {
+            // Only show live progress for running operations. Finished ops are auto-dismissed.
+            val hideForArchiveModal = opProgress.isRunning &&
+                (opProgress.operationType == FileOperationType.EXTRACT || opProgress.operationType == FileOperationType.COMPRESS)
+            if (opProgress.isRunning && !hideForArchiveModal) {
                 FileOperationProgressBanner(
                     progress = opProgress,
                     onCancel = { repository.operationRepository.cancelActiveOperation() },
@@ -2022,26 +2073,15 @@ fun FileManagerWorkspace(
                 )
         ) { data ->
             val visuals = data.visuals
-            if (visuals is ExtractDualActionSnackbarVisuals) {
+            if (visuals is ExtractCompletionSnackbarVisuals) {
                 Snackbar(
                     modifier = Modifier.padding(4.dp),
                     action = {
-                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                            TextButton(
-                                onClick = { data.performAction() },
-                                modifier = Modifier.testTag("fm_extract_snackbar_open")
-                            ) {
-                                Text("OPEN", fontWeight = FontWeight.SemiBold)
-                            }
-                            TextButton(
-                                onClick = {
-                                    data.dismiss()
-                                    performUndoExtraction(visuals.destFolder, visuals.extractedPaths)
-                                },
-                                modifier = Modifier.testTag("fm_extract_snackbar_undo")
-                            ) {
-                                Text("UNDO", fontWeight = FontWeight.SemiBold)
-                            }
+                        TextButton(
+                            onClick = { data.performAction() },
+                            modifier = Modifier.testTag("fm_extract_snackbar_open")
+                        ) {
+                            Text("OPEN", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 ) {
@@ -2062,16 +2102,80 @@ fun FileManagerWorkspace(
         }
     }
 
+    // Reattach a running background operation after process recreation / activity restart.
+    LaunchedEffect(Unit) {
+        activeSession.repository.operationRepository.reattachActiveWorkIfNeeded {
+            triggerDataRefresh(invalidateDashboard = true)
+        }
+    }
+
+    // Never leave a persistent completion banner. Surface finished batch outcomes via transient toast.
+    LaunchedEffect(activeOperationProgress?.workId, activeOperationProgress?.isFinished, activeOperationProgress?.isCancelled) {
+        val op = activeOperationProgress ?: return@LaunchedEffect
+        if (!(op.isFinished || op.isCancelled)) return@LaunchedEffect
+        val msg = when {
+            op.isCancelled -> "${op.operationType.label} cancelled"
+            op.operationType == FileOperationType.DELETE -> null // trash/delete flows have their own snackbars
+            op.operationType == FileOperationType.EXTRACT || op.operationType == FileOperationType.COMPRESS -> {
+                when {
+                    op.failedCount > 0 && op.successfulCount == 0 -> op.errorMessage ?: "${op.operationType.label} failed"
+                    op.failedCount > 0 -> "${op.operationType.label} finished with ${op.failedCount} failed item(s)"
+                    else -> null // success handled by notification/snackbar (extract) or silently (compress foreground)
+                }
+            }
+            op.failedCount > 0 && op.successfulCount == 0 -> op.errorMessage ?: "${op.operationType.label} failed"
+            op.failedCount > 0 -> "${op.operationType.label}: ${op.successfulCount} done, ${op.failedCount} failed"
+            op.skippedCount > 0 && op.successfulCount == 0 -> "${op.operationType.label}: ${op.skippedCount} skipped"
+            else -> null
+        }
+        activeSession.repository.operationRepository.dismissProgressBanner()
+        if (!msg.isNullOrBlank()) {
+            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // Handle completion-notification "Tap to open" destination.
+    val pendingOpenFolder by FileManagerNavBridge.pendingOpenFolderPath
+    LaunchedEffect(pendingOpenFolder) {
+        val dest = pendingOpenFolder ?: return@LaunchedEffect
+        FileManagerNavBridge.pendingOpenFolderPath.value = null
+        val destFile = File(dest)
+        val folder = when {
+            destFile.isDirectory -> destFile
+            destFile.parentFile?.isDirectory == true -> destFile.parentFile!!
+            else -> null
+        }
+        if (folder != null) {
+            openFolderRoute(folder, folder.name)
+        }
+    }
+
+    // Restore live progress modal when the ongoing-operation notification is tapped.
+    val pendingRestoreOpId by FileManagerNavBridge.pendingRestoreOperationId
+    LaunchedEffect(pendingRestoreOpId) {
+        val restoreId = pendingRestoreOpId ?: return@LaunchedEffect
+        FileManagerNavBridge.pendingRestoreOperationId.value = null
+        backgroundedArchiveWorkId = null
+        activeSession.repository.operationRepository.reattachActiveWorkIfNeeded {
+            triggerDataRefresh(invalidateDashboard = true)
+        }
+    }
+
     val showTrashUndoSnackbar: (List<File>) -> Unit = { trashedItems ->
         if (trashedItems.isNotEmpty()) {
             undoSnackbarJob?.cancel()
             snackbarHostState.currentSnackbarData?.dismiss()
             undoSnackbarJob = scope.launch {
+                val autoDismiss = launch {
+                    delay(3000)
+                    snackbarHostState.currentSnackbarData?.dismiss()
+                }
                 val res = snackbarHostState.showSnackbar(
                     message = "Moved ${trashedItems.size} item(s) to Trash",
                     actionLabel = "UNDO",
-                    duration = SnackbarDuration.Long
+                    duration = SnackbarDuration.Indefinite
                 )
+                autoDismiss.cancel()
                 if (res == SnackbarResult.ActionPerformed) {
                     val restored = repository.restoreFromTrash(trashedItems)
                     val msg = if (restored.successfulCount > 0) {
@@ -2304,15 +2408,25 @@ fun FileManagerWorkspace(
                     }
                     is PendingFolderAction.Compress -> {
                         scope.launch {
-                            val res = repository.compressItems(action.files, destDir)
-                            val msg = if (res.successfulCount > 0) {
-                                "Compressed to ${res.affectedFiles.firstOrNull()?.name ?: "archive.zip"}"
-                            } else {
-                                res.errors.firstOrNull() ?: "Compression failed"
+                            val runningOp = activeSession.repository.operationRepository.operationProgress.value
+                            if (runningOp != null && runningOp.isRunning && runningOp.operationType == FileOperationType.COMPRESS) {
+                                Toast.makeText(context, "Compression already in progress", Toast.LENGTH_SHORT).show()
+                                return@launch
                             }
-                            Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                            clearSelection()
-                            triggerDataRefresh(invalidateDashboard = false)
+                            trackedExtractArchiveName = action.files.firstOrNull()?.name.orEmpty()
+                            backgroundedArchiveWorkId = null
+                            showExtractProgressModal = true
+                            try {
+                                activeSession.repository.operationRepository.enqueueCompressOperation(
+                                    sources = action.files,
+                                    destinationDir = destDir,
+                                    onCompleted = { triggerDataRefresh(invalidateDashboard = true) }
+                                )
+                                clearSelection()
+                            } catch (t: Throwable) {
+                                showExtractProgressModal = false
+                                Toast.makeText(context, t.message ?: "Unable to start compression", Toast.LENGTH_LONG).show()
+                            }
                         }
                     }
                     is PendingFolderAction.Extract -> {
@@ -2423,21 +2537,32 @@ fun FileManagerWorkspace(
             selectedCount = filesToCompress.size,
             onDismiss = { compressChoiceFiles = null },
             onCompressToParentFolder = {
+                val files = filesToCompress
                 compressChoiceFiles = null
                 scope.launch {
+                    val runningOp = activeSession.repository.operationRepository.operationProgress.value
+                    if (runningOp != null && runningOp.isRunning && runningOp.operationType == FileOperationType.COMPRESS) {
+                        Toast.makeText(context, "Compression already in progress", Toast.LENGTH_SHORT).show()
+                        return@launch
+                    }
                     val destDir = withContext(Dispatchers.IO) {
-                        filesToCompress.firstOrNull()?.parentFile?.takeIf { it.exists() && it.canWrite() }
-                            ?: repository.resolveDownloadsDir().apply { if (!exists()) mkdirs() }
+                        files.firstOrNull()?.parentFile?.takeIf { it.exists() && it.canWrite() }
+                            ?: activeSession.repository.resolveDownloadsDir().apply { if (!exists()) mkdirs() }
                     }
-                    val res = repository.compressItems(filesToCompress, destDir)
-                    val msg = if (res.successfulCount > 0) {
-                        "Created ${res.affectedFiles.firstOrNull()?.name ?: "archive.zip"} in ${destDir.name}"
-                    } else {
-                        res.errors.firstOrNull() ?: "Compression failed"
+                    trackedExtractArchiveName = files.firstOrNull()?.name.orEmpty()
+                    backgroundedArchiveWorkId = null
+                    showExtractProgressModal = true
+                    try {
+                        activeSession.repository.operationRepository.enqueueCompressOperation(
+                            sources = files,
+                            destinationDir = destDir,
+                            onCompleted = { triggerDataRefresh(invalidateDashboard = true) }
+                        )
+                        clearSelection()
+                    } catch (t: Throwable) {
+                        showExtractProgressModal = false
+                        Toast.makeText(context, t.message ?: "Unable to start compression", Toast.LENGTH_LONG).show()
                     }
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                    clearSelection()
-                    triggerDataRefresh(invalidateDashboard = false)
                 }
             },
             onSelectFolder = {
@@ -2511,18 +2636,32 @@ fun FileManagerWorkspace(
         )
     }
 
-    val activeExtractProgress = activeOperationProgress?.takeIf {
-        showExtractProgressModal &&
-            it.operationType == FileOperationType.EXTRACT &&
-            it.isRunning
+    val runningArchiveOp = activeOperationProgress?.takeIf {
+        it.isRunning &&
+            (it.operationType == FileOperationType.EXTRACT || it.operationType == FileOperationType.COMPRESS) &&
+            it.workId != backgroundedArchiveWorkId
     }
-    if (activeExtractProgress != null) {
-        ArchiveExtractionProgressDialog(
-            archiveName = trackedExtractArchiveName.ifBlank { activeExtractProgress.currentFileName },
-            progress = activeExtractProgress,
-            onRunInBackground = { showExtractProgressModal = false },
+    // Keep modal state coherent when operation ends.
+    LaunchedEffect(activeOperationProgress?.workId, activeOperationProgress?.isRunning) {
+        val op = activeOperationProgress
+        if (op == null || !op.isRunning) {
+            backgroundedArchiveWorkId = null
+            if (op?.operationType == FileOperationType.EXTRACT || op?.operationType == FileOperationType.COMPRESS) {
+                showExtractProgressModal = false
+                isLaunchingExtract = false
+                trackedExtractArchiveName = ""
+            }
+        }
+    }
+    if (runningArchiveOp != null) {
+        ArchiveOperationProgressDialog(
+            title = if (runningArchiveOp.operationType == FileOperationType.COMPRESS) "Compressing files" else "Extracting archive",
+            archiveName = trackedExtractArchiveName.ifBlank { runningArchiveOp.currentFileName },
+            progress = runningArchiveOp,
+            onRunInBackground = { backgroundedArchiveWorkId = runningArchiveOp.workId },
             onCancel = {
                 repository.operationRepository.cancelActiveOperation()
+                backgroundedArchiveWorkId = null
                 showExtractProgressModal = false
                 isLaunchingExtract = false
                 trackedExtractArchiveName = ""
