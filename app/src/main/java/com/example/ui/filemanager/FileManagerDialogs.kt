@@ -6,13 +6,17 @@ import android.net.Uri
 import android.webkit.MimeTypeMap
 import android.widget.Toast
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -87,15 +91,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.ui.component.ClaudeWhiteDropdownMenu
 import androidx.core.content.FileProvider
+import com.example.R
 import com.example.core.filemanager.FileManagerRepository
 import com.example.data.RecentFileEntity
 import com.example.domain.filemanager.ConflictPolicy
@@ -105,6 +113,7 @@ import com.example.ui.component.formatFileSize
 import com.example.ui.theme.ClaudeDarkBorder
 import com.example.ui.theme.ClaudeDarkSurface
 import com.example.ui.theme.ClaudeDarkText
+import com.example.ui.theme.ClaudeOnyx
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.SimpleDateFormat
@@ -980,21 +989,6 @@ fun AddToSafePickerDialog(
                                     )
                                 }
                                 if (item.isDirectory) {
-                                    IconButton(
-                                        onClick = {
-                                            val next = pickedPaths.toMutableSet()
-                                            if (!next.add(item.absolutePath)) next.remove(item.absolutePath)
-                                            pickedPaths = next
-                                        },
-                                        modifier = Modifier.size(36.dp)
-                                    ) {
-                                        Icon(
-                                            imageVector = if (isPicked) Icons.Filled.CheckCircle else Icons.Outlined.CheckBoxOutlineBlank,
-                                            contentDescription = "Select folder",
-                                            tint = if (isPicked) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-                                            modifier = Modifier.size(19.dp)
-                                        )
-                                    }
                                     Icon(
                                         imageVector = Icons.Default.ChevronRight,
                                         contentDescription = "Open folder",
@@ -1189,8 +1183,9 @@ fun FolderDestinationPickerDialog(
         (listOf("Internal Storage" to root) + removableRoots).distinctBy { it.second.absolutePath }
     }
 
+    val showContextFiles = action is PendingFolderAction.Extract
     var currentDir by remember { mutableStateOf(root) }
-    var folders by remember { mutableStateOf<List<File>>(emptyList()) }
+    var entries by remember { mutableStateOf<List<File>>(emptyList()) }
     var refreshTick by remember { mutableIntStateOf(0) }
     var showCreateFolder by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
@@ -1203,8 +1198,9 @@ fun FolderDestinationPickerDialog(
         } ?: ("Internal Storage" to root)
     }
 
-    LaunchedEffect(currentDir.absolutePath, refreshTick) {
-        folders = repository.listDirectory(currentDir, FileSortOption.NAME_ASC).filter { it.isDirectory }
+    LaunchedEffect(currentDir.absolutePath, refreshTick, showContextFiles) {
+        val listed = repository.listDirectory(currentDir, FileSortOption.NAME_ASC)
+        entries = if (showContextFiles) listed else listed.filter { it.isDirectory }
     }
 
     val verb = when (action) {
@@ -1300,7 +1296,7 @@ fun FolderDestinationPickerDialog(
                     color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
                 )
 
-                if (folders.isEmpty()) {
+                if (entries.isEmpty()) {
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1310,6 +1306,8 @@ fun FolderDestinationPickerDialog(
                         Text(
                             text = if (!repository.hasFullFileAccess()) {
                                 "Grant All Files Access to browse subfolders"
+                            } else if (showContextFiles) {
+                                "No items here"
                             } else {
                                 "No subfolders here"
                             },
@@ -1324,37 +1322,73 @@ fun FolderDestinationPickerDialog(
                             .heightIn(min = 140.dp, max = 270.dp),
                         contentPadding = PaddingValues(vertical = 4.dp)
                     ) {
-                        items(folders, key = { it.absolutePath }) { folder ->
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .clickable { currentDir = folder }
-                                    .padding(horizontal = 8.dp, vertical = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Folder,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(24.dp)
-                                )
-                                Spacer(modifier = Modifier.width(10.dp))
-                                Text(
-                                    text = folder.name,
-                                    fontSize = 14.sp,
-                                    color = MaterialTheme.colorScheme.onSurface,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Icon(
-                                    imageVector = Icons.Default.ChevronRight,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
-                                    modifier = Modifier.size(18.dp)
-                                )
+                        items(entries, key = { it.absolutePath }) { entry ->
+                            if (entry.isDirectory) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable { currentDir = entry }
+                                        .padding(horizontal = 8.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Folder,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(24.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Text(
+                                        text = entry.name,
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f),
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                }
+                            } else {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .alpha(0.45f)
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    MediaThumbnailOrIcon(
+                                        name = entry.name,
+                                        path = entry.absolutePath,
+                                        extension = entry.extension,
+                                        sizeDp = 28,
+                                        cornerRadius = 7.dp
+                                    )
+                                    Spacer(modifier = Modifier.width(10.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = entry.name,
+                                            fontSize = 13.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = formatFileSize(entry.length()),
+                                            fontSize = 11.sp,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                                            maxLines = 1
+                                        )
+                                    }
+                                }
                             }
                         }
                     }
@@ -1646,5 +1680,292 @@ fun ArchiveRatioWarningDialog(
         }
     )
 }
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SearchFilterSheetDialog(
+    initialTypeFilter: SearchTypeFilter,
+    initialSortOption: SearchSortOption,
+    onDismiss: () -> Unit,
+    onReset: () -> Unit,
+    onApply: (SearchTypeFilter, SearchSortOption) -> Unit
+) {
+    var pendingType by remember(initialTypeFilter) { mutableStateOf(initialTypeFilter) }
+    var pendingSort by remember(initialSortOption) { mutableStateOf(initialSortOption) }
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("fm_search_filter_sheet")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Filter & Sort Search",
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "File type",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f)
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        SearchTypeFilter.entries.forEach { filter ->
+                            val selected = pendingType == filter
+                            Surface(
+                                onClick = { pendingType = filter },
+                                shape = CircleShape,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                ),
+                                modifier = Modifier.testTag("fm_filter_sheet_type_${filter.name}")
+                            ) {
+                                Text(
+                                    text = filter.label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Sort results by",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f)
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(7.dp),
+                        verticalArrangement = Arrangement.spacedBy(7.dp)
+                    ) {
+                        SearchSortOption.entries.forEach { sort ->
+                            val selected = pendingSort == sort
+                            Surface(
+                                onClick = { pendingSort = sort },
+                                shape = RoundedCornerShape(10.dp),
+                                color = if (selected) {
+                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                                ),
+                                modifier = Modifier.testTag("fm_filter_sheet_sort_${sort.name}")
+                            ) {
+                                Text(
+                                    text = sort.label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = {
+                            pendingType = SearchTypeFilter.ALL
+                            pendingSort = SearchSortOption.RELEVANCE
+                            onReset()
+                        },
+                        modifier = Modifier.testTag("fm_filter_sheet_reset")
+                    ) {
+                        Text("Reset")
+                    }
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        TextButton(onClick = onDismiss) {
+                            Text("Cancel")
+                        }
+                        Button(
+                            onClick = { onApply(pendingType, pendingSort) },
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.testTag("fm_filter_sheet_apply")
+                        ) {
+                            Text("Apply")
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun ArchiveExtractionProgressDialog(
+    archiveName: String,
+    progress: FileOperationProgress,
+    onRunInBackground: () -> Unit,
+    onCancel: () -> Unit
+) {
+    val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
+    val cancelTint = if (isDark) Color(0xFFEF9A9A) else Color(0xFFC62828)
+    val pct = progress.progressPercent.coerceIn(0, 100)
+
+    Dialog(
+        onDismissRequest = {},
+        properties = DialogProperties(
+            dismissOnBackPress = false,
+            dismissOnClickOutside = false
+        )
+    ) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.68f)),
+            shadowElevation = 8.dp,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("fm_extract_progress_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(18.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.16f else 0.10f),
+                        modifier = Modifier.size(46.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(4.dp)) {
+                            Image(
+                                painter = painterResource(id = R.drawable.clean_3d_scanning),
+                                contentDescription = null,
+                                contentScale = ContentScale.Fit,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Extracting archive",
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        if (archiveName.isNotBlank()) {
+                            Text(
+                                text = archiveName,
+                                fontSize = 12.5.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                Text(
+                    text = progress.currentFileName.ifBlank { "Preparing archive entries…" },
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                LinearProgressIndicator(
+                    progress = { pct / 100f },
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(6.dp)
+                        .clip(CircleShape)
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = if (progress.totalBytes > 0L) {
+                            com.example.data.filemanager.FileTransferExecutor.formatMbProgress(
+                                progress.copiedBytes,
+                                progress.totalBytes
+                            )
+                        } else {
+                            "${progress.completedCount}/${progress.totalCount} items"
+                        },
+                        fontSize = 11.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
+                    )
+                    Text(
+                        text = "$pct%",
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = onCancel,
+                        modifier = Modifier.testTag("fm_extract_cancel_btn")
+                    ) {
+                        Text(
+                            text = "Cancel",
+                            color = cancelTint,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(6.dp))
+                    OutlinedButton(
+                        onClick = onRunInBackground,
+                        shape = RoundedCornerShape(12.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                        modifier = Modifier.testTag("fm_extract_background_btn")
+                    ) {
+                        Text("Run in background", fontSize = 12.5.sp)
+                    }
+                }
+            }
+        }
+    }
+}
+
 
 

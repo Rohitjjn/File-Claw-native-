@@ -2,6 +2,7 @@ package com.example.ui.filemanager
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -58,6 +59,7 @@ import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.FileOpen
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
@@ -85,8 +87,10 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
@@ -98,6 +102,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
+import com.example.R
 import com.example.core.filemanager.VaultAuthManager
 import com.example.core.filemanager.VaultEntry
 import com.example.core.search.FileSearchRanker
@@ -106,6 +111,7 @@ import com.example.domain.filemanager.FileItem
 import com.example.ui.component.FileIcon
 import com.example.ui.component.MediaThumbnailOrIcon
 import com.example.ui.component.formatFileSize
+import com.example.ui.theme.ClaudeOnyx
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.File
@@ -154,7 +160,7 @@ fun FileItemDropdownMenu(
             },
             onClick = { onAction(BrowserFileAction.OPEN) }
         )
-        if (canOpenParentFolder && !inTrashOrSafe) {
+        if (canOpenParentFolder && !inTrashOrSafe && !isDirectory) {
             DropdownMenuItem(
                 text = { Text("Show in folder", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                 leadingIcon = {
@@ -283,18 +289,20 @@ fun FileItemDropdownMenu(
                 },
                 onClick = { onAction(BrowserFileAction.MOVE) }
             )
-            DropdownMenuItem(
-                text = { Text("Move to Private Safe", color = activeCharcoal, fontWeight = FontWeight.Medium) },
-                leadingIcon = {
-                    Icon(
-                        Icons.Outlined.Lock,
-                        contentDescription = null,
-                        tint = activeCharcoal,
-                        modifier = Modifier.size(20.dp)
-                    )
-                },
-                onClick = { onAction(BrowserFileAction.MOVE_TO_SAFE) }
-            )
+            if (!isDirectory) {
+                DropdownMenuItem(
+                    text = { Text("Move to Private Safe", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Outlined.Lock,
+                            contentDescription = null,
+                            tint = activeCharcoal,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    onClick = { onAction(BrowserFileAction.MOVE_TO_SAFE) }
+                )
+            }
             DropdownMenuItem(
                 text = { Text("Properties", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                 leadingIcon = {
@@ -595,7 +603,7 @@ fun FolderBrowserView(
     onClearSelection: () -> Unit,
     onSelectAll: (List<File>) -> Unit,
     onNewFolderClick: () -> Unit,
-    onOpenSafeShortcut: () -> Unit,
+    onOpenSafeShortcut: (() -> Unit)? = null,
     onRefresh: () -> Unit,
     onToggleSelect: (File) -> Unit,
     onEnsurePathsSelected: (List<String>) -> Unit,
@@ -655,7 +663,9 @@ fun FolderBrowserView(
             onToggleHidden = onToggleHidden,
             onNewFolder = onNewFolderClick,
             onOpenSafeShortcut = onOpenSafeShortcut,
-            onRefresh = onRefresh
+            onRefresh = onRefresh,
+            refreshFirst = true,
+            expandableSortSection = true
         )
 
         // Breadcrumbs bar with auto-scroll to active folder
@@ -1557,10 +1567,12 @@ fun PrivateSafeVaultView(
             )
         } else {
             // Security Status Strip with quick 1-tap Lock
+            val isVaultDark = MaterialTheme.colorScheme.background == ClaudeOnyx
+            val vaultSageTint = if (isVaultDark) Color(0xFF56C288) else Color(0xFF2E7D5B)
             Surface(
-                shape = RoundedCornerShape(12.dp),
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+                shape = RoundedCornerShape(14.dp),
+                color = vaultSageTint.copy(alpha = if (isVaultDark) 0.13f else 0.08f),
+                border = BorderStroke(1.dp, vaultSageTint.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = if (isMaximized) 14.dp else 4.dp, vertical = 6.dp)
@@ -1576,7 +1588,7 @@ fun PrivateSafeVaultView(
                         Icon(
                             imageVector = Icons.Outlined.VerifiedUser,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = vaultSageTint,
                             modifier = Modifier.size(16.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
@@ -1621,7 +1633,7 @@ fun PrivateSafeVaultView(
                             onClick = onLockSafe,
                             shape = CircleShape,
                             color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
                             modifier = Modifier.testTag("fm_lock_safe_button")
                         ) {
                             Row(
@@ -1657,33 +1669,34 @@ fun PrivateSafeVaultView(
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
                         Surface(
-                            shape = RoundedCornerShape(18.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.1f),
-                            modifier = Modifier.size(64.dp)
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = if (isVaultDark) 0.14f else 0.08f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)),
+                            modifier = Modifier.size(84.dp)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Lock,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(30.dp)
+                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(6.dp)) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.safe_3d_guardian),
+                                    contentDescription = "Private Safe guardian illustration",
+                                    contentScale = ContentScale.Fit,
+                                    modifier = Modifier.fillMaxSize()
                                 )
                             }
                         }
                         Spacer(modifier = Modifier.height(14.dp))
                         Text(
                             text = "Private Safe is empty",
-                            fontSize = 15.sp,
+                            fontSize = 15.5.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Select device files or folders to encrypt them with AES-256-GCM inside your PIN-protected Private Safe.",
+                            text = "Select device files to encrypt them with AES-256-GCM inside your PIN-protected Private Safe.",
                             fontSize = 12.5.sp,
                             lineHeight = 18.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(16.dp))
@@ -1883,6 +1896,8 @@ fun SearchResultsView(
     onOpenFolder: (File) -> Unit,
     onOpenFile: (File) -> Unit,
     onFileAction: ((File, BrowserFileAction) -> Unit)? = null,
+    onOpenSearchFilters: (() -> Unit)? = null,
+    hasActiveFilter: Boolean = false,
     initialScrollIndex: Int = 0,
     initialScrollOffset: Int = 0,
     onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> }
@@ -1965,6 +1980,26 @@ fun SearchResultsView(
                             contentDescription = "Clear search",
                             tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
                             modifier = Modifier.size(15.dp)
+                        )
+                    }
+                }
+                if (onOpenSearchFilters != null) {
+                    Spacer(modifier = Modifier.width(2.dp))
+                    IconButton(
+                        onClick = onOpenSearchFilters,
+                        modifier = Modifier
+                            .size(32.dp)
+                            .testTag("fm_sub_search_filter_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.Tune,
+                            contentDescription = "Search filters",
+                            tint = if (hasActiveFilter) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                            },
+                            modifier = Modifier.size(17.dp)
                         )
                     }
                 }

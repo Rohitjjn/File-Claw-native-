@@ -215,8 +215,8 @@ fun FileManagerDashboard(
         ),
         QuickDestinationSpec(
             label = "Trash",
-            subtitle = if (counts.trash > 0) "${counts.trash} deleted ${if (counts.trash == 1) "item" else "items"}" else "Recently deleted items",
-            badge = if (counts.trash > 0) counts.trash.toString() else null,
+            subtitle = "Recently deleted items",
+            badge = null,
             icon = Icons.Outlined.DeleteOutline,
             lightBg = Color(0xFFF2F0EC),
             lightFg = Color(0xFF6E6A63),

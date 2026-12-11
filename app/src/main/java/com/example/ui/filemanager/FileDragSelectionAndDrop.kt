@@ -73,6 +73,7 @@ import coil.request.ImageRequest
 import coil.request.SuccessResult
 import coil.request.videoFrameMillis
 import com.example.core.security.PathGuard
+import com.example.core.security.PathMutationOp
 import com.example.data.filemanager.TrashVaultPolicy
 import com.example.domain.filemanager.StoragePermissionManager
 import com.example.ui.component.MediaThumbKind
@@ -231,6 +232,13 @@ object InternalFolderDropPolicy {
         if (StoragePermissionManager.isScopedRestrictedDirectoryPath(destPath, sdkInt)) {
             return FolderDropEligibility(allowed = false, reason = "Restricted folder cannot receive drops")
         }
+        val destGuardVerdict = PathGuard.evaluateMutationTarget(destinationDir, PathMutationOp.DROP_DEST)
+        if (!destGuardVerdict.allowed) {
+            return FolderDropEligibility(
+                allowed = false,
+                reason = destGuardVerdict.reason ?: "Restricted folder cannot receive drops"
+            )
+        }
         if (!canWriteDestination) {
             return FolderDropEligibility(allowed = false, reason = "Destination folder is read-only")
         }
@@ -239,6 +247,13 @@ object InternalFolderDropPolicy {
         val movable = ArrayList<String>(sourcePaths.size)
         for (rawSrc in sourcePaths) {
             val src = File(rawSrc)
+            val srcVerdict = PathGuard.evaluateMutationTarget(src, PathMutationOp.MOVE_SOURCE)
+            if (!srcVerdict.allowed) {
+                return FolderDropEligibility(
+                    allowed = false,
+                    reason = srcVerdict.reason ?: "Protected item cannot be moved"
+                )
+            }
             if (PathGuard.isInside(root = src, candidate = destinationDir)) {
                 val msg = if (src.isDirectory) {
                     "Cannot move a folder into itself or its subfolder"

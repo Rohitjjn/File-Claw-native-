@@ -487,4 +487,20 @@ fun resolveBreadcrumbPopStack(
     return currentStack + targetRoute
 }
 
+/**
+ * Returns true when [path] points to a WhatsApp or WhatsApp Business directory tree
+ * (legacy `/WhatsApp`, `/WhatsApp Business`, or scoped `Android/media/com.whatsapp*`).
+ */
+fun isWhatsAppFolderPath(path: String?): Boolean {
+    if (path.isNullOrBlank()) return false
+    val norm = path.replace('\\', '/').trimEnd('/').lowercase(java.util.Locale.US)
+    if (norm.isEmpty()) return false
+    if (norm.contains("/android/media/com.whatsapp.w4b")) return true
+    if (norm.contains("/android/media/com.whatsapp")) return true
+    if (norm.endsWith("/whatsapp business") || norm.contains("/whatsapp business/")) return true
+    if (norm.endsWith("/whatsapp") || norm.contains("/whatsapp/")) return true
+    return false
+}
+
+
 

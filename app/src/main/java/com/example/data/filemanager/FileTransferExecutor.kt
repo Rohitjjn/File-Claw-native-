@@ -2,6 +2,7 @@ package com.example.data.filemanager
 
 import android.os.StatFs
 import com.example.core.security.PathGuard
+import com.example.core.security.PathMutationOp
 import com.example.domain.filemanager.ConflictNameResolver
 import com.example.domain.filemanager.ConflictPolicy
 import com.example.domain.filemanager.FileOperationType
@@ -41,6 +42,7 @@ object FileTransferExecutor {
         sources: List<File>,
         destinationDir: File?,
         conflictPolicy: ConflictPolicy,
+        isTrashMove: Boolean = false,
         isCancelled: () -> Boolean = { false },
         availableSpaceProvider: (File) -> Long = ::defaultAvailableBytes,
         sameVolumeChecker: (File, File) -> Boolean = ::areSameStorageVolume,
@@ -69,6 +71,26 @@ object FileTransferExecutor {
                 affectedFiles = emptyList(),
                 errors = listOf("Destination folder is unavailable")
             )
+        }
+
+        if (destinationDir != null && (type == FileOperationType.COPY || (type == FileOperationType.MOVE && !isTrashMove) || type == FileOperationType.EXTRACT)) {
+            val destOp = when (type) {
+                FileOperationType.COPY -> PathMutationOp.COPY_DEST
+                FileOperationType.MOVE -> PathMutationOp.MOVE_DEST
+                FileOperationType.EXTRACT -> PathMutationOp.EXTRACT_DEST
+                FileOperationType.DELETE -> PathMutationOp.DELETE
+            }
+            val destVerdict = PathGuard.evaluateMutationTarget(destinationDir, destOp)
+            if (!destVerdict.allowed) {
+                return ExecutionSummary(
+                    totalCount = total,
+                    successfulCount = 0,
+                    skippedCount = 0,
+                    failedCount = total,
+                    affectedFiles = emptyList(),
+                    errors = listOf(destVerdict.reason ?: "Destination folder is protected")
+                )
+            }
         }
 
         val itemSizes = sources.map { computeRecursiveSize(it) }
@@ -127,7 +149,16 @@ object FileTransferExecutor {
 
                 when (type) {
                     FileOperationType.DELETE -> {
-                        if (deleteRecursively(source, isCancelled)) {
+                        val deleteOp = if (TrashVaultPolicy.isTrashPath(source.absolutePath)) {
+                            PathMutationOp.PURGE_TRASH_ITEM
+                        } else {
+                            PathMutationOp.DELETE
+                        }
+                        val verdict = PathGuard.evaluateMutationTarget(source, deleteOp)
+                        if (!verdict.allowed) {
+                            failed++
+                            errors.add("${source.name}: ${verdict.reason ?: "Protected path"}")
+                        } else if (deleteRecursively(source, isCancelled)) {
                             succeeded++
                             affected.add(source)
                             scannedPaths.addAll(preSourceFilePaths)
@@ -142,6 +173,15 @@ object FileTransferExecutor {
                     }
 
                     FileOperationType.COPY -> {
+                        val copyVerdict = PathGuard.evaluateMutationTarget(source, PathMutationOp.COPY_SOURCE)
+                        if (!copyVerdict.allowed) {
+                            failed++
+                            errors.add("${source.name}: ${copyVerdict.reason ?: "Protected path"}")
+                            totalBytes = (totalBytes - itemSize).coerceAtLeast(copiedBytes)
+                            completed++
+                            emitProgress(completed, source.name, force = true)
+                            continue
+                        }
                         val dest = destinationDir!!
                         if (source.isDirectory && PathGuard.isInside(source, dest)) {
                             failed++
@@ -222,6 +262,15 @@ object FileTransferExecutor {
                     }
 
                     FileOperationType.MOVE -> {
+                        val moveVerdict = PathGuard.evaluateMutationTarget(source, PathMutationOp.MOVE_SOURCE)
+                        if (!moveVerdict.allowed) {
+                            failed++
+                            errors.add("${source.name}: ${moveVerdict.reason ?: "Protected path"}")
+                            totalBytes = (totalBytes - itemSize).coerceAtLeast(copiedBytes)
+                            completed++
+                            emitProgress(completed, source.name, force = true)
+                            continue
+                        }
                         val dest = destinationDir!!
                         if (source.parentFile?.canonicalPath == dest.canonicalPath &&
                             conflictPolicy != ConflictPolicy.KEEP_BOTH

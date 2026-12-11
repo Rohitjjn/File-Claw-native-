@@ -198,6 +198,13 @@ fun FileManagerWorkspace(
     var showAddToSafePicker by remember { mutableStateOf(false) }
     var pendingExtractPassword by remember { mutableStateOf<PendingExtractPasswordState?>(null) }
     var pendingExtractRatio by remember { mutableStateOf<PendingExtractRatioState?>(null) }
+    var showSearchFilterSheet by remember { mutableStateOf(false) }
+    var searchRevision by remember { mutableIntStateOf(0) }
+    var pendingSafeAuthAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var isMovingToSafe by remember { mutableStateOf(false) }
+    var showExtractProgressModal by remember { mutableStateOf(false) }
+    var trackedExtractArchiveName by remember { mutableStateOf("") }
+    var isLaunchingExtract by remember { mutableStateOf(false) }
 
     val scrollCache = activeSession.scrollCache
     val pagingFlowCache = activeSession.pagingFlowCache
@@ -528,6 +535,8 @@ fun FileManagerWorkspace(
         activeSession.searchSortOption,
         activeSession.refreshTick
     ) {
+        val requestRev = searchRevision + 1
+        searchRevision = requestRev
         val trimmed = activeSession.searchQuery.trim()
         if (trimmed.isEmpty() && activeSession.searchTypeFilter == SearchTypeFilter.ALL) {
             activeSession.searchResults = emptyList()
@@ -536,12 +545,15 @@ fun FileManagerWorkspace(
         }
         activeSession.isSearching = true
         if (trimmed.isNotEmpty()) delay(170L)
-        activeSession.searchResults = repository.searchDeviceFiles(
+        val found = repository.searchDeviceFiles(
             trimmed,
             activeSession.searchTypeFilter,
             activeSession.searchSortOption
         )
-        activeSession.isSearching = false
+        if (searchRevision == requestRev) {
+            activeSession.searchResults = found
+            activeSession.isSearching = false
+        }
     }
 
     // Load cached/live data for active non-paged sub-route safely with cancellation cleanup
@@ -549,6 +561,7 @@ fun FileManagerWorkspace(
         currentRoute,
         activeSession.sortOption,
         activeSession.showHiddenFiles,
+        activeSession.whatsAppShowHiddenFiles,
         activeSession.isVaultUnlocked,
         activeSession.refreshTick
     ) {
@@ -569,6 +582,11 @@ fun FileManagerWorkspace(
             }
             is FileManagerRoute.FolderBrowser -> {
                 val routeKey = route.stateKey()
+                val effectiveShowHidden = if (isWhatsAppFolderPath(route.path)) {
+                    activeSession.whatsAppShowHiddenFiles
+                } else {
+                    activeSession.showHiddenFiles
+                }
                 folderListingByRoute.touch(routeKey)
                 val wasCacheMiss = folderListingByRoute[routeKey] == null
                 val isDownloadsTarget = CacheMissSkeletonPolicy.isDownloadsPath(
@@ -595,7 +613,7 @@ fun FileManagerWorkspace(
                                 ) ->
                                 DirectoryListingResult(emptyList())
                             else ->
-                                repository.listDirectoryItems(dir, activeSession.sortOption, activeSession.showHiddenFiles)
+                                repository.listDirectoryItems(dir, activeSession.sortOption, effectiveShowHidden)
                         }
                     }
                     val remDelay = CacheMissSkeletonPolicy.remainingSkeletonDelayMs(
@@ -765,90 +783,125 @@ fun FileManagerWorkspace(
         }
     }
 
+    LaunchedEffect(activeOperationProgress?.isRunning, activeOperationProgress?.operationType) {
+        val op = activeOperationProgress
+        if (op == null || !op.isRunning || op.operationType != FileOperationType.EXTRACT) {
+            showExtractProgressModal = false
+            isLaunchingExtract = false
+        }
+    }
+
     val launchExtractWorker: (List<File>, File?, String?) -> Unit = { archives, destParentDir, password ->
-        scope.launch {
-            clearSelection()
-            repository.operationRepository.enqueueExtractOperation(
-                archives = archives,
-                destinationParentDir = destParentDir,
-                password = password,
-                onCompleted = { finished ->
-                    if (finished.isCancelled) {
-                        Toast.makeText(context, "Extraction cancelled", Toast.LENGTH_SHORT).show()
-                    } else if (finished.failedCount > 0 && finished.successfulCount == 0) {
-                        Toast.makeText(
-                            context,
-                            finished.errorMessage ?: "Extraction failed",
-                            Toast.LENGTH_LONG
-                        ).show()
-                    } else {
-                        val destFolder = finished.extractedDestPath?.takeIf { it.isNotBlank() }?.let(::File)
-                        if (destFolder != null) {
-                            undoSnackbarJob?.cancel()
-                            snackbarHostState.currentSnackbarData?.dismiss()
-                            undoSnackbarJob = scope.launch {
-                                val visuals = ExtractDualActionSnackbarVisuals(
-                                    message = "Extracted to ${destFolder.name}",
-                                    destFolder = destFolder,
-                                    extractedPaths = finished.affectedPaths
-                                )
-                                val res = snackbarHostState.showSnackbar(visuals)
-                                if (res == SnackbarResult.ActionPerformed) {
-                                    openFolderRoute(destFolder, destFolder.name)
+        val runningOp = activeOperationProgress
+        if (isLaunchingExtract || (runningOp != null && runningOp.isRunning && runningOp.operationType == FileOperationType.EXTRACT)) {
+            Toast.makeText(context, "Extraction already in progress", Toast.LENGTH_SHORT).show()
+        } else {
+            isLaunchingExtract = true
+            trackedExtractArchiveName = if (archives.size == 1) {
+                archives.first().name
+            } else {
+                "${archives.size} archives (${archives.firstOrNull()?.name.orEmpty()})"
+            }
+            showExtractProgressModal = true
+            scope.launch {
+                clearSelection()
+                try {
+                    repository.operationRepository.enqueueExtractOperation(
+                        archives = archives,
+                        destinationParentDir = destParentDir,
+                        password = password,
+                        onCompleted = { finished ->
+                            showExtractProgressModal = false
+                            isLaunchingExtract = false
+                            trackedExtractArchiveName = ""
+                            if (finished.isCancelled) {
+                                Toast.makeText(context, "Extraction cancelled", Toast.LENGTH_SHORT).show()
+                            } else if (finished.failedCount > 0 && finished.successfulCount == 0) {
+                                Toast.makeText(
+                                    context,
+                                    finished.errorMessage ?: "Extraction failed",
+                                    Toast.LENGTH_LONG
+                                ).show()
+                            } else {
+                                val destFolder = finished.extractedDestPath?.takeIf { it.isNotBlank() }?.let(::File)
+                                if (destFolder != null) {
+                                    undoSnackbarJob?.cancel()
+                                    snackbarHostState.currentSnackbarData?.dismiss()
+                                    undoSnackbarJob = scope.launch {
+                                        val visuals = ExtractDualActionSnackbarVisuals(
+                                            message = "Extracted to ${destFolder.name}",
+                                            destFolder = destFolder,
+                                            extractedPaths = finished.affectedPaths
+                                        )
+                                        val res = snackbarHostState.showSnackbar(visuals)
+                                        if (res == SnackbarResult.ActionPerformed) {
+                                            openFolderRoute(destFolder, destFolder.name)
+                                        }
+                                    }
+                                } else {
+                                    Toast.makeText(
+                                        context,
+                                        "Extracted ${finished.successfulCount} archive(s)",
+                                        Toast.LENGTH_SHORT
+                                    ).show()
                                 }
                             }
-                        } else {
-                            Toast.makeText(
-                                context,
-                                "Extracted ${finished.successfulCount} archive(s)",
-                                Toast.LENGTH_SHORT
-                            ).show()
+                            triggerDataRefresh(invalidateDashboard = true)
                         }
-                    }
-                    triggerDataRefresh(invalidateDashboard = true)
+                    )
+                } catch (t: Throwable) {
+                    showExtractProgressModal = false
+                    isLaunchingExtract = false
+                    trackedExtractArchiveName = ""
+                    Toast.makeText(context, t.message ?: "Unable to start extraction", Toast.LENGTH_LONG).show()
                 }
-            )
+            }
         }
     }
 
     val startSafeExtractFlow: (List<File>, File?) -> Unit = { archives, destParentDir ->
-        val valid = archives.filter { ArchiveExtractor.isSupportedArchive(it) }
-        if (valid.isEmpty()) {
-            Toast.makeText(context, "Archive format is not supported for extraction", Toast.LENGTH_SHORT).show()
+        val runningOp = activeOperationProgress
+        if (isLaunchingExtract || (runningOp != null && runningOp.isRunning && runningOp.operationType == FileOperationType.EXTRACT)) {
+            Toast.makeText(context, "Extraction already in progress", Toast.LENGTH_SHORT).show()
         } else {
-            scope.launch {
-                val preflight = withContext(Dispatchers.IO) {
-                    runCatching {
-                        val inspections = valid.map { ArchiveExtractor.inspectArchive(it) }
-                        val totalDeclared = inspections.sumOf { it.declaredUncompressedBytes }
-                            .coerceAtLeast(valid.sumOf { it.length() })
-                        val spaceTarget = destParentDir ?: valid.first().parentFile ?: repository.rootStorageDir
-                        ArchiveExtractor.checkFreeSpace(spaceTarget, totalDeclared)
-                        inspections
+            val valid = archives.filter { ArchiveExtractor.isSupportedArchive(it) }
+            if (valid.isEmpty()) {
+                Toast.makeText(context, "Archive format is not supported for extraction", Toast.LENGTH_SHORT).show()
+            } else {
+                scope.launch {
+                    val preflight = withContext(Dispatchers.IO) {
+                        runCatching {
+                            val inspections = valid.map { ArchiveExtractor.inspectArchive(it) }
+                            val totalDeclared = inspections.sumOf { it.declaredUncompressedBytes }
+                                .coerceAtLeast(valid.sumOf { it.length() })
+                            val spaceTarget = destParentDir ?: valid.first().parentFile ?: repository.rootStorageDir
+                            ArchiveExtractor.checkFreeSpace(spaceTarget, totalDeclared)
+                            inspections
+                        }
                     }
-                }
-                preflight.onFailure { err ->
-                    Toast.makeText(context, err.message ?: "Cannot extract archive", Toast.LENGTH_LONG).show()
-                }.onSuccess { inspections ->
-                    val encrypted = inspections.firstOrNull { it.requiresPassword }
-                    if (encrypted != null) {
-                        pendingExtractPassword = PendingExtractPasswordState(
-                            archives = valid,
-                            destinationParentDir = destParentDir,
-                            inspection = encrypted,
-                            attemptsRemaining = 3
-                        )
-                    } else {
-                        val suspicious = inspections.firstOrNull { it.requiresRatioConfirmation }
-                        if (suspicious != null) {
-                            pendingExtractRatio = PendingExtractRatioState(
+                    preflight.onFailure { err ->
+                        Toast.makeText(context, err.message ?: "Cannot extract archive", Toast.LENGTH_LONG).show()
+                    }.onSuccess { inspections ->
+                        val encrypted = inspections.firstOrNull { it.requiresPassword }
+                        if (encrypted != null) {
+                            pendingExtractPassword = PendingExtractPasswordState(
                                 archives = valid,
                                 destinationParentDir = destParentDir,
-                                password = null,
-                                inspection = suspicious
+                                inspection = encrypted,
+                                attemptsRemaining = 3
                             )
                         } else {
-                            launchExtractWorker(valid, destParentDir, null)
+                            val suspicious = inspections.firstOrNull { it.requiresRatioConfirmation }
+                            if (suspicious != null) {
+                                pendingExtractRatio = PendingExtractRatioState(
+                                    archives = valid,
+                                    destinationParentDir = destParentDir,
+                                    password = null,
+                                    inspection = suspicious
+                                )
+                            } else {
+                                launchExtractWorker(valid, destParentDir, null)
+                            }
                         }
                     }
                 }
@@ -856,9 +909,50 @@ fun FileManagerWorkspace(
         }
     }
 
+    val performAuthorizedSafeMove: (List<File>) -> Unit = { targets ->
+        if (!isMovingToSafe) {
+            val fileTargets = targets.filter { !it.isDirectory }
+            if (fileTargets.isEmpty()) {
+                Toast.makeText(context, "Folders cannot be moved to Private Safe", Toast.LENGTH_SHORT).show()
+            } else {
+                isMovingToSafe = true
+                scope.launch {
+                    try {
+                        val res = repository.moveToPrivateSafe(fileTargets, isVaultAuthorized = true)
+                        val msg = if (res.successfulCount > 0) {
+                            if (fileTargets.size == 1) "Encrypted ${fileTargets.first().name} in Private Safe"
+                            else "Encrypted ${res.successfulCount} item(s) in Private Safe"
+                        } else {
+                            res.errors.firstOrNull() ?: "Encryption failed"
+                        }
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        clearSelection()
+                        triggerDataRefresh(invalidateDashboard = false)
+                    } finally {
+                        isMovingToSafe = false
+                    }
+                }
+            }
+        }
+    }
+
+    val requestMoveToPrivateSafe: (List<File>) -> Unit = { targets ->
+        if (!isMovingToSafe) {
+            if (targets.isEmpty() || targets.all { it.isDirectory }) {
+                Toast.makeText(context, "Folders cannot be moved to Private Safe", Toast.LENGTH_SHORT).show()
+            } else if (!repository.vaultAuthManager.isPinSet() || !activeSession.isVaultUnlocked) {
+                pendingSafeAuthAction = { performAuthorizedSafeMove(targets) }
+            } else {
+                performAuthorizedSafeMove(targets)
+            }
+        }
+    }
+
     val handleBrowserFileAction: (File, BrowserFileAction) -> Unit = { file, action ->
         when (action) {
-            BrowserFileAction.OPEN -> handleOpenFile(file)
+            BrowserFileAction.OPEN -> {
+                if (file.isDirectory) openFolderRoute(file, file.name) else handleOpenFile(file)
+            }
             BrowserFileAction.OPEN_FOLDER -> {
                 file.parentFile?.let { parent -> openFolderRoute(parent, parent.name.ifBlank { "Folder" }) }
             }
@@ -868,18 +962,7 @@ fun FileManagerWorkspace(
             BrowserFileAction.RENAME -> renameTarget = file
             BrowserFileAction.COPY -> pendingFolderAction = PendingFolderAction.Copy(listOf(file))
             BrowserFileAction.MOVE -> pendingFolderAction = PendingFolderAction.Move(listOf(file))
-            BrowserFileAction.MOVE_TO_SAFE -> {
-                scope.launch {
-                    val res = repository.moveToPrivateSafe(listOf(file))
-                    val msg = if (res.successfulCount > 0) {
-                        "Encrypted ${file.name} in Private Safe"
-                    } else {
-                        res.errors.firstOrNull() ?: "Encryption failed"
-                    }
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                    triggerDataRefresh(invalidateDashboard = false)
-                }
-            }
+            BrowserFileAction.MOVE_TO_SAFE -> requestMoveToPrivateSafe(listOf(file))
             BrowserFileAction.RESTORE -> {
                 scope.launch {
                     val res = repository.restoreFromTrash(listOf(file))
@@ -971,9 +1054,10 @@ fun FileManagerWorkspace(
                             keyboardController?.hide()
                         },
                         onOpenSearchFilters = {
-                            openSearchHub(activeSession.searchQuery)
+                            showSearchFilterSheet = true
                         },
-                        hasActiveFilter = activeSession.searchTypeFilter != SearchTypeFilter.ALL,
+                        hasActiveFilter = activeSession.searchTypeFilter != SearchTypeFilter.ALL ||
+                            activeSession.searchSortOption != SearchSortOption.RELEVANCE,
                         isMaximized = isMaximized,
                         onToggleMaximize = onToggleMaximize,
                         onSearchBoundsChanged = { searchBoundsInRoot = it }
@@ -1330,6 +1414,12 @@ fun FileManagerWorkspace(
                     }
                     val browserRootPath = activeVolume?.rootPath ?: repository.rootStorageDir.absolutePath
                     val browserRootLabel = activeVolume?.label ?: "Internal Storage"
+                    val isWhatsAppFolder = remember(route.path) { isWhatsAppFolderPath(route.path) }
+                    val effectiveShowHidden = if (isWhatsAppFolder) {
+                        activeSession.whatsAppShowHiddenFiles
+                    } else {
+                        activeSession.showHiddenFiles
+                    }
                     FolderBrowserView(
                         currentPath = route.path,
                         rootPath = browserRootPath,
@@ -1340,7 +1430,7 @@ fun FileManagerWorkspace(
                         isMaximized = isMaximized,
                         sortOption = activeSession.sortOption,
                         isGridView = activeSession.folderGridView,
-                        showHiddenFiles = activeSession.showHiddenFiles,
+                        showHiddenFiles = effectiveShowHidden,
                         selectedPaths = activeSession.selectedPaths,
                         isSelectionMode = activeSession.isSelectionMode,
                         onBack = ::popRoute,
@@ -1361,11 +1451,17 @@ fun FileManagerWorkspace(
                             repository.saveSortOption(it)
                         },
                         onToggleGrid = { activeSession.folderGridView = !activeSession.folderGridView },
-                        onToggleHidden = { activeSession.showHiddenFiles = !activeSession.showHiddenFiles },
+                        onToggleHidden = {
+                            if (isWhatsAppFolder) {
+                                activeSession.whatsAppShowHiddenFiles = !activeSession.whatsAppShowHiddenFiles
+                            } else {
+                                activeSession.showHiddenFiles = !activeSession.showHiddenFiles
+                            }
+                        },
                         onClearSelection = ::clearSelection,
                         onSelectAll = ::selectAll,
                         onNewFolderClick = { showNewFolderDialog = true },
-                        onOpenSafeShortcut = { pushRoute(FileManagerRoute.PrivateSafe) },
+                        onOpenSafeShortcut = null,
                         onRefresh = { triggerDataRefresh(invalidateDashboard = true) },
                         onToggleSelect = ::toggleSelect,
                         onEnsurePathsSelected = ::ensurePathsSelected,
@@ -1594,6 +1690,7 @@ fun FileManagerWorkspace(
                                             sources = firstGroup.value,
                                             destinationDir = firstGroup.key,
                                             conflictPolicy = ConflictPolicy.KEEP_BOTH,
+                                            isTrashMove = true,
                                             onCompleted = {
                                                 activeSession.sessionScope.launch {
                                                     activeSession.cleanScanEngine.recordItemsMovedToTrash(
@@ -1736,6 +1833,7 @@ fun FileManagerWorkspace(
                                         sources = firstGroup.value,
                                         destinationDir = firstGroup.key,
                                         conflictPolicy = ConflictPolicy.KEEP_BOTH,
+                                        isTrashMove = true,
                                         onCompleted = {
                                             activeSession.sessionScope.launch {
                                                 activeSession.cleanSelectedPaths = emptySet()
@@ -1813,6 +1911,9 @@ fun FileManagerWorkspace(
                             handleOpenFile(file)
                         },
                         onFileAction = handleBrowserFileAction,
+                        onOpenSearchFilters = { showSearchFilterSheet = true },
+                        hasActiveFilter = activeSession.searchTypeFilter != SearchTypeFilter.ALL ||
+                            activeSession.searchSortOption != SearchSortOption.RELEVANCE,
                         initialScrollIndex = scrollCache.getIndex(routeKey),
                         initialScrollOffset = scrollCache.getOffset(routeKey),
                         onScrollPositionChanged = { idx, off -> scrollCache.update(routeKey, idx, off) }
@@ -1896,14 +1997,19 @@ fun FileManagerWorkspace(
         )
 
         activeOperationProgress?.let { opProgress ->
-            FileOperationProgressBanner(
-                progress = opProgress,
-                onCancel = { repository.operationRepository.cancelActiveOperation() },
-                onDismiss = { repository.operationRepository.dismissProgressBanner() },
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .padding(bottom = 12.dp)
-            )
+            val hideBannerForExtractModal = showExtractProgressModal &&
+                opProgress.operationType == FileOperationType.EXTRACT &&
+                opProgress.isRunning
+            if (!hideBannerForExtractModal) {
+                FileOperationProgressBanner(
+                    progress = opProgress,
+                    onCancel = { repository.operationRepository.cancelActiveOperation() },
+                    onDismiss = { repository.operationRepository.dismissProgressBanner() },
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(bottom = 12.dp)
+                )
+            }
         }
 
         SnackbarHost(
@@ -2366,16 +2472,60 @@ fun FileManagerWorkspace(
             onDismiss = { showAddToSafePicker = false },
             onLockSelectedFiles = { pickedFiles ->
                 showAddToSafePicker = false
-                scope.launch {
-                    val res = repository.moveToPrivateSafe(pickedFiles)
-                    val msg = if (res.successfulCount > 0) {
-                        "Encrypted ${res.successfulCount} item(s) in Private Safe"
-                    } else {
-                        res.errors.firstOrNull() ?: "Encryption failed"
-                    }
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                    triggerDataRefresh(invalidateDashboard = false)
+                requestMoveToPrivateSafe(pickedFiles)
+            }
+        )
+    }
+
+    pendingSafeAuthAction?.let { authorizedAction ->
+        SafePinAuthDialog(
+            authManager = repository.vaultAuthManager,
+            onDismiss = { pendingSafeAuthAction = null },
+            onAuthenticated = {
+                activeSession.isVaultUnlocked = true
+                val actionToRun = authorizedAction
+                pendingSafeAuthAction = null
+                actionToRun()
+            }
+        )
+    }
+
+    if (showSearchFilterSheet) {
+        SearchFilterSheetDialog(
+            initialTypeFilter = activeSession.searchTypeFilter,
+            initialSortOption = activeSession.searchSortOption,
+            onDismiss = { showSearchFilterSheet = false },
+            onReset = {
+                activeSession.searchTypeFilter = SearchTypeFilter.ALL
+                activeSession.searchSortOption = SearchSortOption.RELEVANCE
+                showSearchFilterSheet = false
+            },
+            onApply = { nextType, nextSort ->
+                activeSession.searchTypeFilter = nextType
+                activeSession.searchSortOption = nextSort
+                showSearchFilterSheet = false
+                if (currentRoute !is FileManagerRoute.SearchResults) {
+                    openSearchHub(activeSession.searchQuery)
                 }
+            }
+        )
+    }
+
+    val activeExtractProgress = activeOperationProgress?.takeIf {
+        showExtractProgressModal &&
+            it.operationType == FileOperationType.EXTRACT &&
+            it.isRunning
+    }
+    if (activeExtractProgress != null) {
+        ArchiveExtractionProgressDialog(
+            archiveName = trackedExtractArchiveName.ifBlank { activeExtractProgress.currentFileName },
+            progress = activeExtractProgress,
+            onRunInBackground = { showExtractProgressModal = false },
+            onCancel = {
+                repository.operationRepository.cancelActiveOperation()
+                showExtractProgressModal = false
+                isLaunchingExtract = false
+                trackedExtractArchiveName = ""
             }
         )
     }

@@ -146,6 +146,7 @@ class FileManagerWorkspaceSession(appContext: Context) {
     var sortOption by mutableStateOf(FileSortOption.NAME_ASC)
     var folderGridView by mutableStateOf(false)
     var showHiddenFiles by mutableStateOf(false)
+    var whatsAppShowHiddenFiles by mutableStateOf(true)
     var docFilter by mutableStateOf("All")
     var apkTab by mutableStateOf(ApkInstallTab.NOT_INSTALLED)
 

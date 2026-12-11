@@ -24,6 +24,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import com.example.core.io.BatchFileOperations
 import com.example.core.security.PathGuard
+import com.example.core.security.PathMutationOp
 import com.example.data.RecentFileEntity
 import com.example.data.filemanager.CategoryStatsCache
 import com.example.data.filemanager.FileOperationRepository
@@ -128,6 +129,13 @@ class FileManagerRepository(private val context: Context) {
 
     private val safePreviewTempDir: File
         get() = File(context.cacheDir, "safe_preview_tmp")
+
+    private fun protectedInternalRoots(): List<File> = listOf(
+        privateSafeDir,
+        trashDir,
+        safePreviewTempDir,
+        File(context.cacheDir, "saf_preview_tmp")
+    )
 
     fun hasStorageOrMediaPermission(): Boolean = permissionManager.hasAnyStorageAccess()
 
@@ -931,6 +939,7 @@ class FileManagerRepository(private val context: Context) {
             val safeName = PathGuard.sanitizeFileName(rawName.trim(), "")
             require(safeName.isNotBlank()) { "Folder name cannot be empty" }
             val folder = File(parent, safeName)
+            PathGuard.requireMutationAllowed(folder, PathMutationOp.CREATE_FOLDER, protectedInternalRoots())
             require(!folder.exists()) { "\"$safeName\" already exists" }
             check(folder.mkdirs()) {
                 if (!hasFullFileAccess() && Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -946,6 +955,7 @@ class FileManagerRepository(private val context: Context) {
     suspend fun renameItem(target: File, rawNewName: String): Result<File> = withContext(Dispatchers.IO) {
         runCatching {
             require(target.exists()) { "Item no longer exists" }
+            PathGuard.requireMutationAllowed(target, PathMutationOp.RENAME, protectedInternalRoots())
             val safeName = PathGuard.sanitizeFileName(rawNewName.trim(), "")
             require(safeName.isNotBlank()) { "Name cannot be empty" }
             val parent = target.parentFile ?: throw IllegalStateException("Missing parent directory")
@@ -1002,21 +1012,67 @@ class FileManagerRepository(private val context: Context) {
 
     suspend fun copyItems(files: List<File>, destinationDir: File): BatchFileOperations.BatchOperationResult =
         withContext(Dispatchers.IO) {
-            val sourcePaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(files)
-            val res = BatchFileOperations.copyFiles(files, destinationDir, overwrite = false)
+            val protected = protectedInternalRoots()
+            val destVerdict = PathGuard.evaluateMutationTarget(destinationDir, PathMutationOp.COPY_DEST, protected)
+            if (!destVerdict.allowed) {
+                return@withContext BatchFileOperations.BatchOperationResult(
+                    BatchFileOperations.BatchAction.COPY, files.size, 0, files.size,
+                    listOf(destVerdict.reason ?: "Protected destination"), emptyList()
+                )
+            }
+            val blockedErrors = mutableListOf<String>()
+            val allowedFiles = files.filter { file ->
+                val v = PathGuard.evaluateMutationTarget(file, PathMutationOp.COPY_SOURCE, protected)
+                if (!v.allowed) blockedErrors.add("${file.name}: ${v.reason ?: "Protected path"}")
+                v.allowed
+            }
+            if (allowedFiles.isEmpty()) {
+                return@withContext BatchFileOperations.BatchOperationResult(
+                    BatchFileOperations.BatchAction.COPY, files.size, 0, files.size, blockedErrors, emptyList()
+                )
+            }
+            val sourcePaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(allowedFiles)
+            val res = BatchFileOperations.copyFiles(allowedFiles, destinationDir, overwrite = false)
             val destPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(res.affectedFiles)
             scanMediaPaths((sourcePaths + destPaths).distinct())
             categoryEngine.adjustForFiles(res.affectedFiles, isRemoval = false)
-            res
+            res.copy(
+                totalCount = files.size,
+                failedCount = res.failedCount + blockedErrors.size,
+                errors = blockedErrors + res.errors
+            )
         }
 
     suspend fun moveItems(files: List<File>, destinationDir: File): BatchFileOperations.BatchOperationResult =
         withContext(Dispatchers.IO) {
-            val oldPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(files)
-            val res = BatchFileOperations.moveFiles(files, destinationDir, overwrite = false)
+            val protected = protectedInternalRoots()
+            val destVerdict = PathGuard.evaluateMutationTarget(destinationDir, PathMutationOp.MOVE_DEST, protected)
+            if (!destVerdict.allowed) {
+                return@withContext BatchFileOperations.BatchOperationResult(
+                    BatchFileOperations.BatchAction.MOVE, files.size, 0, files.size,
+                    listOf(destVerdict.reason ?: "Protected destination"), emptyList()
+                )
+            }
+            val blockedErrors = mutableListOf<String>()
+            val allowedFiles = files.filter { file ->
+                val v = PathGuard.evaluateMutationTarget(file, PathMutationOp.MOVE_SOURCE, protected)
+                if (!v.allowed) blockedErrors.add("${file.name}: ${v.reason ?: "Protected path"}")
+                v.allowed
+            }
+            if (allowedFiles.isEmpty()) {
+                return@withContext BatchFileOperations.BatchOperationResult(
+                    BatchFileOperations.BatchAction.MOVE, files.size, 0, files.size, blockedErrors, emptyList()
+                )
+            }
+            val oldPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(allowedFiles)
+            val res = BatchFileOperations.moveFiles(allowedFiles, destinationDir, overwrite = false)
             val destPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(res.affectedFiles)
             scanMediaPaths((oldPaths + destPaths).distinct())
-            res
+            res.copy(
+                totalCount = files.size,
+                failedCount = res.failedCount + blockedErrors.size,
+                errors = blockedErrors + res.errors
+            )
         }
 
     suspend fun compressItems(
@@ -1025,10 +1081,32 @@ class FileManagerRepository(private val context: Context) {
         archiveBaseName: String? = null
     ): BatchFileOperations.BatchOperationResult =
         withContext(Dispatchers.IO) {
-            val res = BatchFileOperations.compressToZip(files, destinationDir, archiveBaseName)
+            val protected = protectedInternalRoots()
+            val destVerdict = PathGuard.evaluateMutationTarget(destinationDir, PathMutationOp.COMPRESS_DEST, protected)
+            if (!destVerdict.allowed) {
+                return@withContext BatchFileOperations.BatchOperationResult(
+                    BatchFileOperations.BatchAction.COMPRESS, files.size, 0, files.size,
+                    listOf(destVerdict.reason ?: "Protected destination"), emptyList()
+                )
+            }
+            val blockedErrors = mutableListOf<String>()
+            val allowedFiles = files.filter { file ->
+                val v = PathGuard.evaluateMutationTarget(file, PathMutationOp.COMPRESS_SOURCE, protected)
+                if (!v.allowed) blockedErrors.add("${file.name}: ${v.reason ?: "Protected path"}")
+                v.allowed
+            }
+            if (allowedFiles.isEmpty()) {
+                return@withContext BatchFileOperations.BatchOperationResult(
+                    BatchFileOperations.BatchAction.COMPRESS, files.size, 0, files.size, blockedErrors, emptyList()
+                )
+            }
+            val res = BatchFileOperations.compressToZip(allowedFiles, destinationDir, archiveBaseName)
             scanMediaPaths(com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(res.affectedFiles))
             categoryEngine.adjustForFiles(res.affectedFiles, isRemoval = false)
-            res
+            res.copy(
+                failedCount = res.failedCount + blockedErrors.size,
+                errors = blockedErrors + res.errors
+            )
         }
 
     // ---- Tags Persistence & Filtering ----
@@ -1291,6 +1369,7 @@ class FileManagerRepository(private val context: Context) {
             val scannedSourcePaths = LinkedHashSet<String>()
             val preFileEntries = mutableListOf<Pair<String, Long>>()
 
+            val protected = protectedInternalRoots()
             for (source in files) {
                 if (!source.exists()) {
                     errors.add("${source.name}: File does not exist")
@@ -1301,6 +1380,11 @@ class FileManagerRepository(private val context: Context) {
                     com.example.data.filemanager.TrashVaultPolicy.isTrashPath(source.absolutePath)
                 ) {
                     errors.add("${source.name}: Already in Trash")
+                    continue
+                }
+                val verdict = PathGuard.evaluateMutationTarget(source, PathMutationOp.TRASH, protected)
+                if (!verdict.allowed) {
+                    errors.add("${source.name}: ${verdict.reason ?: "Protected path cannot be trashed"}")
                     continue
                 }
 
@@ -1397,9 +1481,12 @@ class FileManagerRepository(private val context: Context) {
         }
 
     suspend fun emptyTrash(): BatchFileOperations.BatchOperationResult = withContext(Dispatchers.IO) {
+        val protected = protectedInternalRoots()
         val dirs = volumeResolver.getAllVolumeTrashDirectories(trashDir)
         val items = dirs.flatMap { dir ->
             dir.listFiles()?.filter { it.name != ".nomedia" }.orEmpty()
+        }.filter { item ->
+            PathGuard.evaluateMutationTarget(item, PathMutationOp.PURGE_TRASH_ITEM, protected).allowed
         }
         val oldPaths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(items)
         val result = BatchFileOperations.deleteFiles(items)
@@ -1410,12 +1497,29 @@ class FileManagerRepository(private val context: Context) {
 
     suspend fun deletePermanently(files: List<File>): BatchFileOperations.BatchOperationResult =
         withContext(Dispatchers.IO) {
-            val externalFiles = files.filter {
+            val protected = protectedInternalRoots()
+            val blockedErrors = mutableListOf<String>()
+            val allowedFiles = files.filter { file ->
+                val op = if (com.example.data.filemanager.TrashVaultPolicy.isTrashPath(file.absolutePath)) {
+                    PathMutationOp.PURGE_TRASH_ITEM
+                } else {
+                    PathMutationOp.DELETE
+                }
+                val v = PathGuard.evaluateMutationTarget(file, op, protected)
+                if (!v.allowed) blockedErrors.add("${file.name}: ${v.reason ?: "Protected path"}")
+                v.allowed
+            }
+            if (allowedFiles.isEmpty()) {
+                return@withContext BatchFileOperations.BatchOperationResult(
+                    BatchFileOperations.BatchAction.DELETE, files.size, 0, files.size, blockedErrors, emptyList()
+                )
+            }
+            val externalFiles = allowedFiles.filter {
                 it.isFile && !com.example.data.filemanager.TrashVaultPolicy.isTrashPath(it.absolutePath)
             }
             val preDeltas = externalFiles.map { it.extension.lowercase() to it.length().coerceAtLeast(0L) }
-            val paths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(files)
-            val result = BatchFileOperations.deleteFiles(files)
+            val paths = com.example.data.filemanager.FileTransferExecutor.collectIndividualFilePaths(allowedFiles)
+            val result = BatchFileOperations.deleteFiles(allowedFiles)
             if (result.affectedFiles.isNotEmpty()) {
                 val trashMap = loadTrashOriginMap()
                 var trashChanged = false
@@ -1433,19 +1537,46 @@ class FileManagerRepository(private val context: Context) {
                 }
             }
             scanMediaPaths(paths)
-            result
+            result.copy(
+                totalCount = files.size,
+                failedCount = result.failedCount + blockedErrors.size,
+                errors = blockedErrors + result.errors
+            )
         }
 
-    suspend fun moveToPrivateSafe(files: List<File>): BatchFileOperations.BatchOperationResult =
+    suspend fun moveToPrivateSafe(
+        files: List<File>,
+        isVaultAuthorized: Boolean = false
+    ): BatchFileOperations.BatchOperationResult =
         withContext(Dispatchers.IO) {
             if (files.isEmpty()) {
                 return@withContext BatchFileOperations.BatchOperationResult(BatchFileOperations.BatchAction.MOVE, 0, 0, 0, emptyList(), emptyList())
             }
+            if (!isVaultAuthorized || !vaultAuthManager.isPinSet()) {
+                return@withContext BatchFileOperations.BatchOperationResult(
+                    action = BatchFileOperations.BatchAction.MOVE,
+                    totalCount = files.size,
+                    successfulCount = 0,
+                    failedCount = files.size,
+                    errors = listOf("Private Safe PIN verification required"),
+                    affectedFiles = emptyList()
+                )
+            }
+            val protected = protectedInternalRoots()
             val encryptedFiles = mutableListOf<File>()
             val errors = mutableListOf<String>()
             val removedPaths = mutableListOf<String>()
 
             for (source in files) {
+                if (source.isDirectory) {
+                    errors.add("${source.name}: Folders cannot be moved to Private Safe")
+                    continue
+                }
+                val verdict = PathGuard.evaluateMutationTarget(source, PathMutationOp.MOVE_TO_SAFE, protected)
+                if (!verdict.allowed) {
+                    errors.add("${source.name}: ${verdict.reason ?: "Protected path cannot be moved to Private Safe"}")
+                    continue
+                }
                 runCatching {
                     val preCat = if (source.isFile) CategoryStatsCache.classifyExtension(source.extension.lowercase()) else null
                     val preSize = if (source.isFile) source.length().coerceAtLeast(0L) else 0L
@@ -1612,13 +1743,25 @@ class FileManagerRepository(private val context: Context) {
         val trashMap = if (mapKey == KEY_TRASH_MAP) loadTrashOriginMap() else null
         var trashMapChanged = false
 
+        val protected = protectedInternalRoots()
         for (item in files) {
+            if (mapKey == KEY_TRASH_MAP) {
+                val srcVerdict = PathGuard.evaluateMutationTarget(item, PathMutationOp.RESTORE_TRASH_ITEM, protected)
+                if (!srcVerdict.allowed) {
+                    errors.add("${item.name}: ${srcVerdict.reason ?: "Item is outside Trash"}")
+                    continue
+                }
+            }
             val recordedOrigin = if (trashMap != null) {
                 trashMap[item.absolutePath]?.originalPath?.takeIf { it.isNotBlank() }
             } else {
                 getOriginMetadata(mapKey, item.absolutePath)
             }
-            val destParent = recordedOrigin?.let { File(it).parentFile }?.takeIf { it.exists() || it.mkdirs() }
+            val candidateParent = recordedOrigin?.let { File(it).parentFile }
+            val safeCandidateParent = candidateParent?.takeIf {
+                PathGuard.evaluateMutationTarget(it, PathMutationOp.MOVE_DEST, protected).allowed && (it.exists() || it.mkdirs())
+            }
+            val destParent = safeCandidateParent
                 ?: fallbackDir.apply { if (!exists()) mkdirs() }
 
             val target = com.example.domain.filemanager.ConflictNameResolver.resolveTargetFile(

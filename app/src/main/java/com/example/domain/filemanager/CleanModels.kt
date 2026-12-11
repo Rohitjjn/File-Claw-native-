@@ -249,10 +249,26 @@ object CleanScanRules {
         }
 
         val lower = norm.lowercase(Locale.US)
-        if (lower.contains("/android/data") ||
-            lower.contains("/android/obb") ||
+        if (lower == "/" ||
+            lower == "/system" || lower.startsWith("/system/") ||
+            lower == "/vendor" || lower.startsWith("/vendor/") ||
+            lower == "/product" || lower.startsWith("/product/") ||
+            lower == "/apex" || lower.startsWith("/apex/") ||
+            lower == "/proc" || lower.startsWith("/proc/") ||
+            lower == "/sys" || lower.startsWith("/sys/") ||
+            lower == "/dev" || lower.startsWith("/dev/") ||
+            lower == "/oem" || lower.startsWith("/oem/") ||
+            lower == "/odm" || lower.startsWith("/odm/") ||
+            lower == "/data/data" || lower.startsWith("/data/data/") ||
+            lower == "/data/user" || lower.startsWith("/data/user/") ||
+            lower == "/data/user_de" || lower.startsWith("/data/user_de/") ||
+            lower == "/data/system" || lower.startsWith("/data/system/") ||
+            lower.contains("/android/data/") || lower.endsWith("/android/data") ||
+            lower.contains("/android/obb/") || lower.endsWith("/android/obb") ||
             lower.endsWith("/android") ||
-            lower.contains("/private_safe")
+            lower.contains("/private_safe/") || lower.endsWith("/private_safe") ||
+            lower.contains("/safe_preview_tmp/") || lower.endsWith("/safe_preview_tmp") ||
+            lower.contains("/saf_preview_tmp/") || lower.endsWith("/saf_preview_tmp")
         ) {
             return true
         }

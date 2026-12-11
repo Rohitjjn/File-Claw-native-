@@ -204,11 +204,13 @@ class FileTransferWorker(
             )
         }
 
+        val isTrashMove = inputData.getBoolean(KEY_IS_TRASH_MOVE, false)
         val summary = FileTransferExecutor.executeBatch(
             type = opType,
             sources = sourceFiles,
             destinationDir = destDir,
             conflictPolicy = conflictPolicy,
+            isTrashMove = isTrashMove,
             isCancelled = { isStopped },
             onByteProgress = { copiedBytes, totalBytes, completed, count, currentName ->
                 lastCopiedBytes = copiedBytes
@@ -244,7 +246,6 @@ class FileTransferWorker(
         // Clean up temporary manifest file
         manifestPath?.let { runCatching { File(it).delete() } }
 
-        val isTrashMove = inputData.getBoolean(KEY_IS_TRASH_MOVE, false)
         if (isTrashMove && summary.movedPairs.isNotEmpty()) {
             TrashVaultPolicy.recordTrashedItems(applicationContext, summary.movedPairs)
         }

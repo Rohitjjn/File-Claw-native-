@@ -368,4 +368,47 @@ class CleanAndArchiveFeatureTest {
         assertTrue("versionCode ($code) must exceed 4", code > 4)
         assertTrue(code < Int.MAX_VALUE)
     }
+
+    @Test
+    fun protectedPaths_allowAndroidMediaAndBlockSystemRoots() {
+        assertFalse(CleanScanRules.isProtectedPath("/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/IMG-1.jpg"))
+        assertTrue(CleanScanRules.isProtectedPath("/storage/emulated/0/Android"))
+        assertTrue(CleanScanRules.isProtectedPath("/system/framework/framework.jar"))
+        assertTrue(CleanScanRules.isProtectedPath("/storage/emulated/0/private_safe/vault.fcv"))
+    }
+
+    @Test
+    fun extractArchive_blocksProtectedAndroidDataDestinationAndCleansUpOnCancel() {
+        val archive = tempFolder.newFile("sample.zip")
+        ZipOutputStream(FileOutputStream(archive)).use { zos ->
+            zos.putNextEntry(ZipEntry("folder/doc.txt"))
+            zos.write(ByteArray(32 * 1024) { 'Z'.code.toByte() })
+            zos.closeEntry()
+        }
+
+        val protectedDest = File(tempFolder.root, "Android/data/com.foo/extract")
+        var blocked = false
+        try {
+            ArchiveExtractor.extractArchive(archive, protectedDest)
+        } catch (_: SecurityException) {
+            blocked = true
+        }
+        assertTrue("Extracting into Android/data must throw SecurityException", blocked)
+
+        val cancelledDest = File(tempFolder.root, "cancelled_extract")
+        var cancelled = false
+        try {
+            ArchiveExtractor.extractArchive(
+                archiveFile = archive,
+                destinationFolder = cancelledDest,
+                isCancelled = { true }
+            )
+            fail("Expected InterruptedException when cancelled")
+        } catch (_: InterruptedException) {
+            cancelled = true
+        }
+        assertTrue(cancelled)
+        assertFalse("Cancelled extract folder should be cleaned up", cancelledDest.exists())
+    }
 }
+

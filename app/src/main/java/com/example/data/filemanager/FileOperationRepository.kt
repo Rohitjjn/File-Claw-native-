@@ -10,6 +10,7 @@ import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import androidx.work.workDataOf
 import com.example.core.security.PathGuard
+import com.example.core.security.PathMutationOp
 import com.example.domain.filemanager.ConflictNameResolver
 import com.example.domain.filemanager.ConflictPolicy
 import com.example.domain.filemanager.FileOperationProgress
@@ -47,7 +48,16 @@ class FileOperationRepository(
     val operationProgress: StateFlow<FileOperationProgress?> = _operationProgress.asStateFlow()
 
     private var activeWorkId: UUID? = null
+    @Volatile private var latestEnqueuedWorkId: UUID? = null
+    @Volatile private var headlessCancelled: Boolean = false
     private var activeObserver: Observer<WorkInfo?>? = null
+
+    private fun protectedAppRoots(): List<File> = listOf(
+        File(context.filesDir, "private_safe"),
+        File(context.filesDir, TrashVaultPolicy.LEGACY_TRASH_DIR_NAME),
+        File(context.cacheDir, "safe_preview_tmp"),
+        File(context.cacheDir, "saf_preview_tmp")
+    )
 
     suspend fun createFolder(parentDir: File, rawName: String): Result<File> =
         withContext(Dispatchers.IO) {
@@ -57,6 +67,7 @@ class FileOperationRepository(
                     .takeIf { it.isNotBlank() && it != "." && it != ".." }
                     ?: throw IllegalArgumentException("Invalid folder name")
                 val target = File(parentDir, safeName)
+                PathGuard.requireMutationAllowed(target, PathMutationOp.CREATE_FOLDER, protectedAppRoots())
                 if (target.exists()) throw IllegalStateException("Folder already exists")
                 if (!target.mkdirs()) throw IOException("Could not create folder")
                 target
@@ -67,6 +78,7 @@ class FileOperationRepository(
         withContext(Dispatchers.IO) {
             runCatching {
                 if (!target.exists()) throw IllegalStateException("Item does not exist")
+                PathGuard.requireMutationAllowed(target, PathMutationOp.RENAME, protectedAppRoots())
                 val safeName = PathGuard.sanitizeFileName(rawNewName, "")
                     .trim()
                     .takeIf { it.isNotBlank() && it != "." && it != ".." }
@@ -99,6 +111,12 @@ class FileOperationRepository(
         withContext(Dispatchers.IO) {
             runCatching {
                 if (!target.exists()) throw IllegalStateException("Item does not exist")
+                val op = if (TrashVaultPolicy.isTrashPath(target.absolutePath)) {
+                    PathMutationOp.PURGE_TRASH_ITEM
+                } else {
+                    PathMutationOp.DELETE
+                }
+                PathGuard.requireMutationAllowed(target, op, protectedAppRoots())
                 val prePaths = FileTransferExecutor.collectIndividualFilePaths(listOf(target))
                 if (target.isFile) {
                     categoryEngine.adjustForFiles(listOf(target), isRemoval = true)
@@ -130,8 +148,28 @@ class FileOperationRepository(
         isTrashMove: Boolean = false,
         onCompleted: ((FileOperationProgress) -> Unit)? = null
     ): UUID = withContext(Dispatchers.IO) {
-        val manifestFile = writeManifestFile(sources)
-        val totalBytes = sources.sumOf { FileTransferExecutor.computeRecursiveSize(it) }
+        val protected = protectedAppRoots()
+        if (destinationDir != null && (type == FileOperationType.COPY || (type == FileOperationType.MOVE && !isTrashMove) || type == FileOperationType.EXTRACT)) {
+            val destOp = when (type) {
+                FileOperationType.COPY -> PathMutationOp.COPY_DEST
+                FileOperationType.MOVE -> PathMutationOp.MOVE_DEST
+                FileOperationType.EXTRACT -> PathMutationOp.EXTRACT_DEST
+                FileOperationType.DELETE -> PathMutationOp.DELETE
+            }
+            PathGuard.requireMutationAllowed(destinationDir, destOp, protected)
+        }
+        val safeSources = sources.filter { src ->
+            val srcOp = when (type) {
+                FileOperationType.DELETE -> if (TrashVaultPolicy.isTrashPath(src.absolutePath)) PathMutationOp.PURGE_TRASH_ITEM else PathMutationOp.DELETE
+                FileOperationType.COPY -> PathMutationOp.COPY_SOURCE
+                FileOperationType.MOVE -> if (isTrashMove) PathMutationOp.TRASH else PathMutationOp.MOVE_SOURCE
+                FileOperationType.EXTRACT -> PathMutationOp.COPY_SOURCE
+            }
+            PathGuard.evaluateMutationTarget(src, srcOp, protected).allowed
+        }
+
+        val manifestFile = writeManifestFile(safeSources)
+        val totalBytes = safeSources.sumOf { FileTransferExecutor.computeRecursiveSize(it) }
         val request = OneTimeWorkRequestBuilder<FileTransferWorker>()
             .setInputData(
                 workDataOf(
@@ -145,14 +183,16 @@ class FileOperationRepository(
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .build()
 
+        headlessCancelled = false
+        latestEnqueuedWorkId = request.id
         val initial = FileOperationProgress(
             workId = request.id.toString(),
             operationType = type,
-            totalCount = sources.size,
+            totalCount = safeSources.size,
             completedCount = 0,
             copiedBytes = 0L,
             totalBytes = totalBytes,
-            currentFileName = sources.firstOrNull()?.name.orEmpty(),
+            currentFileName = safeSources.firstOrNull()?.name.orEmpty(),
             progressPercent = 0,
             isRunning = true,
             isFinished = false
@@ -160,13 +200,13 @@ class FileOperationRepository(
         _operationProgress.value = initial
 
         // Optimistic UI delta for deletions
-        if (type == FileOperationType.DELETE) {
-            categoryEngine.adjustForFiles(sources, isRemoval = true)
+        if (type == FileOperationType.DELETE && safeSources.isNotEmpty()) {
+            categoryEngine.adjustForFiles(safeSources, isRemoval = true)
         }
 
         val wm = workManager
         if (wm != null) {
-            observeWorkOnMain(wm, request.id, type, sources.size, totalBytes, onCompleted)
+            observeWorkOnMain(wm, request.id, type, safeSources.size, totalBytes, onCompleted)
             wm.enqueueUniqueWork(
                 "file_op_${request.id}",
                 ExistingWorkPolicy.REPLACE,
@@ -178,9 +218,11 @@ class FileOperationRepository(
             var lastTotal = totalBytes
             val summary = FileTransferExecutor.executeBatch(
                 type = type,
-                sources = sources,
+                sources = safeSources,
                 destinationDir = destinationDir,
                 conflictPolicy = conflictPolicy,
+                isTrashMove = isTrashMove,
+                isCancelled = { headlessCancelled },
                 onByteProgress = { copiedBytes, byteTotal, completed, total, name ->
                     lastCopied = copiedBytes
                     lastTotal = byteTotal
@@ -230,6 +272,9 @@ class FileOperationRepository(
         password: String? = null,
         onCompleted: ((FileOperationProgress) -> Unit)? = null
     ): UUID = withContext(Dispatchers.IO) {
+        if (destinationParentDir != null) {
+            PathGuard.requireMutationAllowed(destinationParentDir, PathMutationOp.EXTRACT_DEST, protectedAppRoots())
+        }
         val manifestFile = writeManifestFile(archives)
         val estimatedTotalBytes = archives.sumOf { f ->
             runCatching { ArchiveExtractor.inspectArchive(f).declaredUncompressedBytes }.getOrDefault(f.length())
@@ -247,6 +292,8 @@ class FileOperationRepository(
             .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
             .build()
 
+        headlessCancelled = false
+        latestEnqueuedWorkId = request.id
         val initial = FileOperationProgress(
             workId = request.id.toString(),
             operationType = FileOperationType.EXTRACT,
@@ -280,6 +327,10 @@ class FileOperationRepository(
             val errors = ArrayList<String>()
 
             for ((index, archive) in archives.withIndex()) {
+                if (headlessCancelled) {
+                    cancelled = true
+                    break
+                }
                 val targetFolder = if (destinationParentDir != null) {
                     ArchiveExtractor.resolveDestinationSubfolder(archive, destinationParentDir)
                 } else {
@@ -291,6 +342,7 @@ class FileOperationRepository(
                         archiveFile = archive,
                         destinationFolder = targetFolder,
                         password = password,
+                        isCancelled = { headlessCancelled },
                         onByteProgress = { bytesExtracted, _, _, _, entryName ->
                             lastCopied = baseOffset + bytesExtracted
                             lastTotal = maxOf(estimatedTotalBytes, lastCopied)
@@ -351,8 +403,11 @@ class FileOperationRepository(
     }
 
     fun cancelActiveOperation() {
-        val workId = activeWorkId ?: return
-        workManager?.cancelWorkById(workId)
+        headlessCancelled = true
+        val workId = activeWorkId ?: latestEnqueuedWorkId
+        if (workId != null) {
+            workManager?.cancelWorkById(workId)
+        }
         _operationProgress.value = _operationProgress.value?.copy(
             isRunning = false,
             isFinished = true,

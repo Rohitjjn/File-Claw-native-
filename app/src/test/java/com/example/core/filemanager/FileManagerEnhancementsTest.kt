@@ -222,4 +222,19 @@ class FileManagerEnhancementsTest {
         assertEquals("ADOBE_AI", resolveFileIconFamily("eps"))
         assertEquals("RAW_DNG", resolveFileIconFamily("dng"))
     }
+
+    @Test
+    fun `isWhatsAppFolderPath matches scoped and legacy WhatsApp paths only`() {
+        assertTrue(com.example.ui.filemanager.isWhatsAppFolderPath("/storage/emulated/0/Android/media/com.whatsapp/WhatsApp"))
+        assertTrue(com.example.ui.filemanager.isWhatsAppFolderPath("/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/.Statuses"))
+        assertTrue(com.example.ui.filemanager.isWhatsAppFolderPath("/storage/emulated/0/Android/media/com.whatsapp.w4b/WhatsApp Business"))
+        assertTrue(com.example.ui.filemanager.isWhatsAppFolderPath("/storage/emulated/0/WhatsApp"))
+        assertTrue(com.example.ui.filemanager.isWhatsAppFolderPath("/storage/emulated/0/WhatsApp Business/Media"))
+
+        assertFalse(com.example.ui.filemanager.isWhatsAppFolderPath("/storage/emulated/0/Download"))
+        assertFalse(com.example.ui.filemanager.isWhatsAppFolderPath("/storage/emulated/0/Pictures/Screenshots"))
+        assertFalse(com.example.ui.filemanager.isWhatsAppFolderPath(""))
+        assertFalse(com.example.ui.filemanager.isWhatsAppFolderPath(null))
+    }
 }
+

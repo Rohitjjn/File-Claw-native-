@@ -55,7 +55,9 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -78,6 +80,8 @@ fun CleanHubScreen(
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
+    val sageColor = if (isDark) Color(0xFF56C288) else Color(0xFF2E7D5B)
+    val secondaryTextColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.66f)
     val animationsEnabled = rememberCleanAnimationsEnabled()
     var showQuickCleanConfirm by remember { mutableStateOf(false) }
 
@@ -94,7 +98,7 @@ fun CleanHubScreen(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 6.dp),
+                .padding(horizontal = 8.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             IconButton(
@@ -112,8 +116,9 @@ fun CleanHubScreen(
             Column(modifier = Modifier.weight(1f)) {
                 Text(
                     text = "Clean",
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 val subText = if (storageStats.totalBytes > 0L) {
@@ -124,7 +129,7 @@ fun CleanHubScreen(
                 Text(
                     text = subText,
                     fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = secondaryTextColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -150,11 +155,14 @@ fun CleanHubScreen(
                 .weight(1f)
                 .fillMaxWidth(),
             contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             item(key = "hero_card") {
                 CleanHeroCard(
                     state = state,
+                    storageStats = storageStats,
+                    sageColor = sageColor,
+                    secondaryTextColor = secondaryTextColor,
                     animationsEnabled = animationsEnabled,
                     onStartScan = onStartScan,
                     onCancelScan = onCancelScan,
@@ -163,13 +171,29 @@ fun CleanHubScreen(
             }
 
             item(key = "section_header") {
-                Text(
-                    text = "Cleaners",
-                    fontSize = 13.5.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 6.dp, bottom = 2.dp, start = 4.dp)
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 6.dp, bottom = 2.dp, start = 4.dp, end = 4.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "CLEANERS",
+                        fontSize = 11.5.sp,
+                        letterSpacing = 0.8.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = secondaryTextColor
+                    )
+                    if (state.totalCleanableBytes > 0L) {
+                        Text(
+                            text = "${formatFileSize(state.totalCleanableBytes)} found",
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
             }
 
             items(
@@ -180,6 +204,8 @@ fun CleanHubScreen(
                 CleanCategoryCard(
                     category = category,
                     summary = summary,
+                    sageColor = sageColor,
+                    secondaryTextColor = secondaryTextColor,
                     shimmerBrush = shimmerBrush,
                     animationsEnabled = animationsEnabled,
                     onClick = { onOpenCleaner(category) }
@@ -222,13 +248,22 @@ fun CleanHubScreen(
 @Composable
 private fun CleanHeroCard(
     state: CleanEngineUiState,
+    storageStats: DeviceStorageStats,
+    sageColor: Color,
+    secondaryTextColor: Color,
     animationsEnabled: Boolean,
     onStartScan: () -> Unit,
     onCancelScan: () -> Unit,
     onQuickCleanClick: () -> Unit
 ) {
+    val usedFraction = if (storageStats.totalBytes > 0L) {
+        (storageStats.usedBytes.toFloat() / storageStats.totalBytes.toFloat()).coerceIn(0.04f, 0.98f)
+    } else {
+        0.35f
+    }
+
     Surface(
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
         shadowElevation = 1.dp,
@@ -239,27 +274,38 @@ private fun CleanHeroCard(
         Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 18.dp, vertical = 18.dp),
+                .padding(horizontal = 20.dp, vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             when (state.heroState) {
                 CleanHeroState.IDLE -> {
                     CleanHeroBroomRingIllustration(
-                        progressFraction = 0.35f,
+                        progressFraction = usedFraction,
                         animationsEnabled = animationsEnabled
                     )
                     Text(
                         text = "Scan device storage",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
                     )
                     Text(
-                        text = "Find large files, duplicates, junk, old downloads, and APKs.",
+                        text = "Find large files, exact duplicates, junk clutter, old downloads, and APKs safely.",
                         fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        lineHeight = 18.sp,
+                        color = secondaryTextColor,
+                        textAlign = TextAlign.Center
                     )
+                    if (storageStats.totalBytes > 0L) {
+                        StorageUsageSummaryPill(
+                            storageStats = storageStats,
+                            usedFraction = usedFraction,
+                            secondaryTextColor = secondaryTextColor
+                        )
+                    }
                     Button(
                         onClick = onStartScan,
                         shape = RoundedCornerShape(14.dp),
@@ -282,15 +328,18 @@ private fun CleanHeroCard(
                     CleanRadarScanIllustration(animationsEnabled = animationsEnabled)
                     Text(
                         text = "Scanning storage...",
-                        fontSize = 18.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
                     )
                     val doneCount = state.completedStages.size
                     Text(
                         text = "$doneCount of ${CleanCategoryType.entries.size} cleaners ready · ${formatFileSize(state.totalCleanableBytes)} found so far",
                         fontSize = 12.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = secondaryTextColor,
+                        textAlign = TextAlign.Center
                     )
                     LinearProgressIndicator(
                         progress = { state.scanProgressFraction.coerceIn(0.05f, 1f) },
@@ -318,24 +367,34 @@ private fun CleanHeroCard(
                     )
                     Text(
                         text = "${formatFileSize(state.totalCleanableBytes)} can be cleaned",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center,
                         modifier = Modifier.testTag("clean_total_cleanable_text")
                     )
                     if (state.lastFreedBytes > 0L) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = Color(0xFF2EA44F).copy(alpha = 0.14f)
+                            color = sageColor.copy(alpha = 0.14f),
+                            border = BorderStroke(0.8.dp, sageColor.copy(alpha = 0.28f))
                         ) {
                             Text(
                                 text = "Freed ${formatFileSize(state.lastFreedBytes)}",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = Color(0xFF2EA44F),
+                                color = sageColor,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                             )
                         }
+                    }
+                    if (storageStats.totalBytes > 0L) {
+                        StorageUsageSummaryPill(
+                            storageStats = storageStats,
+                            usedFraction = usedFraction,
+                            secondaryTextColor = secondaryTextColor
+                        )
                     }
                     val quickItems = state.safestQuickCleanItems
                     if (quickItems.isNotEmpty()) {
@@ -376,9 +435,11 @@ private fun CleanHeroCard(
                     CleanAllClearCelebrationIllustration(animationsEnabled = animationsEnabled)
                     Text(
                         text = "All clean!",
-                        fontSize = 20.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = MaterialTheme.colorScheme.onSurface
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        textAlign = TextAlign.Center
                     )
                     Text(
                         text = if (state.lastFreedBytes > 0L) {
@@ -387,7 +448,8 @@ private fun CleanHeroCard(
                             "No unnecessary files found right now"
                         },
                         fontSize = 13.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = secondaryTextColor,
+                        textAlign = TextAlign.Center
                     )
                     OutlinedButton(
                         onClick = onStartScan,
@@ -407,9 +469,51 @@ private fun CleanHeroCard(
 }
 
 @Composable
+private fun StorageUsageSummaryPill(
+    storageStats: DeviceStorageStats,
+    usedFraction: Float,
+    secondaryTextColor: Color
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 4.dp),
+        verticalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = "Used ${formatFileSize(storageStats.usedBytes)}",
+                fontSize = 11.5.sp,
+                color = secondaryTextColor
+            )
+            Text(
+                text = "${(usedFraction * 100f).toInt()}% full",
+                fontSize = 11.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+        LinearProgressIndicator(
+            progress = { usedFraction },
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(5.dp)
+                .clip(RoundedCornerShape(3.dp))
+        )
+    }
+}
+
+@Composable
 private fun CleanCategoryCard(
     category: CleanCategoryType,
     summary: CleanCategorySummary,
+    sageColor: Color,
+    secondaryTextColor: Color,
     shimmerBrush: Brush,
     animationsEnabled: Boolean,
     onClick: () -> Unit
@@ -420,7 +524,7 @@ private fun CleanCategoryCard(
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.50f)),
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 72.dp)
+            .heightIn(min = 74.dp)
             .clip(RoundedCornerShape(18.dp))
             .clickable(onClick = onClick)
             .testTag("clean_card_${category.name.lowercase()}")
@@ -428,7 +532,7 @@ private fun CleanCategoryCard(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(horizontal = 14.dp, vertical = 14.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             CleanCategoryIllustration(
@@ -450,7 +554,7 @@ private fun CleanCategoryCard(
                 Text(
                     text = category.description,
                     fontSize = 12.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = secondaryTextColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -489,7 +593,7 @@ private fun CleanCategoryCard(
                         color = if (summary.totalBytes > 0L) {
                             MaterialTheme.colorScheme.primary
                         } else {
-                            Color(0xFF2EA44F)
+                            sageColor
                         }
                     )
                     Text(
@@ -501,7 +605,7 @@ private fun CleanCategoryCard(
                             "Tap to inspect"
                         },
                         fontSize = 11.5.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = secondaryTextColor
                     )
                 }
             }
@@ -509,7 +613,7 @@ private fun CleanCategoryCard(
             Icon(
                 imageVector = Icons.Filled.ChevronRight,
                 contentDescription = "Open ${category.title}",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+                tint = secondaryTextColor
             )
         }
     }

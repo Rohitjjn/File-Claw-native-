@@ -71,6 +71,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -89,6 +90,7 @@ import com.example.domain.filemanager.DuplicateKeepRule
 import com.example.domain.filemanager.JunkGroupType
 import com.example.domain.filemanager.LargeFileTypeFilter
 import com.example.ui.component.formatFileSize
+import com.example.ui.theme.ClaudeOnyx
 import java.io.File
 import java.text.DateFormat
 import java.util.Date
@@ -214,15 +216,16 @@ fun CleanerDetailScreen(
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = category.title,
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
                     Text(
                         text = "${summary?.itemCount ?: 0} items · ${formatFileSize(summary?.totalBytes ?: 0L)}",
                         fontSize = 12.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.66f),
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis
                     )
@@ -512,8 +515,9 @@ fun CleanerDetailScreen(
                 .fillMaxWidth()
         ) {
             Surface(
-                tonalElevation = 6.dp,
+                tonalElevation = 4.dp,
                 shadowElevation = 8.dp,
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
                 color = MaterialTheme.colorScheme.surface,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
                 modifier = Modifier.fillMaxWidth()
@@ -521,7 +525,7 @@ fun CleanerDetailScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                        .padding(horizontal = 16.dp, vertical = 14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -529,12 +533,13 @@ fun CleanerDetailScreen(
                         Text(
                             text = "${selectedPaths.size} selected",
                             fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
                         )
                         Text(
                             text = "${formatFileSize(selectedTotalBytes)} will move to Trash",
                             fontSize = 12.sp,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.66f)
                         )
                     }
                     Spacer(modifier = Modifier.width(12.dp))
@@ -551,7 +556,7 @@ fun CleanerDetailScreen(
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text("Move to Trash · ${formatFileSize(selectedTotalBytes)}")
+                        Text("Move to Trash", fontWeight = FontWeight.SemiBold)
                     }
                 }
             }
@@ -791,13 +796,14 @@ private fun DuplicateGroupsList(
             stickyHeader(key = "dup_hdr_${group.groupId}") {
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+                    border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 12.dp, vertical = 7.dp),
+                            .padding(horizontal = 12.dp, vertical = 8.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
@@ -842,6 +848,9 @@ private fun CleanerCandidateRow(
     onIgnore: () -> Unit,
     badgeText: String? = null
 ) {
+    val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
+    val sageColor = if (isDark) Color(0xFF56C288) else Color(0xFF2E7D5B)
+    val secondaryColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.66f)
     var showMenu by remember { mutableStateOf(false) }
     val dateFormatter = remember { DateFormat.getDateInstance(DateFormat.MEDIUM) }
     val dateLabel = remember(item.lastModifiedMs) {
@@ -865,7 +874,7 @@ private fun CleanerCandidateRow(
         ),
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 64.dp)
+            .heightIn(min = 66.dp)
             .clip(RoundedCornerShape(16.dp))
             .clickable(onClick = onOpen)
             .testTag("clean_item_row")
@@ -885,7 +894,7 @@ private fun CleanerCandidateRow(
                 Icon(
                     imageVector = if (selected) Icons.Filled.CheckCircle else Icons.Outlined.RadioButtonUnchecked,
                     contentDescription = if (selected) "Deselect ${item.name}" else "Select ${item.name}",
-                    tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    tint = if (selected) MaterialTheme.colorScheme.primary else secondaryColor
                 )
             }
 
@@ -910,13 +919,14 @@ private fun CleanerCandidateRow(
                     if (!badgeText.isNullOrBlank()) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = Color(0xFF2EA44F).copy(alpha = 0.16f)
+                            color = sageColor.copy(alpha = 0.16f),
+                            border = BorderStroke(0.6.dp, sageColor.copy(alpha = 0.30f))
                         ) {
                             Text(
                                 text = badgeText,
                                 fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = Color(0xFF2EA44F),
+                                color = sageColor,
                                 modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                             )
                         }
@@ -936,14 +946,14 @@ private fun CleanerCandidateRow(
                 Text(
                     text = metaText,
                     fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    color = secondaryColor,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
                 Text(
                     text = item.parentFolderPath,
                     fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f),
+                    color = secondaryColor.copy(alpha = 0.78f),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -1043,19 +1053,21 @@ private fun CleanerEmptyStateView(animationsEnabled: Boolean) {
     ) {
         CleanAllClearCelebrationIllustration(
             animationsEnabled = animationsEnabled,
-            size = 96.dp
+            size = 104.dp
         )
         Spacer(modifier = Modifier.height(14.dp))
         Text(
             text = "All clear here!",
-            fontSize = 17.sp,
-            fontWeight = FontWeight.Bold
+            fontFamily = FontFamily.Serif,
+            fontSize = 19.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = MaterialTheme.colorScheme.onSurface
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
             text = "No cleanable items match this filter.",
             fontSize = 13.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.66f)
         )
     }
 }

@@ -1,6 +1,8 @@
 package com.example.ui.filemanager
 
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -35,6 +37,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.CloseFullscreen
@@ -70,6 +73,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -154,9 +158,12 @@ fun FileManagerSubHeader(
     onOpenSafeShortcut: (() -> Unit)? = null,
     onLockSafe: (() -> Unit)? = null,
     onChangeSafePin: (() -> Unit)? = null,
-    onRefresh: (() -> Unit)? = null
+    onRefresh: (() -> Unit)? = null,
+    refreshFirst: Boolean = false,
+    expandableSortSection: Boolean = false
 ) {
     var headerMenuExpanded by remember { mutableStateOf(false) }
+    var sortExpanded by remember { mutableStateOf(false) }
     val showSelectionHeader = isSelectionMode && selectedCount > 0
     val localSummary = LocalFileManagerSelectionSummary.current
     val effectiveSelectedBytes = selectedTotalBytes ?: localSummary?.totalBytes
@@ -265,7 +272,10 @@ fun FileManagerSubHeader(
                         onRefresh != null
                     if (hasAnyMenuAction) {
                         IconButton(
-                            onClick = { headerMenuExpanded = true },
+                            onClick = {
+                                sortExpanded = false
+                                headerMenuExpanded = true
+                            },
                             modifier = Modifier
                                 .size(48.dp)
                                 .testTag("fm_header_more_button")
@@ -279,10 +289,26 @@ fun FileManagerSubHeader(
                         }
                         ClaudeWhiteDropdownMenu(
                             expanded = headerMenuExpanded,
-                            onDismissRequest = { headerMenuExpanded = false }
+                            onDismissRequest = {
+                                headerMenuExpanded = false
+                                sortExpanded = false
+                            }
                         ) {
                             val activeCharcoal = MaterialTheme.colorScheme.onSurface
 
+                            if (refreshFirst && onRefresh != null) {
+                                DropdownMenuItem(
+                                    text = { Text("Refresh", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.Refresh, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
+                                    },
+                                    onClick = {
+                                        headerMenuExpanded = false
+                                        sortExpanded = false
+                                        onRefresh()
+                                    }
+                                )
+                            }
                             if (onNewFolder != null) {
                                 DropdownMenuItem(
                                     text = { Text("New folder", color = activeCharcoal, fontWeight = FontWeight.Medium) },
@@ -291,6 +317,7 @@ fun FileManagerSubHeader(
                                     },
                                     onClick = {
                                         headerMenuExpanded = false
+                                        sortExpanded = false
                                         onNewFolder()
                                     }
                                 )
@@ -308,6 +335,7 @@ fun FileManagerSubHeader(
                                     },
                                     onClick = {
                                         headerMenuExpanded = false
+                                        sortExpanded = false
                                         onToggleGrid()
                                     }
                                 )
@@ -325,6 +353,7 @@ fun FileManagerSubHeader(
                                     },
                                     onClick = {
                                         headerMenuExpanded = false
+                                        sortExpanded = false
                                         onToggleHidden()
                                     }
                                 )
@@ -337,6 +366,7 @@ fun FileManagerSubHeader(
                                     },
                                     onClick = {
                                         headerMenuExpanded = false
+                                        sortExpanded = false
                                         onBrowseToAddSafe()
                                     }
                                 )
@@ -349,6 +379,7 @@ fun FileManagerSubHeader(
                                     },
                                     onClick = {
                                         headerMenuExpanded = false
+                                        sortExpanded = false
                                         onChangeSafePin()
                                     }
                                 )
@@ -361,6 +392,7 @@ fun FileManagerSubHeader(
                                     },
                                     onClick = {
                                         headerMenuExpanded = false
+                                        sortExpanded = false
                                         onLockSafe()
                                     }
                                 )
@@ -373,6 +405,7 @@ fun FileManagerSubHeader(
                                     },
                                     onClick = {
                                         headerMenuExpanded = false
+                                        sortExpanded = false
                                         onOpenSafeShortcut()
                                     }
                                 )
@@ -385,11 +418,12 @@ fun FileManagerSubHeader(
                                     },
                                     onClick = {
                                         headerMenuExpanded = false
+                                        sortExpanded = false
                                         onEmptyTrash()
                                     }
                                 )
                             }
-                            if (onRefresh != null) {
+                            if (!refreshFirst && onRefresh != null) {
                                 DropdownMenuItem(
                                     text = { Text("Refresh", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                                     leadingIcon = {
@@ -397,35 +431,115 @@ fun FileManagerSubHeader(
                                     },
                                     onClick = {
                                         headerMenuExpanded = false
+                                        sortExpanded = false
                                         onRefresh()
                                     }
                                 )
                             }
                             if (onSortChange != null && sortOption != null) {
-                                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f), modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp))
-                                FileSortOption.entries.forEach { option ->
-                                    val selected = option == sortOption
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                )
+                                if (expandableSortSection) {
+                                    val chevronRotation by animateFloatAsState(
+                                        targetValue = if (sortExpanded) 180f else 0f,
+                                        label = "sort_chevron_rotation"
+                                    )
                                     DropdownMenuItem(
                                         text = {
-                                            Text(
-                                                text = "Sort: ${option.label}",
-                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                                color = activeCharcoal
-                                            )
+                                            Column {
+                                                Text(
+                                                    text = "Sort by",
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = activeCharcoal
+                                                )
+                                                Text(
+                                                    text = sortOption.label,
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
                                         },
                                         leadingIcon = {
                                             Icon(
-                                                imageVector = if (selected) Icons.Default.Check else Icons.AutoMirrored.Outlined.Sort,
+                                                imageVector = Icons.AutoMirrored.Outlined.Sort,
                                                 contentDescription = null,
                                                 tint = activeCharcoal,
                                                 modifier = Modifier.size(20.dp)
                                             )
                                         },
-                                        onClick = {
-                                            headerMenuExpanded = false
-                                            onSortChange(option)
-                                        }
+                                        trailingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.ExpandMore,
+                                                contentDescription = if (sortExpanded) "Collapse sort options" else "Expand sort options",
+                                                tint = activeCharcoal.copy(alpha = 0.7f),
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .rotate(chevronRotation)
+                                            )
+                                        },
+                                        onClick = { sortExpanded = !sortExpanded },
+                                        modifier = Modifier.testTag("fm_menu_sort_by_toggle")
                                     )
+                                    AnimatedVisibility(visible = sortExpanded) {
+                                        Column {
+                                            FileSortOption.entries.forEach { option ->
+                                                val selected = option == sortOption
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = option.label,
+                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                            color = if (selected) MaterialTheme.colorScheme.primary else activeCharcoal
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        if (selected) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.Check,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                        } else {
+                                                            Spacer(modifier = Modifier.size(18.dp))
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        sortExpanded = false
+                                                        headerMenuExpanded = false
+                                                        onSortChange(option)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    FileSortOption.entries.forEach { option ->
+                                        val selected = option == sortOption
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = "Sort: ${option.label}",
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = activeCharcoal
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = if (selected) Icons.Default.Check else Icons.AutoMirrored.Outlined.Sort,
+                                                    contentDescription = null,
+                                                    tint = activeCharcoal,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            },
+                                            onClick = {
+                                                headerMenuExpanded = false
+                                                onSortChange(option)
+                                            }
+                                        )
+                                    }
                                 }
                             }
                         }

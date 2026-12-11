@@ -67,4 +67,59 @@ class PathGuardTest {
         assertFalse(PathGuard.cacheKey("/a/b") == PathGuard.cacheKey("/a/c"))
         assertEquals(24, PathGuard.cacheKey("x").length)
     }
+
+    @Test fun evaluateMutationTargetBlocksSystemAndScopedRestrictedRootsButAllowsAndroidMedia() {
+        assertFalse(PathGuard.evaluateMutationTarget(File("/"), PathMutationOp.DELETE).allowed)
+        assertFalse(PathGuard.evaluateMutationTarget(File("/system/bin/sh"), PathMutationOp.DELETE).allowed)
+        assertFalse(PathGuard.evaluateMutationTarget(File("/data/data/com.example/files/a.txt"), PathMutationOp.DELETE).allowed)
+
+        assertFalse(PathGuard.evaluateMutationTarget(File("/storage/emulated/0/Android"), PathMutationOp.CREATE_FOLDER).allowed)
+        assertFalse(PathGuard.evaluateMutationTarget(File("/storage/emulated/0/Android/data/com.foo/files/doc.pdf"), PathMutationOp.DELETE).allowed)
+        assertFalse(PathGuard.evaluateMutationTarget(File("/storage/emulated/0/Android/obb/com.foo/main.obb"), PathMutationOp.EXTRACT_DEST).allowed)
+        assertFalse(PathGuard.evaluateMutationTarget(File("/storage/emulated/0/Android/custom"), PathMutationOp.CREATE_FOLDER).allowed)
+
+        assertTrue(
+            PathGuard.evaluateMutationTarget(
+                File("/storage/emulated/0/Android/media/com.whatsapp/WhatsApp/Media/WhatsApp Images/IMG-1.jpg"),
+                PathMutationOp.DELETE
+            ).allowed
+        )
+        assertTrue(
+            PathGuard.evaluateMutationTarget(
+                File("/storage/emulated/0/Android/media"),
+                PathMutationOp.CREATE_FOLDER
+            ).allowed
+        )
+    }
+
+    @Test fun evaluateMutationTargetEnforcesPrivateSafeAndTrashOpScope() {
+        val safeRoot = File(dir, "private_safe")
+        val trashRoot = File(dir, "file_trash")
+        val trashItem = File(trashRoot, "deleted.pdf")
+        val hiddenTrashRoot = File("/storage/emulated/0/.FileClawTrash")
+        val hiddenTrashItem = File("/storage/emulated/0/.FileClawTrash/photo.jpg")
+        val protected = listOf(safeRoot, trashRoot)
+
+        assertFalse(PathGuard.evaluateMutationTarget(File(safeRoot, "secret.fcv"), PathMutationOp.DELETE, protected).allowed)
+        assertFalse(PathGuard.evaluateMutationTarget(File(dir, "safe_preview_tmp/a.pdf"), PathMutationOp.MOVE_TO_SAFE, protected).allowed)
+
+        assertFalse(PathGuard.evaluateMutationTarget(trashRoot, PathMutationOp.DELETE, protected).allowed)
+        assertFalse(PathGuard.evaluateMutationTarget(trashItem, PathMutationOp.DELETE, protected).allowed)
+        assertFalse(PathGuard.evaluateMutationTarget(trashRoot, PathMutationOp.PURGE_TRASH_ITEM, protected).allowed)
+        assertFalse(PathGuard.evaluateMutationTarget(hiddenTrashRoot, PathMutationOp.RESTORE_TRASH_ITEM, protected).allowed)
+
+        assertTrue(PathGuard.evaluateMutationTarget(trashItem, PathMutationOp.PURGE_TRASH_ITEM, protected).allowed)
+        assertTrue(PathGuard.evaluateMutationTarget(trashItem, PathMutationOp.RESTORE_TRASH_ITEM, protected).allowed)
+        assertTrue(PathGuard.evaluateMutationTarget(hiddenTrashItem, PathMutationOp.PURGE_TRASH_ITEM, protected).allowed)
+        assertTrue(PathGuard.evaluateMutationTarget(hiddenTrashItem, PathMutationOp.RESTORE_TRASH_ITEM, protected).allowed)
+
+        var threwSecurity = false
+        try {
+            PathGuard.requireMutationAllowed(File("/storage/emulated/0/Android/data/com.foo"), PathMutationOp.EXTRACT_DEST)
+        } catch (_: SecurityException) {
+            threwSecurity = true
+        }
+        assertTrue(threwSecurity)
+    }
 }
+

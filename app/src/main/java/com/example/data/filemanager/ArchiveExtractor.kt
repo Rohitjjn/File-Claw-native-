@@ -5,6 +5,7 @@ import com.example.core.archive.ArchiveLimitExceededException
 import com.example.core.archive.ArchivePaths
 import com.example.core.archive.LimitedInputStream
 import com.example.core.security.PathGuard
+import com.example.core.security.PathMutationOp
 import com.example.domain.filemanager.ConflictNameResolver
 import com.example.domain.filemanager.ConflictPolicy
 import net.lingala.zip4j.ZipFile
@@ -309,6 +310,7 @@ object ArchiveExtractor {
         if (!archiveFile.exists() || !archiveFile.isFile) {
             throw IOException("Archive not found: ${archiveFile.name}")
         }
+        PathGuard.requireMutationAllowed(destinationFolder, PathMutationOp.EXTRACT_DEST)
         val format = detectFormat(archiveFile.name)
             ?: throw UnsupportedOperationException("Unsupported archive format: ${archiveFile.name}")
 
@@ -678,26 +680,31 @@ object ArchiveExtractor {
         val buf = ByteArray(BUFFER_BYTES)
         var written = 0L
         var lastReportMs = 0L
-        FileOutputStream(targetFile).use { out ->
-            while (true) {
-                if (isCancelled()) throw InterruptedException("Extraction cancelled")
-                val n = input.read(buf)
-                if (n <= 0) break
-                out.write(buf, 0, n)
-                written += n
-                val now = System.currentTimeMillis()
-                if (now - lastReportMs >= 150L) {
-                    lastReportMs = now
-                    val aggregate = baseBytes + written
-                    onByteProgress(
-                        aggregate,
-                        maxOf(estimatedTotal, aggregate),
-                        entriesDone,
-                        totalEntries,
-                        entryName
-                    )
+        try {
+            FileOutputStream(targetFile).use { out ->
+                while (true) {
+                    if (isCancelled()) throw InterruptedException("Extraction cancelled")
+                    val n = input.read(buf)
+                    if (n <= 0) break
+                    out.write(buf, 0, n)
+                    written += n
+                    val now = System.currentTimeMillis()
+                    if (now - lastReportMs >= 150L) {
+                        lastReportMs = now
+                        val aggregate = baseBytes + written
+                        onByteProgress(
+                            aggregate,
+                            maxOf(estimatedTotal, aggregate),
+                            entriesDone,
+                            totalEntries,
+                            entryName
+                        )
+                    }
                 }
             }
+        } catch (t: Throwable) {
+            runCatching { if (targetFile.exists()) targetFile.delete() }
+            throw t
         }
         val aggregate = baseBytes + written
         onByteProgress(
