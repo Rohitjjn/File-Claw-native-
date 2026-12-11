@@ -532,7 +532,7 @@ object BatchFileOperations {
         return written
     }
 
-    private fun copySingleFile(source: File, target: File) {    private fun copySingleFile(source: File, target: File) {
+    private fun copySingleFile(source: File, target: File) {
         target.parentFile?.mkdirs()
         source.inputStream().buffered(64 * 1024).use { input ->
             target.outputStream().buffered(64 * 1024).use { output ->
