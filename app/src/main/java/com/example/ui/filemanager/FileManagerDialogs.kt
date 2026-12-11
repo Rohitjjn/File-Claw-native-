@@ -1183,7 +1183,7 @@ fun FolderDestinationPickerDialog(
         (listOf("Internal Storage" to root) + removableRoots).distinctBy { it.second.absolutePath }
     }
 
-    val showContextFiles = action is PendingFolderAction.Extract
+    // Always show both folders and files for context. Files are rendered dimmed/disabled.
     var currentDir by remember { mutableStateOf(root) }
     var entries by remember { mutableStateOf<List<File>>(emptyList()) }
     var refreshTick by remember { mutableIntStateOf(0) }
@@ -1198,9 +1198,8 @@ fun FolderDestinationPickerDialog(
         } ?: ("Internal Storage" to root)
     }
 
-    LaunchedEffect(currentDir.absolutePath, refreshTick, showContextFiles) {
-        val listed = repository.listDirectory(currentDir, FileSortOption.NAME_ASC)
-        entries = if (showContextFiles) listed else listed.filter { it.isDirectory }
+    LaunchedEffect(currentDir.absolutePath, refreshTick) {
+        entries = repository.listDirectory(currentDir, FileSortOption.NAME_ASC)
     }
 
     val verb = when (action) {
@@ -1306,10 +1305,8 @@ fun FolderDestinationPickerDialog(
                         Text(
                             text = if (!repository.hasFullFileAccess()) {
                                 "Grant All Files Access to browse subfolders"
-                            } else if (showContextFiles) {
-                                "No items here"
                             } else {
-                                "No subfolders here"
+                                "No items here"
                             },
                             fontSize = 13.sp,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
@@ -1825,7 +1822,8 @@ fun SearchFilterSheetDialog(
 }
 
 @Composable
-fun ArchiveExtractionProgressDialog(
+fun ArchiveOperationProgressDialog(
+    title: String = "Extracting archive",
     archiveName: String,
     progress: FileOperationProgress,
     onRunInBackground: () -> Unit,
@@ -1877,7 +1875,7 @@ fun ArchiveExtractionProgressDialog(
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Extracting archive",
+                            text = title,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -1895,7 +1893,7 @@ fun ArchiveExtractionProgressDialog(
                 }
 
                 Text(
-                    text = progress.currentFileName.ifBlank { "Preparing archive entries…" },
+                    text = progress.currentFileName.ifBlank { "Preparing items…" },
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                     maxLines = 1,

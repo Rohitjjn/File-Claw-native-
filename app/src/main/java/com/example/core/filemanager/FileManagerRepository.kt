@@ -45,6 +45,9 @@ import com.example.ui.filemanager.DashboardSnapshot
 import com.example.ui.filemanager.DeviceStorageStats
 import com.example.ui.filemanager.FileManagerCategory
 import com.example.ui.filemanager.FileSortOption
+import com.example.ui.filemanager.CategoryViewMode
+import com.example.ui.filemanager.TrashSortOption
+import com.example.ui.filemanager.FileManagerCategory
 import com.example.ui.filemanager.FileTag
 import com.example.ui.filemanager.MediaEntry
 import com.example.ui.filemanager.PhotoAlbum
@@ -158,12 +161,60 @@ class FileManagerRepository(private val context: Context) {
         cachedInstalledPackages = null
     }
 
-    fun loadSortOption(): FileSortOption {
-        return resolveSortOption(metaPrefs.getString(KEY_FILE_SORT_OPTION, null))
+    /** Legacy global sort. Migrates to Internal Storage scope. */
+    fun loadSortOption(): FileSortOption = loadInternalStorageSort()
+
+    /** Legacy global sort setter. Writes to Internal Storage scope. */
+    fun saveSortOption(sort: FileSortOption) = saveInternalStorageSort(sort)
+
+    fun loadInternalStorageSort(): FileSortOption {
+        val scoped = metaPrefs.getString(keySortForScope(SCOPE_INTERNAL_STORAGE), null)
+        if (scoped != null) return resolveSortOption(scoped)
+        // Migrate legacy global sort so existing user preference is preserved.
+        val legacy = metaPrefs.getString(KEY_FILE_SORT_OPTION, null)
+        val resolved = resolveSortOption(legacy)
+        metaPrefs.edit().putString(keySortForScope(SCOPE_INTERNAL_STORAGE), resolved.name).apply()
+        return resolved
     }
 
-    fun saveSortOption(sort: FileSortOption) {
-        metaPrefs.edit().putString(KEY_FILE_SORT_OPTION, sort.name).apply()
+    fun saveInternalStorageSort(sort: FileSortOption) {
+        metaPrefs.edit().putString(keySortForScope(SCOPE_INTERNAL_STORAGE), sort.name).apply()
+    }
+
+    fun loadCategorySort(category: FileManagerCategory): FileSortOption {
+        val raw = metaPrefs.getString(keySortForCategory(category), null)
+        return resolveSortOptionWithDefault(raw, FileSortOption.DATE_DESC)
+    }
+
+    fun saveCategorySort(category: FileManagerCategory, sort: FileSortOption) {
+        metaPrefs.edit().putString(keySortForCategory(category), sort.name).apply()
+    }
+
+    fun loadCategoryViewMode(category: FileManagerCategory): CategoryViewMode {
+        val raw = metaPrefs.getString(keyViewForCategory(category), null)
+        return resolveViewMode(raw)
+    }
+
+    fun saveCategoryViewMode(category: FileManagerCategory, mode: CategoryViewMode) {
+        metaPrefs.edit().putString(keyViewForCategory(category), mode.name).apply()
+    }
+
+    fun loadInternalStorageViewMode(): CategoryViewMode {
+        val raw = metaPrefs.getString(keyViewForScope(SCOPE_INTERNAL_STORAGE), null)
+        return resolveViewMode(raw)
+    }
+
+    fun saveInternalStorageViewMode(mode: CategoryViewMode) {
+        metaPrefs.edit().putString(keyViewForScope(SCOPE_INTERNAL_STORAGE), mode.name).apply()
+    }
+
+    fun loadTrashSort(): TrashSortOption {
+        val raw = metaPrefs.getString(KEY_TRASH_SORT_OPTION, null)
+        return resolveTrashSortOption(raw)
+    }
+
+    fun saveTrashSort(sort: TrashSortOption) {
+        metaPrefs.edit().putString(KEY_TRASH_SORT_OPTION, sort.name).apply()
     }
 
     suspend fun refreshDashboardSnapshot(forceRefresh: Boolean = false): DashboardSnapshot =
@@ -1438,7 +1489,7 @@ class FileManagerRepository(private val context: Context) {
             )
         }
 
-    suspend fun listTrashEntries(sort: FileSortOption = FileSortOption.DATE_DESC): List<TrashItemEntry> =
+    suspend fun listTrashEntries(sort: TrashSortOption = TrashSortOption.TIME_TO_DELETE): List<TrashItemEntry> =
         withContext(Dispatchers.IO) {
             val nowMs = System.currentTimeMillis()
             val originMap = loadTrashOriginMap()
@@ -1455,17 +1506,37 @@ class FileManagerRepository(private val context: Context) {
                     }
                 }
             }
-            val sortedFiles = sortFileList(rawFiles, sort)
-            sortedFiles.map { f ->
+            val entries = rawFiles.map { f ->
                 val rec = originMap[f.absolutePath]
+                val effectiveTrashedAt = com.example.data.filemanager.TrashVaultPolicy.effectiveTrashedAtMs(
+                    record = rec,
+                    fileLastModifiedMs = f.lastModified(),
+                    fallbackNowMs = nowMs
+                )
                 TrashItemEntry(
                     file = f,
                     originalPath = rec?.originalPath.orEmpty(),
-                    trashedAtMs = com.example.data.filemanager.TrashVaultPolicy.effectiveTrashedAtMs(
-                        record = rec,
-                        fileLastModifiedMs = f.lastModified(),
-                        fallbackNowMs = nowMs
-                    )
+                    trashedAtMs = effectiveTrashedAt
+                )
+            }
+            when (sort) {
+                TrashSortOption.TIME_TO_DELETE -> entries.sortedWith(
+                    compareBy<TrashItemEntry> {
+                        it.trashedAtMs + com.example.data.filemanager.TrashVaultPolicy.RETENTION_MS
+                    }.thenBy { it.file.name.lowercase() }
+                )
+                TrashSortOption.DATE_DELETED_DESC -> entries.sortedWith(
+                    compareByDescending<TrashItemEntry> { it.trashedAtMs }
+                        .thenBy { it.file.name.lowercase() }
+                )
+                TrashSortOption.NAME_ASC -> entries.sortedWith(
+                    compareBy<TrashItemEntry> { !it.file.isDirectory }
+                        .thenBy { it.file.name.lowercase() }
+                )
+                TrashSortOption.SIZE_DESC -> entries.sortedWith(
+                    compareBy<TrashItemEntry> { !it.file.isDirectory }
+                        .thenByDescending { it.file.length() }
+                        .thenBy { it.file.name.lowercase() }
                 )
             }
         }
@@ -2372,6 +2443,8 @@ class FileManagerRepository(private val context: Context) {
         private const val KEY_TAGS_LIST = "file_manager_tags_v1"
         private const val KEY_TAG_ASSIGNMENTS = "file_manager_tag_assignments_v1"
         private const val KEY_FILE_SORT_OPTION = "file_manager_sort_option_v1"
+        private const val KEY_TRASH_SORT_OPTION = "fm_sort_trash_v1"
+        private const val SCOPE_INTERNAL_STORAGE = "internal_storage"
         private const val KEY_APK_META_CACHE = "apk_meta_cache_v1"
         private const val MAX_APK_META_CACHE_ENTRIES = 500
 
@@ -2422,9 +2495,29 @@ class FileManagerRepository(private val context: Context) {
             return sb.toString()
         }
 
+        fun keySortForScope(scope: String): String = "fm_sort_${'$'}{scope}_v1"
+        fun keyViewForScope(scope: String): String = "fm_view_${'$'}{scope}_v1"
+        fun keySortForCategory(category: FileManagerCategory): String = keySortForScope("category_${'$'}{category.name}")
+        fun keyViewForCategory(category: FileManagerCategory): String = keyViewForScope("category_${'$'}{category.name}")
+
         fun resolveSortOption(raw: String?): FileSortOption {
             if (raw.isNullOrBlank()) return FileSortOption.NAME_ASC
             return FileSortOption.entries.firstOrNull { it.name == raw } ?: FileSortOption.NAME_ASC
+        }
+
+        fun resolveSortOptionWithDefault(raw: String?, default: FileSortOption): FileSortOption {
+            if (raw.isNullOrBlank()) return default
+            return FileSortOption.entries.firstOrNull { it.name == raw } ?: default
+        }
+
+        fun resolveViewMode(raw: String?): CategoryViewMode {
+            if (raw.isNullOrBlank()) return CategoryViewMode.LIST
+            return CategoryViewMode.entries.firstOrNull { it.name == raw } ?: CategoryViewMode.LIST
+        }
+
+        fun resolveTrashSortOption(raw: String?): TrashSortOption {
+            if (raw.isNullOrBlank()) return TrashSortOption.TIME_TO_DELETE
+            return TrashSortOption.entries.firstOrNull { it.name == raw } ?: TrashSortOption.TIME_TO_DELETE
         }
 
         fun classifyApkInstalledStatus(packageName: String?, installedPackages: Set<String>): Boolean {

@@ -334,20 +334,6 @@ fun SettingsScreen(
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-
-                // Load Benchmark Sample Files
-                SettingsActionRow(
-                    title = "Generate Benchmark Sample Files",
-                    subtitle = "Creates formatted DOCX, PDF, LOG, TXT & MD test files",
-                    icon = Icons.Outlined.Description,
-                    iconColor = MaterialTheme.colorScheme.primary,
-                    onClick = {
-                        viewModel.seedBenchmarkSampleFiles { count ->
-                            Toast.makeText(context, "$count benchmark files generated in Recent Files", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                )
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
 

@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -64,6 +65,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenuItem
 import com.example.ui.component.ClaudeWhiteDropdownMenu
 import androidx.compose.material3.Icon
@@ -340,6 +342,8 @@ fun MediaCategoryListView(
     isMaximized: Boolean,
     onToggleMaximize: (() -> Unit)? = null,
     sortOption: FileSortOption,
+    viewMode: CategoryViewMode = CategoryViewMode.GRID,
+    onViewModeChange: ((CategoryViewMode) -> Unit)? = null,
     docFilter: String = "All",
     onDocFilterChange: (String) -> Unit = {},
     apkTab: ApkInstallTab = ApkInstallTab.NOT_INSTALLED,
@@ -391,6 +395,8 @@ fun MediaCategoryListView(
             onSelectAll = onSelectAllMatching,
             sortOption = sortOption,
             onSortChange = onSortChange,
+            isGridView = viewMode == CategoryViewMode.GRID,
+            onToggleGrid = onViewModeChange?.let { cb -> { cb(if (viewMode == CategoryViewMode.GRID) CategoryViewMode.LIST else CategoryViewMode.GRID) } },
             onRefresh = onRefresh
         )
 
@@ -488,6 +494,8 @@ fun MediaCategoryListView(
                 }
             )
             else -> {
+                val isList = viewMode == CategoryViewMode.LIST
+                if (isList) {
                 val listState = rememberLazyListState(
                     initialFirstVisibleItemIndex = initialScrollIndex,
                     initialFirstVisibleItemScrollOffset = initialScrollOffset
@@ -574,6 +582,93 @@ fun MediaCategoryListView(
                             }
                         )
                     }
+                }
+                } else {
+                val gridState = rememberLazyGridState(
+                    initialFirstVisibleItemIndex = initialScrollIndex,
+                    initialFirstVisibleItemScrollOffset = initialScrollOffset
+                )
+                LaunchedEffect(gridState) {
+                    snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+                        .distinctUntilChanged()
+                        .collectLatest { (index, offset) -> onScrollPositionChanged(index, offset) }
+                }
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = if (isMaximized) 140.dp else 112.dp),
+                    state = gridState,
+                    contentPadding = PaddingValues(vertical = 8.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    items(
+                        count = entries.itemCount,
+                        key = { idx -> entries.peek(idx)?.path ?: "entry_grid_$idx" },
+                        contentType = { "media_grid" }
+                    ) { idx ->
+                        val entry = entries[idx] ?: return@items
+                        val file = remember(entry.path) { entry.toFile() }
+                        val isSelected = selectedPaths.contains(entry.path)
+                        val subtitle = buildString {
+                            append(formatFileSize(entry.size))
+                            if (category == FileManagerCategory.AUDIO && entry.durationMs > 0L) {
+                                append(" · ")
+                                append(formatMediaDuration(entry.durationMs))
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .combinedClickable(
+                                    onClick = { if (isSelectionMode) onToggleSelect(file) else onOpenMedia(entry) },
+                                    onLongClick = {
+                                        if (!isSelected) {
+                                            runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                            onEnsurePathsSelected(listOf(file.absolutePath))
+                                        }
+                                    }
+                                )
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f)
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    MediaThumbnailOrIcon(
+                                        name = entry.name,
+                                        path = entry.path,
+                                        extension = entry.extension,
+                                        contentUri = entry.contentUri,
+                                        lastModifiedMs = entry.dateModified,
+                                        sizeDp = 56,
+                                        cornerRadius = 0.dp
+                                    )
+                                    if (isSelectionMode) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CheckCircle,
+                                            contentDescription = null,
+                                            tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(20.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                    Text(text = entry.name, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                                    if (subtitle.isNotBlank()) {
+                                        Text(text = subtitle, fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
                 }
             }
         }
@@ -1117,10 +1212,13 @@ fun TrashVaultView(
     isLoading: Boolean,
     isMaximized: Boolean,
     onToggleMaximize: (() -> Unit)? = null,
+    sortOption: TrashSortOption = TrashSortOption.TIME_TO_DELETE,
     selectedPaths: Set<String>,
     isSelectionMode: Boolean,
     onBack: () -> Unit,
+    onSortChange: (TrashSortOption) -> Unit = {},
     onClearSelection: () -> Unit,
+    onEnterSelectionMode: () -> Unit = {},
     onSelectAll: (List<File>) -> Unit,
     onEmptyTrash: () -> Unit,
     onRefresh: () -> Unit,
@@ -1148,8 +1246,12 @@ fun TrashVaultView(
             selectedCount = selectedPaths.size,
             onClearSelection = onClearSelection,
             onSelectAll = { onSelectAll(files) },
+            trashSortOption = sortOption,
+            onTrashSortChange = onSortChange,
+            onEnterSelectionMode = onEnterSelectionMode,
             onEmptyTrash = if (files.isNotEmpty()) onEmptyTrash else null,
-            onRefresh = onRefresh
+            onRefresh = onRefresh,
+            expandableSortSection = true
         )
 
         when {
@@ -1566,94 +1668,88 @@ fun PrivateSafeVaultView(
                 modifier = Modifier.weight(1f)
             )
         } else {
-            // Security Status Strip with quick 1-tap Lock
+            // Compact action row (security note kept subtle; actions remain prominent).
             val isVaultDark = MaterialTheme.colorScheme.background == ClaudeOnyx
             val vaultSageTint = if (isVaultDark) Color(0xFF56C288) else Color(0xFF2E7D5B)
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = vaultSageTint.copy(alpha = if (isVaultDark) 0.13f else 0.08f),
-                border = BorderStroke(1.dp, vaultSageTint.copy(alpha = 0.28f)),
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = if (isMaximized) 14.dp else 4.dp, vertical = 6.dp)
+                    .padding(horizontal = if (isMaximized) 14.dp else 4.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier.weight(1f)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(
-                            imageVector = Icons.Outlined.VerifiedUser,
-                            contentDescription = null,
-                            tint = vaultSageTint,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "AES-256-GCM encrypted vault",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Icon(
+                        imageVector = Icons.Outlined.VerifiedUser,
+                        contentDescription = null,
+                        tint = vaultSageTint.copy(alpha = 0.85f),
+                        modifier = Modifier.size(14.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "Encrypted vault",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Surface(
+                        onClick = onBrowseToAddSafe,
+                        shape = CircleShape,
+                        color = vaultSageTint,
+                        modifier = Modifier.testTag("fm_add_to_safe_strip_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = "Add files to Safe",
+                                tint = Color.White,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Add",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White
+                            )
+                        }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Surface(
-                            onClick = onBrowseToAddSafe,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.testTag("fm_add_to_safe_strip_button")
+                    Surface(
+                        onClick = onLockSafe,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                        modifier = Modifier.testTag("fm_lock_safe_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = "Add files to Safe",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = "Add",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = Color.White
-                                )
-                            }
-                        }
-
-                        Surface(
-                            onClick = onLockSafe,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-                            modifier = Modifier.testTag("fm_lock_safe_button")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Lock,
-                                    contentDescription = "Lock Safe",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Lock",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = "Lock Safe",
+                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f),
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Lock",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.82f)
+                            )
                         }
                     }
                 }
@@ -1668,46 +1764,42 @@ fun PrivateSafeVaultView(
                     contentAlignment = Alignment.Center
                 ) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = if (isVaultDark) 0.14f else 0.08f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)),
-                            modifier = Modifier.size(84.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(6.dp)) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.safe_3d_guardian),
-                                    contentDescription = "Private Safe guardian illustration",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(14.dp))
+                        SafeGuardianIllustration(
+                            animationsEnabled = rememberCleanAnimationsEnabled(),
+                            size = 96.dp
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
                         Text(
                             text = "Private Safe is empty",
-                            fontSize = 15.5.sp,
+                            fontFamily = androidx.compose.ui.text.font.FontFamily.Serif,
+                            fontSize = 18.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface,
                             textAlign = TextAlign.Center
                         )
                         Spacer(modifier = Modifier.height(6.dp))
                         Text(
-                            text = "Select device files to encrypt them with AES-256-GCM inside your PIN-protected Private Safe.",
+                            text = "Choose files to encrypt and keep them protected behind your PIN.",
                             fontSize = 12.5.sp,
                             lineHeight = 18.sp,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
                             textAlign = TextAlign.Center
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
+                        Spacer(modifier = Modifier.height(18.dp))
                         Button(
                             onClick = onBrowseToAddSafe,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("fm_add_to_safe_button")
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isVaultDark) Color(0xFF3FAE7A) else Color(0xFF2E7D5B),
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("fm_add_to_safe_button")
                         ) {
                             Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text("Add files to Safe")
+                            Text("Add files to Safe", fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }

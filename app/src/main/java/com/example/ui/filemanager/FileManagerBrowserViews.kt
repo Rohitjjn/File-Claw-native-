@@ -148,6 +148,9 @@ fun FileManagerSubHeader(
     onSelectAll: (() -> Unit)? = null,
     sortOption: FileSortOption? = null,
     onSortChange: ((FileSortOption) -> Unit)? = null,
+    trashSortOption: TrashSortOption? = null,
+    onTrashSortChange: ((TrashSortOption) -> Unit)? = null,
+    onEnterSelectionMode: (() -> Unit)? = null,
     isGridView: Boolean? = null,
     onToggleGrid: (() -> Unit)? = null,
     showHiddenFiles: Boolean? = null,
@@ -264,6 +267,8 @@ fun FileManagerSubHeader(
                         onToggleGrid != null ||
                         onToggleHidden != null ||
                         onSortChange != null ||
+                        onTrashSortChange != null ||
+                        onEnterSelectionMode != null ||
                         onEmptyTrash != null ||
                         onBrowseToAddSafe != null ||
                         onOpenSafeShortcut != null ||
@@ -295,6 +300,21 @@ fun FileManagerSubHeader(
                             }
                         ) {
                             val activeCharcoal = MaterialTheme.colorScheme.onSurface
+
+                            if (onEnterSelectionMode != null && !isSelectionMode) {
+                                DropdownMenuItem(
+                                    text = { Text("Select", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                                    leadingIcon = {
+                                        Icon(Icons.Outlined.SelectAll, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
+                                    },
+                                    onClick = {
+                                        headerMenuExpanded = false
+                                        sortExpanded = false
+                                        onEnterSelectionMode()
+                                    },
+                                    modifier = Modifier.testTag("fm_menu_select")
+                                )
+                            }
 
                             if (refreshFirst && onRefresh != null) {
                                 DropdownMenuItem(
@@ -542,6 +562,113 @@ fun FileManagerSubHeader(
                                     }
                                 }
                             }
+
+                            if (onTrashSortChange != null && trashSortOption != null) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                                )
+                                if (expandableSortSection) {
+                                    val trashChevronRotation by animateFloatAsState(
+                                        targetValue = if (sortExpanded) 180f else 0f,
+                                        label = "trash_sort_chevron_rotation"
+                                    )
+                                    DropdownMenuItem(
+                                        text = {
+                                            Column {
+                                                Text(
+                                                    text = "Sort by",
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = activeCharcoal
+                                                )
+                                                Text(
+                                                    text = trashSortOption.label,
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.primary
+                                                )
+                                            }
+                                        },
+                                        leadingIcon = {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Outlined.Sort,
+                                                contentDescription = null,
+                                                tint = activeCharcoal,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        },
+                                        trailingIcon = {
+                                            Icon(
+                                                imageVector = Icons.Default.ExpandMore,
+                                                contentDescription = if (sortExpanded) "Collapse sort options" else "Expand sort options",
+                                                tint = activeCharcoal.copy(alpha = 0.7f),
+                                                modifier = Modifier
+                                                    .size(20.dp)
+                                                    .rotate(trashChevronRotation)
+                                            )
+                                        },
+                                        onClick = { sortExpanded = !sortExpanded },
+                                        modifier = Modifier.testTag("fm_menu_trash_sort_by_toggle")
+                                    )
+                                    AnimatedVisibility(visible = sortExpanded) {
+                                        Column {
+                                            TrashSortOption.entries.forEach { option ->
+                                                val selected = option == trashSortOption
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = option.label,
+                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                            color = if (selected) MaterialTheme.colorScheme.primary else activeCharcoal
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        if (selected) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.Check,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                        } else {
+                                                            Spacer(modifier = Modifier.size(18.dp))
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        sortExpanded = false
+                                                        headerMenuExpanded = false
+                                                        onTrashSortChange(option)
+                                                    }
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else {
+                                    TrashSortOption.entries.forEach { option ->
+                                        val selected = option == trashSortOption
+                                        DropdownMenuItem(
+                                            text = {
+                                                Text(
+                                                    text = "Sort: ${option.label}",
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                    color = activeCharcoal
+                                                )
+                                            },
+                                            leadingIcon = {
+                                                Icon(
+                                                    imageVector = if (selected) Icons.Default.Check else Icons.AutoMirrored.Outlined.Sort,
+                                                    contentDescription = null,
+                                                    tint = activeCharcoal,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            },
+                                            onClick = {
+                                                headerMenuExpanded = false
+                                                onTrashSortChange(option)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -562,6 +689,10 @@ fun PhotoAlbumsView(
     isLoading: Boolean,
     isMaximized: Boolean,
     onToggleMaximize: (() -> Unit)? = null,
+    sortOption: FileSortOption = FileSortOption.DATE_DESC,
+    viewMode: CategoryViewMode = CategoryViewMode.GRID,
+    onSortChange: ((FileSortOption) -> Unit)? = null,
+    onViewModeChange: ((CategoryViewMode) -> Unit)? = null,
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onOpenAllPhotos: () -> Unit,
@@ -579,6 +710,10 @@ fun PhotoAlbumsView(
             onBack = onBack,
             isMaximized = isMaximized,
             onToggleMaximize = onToggleMaximize,
+            sortOption = sortOption,
+            onSortChange = onSortChange,
+            isGridView = viewMode == CategoryViewMode.GRID,
+            onToggleGrid = onViewModeChange?.let { cb -> { cb(if (viewMode == CategoryViewMode.GRID) CategoryViewMode.LIST else CategoryViewMode.GRID) } },
             onRefresh = onRefresh
         )
 
@@ -590,7 +725,7 @@ fun PhotoAlbumsView(
                 subtitle = "Grant media access or save images on your device to see them organized into albums."
             )
             else -> {
-                val columns = if (isMaximized) 3 else 2
+                val columns = if (viewMode == CategoryViewMode.LIST) 1 else if (isMaximized) 3 else 2
                 val gridState = rememberLazyGridState(
                     initialFirstVisibleItemIndex = initialScrollIndex,
                     initialFirstVisibleItemScrollOffset = initialScrollOffset
@@ -746,6 +881,10 @@ fun AlbumPhotosGridView(
     totalCount: Int = 0,
     isMaximized: Boolean,
     onToggleMaximize: (() -> Unit)? = null,
+    sortOption: FileSortOption = FileSortOption.DATE_DESC,
+    viewMode: CategoryViewMode = CategoryViewMode.GRID,
+    onSortChange: ((FileSortOption) -> Unit)? = null,
+    onViewModeChange: ((CategoryViewMode) -> Unit)? = null,
     selectedPaths: Set<String>,
     isSelectionMode: Boolean,
     onBack: () -> Unit,
@@ -781,6 +920,10 @@ fun AlbumPhotosGridView(
             selectedCount = selectedPaths.size,
             onClearSelection = onClearSelection,
             onSelectAll = onSelectAllMatching,
+            sortOption = sortOption,
+            onSortChange = onSortChange,
+            isGridView = viewMode == CategoryViewMode.GRID,
+            onToggleGrid = onViewModeChange?.let { cb -> { cb(if (viewMode == CategoryViewMode.GRID) CategoryViewMode.LIST else CategoryViewMode.GRID) } },
             onRefresh = onRefresh
         )
 
@@ -803,11 +946,12 @@ fun AlbumPhotosGridView(
                             onScrollPositionChanged(index, offset)
                         }
                 }
+                val isListMode = viewMode == CategoryViewMode.LIST
                 LazyVerticalGrid(
                     state = gridState,
-                    columns = GridCells.Fixed(3),
+                    columns = if (isListMode) GridCells.Fixed(1) else GridCells.Fixed(3),
                     contentPadding = PaddingValues(if (isMaximized) 10.dp else 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (isListMode) 8.dp else 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(4.dp),
                     modifier = Modifier
                         .weight(1f)
@@ -833,7 +977,7 @@ fun AlbumPhotosGridView(
 
                         Box(
                             modifier = Modifier
-                                .aspectRatio(1f)
+                                .aspectRatio(if (isListMode) 2.8f else 1f)
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .combinedClickable(
@@ -889,6 +1033,8 @@ fun VideosBrowserView(
     isMaximized: Boolean,
     onToggleMaximize: (() -> Unit)? = null,
     sortOption: FileSortOption,
+    viewMode: CategoryViewMode = CategoryViewMode.GRID,
+    onViewModeChange: ((CategoryViewMode) -> Unit)? = null,
     selectedPaths: Set<String>,
     isSelectionMode: Boolean,
     onBack: () -> Unit,
@@ -928,6 +1074,8 @@ fun VideosBrowserView(
             onSelectAll = onSelectAllMatching,
             sortOption = sortOption,
             onSortChange = onSortChange,
+            isGridView = viewMode == CategoryViewMode.GRID,
+            onToggleGrid = onViewModeChange?.let { cb -> { cb(if (viewMode == CategoryViewMode.GRID) CategoryViewMode.LIST else CategoryViewMode.GRID) } },
             onRefresh = onRefresh
         )
 
@@ -939,6 +1087,7 @@ fun VideosBrowserView(
                 subtitle = "Grant video permission or add video files to browse them here."
             )
             else -> {
+                if (viewMode == CategoryViewMode.LIST) {
                 val listState = rememberLazyListState(
                     initialFirstVisibleItemIndex = initialScrollIndex,
                     initialFirstVisibleItemScrollOffset = initialScrollOffset
@@ -1148,6 +1297,97 @@ fun VideosBrowserView(
                             }
                         }
                     }
+                }
+                } else {
+                val gridState = rememberLazyGridState(
+                    initialFirstVisibleItemIndex = initialScrollIndex,
+                    initialFirstVisibleItemScrollOffset = initialScrollOffset
+                )
+                LaunchedEffect(gridState) {
+                    snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+                        .distinctUntilChanged()
+                        .collectLatest { (index, offset) -> onScrollPositionChanged(index, offset) }
+                }
+                LazyVerticalGrid(
+                    columns = GridCells.Adaptive(minSize = if (isMaximized) 150.dp else 128.dp),
+                    state = gridState,
+                    contentPadding = PaddingValues(vertical = 8.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    items(
+                        count = videos.itemCount,
+                        key = { idx -> videos.peek(idx)?.path ?: "video_grid_$idx" },
+                        contentType = { "video_grid" }
+                    ) { idx ->
+                        val video = videos[idx] ?: return@items
+                        val file = remember(video.path) { video.toFile() }
+                        val isSelected = selectedPaths.contains(video.path)
+                        val thumbKey = remember(video.contentUri, video.path, video.dateModified) {
+                            "${video.contentUri ?: video.path}:${video.dateModified}"
+                        }
+                        var thumbFailed by remember(thumbKey) { mutableStateOf(false) }
+
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(1.dp, if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .combinedClickable(
+                                    onClick = { if (isSelectionMode) onToggleSelect(file) else onOpenMedia(video) },
+                                    onLongClick = {
+                                        if (!isSelected) {
+                                            runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                            onEnsurePathsSelected(listOf(file.absolutePath))
+                                        }
+                                    }
+                                )
+                        ) {
+                            Column(modifier = Modifier.fillMaxWidth()) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .aspectRatio(1f)
+                                        .background(if (!thumbFailed) Color(0xFF1F1D1B) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    if (!thumbFailed) {
+                                        val videoRequest = remember(context, thumbKey) {
+                                            val data: Any = video.contentUri?.takeIf { it.isNotBlank() }?.let(Uri::parse) ?: file
+                                            ImageRequest.Builder(context).data(data).size(360).videoFrameMillis(1_000L).crossfade(true).build()
+                                        }
+                                        AsyncImage(model = videoRequest, contentDescription = video.name, contentScale = ContentScale.Crop, onError = { thumbFailed = true }, modifier = Modifier.fillMaxSize())
+                                        Box(modifier = Modifier.size(28.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.56f)), contentAlignment = Alignment.Center) {
+                                            Icon(imageVector = Icons.Filled.PlayArrow, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                                        }
+                                    } else {
+                                        FileIcon(extension = video.extension, size = 42)
+                                    }
+                                    if (video.durationMs > 0L) {
+                                        Surface(shape = RoundedCornerShape(5.dp), color = Color.Black.copy(alpha = 0.68f), modifier = Modifier.align(Alignment.BottomEnd).padding(6.dp)) {
+                                            Text(text = formatMediaDuration(video.durationMs), fontSize = 9.5.sp, fontWeight = FontWeight.Medium, color = Color.White, modifier = Modifier.padding(horizontal = 4.dp, vertical = 1.dp))
+                                        }
+                                    }
+                                    if (isSelectionMode) {
+                                        Icon(
+                                            imageVector = Icons.Filled.CheckCircle,
+                                            contentDescription = null,
+                                            tint = if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.75f),
+                                            modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(20.dp)
+                                        )
+                                    }
+                                }
+                                Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp)) {
+                                    Text(text = video.name, fontSize = 12.5.sp, fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(text = formatFileSize(video.size), fontSize = 10.5.sp, color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f), maxLines = 1)
+                                }
+                            }
+                        }
+                    }
+                }
                 }
             }
         }

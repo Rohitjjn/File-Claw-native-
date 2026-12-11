@@ -105,7 +105,8 @@ enum class FileOperationType(val label: String) {
     COPY("Copying"),
     MOVE("Moving"),
     DELETE("Deleting"),
-    EXTRACT("Extracting")
+    EXTRACT("Extracting"),
+    COMPRESS("Compressing")
 }
 
 /**

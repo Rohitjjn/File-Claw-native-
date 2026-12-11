@@ -186,12 +186,12 @@ fun SafePinLockView(
     }
     val subtitle = when (stage) {
         PinStage.VERIFY_UNLOCK -> if (encryptedCount > 0) {
-            "$encryptedCount encrypted ${if (encryptedCount == 1) "file" else "files"} · AES-256 protected"
+            "Enter your 4-digit PIN to unlock $encryptedCount protected ${if (encryptedCount == 1) "file" else "files"}."
         } else {
-            "Enter your 4-digit PIN to open encrypted storage"
+            "Enter your 4-digit PIN to open your private vault."
         }
-        PinStage.CREATE_NEW -> "Set a 4-digit PIN to guard your AES-256 encrypted files"
-        PinStage.CONFIRM_NEW -> "Re-enter your 4-digit PIN to confirm"
+        PinStage.CREATE_NEW -> "Set a 4-digit PIN to protect your private files."
+        PinStage.CONFIRM_NEW -> "Re-enter your 4-digit PIN to confirm."
     }
 
     Box(
@@ -205,7 +205,7 @@ fun SafePinLockView(
         Surface(
             shape = RoundedCornerShape(if (isMaximized) 24.dp else 20.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.28f)),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
             shadowElevation = 2.dp,
             modifier = Modifier.widthIn(max = 380.dp)
         ) {
@@ -215,28 +215,12 @@ fun SafePinLockView(
                     .padding(horizontal = if (isMaximized) 24.dp else 14.dp, vertical = if (isMaximized) 24.dp else 16.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                // Offline 3D Guardian Emblem with warm editorial border
-                Box(
-                    modifier = Modifier
-                        .size(if (isMaximized) 76.dp else 60.dp)
-                        .clip(RoundedCornerShape(if (isMaximized) 22.dp else 18.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
-                        .border(
-                            1.dp,
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
-                            RoundedCornerShape(if (isMaximized) 22.dp else 18.dp)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.safe_3d_guardian),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(if (isMaximized) 22.dp else 18.dp))
-                    )
-                }
+                // Offline 3D Guardian (animated sprite when motion allowed)
+                SafeGuardianIllustration(
+                    animationsEnabled = rememberCleanAnimationsEnabled(),
+                    size = if (isMaximized) 84.dp else 68.dp,
+                    modifier = Modifier.testTag("fm_safe_guardian")
+                )
 
                 Spacer(modifier = Modifier.height(12.dp))
 
@@ -272,7 +256,7 @@ fun SafePinLockView(
                         val dotColor by animateColorAsState(
                             targetValue = when {
                                 errorMessage != null -> errorColor
-                                filled -> MaterialTheme.colorScheme.primary
+                                filled -> if (isDark) Color(0xFF7FB2E8) else Color(0xFF2F6FB8)
                                 else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
                             },
                             animationSpec = spring(stiffness = Spring.StiffnessMedium),
@@ -345,30 +329,27 @@ fun SafePinLockView(
                     }
                 }
 
-                Spacer(modifier = Modifier.height(12.dp))
+                Spacer(modifier = Modifier.height(18.dp))
 
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                // Subtle footer security note (not a header badge).
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(top = 2.dp)
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.VerifiedUser,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(5.dp))
-                        Text(
-                            text = "AES-256-GCM File Encryption",
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
+                    Icon(
+                        imageVector = Icons.Outlined.VerifiedUser,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                        modifier = Modifier.size(12.dp)
+                    )
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(
+                        text = "AES-256-GCM file encryption",
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.42f),
+                        letterSpacing = 0.2.sp
+                    )
                 }
             }
         }
@@ -550,27 +531,11 @@ fun SafePinAuthDialog(
                     .padding(horizontal = 20.dp, vertical = 20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(56.dp)
-                        .clip(RoundedCornerShape(16.dp))
-                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f))
-                        .border(
-                            1.dp,
-                            MaterialTheme.colorScheme.primary.copy(alpha = 0.28f),
-                            RoundedCornerShape(16.dp)
-                        ),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Image(
-                        painter = painterResource(id = R.drawable.safe_3d_guardian),
-                        contentDescription = null,
-                        contentScale = ContentScale.Crop,
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .clip(RoundedCornerShape(16.dp))
-                    )
-                }
+                SafeGuardianIllustration(
+                    animationsEnabled = rememberCleanAnimationsEnabled(),
+                    size = 64.dp,
+                    modifier = Modifier.testTag("fm_safe_auth_guardian")
+                )
 
                 Spacer(modifier = Modifier.height(10.dp))
 
@@ -606,7 +571,7 @@ fun SafePinAuthDialog(
                                 .background(
                                     when {
                                         errorMessage != null -> errorColor
-                                        active -> MaterialTheme.colorScheme.primary
+                                        active -> if (isDark) Color(0xFF7FB2E8) else Color(0xFF2F6FB8)
                                         else -> MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
                                     }
                                 )
@@ -724,7 +689,7 @@ fun ChangeSafePinDialog(
                                 .size(14.dp)
                                 .clip(CircleShape)
                                 .background(
-                                    if (active) MaterialTheme.colorScheme.primary
+                                    if (active) (if (isDark) Color(0xFF7FB2E8) else Color(0xFF2F6FB8))
                                     else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
                                 )
                         )
