@@ -29,7 +29,6 @@ import com.example.core.text.OdfTextExtractor
 import com.example.core.text.RtfExtractor
 import com.example.services.FileManager
 import com.example.utils.DocxPreviewDiagnostics
-import com.example.utils.SampleFilesGenerator
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -204,6 +203,43 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .remove(KEY_FILE_MANAGER_VIEWER_OPEN)
             .remove(KEY_FILE_MANAGER_VIEWER_PATH)
             .apply()
+    }
+
+    private val _pendingReopenArchiveModal = MutableStateFlow(false)
+    val pendingReopenArchiveModal: StateFlow<Boolean> = _pendingReopenArchiveModal.asStateFlow()
+
+    fun requestFileManagerArchiveModal() {
+        closeFileManagerViewer()
+        setHomeDrawerTab(1)
+        setFileManagerMaximized(true)
+        fileManagerSession.repository.operationRepository.resumeActiveArchiveJobIfNeeded()
+        _pendingReopenArchiveModal.value = true
+    }
+
+    fun consumePendingReopenArchiveModal() {
+        _pendingReopenArchiveModal.value = false
+    }
+
+    fun openFileManagerFolderFromNotification(folderPath: String) {
+        val dir = File(folderPath)
+        if (!dir.exists() || !dir.isDirectory) return
+        closeFileManagerViewer()
+        setHomeDrawerTab(1)
+        setFileManagerMaximized(true)
+        val top = _fileManagerRouteStack.value.lastOrNull()
+        if (top !is com.example.ui.filemanager.FileManagerRoute.FolderBrowser || top.path != dir.absolutePath) {
+            val targetRoute = com.example.ui.filemanager.FileManagerRoute.FolderBrowser(
+                path = dir.absolutePath,
+                title = dir.name.ifBlank { "Folder" }
+            )
+            updateFileManagerRouteStack(
+                listOf(
+                    com.example.ui.filemanager.FileManagerRoute.Dashboard,
+                    targetRoute
+                )
+            )
+        }
+        fileManagerSession.refreshTick++
     }
 
     fun restoreFileManagerViewerIfNeeded() {
@@ -462,18 +498,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun updateSearchQuery(query: String) {
         _searchQuery.value = query
-    }
-
-    fun seedBenchmarkSampleFiles(onComplete: ((Int) -> Unit)? = null) {
-        viewModelScope.launch(Dispatchers.IO) {
-            val entities = SampleFilesGenerator.generateAllSamples(getApplication())
-            for (entity in entities) {
-                repository.insertRecentFile(entity)
-            }
-            withContext(Dispatchers.Main) {
-                onComplete?.invoke(entities.size)
-            }
-        }
     }
 
     private val _isInitialized = MutableStateFlow(false)

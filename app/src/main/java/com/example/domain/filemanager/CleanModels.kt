@@ -275,10 +275,14 @@ object CleanScanRules {
         if (WHATSAPP_DB_OR_BACKUP_REGEX.containsMatchIn(norm)) {
             return true
         }
+        if (com.example.core.security.PathGuard.isVolumeRootPath(norm)) {
+            return true
+        }
 
         val segments = norm.split('/')
         for (seg in segments) {
             if (seg.isEmpty()) continue
+            if (com.example.core.security.PathGuard.isSystemJunkFolderName(seg)) return true
             if (seg.equals(".nomedia", ignoreCase = true)) return true
             if (seg.startsWith(".")) {
                 if (allowThumbnailsDir && seg.equals(".thumbnails", ignoreCase = true)) {
@@ -327,7 +331,11 @@ object CleanScanRules {
         }
 
         if (isDirectory) {
-            if (isEmptyDirectory && !inThumbs && !isSystemStandardTopFolder(path, fileName)) {
+            if (isEmptyDirectory &&
+                !inThumbs &&
+                !isSystemStandardTopFolder(path, fileName) &&
+                !com.example.core.security.PathGuard.isProtectedFolder(File(path))
+            ) {
                 return JunkGroupType.EMPTY_FOLDERS
             }
             return null
@@ -354,13 +362,16 @@ object CleanScanRules {
     }
 
     private fun isSystemStandardTopFolder(path: String, folderName: String): Boolean {
-        val parentName = path.replace('\\', '/').trimEnd('/').substringBeforeLast('/', "")
-            .substringAfterLast('/', "")
+        if (com.example.core.security.PathGuard.isSystemJunkFolderName(folderName)) return true
+        val parentPath = path.replace('\\', '/').trimEnd('/').substringBeforeLast('/', "")
+        val parentName = parentPath.substringAfterLast('/', "")
         val topStandard = setOf(
             "dcim", "pictures", "movies", "music", "downloads", "download",
-            "documents", "alarms", "notifications", "ringtones", "podcasts", "audiobooks", "android"
+            "documents", "alarms", "notifications", "ringtones", "podcasts",
+            "audiobooks", "recordings", "android"
         )
-        val isVolumeDirectChild = parentName.isBlank() ||
+        val isVolumeDirectChild = com.example.core.security.PathGuard.isVolumeRootPath(parentPath) ||
+            parentName.isBlank() ||
             parentName == "0" ||
             parentName.matches(Regex("[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}"))
         return isVolumeDirectChild && folderName.lowercase(Locale.US) in topStandard

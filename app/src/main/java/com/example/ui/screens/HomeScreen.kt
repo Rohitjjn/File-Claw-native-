@@ -185,6 +185,7 @@ fun HomeScreen(
     val sharedFileManagerWorkspace = remember(viewModel) {
         movableContentOf<Boolean, Boolean, Modifier> { maximizedSlot, visibleSlot, slotModifier ->
             val currentRouteStack by viewModel.fileManagerRouteStack.collectAsState()
+            val pendingReopenArchiveModal by viewModel.pendingReopenArchiveModal.collectAsState()
             com.example.ui.filemanager.FileManagerWorkspace(
                 routeStack = currentRouteStack,
                 onRouteStackChange = { viewModel.updateFileManagerRouteStack(it) },
@@ -200,6 +201,8 @@ fun HomeScreen(
                 onOpenFileEntity = { entity -> viewModel.openFileInFileManager(entity) },
                 isWorkspaceVisible = visibleSlot,
                 session = viewModel.fileManagerSession,
+                reopenArchiveModalRequest = pendingReopenArchiveModal,
+                onConsumeReopenArchiveModal = { viewModel.consumePendingReopenArchiveModal() },
                 modifier = slotModifier
             )
         }

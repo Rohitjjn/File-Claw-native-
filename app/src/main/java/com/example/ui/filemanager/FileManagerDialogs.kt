@@ -31,6 +31,9 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -43,23 +46,31 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.Android
+import androidx.compose.material.icons.outlined.Apps
 import androidx.compose.material.icons.outlined.Archive
+import androidx.compose.material.icons.outlined.AudioFile
 import androidx.compose.material.icons.outlined.CheckBoxOutlineBlank
 import androidx.compose.material.icons.outlined.ContentCopy
 import androidx.compose.material.icons.outlined.CreateNewFolder
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.DriveFileRenameOutline
 import androidx.compose.material.icons.outlined.Edit
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.FolderZip
+import androidx.compose.material.icons.outlined.Image
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.RestoreFromTrash
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.VideoFile
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DatePickerDialog
+import androidx.compose.material3.DateRangePicker
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -68,14 +79,18 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TooltipBox
 import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberDateRangePickerState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -95,6 +110,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -106,16 +122,20 @@ import androidx.core.content.FileProvider
 import com.example.R
 import com.example.core.filemanager.FileManagerRepository
 import com.example.data.RecentFileEntity
+import com.example.data.filemanager.StorageVolumeInfo
 import com.example.domain.filemanager.ConflictPolicy
 import com.example.domain.filemanager.FileOperationProgress
+import com.example.domain.filemanager.FileOperationType
 import com.example.ui.component.MediaThumbnailOrIcon
 import com.example.ui.component.formatFileSize
 import com.example.ui.theme.ClaudeDarkBorder
 import com.example.ui.theme.ClaudeDarkSurface
 import com.example.ui.theme.ClaudeDarkText
 import com.example.ui.theme.ClaudeOnyx
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
+import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -250,6 +270,15 @@ fun FileManagerBatchActionBar(
 ) {
     val selectedCount = selectedFiles.size
     val canShare = selectedFiles.any { it.isFile }
+    val hasProtectedFolder = remember(selectedFiles) {
+        selectedFiles.any { com.example.core.security.PathGuard.isProtectedFolder(it) }
+    }
+    val hasRestrictedAndroid = remember(selectedFiles) {
+        selectedFiles.any { com.example.core.security.PathGuard.isRestrictedAndroidSubtree(it) ||
+            com.example.core.security.PathGuard.isVolumeRootPath(it.absolutePath) ||
+            com.example.core.security.PathGuard.isSystemJunkFolderName(it.name)
+        }
+    }
     val menuPolicy = remember(selectedFiles) { computeSelectionMoreMenuPolicy(selectedFiles) }
     var moreExpanded by remember { mutableStateOf(false) }
 
@@ -328,20 +357,24 @@ fun FileManagerBatchActionBar(
                         testTag = "fm_batch_tag",
                         onClick = onTag
                     )
+                    val canMove = !hasProtectedFolder
                     BatchActionButton(
                         icon = Icons.AutoMirrored.Outlined.DriveFileMove,
                         label = "Move",
-                        tooltipText = "Move selection to another folder",
-                        tint = activeTint,
+                        tooltipText = if (canMove) "Move selection to another folder" else "Protected system folder can't be moved",
+                        tint = if (canMove) activeTint else mutedTint,
                         testTag = "fm_batch_move",
+                        enabled = canMove,
                         onClick = onMove
                     )
+                    val canDelete = !hasProtectedFolder
                     BatchActionButton(
                         icon = Icons.Outlined.DeleteOutline,
                         label = "Delete",
-                        tooltipText = "Move selection to Trash or delete",
-                        tint = activeTint,
+                        tooltipText = if (canDelete) "Move selection to Trash or delete" else "Protected system folder can't be deleted",
+                        tint = if (canDelete) activeTint else mutedTint,
                         testTag = "fm_batch_delete",
+                        enabled = canDelete,
                         onClick = onDelete
                     )
                     Box {
@@ -359,13 +392,21 @@ fun FileManagerBatchActionBar(
                         ) {
                             val menuTint = MaterialTheme.colorScheme.onSurface
                             if (menuPolicy.showCopy) {
+                                val canCopy = !hasRestrictedAndroid
                                 DropdownMenuItem(
-                                    text = { Text("Copy", color = menuTint, fontWeight = FontWeight.Medium) },
+                                    text = {
+                                        Text(
+                                            text = if (canCopy) "Copy" else "Copy (protected)",
+                                            color = if (canCopy) menuTint else menuTint.copy(alpha = 0.4f),
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    },
+                                    enabled = canCopy,
                                     leadingIcon = {
                                         Icon(
                                             Icons.Outlined.ContentCopy,
                                             contentDescription = null,
-                                            tint = menuTint,
+                                            tint = if (canCopy) menuTint else menuTint.copy(alpha = 0.4f),
                                             modifier = Modifier.size(20.dp)
                                         )
                                     },
@@ -376,13 +417,21 @@ fun FileManagerBatchActionBar(
                                 )
                             }
                             if (menuPolicy.showRename) {
+                                val canRename = !hasProtectedFolder
                                 DropdownMenuItem(
-                                    text = { Text("Rename", color = menuTint, fontWeight = FontWeight.Medium) },
+                                    text = {
+                                        Text(
+                                            text = if (canRename) "Rename" else "Rename (protected)",
+                                            color = if (canRename) menuTint else menuTint.copy(alpha = 0.4f),
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    },
+                                    enabled = canRename,
                                     leadingIcon = {
                                         Icon(
                                             Icons.Outlined.DriveFileRenameOutline,
                                             contentDescription = null,
-                                            tint = menuTint,
+                                            tint = if (canRename) menuTint else menuTint.copy(alpha = 0.4f),
                                             modifier = Modifier.size(20.dp)
                                         )
                                     },
@@ -427,13 +476,21 @@ fun FileManagerBatchActionBar(
                                 )
                             }
                             if (menuPolicy.showCompress) {
+                                val canCompress = !hasProtectedFolder
                                 DropdownMenuItem(
-                                    text = { Text("Compress", color = menuTint, fontWeight = FontWeight.Medium) },
+                                    text = {
+                                        Text(
+                                            text = if (canCompress) "Compress" else "Compress (protected)",
+                                            color = if (canCompress) menuTint else menuTint.copy(alpha = 0.4f),
+                                            fontWeight = FontWeight.Medium
+                                        )
+                                    },
+                                    enabled = canCompress,
                                     leadingIcon = {
                                         Icon(
                                             Icons.Outlined.Archive,
                                             contentDescription = null,
-                                            tint = menuTint,
+                                            tint = if (canCompress) menuTint else menuTint.copy(alpha = 0.4f),
                                             modifier = Modifier.size(20.dp)
                                         )
                                     },
@@ -1161,7 +1218,8 @@ fun FolderDestinationPickerDialog(
     action: PendingFolderAction,
     repository: FileManagerRepository,
     onDismiss: () -> Unit,
-    onSelectDestination: (File) -> Unit
+    onSelectDestination: (File) -> Unit,
+    confirmLabelOverride: String? = null
 ) {
     val root = remember { repository.rootStorageDir }
     val removableRoots = remember(repository) {
@@ -1183,7 +1241,6 @@ fun FolderDestinationPickerDialog(
         (listOf("Internal Storage" to root) + removableRoots).distinctBy { it.second.absolutePath }
     }
 
-    val showContextFiles = action is PendingFolderAction.Extract
     var currentDir by remember { mutableStateOf(root) }
     var entries by remember { mutableStateOf<List<File>>(emptyList()) }
     var refreshTick by remember { mutableIntStateOf(0) }
@@ -1198,12 +1255,11 @@ fun FolderDestinationPickerDialog(
         } ?: ("Internal Storage" to root)
     }
 
-    LaunchedEffect(currentDir.absolutePath, refreshTick, showContextFiles) {
-        val listed = repository.listDirectory(currentDir, FileSortOption.NAME_ASC)
-        entries = if (showContextFiles) listed else listed.filter { it.isDirectory }
+    LaunchedEffect(currentDir.absolutePath, refreshTick) {
+        entries = repository.listDirectory(currentDir, FileSortOption.NAME_ASC)
     }
 
-    val verb = when (action) {
+    val verb = confirmLabelOverride ?: when (action) {
         is PendingFolderAction.Copy -> "Copy here"
         is PendingFolderAction.Move -> "Move here"
         is PendingFolderAction.Compress -> "Compress here"
@@ -1306,10 +1362,8 @@ fun FolderDestinationPickerDialog(
                         Text(
                             text = if (!repository.hasFullFileAccess()) {
                                 "Grant All Files Access to browse subfolders"
-                            } else if (showContextFiles) {
-                                "No items here"
                             } else {
-                                "No subfolders here"
+                                "No items here"
                             },
                             fontSize = 13.sp,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
@@ -1681,146 +1735,555 @@ fun ArchiveRatioWarningDialog(
     )
 }
 
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
 fun SearchFilterSheetDialog(
-    initialTypeFilter: SearchTypeFilter,
-    initialSortOption: SearchSortOption,
+    initialFilters: SearchFilters,
+    query: String,
+    repository: FileManagerRepository,
+    volumes: List<StorageVolumeInfo>,
     onDismiss: () -> Unit,
     onReset: () -> Unit,
-    onApply: (SearchTypeFilter, SearchSortOption) -> Unit
+    onApply: (SearchFilters) -> Unit
 ) {
-    var pendingType by remember(initialTypeFilter) { mutableStateOf(initialTypeFilter) }
-    var pendingSort by remember(initialSortOption) { mutableStateOf(initialSortOption) }
+    var pendingFilters by remember(initialFilters) { mutableStateOf(initialFilters) }
+    var liveMatchCount by remember { mutableStateOf<Int?>(null) }
+    var isCountingMatches by remember { mutableStateOf(false) }
+    var showCustomDateDialog by remember { mutableStateOf(false) }
+    var showCustomSizeDialog by remember { mutableStateOf(false) }
+    var showFolderChooserDialog by remember { mutableStateOf(false) }
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(
-            shape = RoundedCornerShape(22.dp),
-            color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+    LaunchedEffect(pendingFilters, query) {
+        val hasCriteria = query.trim().isNotEmpty() || pendingFilters.hasSearchCriteria
+        if (!hasCriteria) {
+            liveMatchCount = null
+            isCountingMatches = false
+            return@LaunchedEffect
+        }
+        isCountingMatches = true
+        delay(150L)
+        liveMatchCount = runCatching {
+            repository.countMatchingSearchFiles(query, pendingFilters)
+        }.getOrNull()
+        isCountingMatches = false
+    }
+
+    val typeIcon: (SearchTypeFilter) -> ImageVector = { filter ->
+        when (filter) {
+            SearchTypeFilter.ALL -> Icons.Outlined.Apps
+            SearchTypeFilter.IMAGES -> Icons.Outlined.Image
+            SearchTypeFilter.VIDEOS -> Icons.Outlined.VideoFile
+            SearchTypeFilter.AUDIO -> Icons.Outlined.AudioFile
+            SearchTypeFilter.DOCUMENTS -> Icons.Outlined.Description
+            SearchTypeFilter.APKS -> Icons.Outlined.Android
+            SearchTypeFilter.ARCHIVES -> Icons.Outlined.FolderZip
+            SearchTypeFilter.FOLDERS -> Icons.Filled.Folder
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = MaterialTheme.colorScheme.surface,
+        modifier = Modifier.testTag("fm_search_filter_sheet")
+    ) {
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
-                .testTag("fm_search_filter_sheet")
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp)
+                .padding(bottom = 18.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(18.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "Filter & Sort Search",
-                    fontSize = 17.sp,
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colorScheme.onSurface
                 )
+                TextButton(
+                    onClick = {
+                        pendingFilters = SearchFilters()
+                        onReset()
+                    },
+                    modifier = Modifier.testTag("fm_filter_sheet_reset")
+                ) {
+                    Text("Reset")
+                }
+            }
 
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "File type",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f)
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        SearchTypeFilter.entries.forEach { filter ->
-                            val selected = pendingType == filter
-                            Surface(
-                                onClick = { pendingType = filter },
-                                shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-                                ),
-                                modifier = Modifier.testTag("fm_filter_sheet_type_${filter.name}")
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 430.dp)
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                // File Type
+                FilterSectionHeader("File type")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    SearchTypeFilter.entries.forEach { filter ->
+                        val selected = pendingFilters.type == filter
+                        Surface(
+                            onClick = { pendingFilters = pendingFilters.copy(type = filter) },
+                            shape = CircleShape,
+                            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                            ),
+                            modifier = Modifier.testTag("fm_filter_sheet_type_${filter.name}")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
                             ) {
+                                Icon(
+                                    imageVector = typeIcon(filter),
+                                    contentDescription = null,
+                                    tint = if (selected) Color.White else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(14.dp)
+                                )
                                 Text(
                                     text = filter.label,
                                     fontSize = 12.sp,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                    color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         }
                     }
                 }
 
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.4f))
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
 
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        text = "Sort results by",
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f)
-                    )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(7.dp),
-                        verticalArrangement = Arrangement.spacedBy(7.dp)
-                    ) {
-                        SearchSortOption.entries.forEach { sort ->
-                            val selected = pendingSort == sort
-                            Surface(
-                                onClick = { pendingSort = sort },
-                                shape = RoundedCornerShape(10.dp),
-                                color = if (selected) {
-                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                // Date Range
+                FilterSectionHeader("Date modified")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    SearchDateRange.entries.forEach { range ->
+                        val selected = pendingFilters.dateRange == range
+                        val label = if (range == SearchDateRange.CUSTOM && selected &&
+                            pendingFilters.customDateFromMs != null
+                        ) {
+                            val fmt = SimpleDateFormat("MMM d", java.util.Locale.getDefault())
+                            val fromTxt = fmt.format(java.util.Date(pendingFilters.customDateFromMs!!))
+                            val toTxt = pendingFilters.customDateToMs?.let { fmt.format(java.util.Date(it)) }
+                            if (toTxt != null) "$fromTxt – $toTxt" else "From $fromTxt"
+                        } else {
+                            range.label
+                        }
+                        FilterChipPill(
+                            label = label,
+                            selected = selected,
+                            testTag = "fm_filter_sheet_date_${range.name}",
+                            onClick = {
+                                if (range == SearchDateRange.CUSTOM) {
+                                    showCustomDateDialog = true
                                 } else {
-                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
-                                },
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
-                                ),
-                                modifier = Modifier.testTag("fm_filter_sheet_sort_${sort.name}")
-                            ) {
-                                Text(
-                                    text = sort.label,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
-                                    color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
-                                    modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
-                                )
+                                    pendingFilters = pendingFilters.copy(
+                                        dateRange = range,
+                                        customDateFromMs = null,
+                                        customDateToMs = null
+                                    )
+                                }
                             }
-                        }
+                        )
                     }
                 }
 
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+                // Size Range
+                FilterSectionHeader("File size")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    SearchSizeRange.entries.forEach { range ->
+                        val selected = pendingFilters.sizeRange == range
+                        val label = if (range == SearchSizeRange.CUSTOM && selected &&
+                            (pendingFilters.customMinSizeBytes != null || pendingFilters.customMaxSizeBytes != null)
+                        ) {
+                            val minMb = pendingFilters.customMinSizeBytes?.let { "${it / (1024L * 1024L)} MB" } ?: "0"
+                            val maxMb = pendingFilters.customMaxSizeBytes?.let { "${it / (1024L * 1024L)} MB" } ?: "∞"
+                            "$minMb – $maxMb"
+                        } else {
+                            range.label
+                        }
+                        FilterChipPill(
+                            label = label,
+                            selected = selected,
+                            testTag = "fm_filter_sheet_size_${range.name}",
+                            onClick = {
+                                if (range == SearchSizeRange.CUSTOM) {
+                                    showCustomSizeDialog = true
+                                } else {
+                                    pendingFilters = pendingFilters.copy(
+                                        sizeRange = range,
+                                        customMinSizeBytes = null,
+                                        customMaxSizeBytes = null
+                                    )
+                                }
+                            }
+                        )
+                    }
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+                // Location Scope
+                FilterSectionHeader("Location")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    FilterChipPill(
+                        label = "Everywhere",
+                        selected = pendingFilters.locationScope == SearchLocationScope.EVERYWHERE,
+                        testTag = "fm_filter_sheet_loc_everywhere",
+                        onClick = {
+                            pendingFilters = pendingFilters.copy(
+                                locationScope = SearchLocationScope.EVERYWHERE,
+                                locationPath = null,
+                                locationLabel = "Everywhere"
+                            )
+                        }
+                    )
+                    FilterChipPill(
+                        label = "Internal storage",
+                        selected = pendingFilters.locationScope == SearchLocationScope.INTERNAL_STORAGE,
+                        testTag = "fm_filter_sheet_loc_internal",
+                        onClick = {
+                            pendingFilters = pendingFilters.copy(
+                                locationScope = SearchLocationScope.INTERNAL_STORAGE,
+                                locationPath = repository.rootStorageDir.absolutePath,
+                                locationLabel = "Internal storage"
+                            )
+                        }
+                    )
+                    volumes.forEach { vol ->
+                        val selected = pendingFilters.locationScope == SearchLocationScope.VOLUME &&
+                            pendingFilters.locationPath == vol.rootPath
+                        FilterChipPill(
+                            label = vol.label,
+                            selected = selected,
+                            testTag = "fm_filter_sheet_loc_vol_${vol.id}",
+                            onClick = {
+                                pendingFilters = pendingFilters.copy(
+                                    locationScope = SearchLocationScope.VOLUME,
+                                    locationPath = vol.rootPath,
+                                    locationLabel = vol.label
+                                )
+                            }
+                        )
+                    }
+                    FilterChipPill(
+                        label = "Downloads",
+                        selected = pendingFilters.locationScope == SearchLocationScope.DOWNLOADS,
+                        testTag = "fm_filter_sheet_loc_downloads",
+                        onClick = {
+                            pendingFilters = pendingFilters.copy(
+                                locationScope = SearchLocationScope.DOWNLOADS,
+                                locationPath = repository.resolveDownloadsDir().absolutePath,
+                                locationLabel = "Downloads"
+                            )
+                        }
+                    )
+                    FilterChipPill(
+                        label = "WhatsApp",
+                        selected = pendingFilters.locationScope == SearchLocationScope.WHATSAPP,
+                        testTag = "fm_filter_sheet_loc_whatsapp",
+                        onClick = {
+                            pendingFilters = pendingFilters.copy(
+                                locationScope = SearchLocationScope.WHATSAPP,
+                                locationPath = repository.resolveWhatsAppDir().absolutePath,
+                                locationLabel = "WhatsApp"
+                            )
+                        }
+                    )
+                    val customSelected = pendingFilters.locationScope == SearchLocationScope.CUSTOM_FOLDER
+                    FilterChipPill(
+                        label = if (customSelected) pendingFilters.locationLabel else "Choose folder…",
+                        selected = customSelected,
+                        testTag = "fm_filter_sheet_loc_custom",
+                        onClick = { showFolderChooserDialog = true }
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+                // Hidden files toggle
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable {
+                            pendingFilters = pendingFilters.copy(includeHidden = !pendingFilters.includeHidden)
+                        }
+                        .padding(vertical = 2.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(
-                        onClick = {
-                            pendingType = SearchTypeFilter.ALL
-                            pendingSort = SearchSortOption.RELEVANCE
-                            onReset()
-                        },
-                        modifier = Modifier.testTag("fm_filter_sheet_reset")
-                    ) {
-                        Text("Reset")
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Show hidden files",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Include dot-prefixed files & folders",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        )
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        TextButton(onClick = onDismiss) {
-                            Text("Cancel")
-                        }
-                        Button(
-                            onClick = { onApply(pendingType, pendingSort) },
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("fm_filter_sheet_apply")
+                    Switch(
+                        checked = pendingFilters.includeHidden,
+                        onCheckedChange = {
+                            pendingFilters = pendingFilters.copy(includeHidden = it)
+                        },
+                        modifier = Modifier.testTag("fm_filter_sheet_hidden_switch")
+                    )
+                }
+
+                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
+
+                // Sort
+                FilterSectionHeader("Sort results by")
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                ) {
+                    SearchSortOption.entries.forEach { sort ->
+                        val selected = pendingFilters.sort == sort
+                        Surface(
+                            onClick = { pendingFilters = pendingFilters.copy(sort = sort) },
+                            shape = RoundedCornerShape(10.dp),
+                            color = if (selected) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            } else {
+                                MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                            },
+                            border = BorderStroke(
+                                1.dp,
+                                if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                            ),
+                            modifier = Modifier.testTag("fm_filter_sheet_sort_${sort.name}")
                         ) {
-                            Text("Apply")
+                            Text(
+                                text = sort.label,
+                                fontSize = 12.sp,
+                                fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+                            )
                         }
                     }
                 }
             }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.weight(0.38f)
+                ) {
+                    Text("Cancel")
+                }
+                Button(
+                    onClick = { onApply(pendingFilters) },
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .weight(0.62f)
+                        .testTag("fm_filter_sheet_apply")
+                ) {
+                    val countText = when {
+                        isCountingMatches -> "Updating count…"
+                        liveMatchCount != null -> {
+                            val formatted = NumberFormat.getIntegerInstance().format(liveMatchCount)
+                            if (liveMatchCount == 1) "Show 1 result" else "Show $formatted results"
+                        }
+                        else -> "Apply filters"
+                    }
+                    Text(countText, fontWeight = FontWeight.SemiBold)
+                }
+            }
         }
+    }
+
+    if (showCustomDateDialog) {
+        val dateRangePickerState = rememberDateRangePickerState(
+            initialSelectedStartDateMillis = pendingFilters.customDateFromMs,
+            initialSelectedEndDateMillis = pendingFilters.customDateToMs
+        )
+        DatePickerDialog(
+            onDismissRequest = { showCustomDateDialog = false },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val start = dateRangePickerState.selectedStartDateMillis
+                        val end = dateRangePickerState.selectedEndDateMillis ?: start
+                        if (start != null) {
+                            pendingFilters = pendingFilters.copy(
+                                dateRange = SearchDateRange.CUSTOM,
+                                customDateFromMs = start,
+                                customDateToMs = end
+                            )
+                        }
+                        showCustomDateDialog = false
+                    },
+                    enabled = dateRangePickerState.selectedStartDateMillis != null
+                ) {
+                    Text("Apply")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomDateDialog = false }) { Text("Cancel") }
+            }
+        ) {
+            DateRangePicker(
+                state = dateRangePickerState,
+                modifier = Modifier.heightIn(max = 420.dp)
+            )
+        }
+    }
+
+    if (showCustomSizeDialog) {
+        var minMbText by remember {
+            mutableStateOf(
+                pendingFilters.customMinSizeBytes?.let { (it / (1024L * 1024L)).toString() }.orEmpty()
+            )
+        }
+        var maxMbText by remember {
+            mutableStateOf(
+                pendingFilters.customMaxSizeBytes?.let { (it / (1024L * 1024L)).toString() }.orEmpty()
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { showCustomSizeDialog = false },
+            title = { Text("Custom size range (MB)", fontWeight = FontWeight.SemiBold) },
+            text = {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = minMbText,
+                        onValueChange = { s -> minMbText = s.filter { it.isDigit() } },
+                        label = { Text("Min MB") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = maxMbText,
+                        onValueChange = { s -> maxMbText = s.filter { it.isDigit() } },
+                        label = { Text("Max MB") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val minBytes = minMbText.toLongOrNull()?.let { it * 1024L * 1024L }
+                        val maxBytes = maxMbText.toLongOrNull()?.let { it * 1024L * 1024L }
+                        if (minBytes != null || maxBytes != null) {
+                            val normalizedMax = if (minBytes != null && maxBytes != null && maxBytes < minBytes) {
+                                minBytes
+                            } else {
+                                maxBytes
+                            }
+                            pendingFilters = pendingFilters.copy(
+                                sizeRange = SearchSizeRange.CUSTOM,
+                                customMinSizeBytes = minBytes,
+                                customMaxSizeBytes = normalizedMax
+                            )
+                        }
+                        showCustomSizeDialog = false
+                    },
+                    enabled = minMbText.isNotBlank() || maxMbText.isNotBlank()
+                ) {
+                    Text("Apply")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showCustomSizeDialog = false }) { Text("Cancel") }
+            }
+        )
+    }
+
+    if (showFolderChooserDialog) {
+        FolderDestinationPickerDialog(
+            action = PendingFolderAction.Copy(emptyList()),
+            repository = repository,
+            onDismiss = { showFolderChooserDialog = false },
+            onSelectDestination = { chosenDir ->
+                showFolderChooserDialog = false
+                pendingFilters = pendingFilters.copy(
+                    locationScope = SearchLocationScope.CUSTOM_FOLDER,
+                    locationPath = chosenDir.absolutePath,
+                    locationLabel = chosenDir.name.ifBlank { "Folder" }
+                )
+            },
+            confirmLabelOverride = "Select folder"
+        )
+    }
+}
+
+@Composable
+private fun FilterSectionHeader(title: String) {
+    Text(
+        text = title,
+        fontSize = 12.sp,
+        fontWeight = FontWeight.SemiBold,
+        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f)
+    )
+}
+
+@Composable
+private fun FilterChipPill(
+    label: String,
+    selected: Boolean,
+    testTag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = CircleShape,
+        color = if (selected) {
+            MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+        } else {
+            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+        },
+        border = BorderStroke(
+            1.dp,
+            if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+        ),
+        modifier = Modifier.testTag(testTag)
+    ) {
+        Text(
+            text = label,
+            fontSize = 12.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface,
+            modifier = Modifier.padding(horizontal = 11.dp, vertical = 6.dp)
+        )
     }
 }
 
@@ -1834,6 +2297,7 @@ fun ArchiveExtractionProgressDialog(
     val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
     val cancelTint = if (isDark) Color(0xFFEF9A9A) else Color(0xFFC62828)
     val pct = progress.progressPercent.coerceIn(0, 100)
+    val isCompress = progress.operationType == FileOperationType.COMPRESS
 
     Dialog(
         onDismissRequest = {},
@@ -1866,18 +2330,18 @@ fun ArchiveExtractionProgressDialog(
                         color = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.16f else 0.10f),
                         modifier = Modifier.size(46.dp)
                     ) {
-                        Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(4.dp)) {
-                            Image(
-                                painter = painterResource(id = R.drawable.clean_3d_scanning),
-                                contentDescription = null,
-                                contentScale = ContentScale.Fit,
-                                modifier = Modifier.fillMaxWidth()
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.FolderZip,
+                                contentDescription = if (isCompress) "Compressing" else "Extracting",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(24.dp)
                             )
                         }
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "Extracting archive",
+                            text = if (isCompress) "Compressing..." else "Extracting archive",
                             fontSize = 16.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = MaterialTheme.colorScheme.onSurface
@@ -1895,7 +2359,9 @@ fun ArchiveExtractionProgressDialog(
                 }
 
                 Text(
-                    text = progress.currentFileName.ifBlank { "Preparing archive entries…" },
+                    text = progress.currentFileName.ifBlank {
+                        if (isCompress) "Preparing files…" else "Preparing archive entries…"
+                    },
                     fontSize = 12.sp,
                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                     maxLines = 1,

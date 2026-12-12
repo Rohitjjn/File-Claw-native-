@@ -123,11 +123,30 @@ class FileManagerWorkspaceSession(appContext: Context) {
         private set
 
     var searchQuery by mutableStateOf("")
-    var searchTypeFilter by mutableStateOf(SearchTypeFilter.ALL)
-    var searchSortOption by mutableStateOf(SearchSortOption.RELEVANCE)
+    var searchFilters by mutableStateOf(SearchFilters())
+    var searchTypeFilter: SearchTypeFilter
+        get() = searchFilters.type
+        set(value) {
+            if (searchFilters.type != value) {
+                searchFilters = searchFilters.copy(type = value)
+            }
+        }
+    var searchSortOption: SearchSortOption
+        get() = searchFilters.sort
+        set(value) {
+            if (searchFilters.sort != value) {
+                searchFilters = searchFilters.copy(sort = value)
+            }
+        }
     var recentSearches by mutableStateOf<List<String>>(emptyList())
     var searchResults by mutableStateOf<List<File>>(emptyList())
+    var searchAllRankedResults by mutableStateOf<List<File>>(emptyList())
+    var searchTotalMatchCount by mutableIntStateOf(0)
+    var searchPagesLoaded by mutableIntStateOf(1)
+    var searchHasMore by mutableStateOf(false)
+    var searchTriggerTick by mutableIntStateOf(0)
     var isSearching by mutableStateOf(false)
+    var is3dAnimationsEnabled by mutableStateOf(true)
 
     var hasMediaPermission by mutableStateOf(false)
     var hasFullFileAccess by mutableStateOf(false)
@@ -145,12 +164,25 @@ class FileManagerWorkspaceSession(appContext: Context) {
 
     var sortOption by mutableStateOf(FileSortOption.NAME_ASC)
     var folderGridView by mutableStateOf(false)
+    val categorySortOptions = mutableStateMapOf<FileManagerCategory, FileSortOption>().apply {
+        FileManagerCategory.entries.forEach { put(it, FileSortOption.DATE_DESC) }
+    }
+    val categoryGridViews = mutableStateMapOf<FileManagerCategory, Boolean>().apply {
+        FileManagerCategory.entries.forEach { put(it, FileManagerRepository.defaultCategoryIsGrid(it)) }
+    }
+    var tagsSortOption by mutableStateOf(FileSortOption.DATE_DESC)
+    var safeSortOption by mutableStateOf(FileSortOption.DATE_DESC)
+    var trashSortOption by mutableStateOf(TrashSortOption.TIME_TO_DELETION)
     var showHiddenFiles by mutableStateOf(false)
     var whatsAppShowHiddenFiles by mutableStateOf(true)
     var docFilter by mutableStateOf("All")
     var apkTab by mutableStateOf(ApkInstallTab.NOT_INSTALLED)
 
     var isVaultUnlocked by mutableStateOf(false)
+    var lastVaultActivityAtMs by androidx.compose.runtime.mutableLongStateOf(0L)
+    fun touchVaultActivity() {
+        lastVaultActivityAtMs = System.currentTimeMillis()
+    }
     var isSelectionMode by mutableStateOf(false)
     var selectedPaths by mutableStateOf<Set<String>>(emptySet())
     var selectionSizeSummary by mutableStateOf(SelectionSizeSummary())
@@ -174,7 +206,15 @@ class FileManagerWorkspaceSession(appContext: Context) {
         val fullAccess: Boolean,
         val dashboardSnapshot: DashboardSnapshot?,
         val sort: FileSortOption,
+        val folderGrid: Boolean,
+        val categorySorts: Map<FileManagerCategory, FileSortOption>,
+        val categoryGrids: Map<FileManagerCategory, Boolean>,
+        val tagsSort: FileSortOption,
+        val safeSort: FileSortOption,
+        val trashSort: TrashSortOption,
         val recentSearches: List<String>,
+        val searchFilters: SearchFilters,
+        val is3dAnimationsEnabled: Boolean,
         val tags: List<FileTag>,
         val taggedCount: Int,
         val volumes: List<StorageVolumeInfo>,
@@ -191,7 +231,15 @@ class FileManagerWorkspaceSession(appContext: Context) {
                 fullAccess = repository.hasFullFileAccess(),
                 dashboardSnapshot = repository.getCachedDashboardSnapshot(),
                 sort = repository.loadSortOption(),
+                folderGrid = repository.loadFolderIsGrid(),
+                categorySorts = FileManagerCategory.entries.associateWith { repository.loadCategorySortOption(it) },
+                categoryGrids = FileManagerCategory.entries.associateWith { repository.loadCategoryIsGrid(it) },
+                tagsSort = repository.loadTagsSortOption(),
+                safeSort = repository.loadSafeSortOption(),
+                trashSort = repository.loadTrashSortOption(),
                 recentSearches = repository.loadRecentSearchQueries(),
+                searchFilters = repository.loadSearchFilters(),
+                is3dAnimationsEnabled = repository.load3dAnimationsEnabled(),
                 tags = repository.loadTags(),
                 taggedCount = repository.countAllTaggedFilesAsync(forceRecheck = false),
                 volumes = repository.getRemovableVolumes(),
@@ -210,7 +258,15 @@ class FileManagerWorkspaceSession(appContext: Context) {
             isLoadingCounts = false
         }
         sortOption = snap.sort
+        folderGridView = snap.folderGrid
+        snap.categorySorts.forEach { (cat, opt) -> categorySortOptions[cat] = opt }
+        snap.categoryGrids.forEach { (cat, grid) -> categoryGridViews[cat] = grid }
+        tagsSortOption = snap.tagsSort
+        safeSortOption = snap.safeSort
+        trashSortOption = snap.trashSort
         recentSearches = snap.recentSearches
+        searchFilters = snap.searchFilters
+        is3dAnimationsEnabled = snap.is3dAnimationsEnabled
         allTags = snap.tags
         taggedCount = snap.taggedCount
         removableVolumes = snap.volumes

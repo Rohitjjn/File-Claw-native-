@@ -1,5 +1,11 @@
 package com.example.ui.filemanager
 
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -9,12 +15,15 @@ import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.isImeVisible
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -43,6 +52,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Edit
+import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material.icons.outlined.FolderZip
 import androidx.compose.material.icons.outlined.History
@@ -65,10 +75,13 @@ import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExtendedFloatingActionButton
 import com.example.ui.component.ClaudeWhiteDropdownMenu
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -84,11 +97,16 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.SpanStyle
@@ -105,16 +123,23 @@ import androidx.paging.compose.LazyPagingItems
 import com.example.R
 import com.example.core.filemanager.VaultAuthManager
 import com.example.core.filemanager.VaultEntry
+import com.example.core.search.FileSearchEngine
 import com.example.core.search.FileSearchRanker
 import com.example.data.filemanager.FileSystemBrowser
+import com.example.data.filemanager.StorageVolumeInfo
 import com.example.domain.filemanager.FileItem
 import com.example.ui.component.FileIcon
 import com.example.ui.component.MediaThumbnailOrIcon
 import com.example.ui.component.formatFileSize
+import com.example.ui.mascot.MascotEmotion
+import com.example.ui.mascot.MascotScene
+import com.example.ui.mascot.MascotView
 import com.example.ui.theme.ClaudeOnyx
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
 import java.io.File
+import java.text.NumberFormat
+import java.util.Locale
 
 enum class BrowserFileAction {
     OPEN,
@@ -139,9 +164,12 @@ fun FileItemDropdownMenu(
     inTrashOrSafe: Boolean = false,
     canOpenParentFolder: Boolean = false,
     canExtract: Boolean = false,
+    isProtected: Boolean = false,
+    allowCopyOut: Boolean = true,
     onAction: (BrowserFileAction) -> Unit
 ) {
     val activeCharcoal = MaterialTheme.colorScheme.onSurface
+    val mutedCharcoal = activeCharcoal.copy(alpha = 0.45f)
     val dividerTint = MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
 
     ClaudeWhiteDropdownMenu(
@@ -211,6 +239,47 @@ fun FileItemDropdownMenu(
                     )
                 },
                 onClick = { onAction(BrowserFileAction.DELETE) }
+            )
+        } else if (isProtected) {
+            if (allowCopyOut) {
+                DropdownMenuItem(
+                    text = { Text("Copy to…", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                    leadingIcon = {
+                        Icon(
+                            Icons.Outlined.ContentCopy,
+                            contentDescription = null,
+                            tint = activeCharcoal,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    },
+                    onClick = { onAction(BrowserFileAction.COPY) }
+                )
+            }
+            DropdownMenuItem(
+                text = { Text("Properties", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.Info,
+                        contentDescription = null,
+                        tint = activeCharcoal,
+                        modifier = Modifier.size(20.dp)
+                    )
+                },
+                onClick = { onAction(BrowserFileAction.PROPERTIES) }
+            )
+            HorizontalDivider(color = dividerTint, modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp))
+            DropdownMenuItem(
+                text = { Text("Protected system folder", color = mutedCharcoal, fontWeight = FontWeight.Medium) },
+                enabled = false,
+                leadingIcon = {
+                    Icon(
+                        Icons.Outlined.Lock,
+                        contentDescription = "Protected system folder",
+                        tint = mutedCharcoal,
+                        modifier = Modifier.size(20.dp)
+                    )
+                },
+                onClick = {}
             )
         } else {
             if (canExtract && !isDirectory) {
@@ -340,6 +409,8 @@ fun MediaCategoryListView(
     isMaximized: Boolean,
     onToggleMaximize: (() -> Unit)? = null,
     sortOption: FileSortOption,
+    isGridView: Boolean = false,
+    onToggleGrid: (() -> Unit)? = null,
     docFilter: String = "All",
     onDocFilterChange: (String) -> Unit = {},
     apkTab: ApkInstallTab = ApkInstallTab.NOT_INSTALLED,
@@ -391,7 +462,10 @@ fun MediaCategoryListView(
             onSelectAll = onSelectAllMatching,
             sortOption = sortOption,
             onSortChange = onSortChange,
-            onRefresh = onRefresh
+            isGridView = isGridView,
+            onToggleGrid = onToggleGrid,
+            onRefresh = onRefresh,
+            expandableSortSection = true
         )
 
         if (category == FileManagerCategory.APKS) {
@@ -487,6 +561,155 @@ fun MediaCategoryListView(
                     "Files matching this category across device storage will appear here."
                 }
             )
+            isGridView -> {
+                val cols = if (isMaximized) 3 else 2
+                val gridState = rememberLazyGridState(
+                    initialFirstVisibleItemIndex = initialScrollIndex,
+                    initialFirstVisibleItemScrollOffset = initialScrollOffset
+                )
+                LaunchedEffect(gridState) {
+                    snapshotFlow { gridState.firstVisibleItemIndex to gridState.firstVisibleItemScrollOffset }
+                        .distinctUntilChanged()
+                        .collectLatest { (index, offset) ->
+                            onScrollPositionChanged(index, offset)
+                        }
+                }
+                LazyVerticalGrid(
+                    state = gridState,
+                    columns = GridCells.Fixed(cols),
+                    contentPadding = PaddingValues(vertical = 8.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .dragMultiSelectAndCrossAppDrop(
+                            gridState = gridState,
+                            itemCount = entries.itemCount,
+                            itemPathAt = { idx -> entries.peek(idx)?.path },
+                            selectedPaths = selectedPaths,
+                            allowCrossAppDrop = true,
+                            onEnsurePathsSelected = onEnsurePathsSelected,
+                            onSelectionChanged = onSelectionChanged,
+                            onDragBannerChange = onDragBannerChange
+                        )
+                ) {
+                    items(
+                        count = entries.itemCount,
+                        key = { idx -> entries.peek(idx)?.path ?: "entry_grid_$idx" },
+                        contentType = { "media_entry_grid" }
+                    ) { idx ->
+                        val entry = entries[idx] ?: return@items
+                        val file = remember(entry.path) { entry.toFile() }
+                        val isSelected = selectedPaths.contains(entry.path)
+                        val metaLabel = buildString {
+                            append(formatFileSize(entry.size))
+                            if (category == FileManagerCategory.APKS && entry.versionName.isNotBlank()) {
+                                append(" · v")
+                                append(entry.versionName)
+                            } else if (category == FileManagerCategory.AUDIO && entry.durationMs > 0L) {
+                                append(" · ")
+                                append(formatMediaDuration(entry.durationMs))
+                            }
+                        }
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                1.dp,
+                                if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                            ),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .combinedClickable(
+                                    onClick = {
+                                        if (isSelectionMode) onToggleSelect(file) else onOpenMedia(entry)
+                                    },
+                                    onLongClick = {
+                                        if (!isSelected) {
+                                            runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                            onEnsurePathsSelected(listOf(file.absolutePath))
+                                        }
+                                    }
+                                )
+                        ) {
+                            Box(modifier = Modifier.padding(10.dp)) {
+                                Column(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalAlignment = Alignment.CenterHorizontally
+                                ) {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    MediaThumbnailOrIcon(
+                                        name = entry.name,
+                                        path = file.absolutePath,
+                                        extension = entry.extension,
+                                        contentUri = entry.contentUri,
+                                        lastModifiedMs = entry.dateModified,
+                                        sizeDp = 44,
+                                        cornerRadius = 10.dp
+                                    )
+                                    Spacer(modifier = Modifier.height(8.dp))
+                                    Text(
+                                        text = entry.name,
+                                        fontSize = 12.5.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                    Spacer(modifier = Modifier.height(2.dp))
+                                    Text(
+                                        text = metaLabel,
+                                        fontSize = 10.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        textAlign = TextAlign.Center
+                                    )
+                                }
+
+                                if (isSelectionMode) {
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = if (isSelected) "Selected" else "Select",
+                                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .size(20.dp)
+                                    )
+                                } else if (onMediaAction != null) {
+                                    var cardMenuExpanded by remember(entry.path) { mutableStateOf(false) }
+                                    Box(modifier = Modifier.align(Alignment.TopEnd)) {
+                                        IconButton(
+                                            onClick = { cardMenuExpanded = true },
+                                            modifier = Modifier.size(28.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.MoreVert,
+                                                contentDescription = "Options for ${entry.name}",
+                                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                        FileItemDropdownMenu(
+                                            expanded = cardMenuExpanded,
+                                            onDismiss = { cardMenuExpanded = false },
+                                            isDirectory = false,
+                                            canOpenParentFolder = true,
+                                            canExtract = com.example.data.filemanager.ArchiveExtractor.isSupportedArchiveName(entry.name),
+                                            onAction = { action ->
+                                                cardMenuExpanded = false
+                                                onMediaAction(entry, action)
+                                            }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
             else -> {
                 val listState = rememberLazyListState(
                     initialFirstVisibleItemIndex = initialScrollIndex,
@@ -1117,11 +1340,14 @@ fun TrashVaultView(
     isLoading: Boolean,
     isMaximized: Boolean,
     onToggleMaximize: (() -> Unit)? = null,
+    sortOption: TrashSortOption = TrashSortOption.TIME_TO_DELETION,
+    onSortChange: (TrashSortOption) -> Unit = {},
     selectedPaths: Set<String>,
     isSelectionMode: Boolean,
     onBack: () -> Unit,
     onClearSelection: () -> Unit,
     onSelectAll: (List<File>) -> Unit,
+    onEnterSelectionMode: (() -> Unit)? = null,
     onEmptyTrash: () -> Unit,
     onRefresh: () -> Unit,
     onToggleSelect: (File) -> Unit,
@@ -1148,8 +1374,12 @@ fun TrashVaultView(
             selectedCount = selectedPaths.size,
             onClearSelection = onClearSelection,
             onSelectAll = { onSelectAll(files) },
+            onEnterSelectionMode = if (!isSelectionMode && files.isNotEmpty()) onEnterSelectionMode else null,
+            trashSortOption = sortOption,
+            onTrashSortChange = onSortChange,
             onEmptyTrash = if (files.isNotEmpty()) onEmptyTrash else null,
-            onRefresh = onRefresh
+            onRefresh = onRefresh,
+            expandableSortSection = true
         )
 
         when {
@@ -1277,7 +1507,8 @@ fun TagsBrowserView(
             onSelectAll = { onSelectAll(files) },
             sortOption = sortOption,
             onSortChange = onSortChange,
-            onRefresh = onRefresh
+            onRefresh = onRefresh,
+            expandableSortSection = true
         )
 
         LazyRow(
@@ -1515,6 +1746,8 @@ fun PrivateSafeVaultView(
     isLoading: Boolean,
     isMaximized: Boolean,
     onToggleMaximize: (() -> Unit)? = null,
+    sortOption: FileSortOption = FileSortOption.DATE_DESC,
+    onSortChange: ((FileSortOption) -> Unit)? = null,
     selectedPaths: Set<String>,
     isSelectionMode: Boolean,
     onUnlocked: () -> Unit,
@@ -1532,29 +1765,91 @@ fun PrivateSafeVaultView(
     onEntryAction: ((VaultEntry, BrowserFileAction) -> Unit)? = null,
     initialScrollIndex: Int = 0,
     initialScrollOffset: Int = 0,
-    onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> }
+    onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> },
+    is3dAnimationsEnabled: Boolean = true,
+    autoLockRemainingSeconds: Int = 60,
+    onVaultInteraction: () -> Unit = {}
 ) {
+    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
+    val hasBiometricHardware = remember(context) { BiometricVaultHelper.canUseBiometric(context) }
+    var biometricEnabled by remember(authManager) { mutableStateOf(authManager.isBiometricEnabled()) }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (isUnlocked) {
+                    Modifier.pointerInput(Unit) {
+                        awaitPointerEventScope {
+                            while (true) {
+                                awaitPointerEvent()
+                                onVaultInteraction()
+                            }
+                        }
+                    }
+                } else {
+                    Modifier
+                }
+            )
+    ) {
         FileManagerSubHeader(
             title = "Private Safe",
             subtitle = if (isUnlocked) {
                 "${entries.size} encrypted ${if (entries.size == 1) "item" else "items"}"
+            } else if (encryptedCount > 0) {
+                "$encryptedCount ${if (encryptedCount == 1) "item" else "items"} locked"
             } else {
-                "PIN protected · AES-256"
+                "Locked storage"
             },
             onBack = onBack,
             isMaximized = isMaximized,
             onToggleMaximize = onToggleMaximize,
             isSelectionMode = isUnlocked && isSelectionMode,
             selectedCount = selectedPaths.size,
-            onClearSelection = onClearSelection,
-            onSelectAll = { onSelectAll(entries) },
-            onBrowseToAddSafe = if (isUnlocked) onBrowseToAddSafe else null,
+            onClearSelection = {
+                onVaultInteraction()
+                onClearSelection()
+            },
+            onSelectAll = {
+                onVaultInteraction()
+                onSelectAll(entries)
+            },
+            sortOption = if (isUnlocked) sortOption else null,
+            onSortChange = if (isUnlocked) {
+                { opt ->
+                    onVaultInteraction()
+                    onSortChange?.invoke(opt)
+                }
+            } else {
+                null
+            },
+            onBrowseToAddSafe = if (isUnlocked) {
+                {
+                    onVaultInteraction()
+                    onBrowseToAddSafe()
+                }
+            } else {
+                null
+            },
             onLockSafe = if (isUnlocked) onLockSafe else null,
-            onChangeSafePin = if (isUnlocked) onChangeSafePin else null,
-            onRefresh = if (isUnlocked) onRefresh else null
+            onChangeSafePin = if (isUnlocked) {
+                {
+                    onVaultInteraction()
+                    onChangeSafePin()
+                }
+            } else {
+                null
+            },
+            onRefresh = if (isUnlocked) {
+                {
+                    onVaultInteraction()
+                    onRefresh()
+                }
+            } else {
+                null
+            },
+            expandableSortSection = true
         )
 
         if (!isUnlocked) {
@@ -1563,297 +1858,345 @@ fun PrivateSafeVaultView(
                 isMaximized = isMaximized,
                 encryptedCount = encryptedCount,
                 onUnlocked = onUnlocked,
+                is3dAnimationsEnabled = is3dAnimationsEnabled,
                 modifier = Modifier.weight(1f)
             )
         } else {
-            // Security Status Strip with quick 1-tap Lock
             val isVaultDark = MaterialTheme.colorScheme.background == ClaudeOnyx
             val vaultSageTint = if (isVaultDark) Color(0xFF56C288) else Color(0xFF2E7D5B)
+            val warnTint = if (isVaultDark) Color(0xFFE8A55A) else Color(0xFFB57224)
+
+            // Calm green AES-256 header strip + biometric toggle + lock / auto-lock countdown
             Surface(
                 shape = RoundedCornerShape(14.dp),
-                color = vaultSageTint.copy(alpha = if (isVaultDark) 0.13f else 0.08f),
-                border = BorderStroke(1.dp, vaultSageTint.copy(alpha = 0.28f)),
+                color = vaultSageTint.copy(alpha = if (isVaultDark) 0.14f else 0.09f),
+                border = BorderStroke(0.9.dp, vaultSageTint.copy(alpha = 0.28f)),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = if (isMaximized) 14.dp else 4.dp, vertical = 6.dp)
+                    .padding(horizontal = if (isMaximized) 14.dp else 6.dp, vertical = 4.dp)
             ) {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 7.dp),
+                        .padding(horizontal = 10.dp, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.weight(1f)) {
-                        Icon(
-                            imageVector = Icons.Outlined.VerifiedUser,
-                            contentDescription = null,
-                            tint = vaultSageTint,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "AES-256-GCM encrypted vault",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                    Icon(
+                        imageVector = Icons.Outlined.VerifiedUser,
+                        contentDescription = null,
+                        tint = vaultSageTint,
+                        modifier = Modifier.size(15.dp)
+                    )
+                    Text(
+                        text = "AES-256-GCM",
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = vaultSageTint,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+
+                    if (autoLockRemainingSeconds in 1..10) {
+                        Surface(
+                            shape = CircleShape,
+                            color = warnTint.copy(alpha = 0.16f),
+                            border = BorderStroke(0.8.dp, warnTint.copy(alpha = 0.45f)),
+                            modifier = Modifier.testTag("fm_vault_autolock_chip")
+                        ) {
+                            Text(
+                                text = "Auto-lock ${autoLockRemainingSeconds}s",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = warnTint,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (hasBiometricHardware) {
                         Surface(
-                            onClick = onBrowseToAddSafe,
+                            onClick = {
+                                onVaultInteraction()
+                                val next = !biometricEnabled
+                                biometricEnabled = next
+                                authManager.setBiometricEnabled(next)
+                            },
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.testTag("fm_add_to_safe_strip_button")
+                            color = if (biometricEnabled) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = if (isVaultDark) 0.20f else 0.12f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            border = BorderStroke(
+                                0.9.dp,
+                                if (biometricEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
+                            ),
+                            modifier = Modifier.testTag("fm_vault_biometric_toggle")
                         ) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Default.Add,
-                                    contentDescription = "Add files to Safe",
-                                    tint = Color.White,
-                                    modifier = Modifier.size(12.dp)
+                                    imageVector = Icons.Outlined.Fingerprint,
+                                    contentDescription = if (biometricEnabled) "Biometric unlock enabled" else "Biometric unlock disabled",
+                                    tint = if (biometricEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
+                                    modifier = Modifier.size(13.dp)
                                 )
                                 Spacer(modifier = Modifier.width(3.dp))
                                 Text(
-                                    text = "Add",
+                                    text = if (biometricEnabled) "Bio" else "Off",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color.White
+                                    color = if (biometricEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
                                 )
                             }
                         }
+                    }
 
-                        Surface(
-                            onClick = onLockSafe,
-                            shape = CircleShape,
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-                            modifier = Modifier.testTag("fm_lock_safe_button")
+                    Surface(
+                        onClick = onLockSafe,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface,
+                        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+                        modifier = Modifier.testTag("fm_lock_safe_button")
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Lock,
-                                    contentDescription = "Lock Safe",
-                                    tint = MaterialTheme.colorScheme.primary,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = "Lock",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
+                            Icon(
+                                imageVector = Icons.Outlined.Lock,
+                                contentDescription = "Lock Safe",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Lock",
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
                 }
             }
 
-            when {
-                isLoading && entries.isEmpty() -> LoadingFileManagerState("Decrypting vault index…")
-                entries.isEmpty() -> Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                        Surface(
-                            shape = RoundedCornerShape(22.dp),
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = if (isVaultDark) 0.14f else 0.08f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)),
-                            modifier = Modifier.size(84.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(6.dp)) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.safe_3d_guardian),
-                                    contentDescription = "Private Safe guardian illustration",
-                                    contentScale = ContentScale.Fit,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(14.dp))
-                        Text(
-                            text = "Private Safe is empty",
-                            fontSize = 15.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = "Select device files to encrypt them with AES-256-GCM inside your PIN-protected Private Safe.",
-                            fontSize = 12.5.sp,
-                            lineHeight = 18.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                            textAlign = TextAlign.Center
-                        )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        Button(
-                            onClick = onBrowseToAddSafe,
-                            shape = RoundedCornerShape(12.dp),
-                            modifier = Modifier.testTag("fm_add_to_safe_button")
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text("Add files to Safe")
-                        }
-                    }
-                }
-                else -> {
-                    val listState = rememberLazyListState(
-                        initialFirstVisibleItemIndex = initialScrollIndex,
-                        initialFirstVisibleItemScrollOffset = initialScrollOffset
-                    )
-                    LaunchedEffect(listState) {
-                        snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
-                            .distinctUntilChanged()
-                            .collectLatest { (index, offset) ->
-                                onScrollPositionChanged(index, offset)
-                            }
-                    }
-                    LazyColumn(
-                        state = listState,
-                        contentPadding = PaddingValues(vertical = 6.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp),
+            Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                when {
+                    isLoading && entries.isEmpty() -> LoadingFileManagerState("Decrypting vault index…")
+                    entries.isEmpty() -> Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .dragMultiSelectAndCrossAppDrop(
-                                listState = listState,
-                                itemCount = entries.size,
-                                itemPathAt = { idx -> entries.getOrNull(idx)?.vaultFile?.absolutePath },
-                                selectedPaths = selectedPaths,
-                                allowCrossAppDrop = false,
-                                onEnsurePathsSelected = onEnsurePathsSelected,
-                                onSelectionChanged = onSelectionChanged
-                            )
+                            .fillMaxSize()
+                            .padding(24.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        items(entries, key = { it.vaultFile.absolutePath }) { entry ->
-                            val isSelected = selectedPaths.contains(entry.vaultFile.absolutePath)
-
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
-                                border = BorderStroke(
-                                    1.dp,
-                                    if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-                                ),
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .clip(RoundedCornerShape(14.dp))
-                                    .combinedClickable(
-                                        onClick = {
-                                            if (isSelectionMode) onToggleSelect(entry)
-                                            else if (!entry.isDirectory) onOpenEntry(entry)
-                                        },
-                                        onLongClick = {
-                                            if (!isSelected) {
-                                                runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
-                                                onEnsurePathsSelected(listOf(entry.vaultFile.absolutePath))
-                                            }
-                                        }
-                                    )
+                                shape = RoundedCornerShape(22.dp),
+                                color = MaterialTheme.colorScheme.primary.copy(alpha = if (isVaultDark) 0.14f else 0.08f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)),
+                                modifier = Modifier.size(92.dp)
                             ) {
-                                Row(
+                                Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
+                                    MascotView(
+                                        scene = MascotScene.GUARDIAN,
+                                        emotion = MascotEmotion.HAPPY,
+                                        is3dEnabled = is3dAnimationsEnabled,
+                                        size = 82.dp,
+                                        contentDescription = "Private Safe guardian illustration"
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.height(14.dp))
+                            Text(
+                                text = "Private Safe is empty",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface,
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = "Select device files to encrypt them with AES-256-GCM inside your PIN-protected Private Safe.",
+                                fontSize = 12.5.sp,
+                                lineHeight = 18.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                                textAlign = TextAlign.Center
+                            )
+                            Spacer(modifier = Modifier.height(16.dp))
+                            Button(
+                                onClick = {
+                                    onVaultInteraction()
+                                    onBrowseToAddSafe()
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                modifier = Modifier.testTag("fm_add_to_safe_button")
+                            ) {
+                                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Add files to Safe")
+                            }
+                        }
+                    }
+                    else -> {
+                        val listState = rememberLazyListState(
+                            initialFirstVisibleItemIndex = initialScrollIndex,
+                            initialFirstVisibleItemScrollOffset = initialScrollOffset
+                        )
+                        LaunchedEffect(listState) {
+                            snapshotFlow { listState.firstVisibleItemIndex to listState.firstVisibleItemScrollOffset }
+                                .distinctUntilChanged()
+                                .collectLatest { (index, offset) ->
+                                    onVaultInteraction()
+                                    onScrollPositionChanged(index, offset)
+                                }
+                        }
+                        LazyColumn(
+                            state = listState,
+                            contentPadding = PaddingValues(
+                                start = if (isMaximized) 14.dp else 4.dp,
+                                end = if (isMaximized) 14.dp else 4.dp,
+                                top = 6.dp,
+                                bottom = if (!isSelectionMode) 88.dp else 18.dp
+                            ),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .dragMultiSelectAndCrossAppDrop(
+                                    listState = listState,
+                                    itemCount = entries.size,
+                                    itemPathAt = { idx -> entries.getOrNull(idx)?.vaultFile?.absolutePath },
+                                    selectedPaths = selectedPaths,
+                                    allowCrossAppDrop = false,
+                                    onEnsurePathsSelected = onEnsurePathsSelected,
+                                    onSelectionChanged = onSelectionChanged
+                                )
+                        ) {
+                            items(entries, key = { it.vaultFile.absolutePath }) { entry ->
+                                val isSelected = selectedPaths.contains(entry.vaultFile.absolutePath)
+
+                                Surface(
+                                    shape = RoundedCornerShape(14.dp),
+                                    color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
+                                    border = BorderStroke(
+                                        1.dp,
+                                        if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                    ),
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .padding(start = 10.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .combinedClickable(
+                                            onClick = {
+                                                onVaultInteraction()
+                                                if (isSelectionMode) onToggleSelect(entry)
+                                                else if (!entry.isDirectory) onOpenEntry(entry)
+                                            },
+                                            onLongClick = {
+                                                onVaultInteraction()
+                                                if (!isSelected) {
+                                                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                                    onEnsurePathsSelected(listOf(entry.vaultFile.absolutePath))
+                                                }
+                                            }
+                                        )
                                 ) {
-                                    if (entry.isDirectory) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(38.dp)
-                                                .clip(RoundedCornerShape(10.dp))
-                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.Folder,
-                                                contentDescription = "Folder",
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(22.dp)
-                                            )
-                                        }
-                                    } else {
-                                        FileIcon(extension = entry.extension, size = 38)
-                                    }
-
-                                    Spacer(modifier = Modifier.width(10.dp))
-
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = entry.displayName,
-                                            fontSize = 13.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        val sizeLabel = if (entry.isDirectory) "Folder" else formatFileSize(entry.originalSize)
-                                        Text(
-                                            text = "$sizeLabel · Encrypted · ${formatShortDate(entry.encryptedAt)}",
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-
-                                    if (isSelectionMode) {
-                                        Icon(
-                                            imageVector = Icons.Filled.CheckCircle,
-                                            contentDescription = if (isSelected) "Selected" else "Select",
-                                            tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
-                                            modifier = Modifier
-                                                .padding(end = 8.dp)
-                                                .size(22.dp)
-                                        )
-                                    } else {
-                                        var vaultMenuExpanded by remember(entry.vaultFile.absolutePath) { mutableStateOf(false) }
-                                        Box {
-                                            IconButton(
-                                                onClick = {
-                                                    if (onEntryAction != null) {
-                                                        vaultMenuExpanded = true
-                                                    } else {
-                                                        onOpenEntry(entry)
-                                                    }
-                                                },
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(start = 10.dp, end = 4.dp, top = 9.dp, bottom = 9.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (entry.isDirectory) {
+                                            Box(
                                                 modifier = Modifier
-                                                    .size(40.dp)
-                                                    .testTag("fm_row_more_${entry.displayName}")
+                                                    .size(38.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                                                contentAlignment = Alignment.Center
                                             ) {
                                                 Icon(
-                                                    imageVector = if (onEntryAction != null) Icons.Default.MoreVert else Icons.Default.ChevronRight,
-                                                    contentDescription = "Options for ${entry.displayName}",
-                                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
-                                                    modifier = Modifier.size(20.dp)
+                                                    imageVector = Icons.Filled.Folder,
+                                                    contentDescription = "Folder",
+                                                    tint = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.size(22.dp)
                                                 )
                                             }
-                                            if (onEntryAction != null) {
-                                                FileItemDropdownMenu(
-                                                    expanded = vaultMenuExpanded,
-                                                    onDismiss = { vaultMenuExpanded = false },
-                                                    isDirectory = entry.isDirectory,
-                                                    inTrashOrSafe = true,
-                                                    onAction = { action ->
-                                                        vaultMenuExpanded = false
-                                                        onEntryAction(entry, action)
-                                                    }
-                                                )
+                                        } else {
+                                            FileIcon(extension = entry.extension, size = 38)
+                                        }
+
+                                        Spacer(modifier = Modifier.width(10.dp))
+
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = entry.displayName,
+                                                fontSize = 13.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(modifier = Modifier.height(2.dp))
+                                            val sizeLabel = if (entry.isDirectory) "Folder" else formatFileSize(entry.originalSize)
+                                            val typeTag = entry.extension.takeIf { it.isNotBlank() }?.uppercase(Locale.US) ?: "AES"
+                                            Text(
+                                                text = "$sizeLabel · $typeTag · ${formatShortDate(entry.encryptedAt)}",
+                                                fontSize = 11.sp,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+
+                                        if (isSelectionMode) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = if (isSelected) "Selected" else "Select",
+                                                tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                                                modifier = Modifier
+                                                    .padding(end = 8.dp)
+                                                    .size(22.dp)
+                                            )
+                                        } else {
+                                            var vaultMenuExpanded by remember(entry.vaultFile.absolutePath) { mutableStateOf(false) }
+                                            Box {
+                                                IconButton(
+                                                    onClick = {
+                                                        onVaultInteraction()
+                                                        if (onEntryAction != null) {
+                                                            vaultMenuExpanded = true
+                                                        } else {
+                                                            onOpenEntry(entry)
+                                                        }
+                                                    },
+                                                    modifier = Modifier
+                                                        .size(48.dp)
+                                                        .testTag("fm_row_more_${entry.displayName}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (onEntryAction != null) Icons.Default.MoreVert else Icons.Default.ChevronRight,
+                                                        contentDescription = "Options for ${entry.displayName}",
+                                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                }
+                                                if (onEntryAction != null) {
+                                                    FileItemDropdownMenu(
+                                                        expanded = vaultMenuExpanded,
+                                                        onDismiss = { vaultMenuExpanded = false },
+                                                        isDirectory = entry.isDirectory,
+                                                        inTrashOrSafe = true,
+                                                        onAction = { action ->
+                                                            onVaultInteraction()
+                                                            vaultMenuExpanded = false
+                                                            onEntryAction(entry, action)
+                                                        }
+                                                    )
+                                                }
                                             }
                                         }
                                     }
@@ -1862,11 +2205,34 @@ fun PrivateSafeVaultView(
                         }
                     }
                 }
+
+                if (!isSelectionMode && entries.isNotEmpty()) {
+                    ExtendedFloatingActionButton(
+                        onClick = {
+                            onVaultInteraction()
+                            onBrowseToAddSafe()
+                        },
+                        icon = {
+                            Icon(
+                                imageVector = Icons.Default.Add,
+                                contentDescription = null
+                            )
+                        },
+                        text = { Text("Add files", fontWeight = FontWeight.SemiBold) },
+                        containerColor = MaterialTheme.colorScheme.primary,
+                        contentColor = Color.White,
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(end = if (isMaximized) 18.dp else 10.dp, bottom = 14.dp)
+                            .testTag("fm_add_to_safe_fab")
+                    )
+                }
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SearchResultsView(
     query: String,
@@ -1898,22 +2264,65 @@ fun SearchResultsView(
     onFileAction: ((File, BrowserFileAction) -> Unit)? = null,
     onOpenSearchFilters: (() -> Unit)? = null,
     hasActiveFilter: Boolean = false,
+    filters: SearchFilters = SearchFilters(type = typeFilter, sort = searchSort),
+    onFiltersChange: (SearchFilters) -> Unit = {},
+    totalMatchCount: Int = results.size,
+    hasMore: Boolean = false,
+    onLoadMore: () -> Unit = {},
+    volumes: List<StorageVolumeInfo> = emptyList(),
+    internalRootPath: String = "/storage/emulated/0",
     initialScrollIndex: Int = 0,
     initialScrollOffset: Int = 0,
     onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> }
 ) {
     val haptic = LocalHapticFeedback.current
-    val hasActiveQueryOrFilter = query.trim().isNotEmpty() || typeFilter != SearchTypeFilter.ALL
+    val focusRequester = remember { FocusRequester() }
+    val keyboardController = LocalSoftwareKeyboardController.current
+    val imeVisible = WindowInsets.isImeVisible
+
+    LaunchedEffect(Unit) {
+        focusRequester.requestFocus()
+        keyboardController?.show()
+    }
+
+    // Back closes soft keyboard first; when IME is already hidden, Back pops SearchResults in one tap.
+    BackHandler(enabled = imeVisible) {
+        keyboardController?.hide()
+    }
+
+    val hasActiveQueryOrFilter = query.trim().isNotEmpty() || filters.hasSearchCriteria
+    val pulseTransition = rememberInfiniteTransition(label = "filter_dot_pulse")
+    val pulseAlpha by pulseTransition.animateFloat(
+        initialValue = 0.45f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(900),
+            repeatMode = RepeatMode.Reverse
+        ),
+        label = "filter_dot_alpha"
+    )
+
+    val subtitleText = when {
+        !hasActiveQueryOrFilter -> "Search by name, .ext, folder or filters"
+        isSearching && results.isEmpty() -> "Searching…"
+        hasMore -> {
+            val totalFmt = NumberFormat.getIntegerInstance().format(totalMatchCount)
+            "Showing ${results.size} of $totalFmt matches"
+        }
+        else -> {
+            val totalFmt = NumberFormat.getIntegerInstance().format(totalMatchCount)
+            "$totalFmt ${if (totalMatchCount == 1) "match" else "matches"}"
+        }
+    }
 
     Column(modifier = Modifier.fillMaxSize()) {
         FileManagerSubHeader(
-            title = if (query.isBlank()) "Search · ${typeFilter.label}" else "Results: $query",
-            subtitle = when {
-                !hasActiveQueryOrFilter -> "Filter by type or pick a recent search"
-                isSearching -> "Searching…"
-                else -> "${results.size} ${if (results.size == 1) "match" else "matches"}"
+            title = if (query.isBlank()) "Search · ${typeFilter.label}" else "Search results",
+            subtitle = subtitleText,
+            onBack = {
+                keyboardController?.hide()
+                onBack()
             },
-            onBack = onBack,
             isMaximized = isMaximized,
             onToggleMaximize = onToggleMaximize,
             isSelectionMode = isSelectionMode,
@@ -1922,15 +2331,18 @@ fun SearchResultsView(
             onSelectAll = { onSelectAll(results) }
         )
 
-        // Inline Search Input inside SearchResults (Dashboard TopBar is hidden on sub-screens)
+        // Single autofocused Search Input inside SearchResults
         Surface(
             shape = RoundedCornerShape(12.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.68f)),
+            border = BorderStroke(
+                width = 1.2.dp,
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
+            ),
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = if (isMaximized) 14.dp else 4.dp, vertical = 6.dp)
-                .height(40.dp)
+                .height(42.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -1942,13 +2354,13 @@ fun SearchResultsView(
                     imageVector = Icons.Outlined.Search,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(16.dp)
+                    modifier = Modifier.size(17.dp)
                 )
                 Spacer(modifier = Modifier.width(8.dp))
                 Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
                     if (query.isEmpty()) {
                         Text(
-                            text = "Search files, .pdf, folders…",
+                            text = "Search files, .pdf, budget report…",
                             fontSize = 12.5.sp,
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
                             maxLines = 1
@@ -1961,25 +2373,26 @@ fun SearchResultsView(
                         keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                         keyboardActions = KeyboardActions(onSearch = { onSubmitSearch() }),
                         textStyle = MaterialTheme.typography.bodyMedium.copy(
-                            fontSize = 13.sp,
+                            fontSize = 13.5.sp,
                             color = MaterialTheme.colorScheme.onSurface
                         ),
                         cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
                         modifier = Modifier
                             .fillMaxWidth()
+                            .focusRequester(focusRequester)
                             .testTag("fm_sub_search_input")
                     )
                 }
                 if (query.isNotEmpty()) {
                     IconButton(
                         onClick = { onQueryChange("") },
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(30.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Default.Clear,
                             contentDescription = "Clear search",
                             tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f),
-                            modifier = Modifier.size(15.dp)
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
@@ -1988,22 +2401,45 @@ fun SearchResultsView(
                     IconButton(
                         onClick = onOpenSearchFilters,
                         modifier = Modifier
-                            .size(32.dp)
+                            .size(34.dp)
                             .testTag("fm_sub_search_filter_button")
                     ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Tune,
-                            contentDescription = "Search filters",
-                            tint = if (hasActiveFilter) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
-                            },
-                            modifier = Modifier.size(17.dp)
-                        )
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = Icons.Outlined.Tune,
+                                contentDescription = "Search filters",
+                                tint = if (hasActiveFilter) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
+                                },
+                                modifier = Modifier.size(18.dp)
+                            )
+                            if (hasActiveFilter) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .size(7.dp)
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = pulseAlpha))
+                                )
+                            }
+                        }
                     }
                 }
             }
+        }
+
+        if (isSearching) {
+            LinearProgressIndicator(
+                color = MaterialTheme.colorScheme.primary,
+                trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = if (isMaximized) 14.dp else 4.dp)
+                    .height(2.5.dp)
+                    .testTag("fm_search_progress")
+            )
         }
 
         // Quick Type Filter Chips
@@ -2030,6 +2466,90 @@ fun SearchResultsView(
                         color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
                     )
+                }
+            }
+        }
+
+        // Removable Active Non-Default Filter Chips
+        val activeChips = buildList<Pair<String, () -> Unit>> {
+            if (filters.dateRange != SearchDateRange.ANY) {
+                add(
+                    "Date: ${filters.dateRange.label}" to {
+                        onFiltersChange(
+                            filters.copy(
+                                dateRange = SearchDateRange.ANY,
+                                customDateFromMs = null,
+                                customDateToMs = null
+                            )
+                        )
+                    }
+                )
+            }
+            if (filters.sizeRange != SearchSizeRange.ANY) {
+                add(
+                    "Size: ${filters.sizeRange.label}" to {
+                        onFiltersChange(
+                            filters.copy(
+                                sizeRange = SearchSizeRange.ANY,
+                                customMinSizeBytes = null,
+                                customMaxSizeBytes = null
+                            )
+                        )
+                    }
+                )
+            }
+            if (filters.locationScope != SearchLocationScope.EVERYWHERE) {
+                add(
+                    "In: ${filters.locationLabel}" to {
+                        onFiltersChange(
+                            filters.copy(
+                                locationScope = SearchLocationScope.EVERYWHERE,
+                                locationPath = null,
+                                locationLabel = "Everywhere"
+                            )
+                        )
+                    }
+                )
+            }
+            if (filters.includeHidden) {
+                add(
+                    "Hidden files" to {
+                        onFiltersChange(filters.copy(includeHidden = false))
+                    }
+                )
+            }
+        }
+        if (activeChips.isNotEmpty()) {
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = if (isMaximized) 14.dp else 4.dp, vertical = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                items(activeChips, key = { it.first }) { (label, onRemove) ->
+                    Surface(
+                        onClick = onRemove,
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.12f),
+                        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Default.Close,
+                                contentDescription = "Remove $label filter",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -2077,7 +2597,7 @@ fun SearchResultsView(
             results.isEmpty() -> EmptyFileManagerState(
                 icon = Icons.Outlined.Search,
                 title = "No matching files",
-                subtitle = "Try another filename, extension like .pdf or .mp4, or switch type filter."
+                subtitle = "Try multiple keywords like \"budget report\", extensions like .pdf, or adjust your filters."
             )
             else -> {
                 val listState = rememberLazyListState(
@@ -2089,6 +2609,17 @@ fun SearchResultsView(
                         .distinctUntilChanged()
                         .collectLatest { (index, offset) ->
                             onScrollPositionChanged(index, offset)
+                        }
+                }
+                LaunchedEffect(listState, results.size, hasMore) {
+                    if (!hasMore) return@LaunchedEffect
+                    snapshotFlow {
+                        val lastVisible = listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0
+                        lastVisible >= (results.size - 10).coerceAtLeast(0)
+                    }
+                        .distinctUntilChanged()
+                        .collectLatest { nearEnd ->
+                            if (nearEnd && hasMore) onLoadMore()
                         }
                 }
                 LazyColumn(
@@ -2110,10 +2641,13 @@ fun SearchResultsView(
                 ) {
                     items(results, key = { it.absolutePath }) { item ->
                         val isSelected = selectedPaths.contains(item.absolutePath)
+                        val breadcrumb = remember(item.absolutePath, internalRootPath, volumes) {
+                            FileSearchEngine.formatReadableBreadcrumb(item, internalRootPath, volumes)
+                        }
                         val subtitle = if (item.isDirectory) {
-                            "Folder · ${item.parentFile?.name ?: "Storage"}"
+                            "Folder · $breadcrumb"
                         } else {
-                            "${formatFileSize(item.length())} · ${item.parentFile?.name.orEmpty()} · ${formatShortDate(item.lastModified())}"
+                            "${formatFileSize(item.length())} · $breadcrumb · ${formatShortDate(item.lastModified())}"
                         }
                         FileManagerFileRow(
                             file = item,
@@ -2136,6 +2670,24 @@ fun SearchResultsView(
                                 }
                             }
                         )
+                    }
+                    if (hasMore) {
+                        item(key = "__search_load_more__") {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 6.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                OutlinedButton(
+                                    onClick = onLoadMore,
+                                    shape = CircleShape,
+                                    modifier = Modifier.testTag("fm_search_load_more")
+                                ) {
+                                    Text("Load more (${results.size} of $totalMatchCount)", fontSize = 12.sp)
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -2281,6 +2833,16 @@ private fun FileManagerFileRow(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
+    val isProtectedFolder = remember(file.absolutePath, isDirectory, inTrashOrSafe) {
+        isDirectory && !inTrashOrSafe && com.example.core.security.PathGuard.isProtectedFolder(file)
+    }
+    val allowCopyOut = remember(file.absolutePath, isProtectedFolder) {
+        !isProtectedFolder || (
+            !com.example.core.security.PathGuard.isRestrictedAndroidSubtree(file) &&
+                !com.example.core.security.PathGuard.isVolumeRootPath(file.absolutePath) &&
+                !com.example.core.security.PathGuard.isSystemJunkFolderName(file.name)
+            )
+    }
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = when {
@@ -2309,18 +2871,43 @@ private fun FileManagerFileRow(
         ) {
             if (isDirectory) {
                 Box(
-                    modifier = Modifier
-                        .size(38.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                    modifier = Modifier.size(38.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Filled.Folder,
-                        contentDescription = "Folder",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(22.dp)
-                    )
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Folder,
+                            contentDescription = "Folder",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    if (isProtectedFolder) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                            modifier = Modifier
+                                .align(Alignment.BottomEnd)
+                                .size(16.dp)
+                                .testTag("fm_protected_lock_$displayName")
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Lock,
+                                    contentDescription = "Protected system folder",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(10.dp)
+                                )
+                            }
+                        }
+                    }
                 }
             } else {
                 MediaThumbnailOrIcon(
@@ -2388,6 +2975,8 @@ private fun FileManagerFileRow(
                             canOpenParentFolder = canOpenParentFolder,
                             canExtract = !isDirectory && !inTrashOrSafe &&
                                 com.example.data.filemanager.ArchiveExtractor.isSupportedArchiveName(displayName),
+                            isProtected = isProtectedFolder,
+                            allowCopyOut = allowCopyOut,
                             onAction = { action ->
                                 rowMenuExpanded = false
                                 onFileAction(file, action)
@@ -2404,17 +2993,34 @@ private fun FileManagerFileRow(
 private fun HighlightedMatchName(name: String, query: String) {
     val highlightColor = MaterialTheme.colorScheme.primary
     val annotated = remember(name, query) {
-        val clean = query.trim().removePrefix(".")
-        val range = if (clean.isNotEmpty()) FileSearchRanker.firstMatchRange(clean, name) else null
+        val ranges = FileSearchEngine.findTokenHighlightRanges(query, name)
         buildAnnotatedString {
-            if (range == null) {
+            if (ranges.isEmpty()) {
                 append(name)
             } else {
-                append(name.substring(0, range.start))
-                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = highlightColor)) {
-                    append(name.substring(range.start, range.end))
+                var cursor = 0
+                for (range in ranges) {
+                    val start = range.start.coerceIn(cursor, name.length)
+                    val end = range.end.coerceIn(start, name.length)
+                    if (start > cursor) {
+                        append(name.substring(cursor, start))
+                    }
+                    if (end > start) {
+                        withStyle(
+                            SpanStyle(
+                                fontWeight = FontWeight.Bold,
+                                color = highlightColor,
+                                background = highlightColor.copy(alpha = 0.12f)
+                            )
+                        ) {
+                            append(name.substring(start, end))
+                        }
+                    }
+                    cursor = end
                 }
-                append(name.substring(range.end))
+                if (cursor < name.length) {
+                    append(name.substring(cursor))
+                }
             }
         }
     }
@@ -2444,6 +3050,9 @@ private fun FileManagerGridCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit
 ) {
+    val isProtectedFolder = remember(file.absolutePath, isDirectory) {
+        isDirectory && com.example.core.security.PathGuard.isProtectedFolder(file)
+    }
     Surface(
         shape = RoundedCornerShape(14.dp),
         color = when {
@@ -2471,12 +3080,34 @@ private fun FileManagerGridCard(
             ) {
                 Spacer(modifier = Modifier.height(6.dp))
                 if (isDirectory) {
-                    Icon(
-                        imageVector = Icons.Filled.Folder,
-                        contentDescription = "Folder",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(40.dp)
-                    )
+                    Box(modifier = Modifier.size(44.dp), contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.Folder,
+                            contentDescription = "Folder",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(40.dp)
+                        )
+                        if (isProtectedFolder) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.surface,
+                                border = BorderStroke(0.8.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+                                modifier = Modifier
+                                    .align(Alignment.BottomEnd)
+                                    .size(16.dp)
+                                    .testTag("fm_grid_protected_lock_$displayName")
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Lock,
+                                        contentDescription = "Protected system folder",
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(10.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
                 } else {
                     MediaThumbnailOrIcon(
                         name = displayName,

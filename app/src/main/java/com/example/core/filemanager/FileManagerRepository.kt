@@ -23,6 +23,7 @@ import coil.request.SuccessResult
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import com.example.core.io.BatchFileOperations
+import com.example.core.search.FileSearchEngine
 import com.example.core.security.PathGuard
 import com.example.core.security.PathMutationOp
 import com.example.data.RecentFileEntity
@@ -48,9 +49,12 @@ import com.example.ui.filemanager.FileSortOption
 import com.example.ui.filemanager.FileTag
 import com.example.ui.filemanager.MediaEntry
 import com.example.ui.filemanager.PhotoAlbum
+import com.example.ui.filemanager.SearchFilters
+import com.example.ui.filemanager.SearchLocationScope
 import com.example.ui.filemanager.SearchSortOption
 import com.example.ui.filemanager.SearchTypeFilter
 import com.example.ui.filemanager.StorageBreakdown
+import com.example.ui.filemanager.TrashSortOption
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.Flow
@@ -115,6 +119,9 @@ class FileManagerRepository(private val context: Context) {
     @Volatile private var cachedTags: List<FileTag>? = null
     @Volatile private var cachedTagAssignments: Map<String, Set<String>>? = null
     @Volatile private var cachedTaggedCount: Int? = null
+    private val folderIndexLock = Any()
+    @Volatile private var folderIndexEpoch: Int = 0
+    @Volatile private var cachedFolderIndex: Pair<Int, List<FileSearchEngine.IndexedFolder>>? = null
 
     val rootStorageDir: File
         get() = Environment.getExternalStorageDirectory()
@@ -156,6 +163,11 @@ class FileManagerRepository(private val context: Context) {
         statsCache.markDirty()
         categoryMemoryCache.clear()
         cachedInstalledPackages = null
+        invalidateFolderSearchIndex()
+    }
+
+    fun invalidateFolderSearchIndex() {
+        folderIndexEpoch++
     }
 
     fun loadSortOption(): FileSortOption {
@@ -164,6 +176,75 @@ class FileManagerRepository(private val context: Context) {
 
     fun saveSortOption(sort: FileSortOption) {
         metaPrefs.edit().putString(KEY_FILE_SORT_OPTION, sort.name).apply()
+    }
+
+    fun loadCategorySortOption(category: FileManagerCategory): FileSortOption {
+        return resolveCategorySortOption(metaPrefs.getString(categorySortPrefKey(category), null))
+    }
+
+    fun saveCategorySortOption(category: FileManagerCategory, sort: FileSortOption) {
+        metaPrefs.edit().putString(categorySortPrefKey(category), sort.name).apply()
+    }
+
+    fun loadCategoryIsGrid(category: FileManagerCategory): Boolean {
+        val key = categoryGridPrefKey(category)
+        return if (metaPrefs.contains(key)) {
+            metaPrefs.getBoolean(key, defaultCategoryIsGrid(category))
+        } else {
+            defaultCategoryIsGrid(category)
+        }
+    }
+
+    fun saveCategoryIsGrid(category: FileManagerCategory, isGrid: Boolean) {
+        metaPrefs.edit().putBoolean(categoryGridPrefKey(category), isGrid).apply()
+    }
+
+    fun loadFolderIsGrid(): Boolean {
+        return metaPrefs.getBoolean(KEY_FOLDER_GRID_VIEW, false)
+    }
+
+    fun saveFolderIsGrid(isGrid: Boolean) {
+        metaPrefs.edit().putBoolean(KEY_FOLDER_GRID_VIEW, isGrid).apply()
+    }
+
+    fun loadTagsSortOption(): FileSortOption {
+        return resolveCategorySortOption(metaPrefs.getString(KEY_TAGS_SORT_OPTION, null))
+    }
+
+    fun saveTagsSortOption(sort: FileSortOption) {
+        metaPrefs.edit().putString(KEY_TAGS_SORT_OPTION, sort.name).apply()
+    }
+
+    fun loadSafeSortOption(): FileSortOption {
+        return resolveCategorySortOption(metaPrefs.getString(KEY_SAFE_SORT_OPTION, null))
+    }
+
+    fun saveSafeSortOption(sort: FileSortOption) {
+        metaPrefs.edit().putString(KEY_SAFE_SORT_OPTION, sort.name).apply()
+    }
+
+    fun loadTrashSortOption(): TrashSortOption {
+        return resolveTrashSortOption(metaPrefs.getString(KEY_TRASH_SORT_OPTION, null))
+    }
+
+    fun saveTrashSortOption(sort: TrashSortOption) {
+        metaPrefs.edit().putString(KEY_TRASH_SORT_OPTION, sort.name).apply()
+    }
+
+    fun loadSearchFilters(): SearchFilters {
+        return SearchFilters.fromJsonString(metaPrefs.getString(KEY_SEARCH_FILTERS, null))
+    }
+
+    fun saveSearchFilters(filters: SearchFilters) {
+        metaPrefs.edit().putString(KEY_SEARCH_FILTERS, filters.toJsonString()).apply()
+    }
+
+    fun load3dAnimationsEnabled(): Boolean {
+        return metaPrefs.getBoolean(KEY_3D_ANIMATIONS_ENABLED, true)
+    }
+
+    fun save3dAnimationsEnabled(enabled: Boolean) {
+        metaPrefs.edit().putBoolean(KEY_3D_ANIMATIONS_ENABLED, enabled).apply()
     }
 
     suspend fun refreshDashboardSnapshot(forceRefresh: Boolean = false): DashboardSnapshot =
@@ -772,130 +853,213 @@ class FileManagerRepository(private val context: Context) {
         return candidates.firstOrNull { it.exists() && it.isDirectory } ?: File(root, "Bluetooth")
     }
 
+    private fun getOrBuildFolderIndex(shouldContinue: () -> Boolean = { true }): List<FileSearchEngine.IndexedFolder> {
+        val currentEpoch = folderIndexEpoch
+        cachedFolderIndex?.let { (epoch, list) ->
+            if (epoch == currentEpoch) return list
+        }
+        synchronized(folderIndexLock) {
+            val epochNow = folderIndexEpoch
+            cachedFolderIndex?.let { (epoch, list) ->
+                if (epoch == epochNow) return list
+            }
+            val roots = (
+                volumeResolver.getMountedVolumes().map { File(it.rootPath) } +
+                    listOfNotNull(rootStorageDir.takeIf { it.exists() })
+                )
+                .distinctBy { it.absolutePath.replace('\\', '/').trimEnd('/') }
+            val built = FileSearchEngine.buildFolderIndexFromRoots(
+                roots = roots,
+                protectedRoots = protectedInternalRoots(),
+                shouldContinue = shouldContinue
+            )
+            cachedFolderIndex = epochNow to built
+            return built
+        }
+    }
+
     suspend fun searchDeviceFiles(
         query: String,
         typeFilter: SearchTypeFilter = SearchTypeFilter.ALL,
         sortOption: SearchSortOption = SearchSortOption.RELEVANCE
-    ): List<File> = withContext(Dispatchers.IO) {
+    ): List<File> {
+        return searchDeviceFilesPaged(
+            query = query,
+            filters = SearchFilters(type = typeFilter, sort = sortOption),
+            pagesLoaded = 1
+        ).visibleFiles
+    }
+
+    suspend fun searchDeviceFilesPaged(
+        query: String,
+        filters: SearchFilters,
+        pagesLoaded: Int = 1
+    ): FileSearchEngine.SearchPageResult = withContext(Dispatchers.IO) {
         val trimmed = query.trim()
-        val hasQuery = trimmed.isNotEmpty()
-        if (!hasQuery && typeFilter == SearchTypeFilter.ALL) return@withContext emptyList()
-
-        val extQuery = trimmed.removePrefix(".").lowercase()
-        val isExtQuery = trimmed.startsWith(".") && extQuery.isNotEmpty()
-        val privateCanonical = runCatching { privateSafeDir.canonicalPath }.getOrElse { privateSafeDir.absolutePath }
-        val trashCanonical = runCatching { trashDir.canonicalPath }.getOrElse { trashDir.absolutePath }
-        val previewTmpCanonical = runCatching { safePreviewTempDir.canonicalPath }.getOrElse { safePreviewTempDir.absolutePath }
-
-        fun isProtectedInternal(f: File): Boolean {
-            val c = runCatching { f.canonicalPath }.getOrElse { f.absolutePath }
-            return c.startsWith(privateCanonical) ||
-                c.startsWith(trashCanonical) ||
-                c.startsWith(previewTmpCanonical) ||
-                com.example.data.filemanager.TrashVaultPolicy.isTrashPath(c)
+        val tokens = FileSearchEngine.tokenizeQuery(trimmed)
+        if (tokens.isEmpty() && !filters.hasSearchCriteria) {
+            return@withContext FileSearchEngine.slicePage(emptyList(), pagesLoaded)
         }
 
-        val matches = LinkedHashMap<String, File>()
+        val nowMs = System.currentTimeMillis()
+        val privateNorm = privateSafeDir.absolutePath.replace('\\', '/').trimEnd('/')
+        val trashNorm = trashDir.absolutePath.replace('\\', '/').trimEnd('/')
+        val previewTmpNorm = safePreviewTempDir.absolutePath.replace('\\', '/').trimEnd('/')
 
-        // Fast MediaStore query first
-        if (typeFilter != SearchTypeFilter.FOLDERS) {
+        fun isExcludedPath(path: String): Boolean {
+            val norm = path.replace('\\', '/')
+            return norm.startsWith(privateNorm, ignoreCase = true) ||
+                norm.startsWith(trashNorm, ignoreCase = true) ||
+                norm.startsWith(previewTmpNorm, ignoreCase = true) ||
+                TrashVaultPolicy.isTrashPath(norm) ||
+                PathGuard.isRestrictedAndroidSubtree(File(norm))
+        }
+
+        val candidateMap = LinkedHashMap<String, FileSearchEngine.SearchCandidate>(256)
+        var mediaStoreQuerySucceeded = false
+
+        // 1. MediaStore SQL pushdown query (zero File.exists() inside cursor loop)
+        if (filters.type != SearchTypeFilter.FOLDERS) {
+            val sqlSpec = FileSearchEngine.buildMediaStoreQuerySpec(trimmed, filters, nowMs)
             runCatching {
                 val uri = MediaStore.Files.getContentUri("external")
-                val projection = arrayOf(MediaStore.Files.FileColumns.DATA)
-                val selection = if (hasQuery && !isExtQuery) {
-                    "${MediaStore.Files.FileColumns.DISPLAY_NAME} LIKE ?"
-                } else {
-                    null
-                }
-                val args = if (selection != null) arrayOf("%$trimmed%") else null
-                context.contentResolver.query(uri, projection, selection, args, null)?.use { cursor ->
+                val projection = arrayOf(
+                    MediaStore.Files.FileColumns.DATA,
+                    MediaStore.Files.FileColumns.DISPLAY_NAME,
+                    MediaStore.Files.FileColumns.SIZE,
+                    MediaStore.Files.FileColumns.DATE_MODIFIED,
+                    MediaStore.Files.FileColumns.MEDIA_TYPE
+                )
+                context.contentResolver.query(
+                    uri,
+                    projection,
+                    sqlSpec.selection,
+                    sqlSpec.selectionArgs,
+                    sqlSpec.sortOrder
+                )?.use { cursor ->
+                    mediaStoreQuerySucceeded = true
                     val dataCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA)
-                    while (cursor.moveToNext() && matches.size < 400) {
+                    val nameCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                    val sizeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
+                    val modifiedCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_MODIFIED)
+                    var seenCount = 0
+                    while (cursor.moveToNext() && seenCount < FileSearchEngine.MAX_CANDIDATES) {
                         coroutineContext.ensureActive()
                         val path = if (dataCol >= 0) cursor.getString(dataCol) else null
-                        if (!path.isNullOrBlank()) {
-                            val f = File(path)
-                            if (f.exists() && !isProtectedInternal(f)) {
-                                val nameOrExtMatches = !hasQuery ||
-                                    f.name.contains(trimmed, ignoreCase = true) ||
-                                    (isExtQuery && f.extension.equals(extQuery, ignoreCase = true)) ||
-                                    (f.parentFile?.name?.contains(trimmed, ignoreCase = true) == true)
-                                if (nameOrExtMatches && matchesSearchType(f, typeFilter)) {
-                                    matches[f.absolutePath] = f
-                                }
-                            }
+                        if (path.isNullOrBlank()) continue
+                        if (isExcludedPath(path)) continue
+                        val displayName = if (nameCol >= 0) {
+                            cursor.getString(nameCol)?.takeIf { it.isNotBlank() }
+                        } else {
+                            null
+                        } ?: path.substringAfterLast('/')
+                        if (displayName.isBlank()) continue
+                        val sizeBytes = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                        val modSeconds = if (modifiedCol >= 0) cursor.getLong(modifiedCol).coerceAtLeast(0L) else 0L
+                        val modifiedMs = modSeconds * 1000L
+                        val parentName = path.substringBeforeLast('/', "").substringAfterLast('/')
+                        val isHidden = displayName.startsWith(".") || path.contains("/.")
+                        val candidate = FileSearchEngine.SearchCandidate(
+                            file = File(path),
+                            name = displayName,
+                            parentName = parentName,
+                            path = path,
+                            sizeBytes = sizeBytes,
+                            lastModifiedMs = modifiedMs,
+                            isDirectory = false,
+                            isHidden = isHidden
+                        )
+                        if (FileSearchEngine.matchesCandidate(candidate, tokens, filters, nowMs)) {
+                            candidateMap.putIfAbsent(path.replace('\\', '/'), candidate)
+                            seenCount++
                         }
                     }
                 }
             }
         }
 
-        // Supplement with direct filesystem walk across all mounted storage volumes
-        val scanRoots = (
-            volumeResolver.getMountedVolumes().map { File(it.rootPath) } +
-                listOfNotNull(rootStorageDir.takeIf { it.exists() }, context.filesDir)
+        // 2. Cached FolderSearchIndex (name + path lookup without re-walking storage)
+        if (filters.type == SearchTypeFilter.ALL || filters.type == SearchTypeFilter.FOLDERS) {
+            val folders = getOrBuildFolderIndex {
+                runCatching { coroutineContext.ensureActive() }.isSuccess
+            }
+            for (folder in folders) {
+                coroutineContext.ensureActive()
+                val candidate = FileSearchEngine.SearchCandidate(
+                    file = folder.file,
+                    name = folder.name,
+                    parentName = folder.parentName,
+                    path = folder.path,
+                    sizeBytes = 0L,
+                    lastModifiedMs = folder.lastModifiedMs,
+                    isDirectory = true,
+                    isHidden = folder.isHidden
+                )
+                if (FileSearchEngine.matchesCandidate(candidate, tokens, filters, nowMs)) {
+                    candidateMap.putIfAbsent(folder.path, candidate)
+                }
+            }
+        }
+
+        // 3. Targeted fallback walk ONLY when MediaStore cannot cover the scope (e.g. removable USB / custom folder / denied)
+        val shouldTargetedFallback = candidateMap.size < 20 && (
+            !mediaStoreQuerySucceeded ||
+                filters.locationScope == SearchLocationScope.CUSTOM_FOLDER ||
+                filters.locationScope == SearchLocationScope.VOLUME
             )
-            .filter { it.exists() && it.isDirectory }
-            .distinctBy { rootDir -> runCatching { rootDir.canonicalPath }.getOrElse { rootDir.absolutePath } }
-        for (root in scanRoots) {
-            coroutineContext.ensureActive()
-            if (matches.size >= 400) break
-            runCatching {
-                root.walkTopDown()
-                    .maxDepth(7)
-                    .onEnter { d ->
-                        coroutineContext.ensureActive()
-                        val name = d.name
-                        !name.startsWith(".") &&
-                            !name.equals("Android", ignoreCase = true) &&
-                            !name.contains("cache", ignoreCase = true) &&
-                            !isProtectedInternal(d)
+        if (shouldTargetedFallback) {
+            val targetedRoot = filters.locationPath?.takeIf { it.isNotBlank() }?.let(::File)
+                ?: rootStorageDir.takeIf { it.exists() }
+            if (targetedRoot != null && targetedRoot.exists() && targetedRoot.isDirectory) {
+                runCatching {
+                    val remainingCap = (FileSearchEngine.MAX_CANDIDATES - candidateMap.size).coerceAtMost(800)
+                    if (remainingCap > 0) {
+                        targetedRoot.walkTopDown()
+                            .maxDepth(5)
+                            .onEnter { dir ->
+                                coroutineContext.ensureActive()
+                                val n = dir.name
+                                (filters.includeHidden || !n.startsWith(".")) &&
+                                    !PathGuard.isRestrictedAndroidSubtree(dir) &&
+                                    !isExcludedPath(dir.absolutePath)
+                            }
+                            .filter { f ->
+                                !isExcludedPath(f.absolutePath) &&
+                                    (filters.includeHidden || !f.name.startsWith("."))
+                            }
+                            .map { f ->
+                                FileSearchEngine.SearchCandidate(
+                                    file = f,
+                                    name = f.name,
+                                    parentName = f.parentFile?.name.orEmpty(),
+                                    path = f.absolutePath,
+                                    sizeBytes = if (f.isDirectory) 0L else f.length().coerceAtLeast(0L),
+                                    lastModifiedMs = f.lastModified(),
+                                    isDirectory = f.isDirectory,
+                                    isHidden = f.name.startsWith(".")
+                                )
+                            }
+                            .filter { FileSearchEngine.matchesCandidate(it, tokens, filters, nowMs) }
+                            .take(remainingCap)
+                            .forEach { c ->
+                                candidateMap.putIfAbsent(c.path.replace('\\', '/'), c)
+                            }
                     }
-                    .filter { f ->
-                        !f.name.startsWith(".") &&
-                            !isProtectedInternal(f) &&
-                            matchesSearchType(f, typeFilter) &&
-                            (!hasQuery ||
-                                f.name.contains(trimmed, ignoreCase = true) ||
-                                (isExtQuery && f.extension.equals(extQuery, ignoreCase = true)) ||
-                                (f.parentFile?.name?.contains(trimmed, ignoreCase = true) == true))
-                    }
-                    .take(400 - matches.size)
-                    .forEach { f ->
-                        matches[f.absolutePath] = f
-                    }
+                }
             }
         }
 
-        val candidates = matches.values.toList()
-        if (!hasQuery) {
-            return@withContext when (sortOption) {
-                SearchSortOption.RELEVANCE, SearchSortOption.DATE_DESC ->
-                    candidates.sortedByDescending { it.lastModified() }.take(150)
-                SearchSortOption.SIZE_DESC ->
-                    candidates.sortedByDescending { if (it.isDirectory) -1L else it.length() }.take(150)
-                SearchSortOption.NAME_ASC ->
-                    candidates.sortedBy { it.name.lowercase() }.take(150)
-            }
-        }
-
-        val ranked = candidates.sortedWith(
-            when (sortOption) {
-                SearchSortOption.RELEVANCE -> compareByDescending<File> {
-                    val baseScore = com.example.core.search.FileSearchRanker.relevanceScore(trimmed, it.name)
-                    when {
-                        baseScore > 0 -> baseScore + if (it.isDirectory) 25 else 0
-                        isExtQuery && it.extension.equals(extQuery, ignoreCase = true) -> 90
-                        it.parentFile?.name?.contains(trimmed, ignoreCase = true) == true -> 60
-                        else -> 0
-                    }
-                }.thenBy { it.name.length }.thenBy { it.name.lowercase() }
-                SearchSortOption.DATE_DESC -> compareByDescending<File> { it.lastModified() }.thenBy { it.name.lowercase() }
-                SearchSortOption.SIZE_DESC -> compareByDescending<File> { if (it.isDirectory) -1L else it.length() }.thenBy { it.name.lowercase() }
-                SearchSortOption.NAME_ASC -> compareBy<File> { !it.isDirectory }.thenBy { it.name.lowercase() }
-            }
+        // 4. Rank & sort after collecting up to 2,000 candidates; return incremental page of 100
+        val ranked = FileSearchEngine.sortAndRankCandidates(
+            candidates = candidateMap.values.toList(),
+            query = trimmed,
+            sort = filters.sort
         )
-        ranked.take(150)
+        FileSearchEngine.slicePage(ranked, pagesLoaded)
+    }
+
+    suspend fun countMatchingSearchFiles(query: String, filters: SearchFilters): Int {
+        return searchDeviceFilesPaged(query = query, filters = filters, pagesLoaded = 1).totalMatchedCount
     }
 
     fun loadRecentSearchQueries(): List<String> {
@@ -948,6 +1112,7 @@ class FileManagerRepository(private val context: Context) {
                     "Unable to create folder here"
                 }
             }
+            invalidateFolderSearchIndex()
             folder
         }
     }
@@ -986,6 +1151,7 @@ class FileManagerRepository(private val context: Context) {
                     postCat?.let { categoryEngine.applyOptimisticDelta(it, 1, postSize) }
                 }
             }
+            invalidateFolderSearchIndex()
             dest
         }
     }
@@ -1438,12 +1604,12 @@ class FileManagerRepository(private val context: Context) {
             )
         }
 
-    suspend fun listTrashEntries(sort: FileSortOption = FileSortOption.DATE_DESC): List<TrashItemEntry> =
+    suspend fun listTrashEntries(sort: TrashSortOption = TrashSortOption.TIME_TO_DELETION): List<TrashItemEntry> =
         withContext(Dispatchers.IO) {
             val nowMs = System.currentTimeMillis()
             val originMap = loadTrashOriginMap()
             val dirs = volumeResolver.getAllVolumeTrashDirectories(trashDir)
-            val rawFiles = mutableListOf<File>()
+            val entries = mutableListOf<TrashItemEntry>()
             val seenPaths = HashSet<String>()
             for (dir in dirs) {
                 if (!dir.exists() || !dir.isDirectory) continue
@@ -1451,23 +1617,22 @@ class FileManagerRepository(private val context: Context) {
                     if (f.name == ".nomedia") return@forEach
                     val canon = runCatching { f.canonicalPath }.getOrElse { f.absolutePath }
                     if (seenPaths.add(canon)) {
-                        rawFiles.add(f)
+                        val rec = originMap[f.absolutePath]
+                        entries.add(
+                            TrashItemEntry(
+                                file = f,
+                                originalPath = rec?.originalPath.orEmpty(),
+                                trashedAtMs = TrashVaultPolicy.effectiveTrashedAtMs(
+                                    record = rec,
+                                    fileLastModifiedMs = f.lastModified(),
+                                    fallbackNowMs = nowMs
+                                )
+                            )
+                        )
                     }
                 }
             }
-            val sortedFiles = sortFileList(rawFiles, sort)
-            sortedFiles.map { f ->
-                val rec = originMap[f.absolutePath]
-                TrashItemEntry(
-                    file = f,
-                    originalPath = rec?.originalPath.orEmpty(),
-                    trashedAtMs = com.example.data.filemanager.TrashVaultPolicy.effectiveTrashedAtMs(
-                        record = rec,
-                        fileLastModifiedMs = f.lastModified(),
-                        fallbackNowMs = nowMs
-                    )
-                )
-            }
+            sortTrashEntries(entries, sort)
         }
 
     suspend fun restoreFromTrash(files: List<File>): BatchFileOperations.BatchOperationResult =
@@ -2372,8 +2537,23 @@ class FileManagerRepository(private val context: Context) {
         private const val KEY_TAGS_LIST = "file_manager_tags_v1"
         private const val KEY_TAG_ASSIGNMENTS = "file_manager_tag_assignments_v1"
         private const val KEY_FILE_SORT_OPTION = "file_manager_sort_option_v1"
+        private const val KEY_FOLDER_GRID_VIEW = "fm_folder_grid_v1"
+        private const val KEY_TAGS_SORT_OPTION = "fm_tags_sort_v1"
+        private const val KEY_SAFE_SORT_OPTION = "fm_safe_sort_v1"
+        private const val KEY_TRASH_SORT_OPTION = "fm_trash_sort_v1"
+        private const val KEY_SEARCH_FILTERS = "fm_search_filters_v1"
+        private const val KEY_3D_ANIMATIONS_ENABLED = "fm_3d_animations_enabled_v1"
         private const val KEY_APK_META_CACHE = "apk_meta_cache_v1"
         private const val MAX_APK_META_CACHE_ENTRIES = 500
+
+        fun categorySortPrefKey(category: FileManagerCategory): String =
+            "fm_category_sort_${category.name}"
+
+        fun categoryGridPrefKey(category: FileManagerCategory): String =
+            "fm_category_grid_${category.name}"
+
+        fun defaultCategoryIsGrid(category: FileManagerCategory): Boolean =
+            category == FileManagerCategory.PHOTOS
 
         fun buildApkCacheKey(path: String, size: Long, lastModified: Long): String =
             "$path|$size|$lastModified"
@@ -2427,6 +2607,16 @@ class FileManagerRepository(private val context: Context) {
             return FileSortOption.entries.firstOrNull { it.name == raw } ?: FileSortOption.NAME_ASC
         }
 
+        fun resolveCategorySortOption(raw: String?): FileSortOption {
+            if (raw.isNullOrBlank()) return FileSortOption.DATE_DESC
+            return FileSortOption.entries.firstOrNull { it.name == raw } ?: FileSortOption.DATE_DESC
+        }
+
+        fun resolveTrashSortOption(raw: String?): TrashSortOption {
+            if (raw.isNullOrBlank()) return TrashSortOption.TIME_TO_DELETION
+            return TrashSortOption.entries.firstOrNull { it.name == raw } ?: TrashSortOption.TIME_TO_DELETION
+        }
+
         fun classifyApkInstalledStatus(packageName: String?, installedPackages: Set<String>): Boolean {
             return !packageName.isNullOrBlank() && installedPackages.contains(packageName)
         }
@@ -2472,6 +2662,45 @@ class FileManagerRepository(private val context: Context) {
                 FileSortOption.TYPE -> compareBy<File>({ !it.isDirectory }, { it.extension.lowercase() }, { it.name.lowercase() })
             }
             return files.sortedWith(comparator)
+        }
+
+        fun sortTrashEntries(entries: List<TrashItemEntry>, sort: TrashSortOption): List<TrashItemEntry> {
+            val comparator = when (sort) {
+                TrashSortOption.TIME_TO_DELETION -> compareBy<TrashItemEntry>(
+                    { it.trashedAtMs },
+                    { !it.file.isDirectory },
+                    { it.file.name.lowercase() }
+                )
+                TrashSortOption.DATE_DESC -> compareBy<TrashItemEntry>(
+                    { !it.file.isDirectory },
+                    { -it.file.lastModified() },
+                    { it.file.name.lowercase() }
+                )
+                TrashSortOption.NAME_ASC -> compareBy<TrashItemEntry>(
+                    { !it.file.isDirectory },
+                    { it.file.name.lowercase() }
+                )
+                TrashSortOption.SIZE_DESC -> compareBy<TrashItemEntry>(
+                    { !it.file.isDirectory },
+                    { -it.file.length() },
+                    { it.file.name.lowercase() }
+                )
+            }
+            return entries.sortedWith(comparator)
+        }
+
+        fun sortPhotoAlbums(albums: List<PhotoAlbum>, sort: FileSortOption): List<PhotoAlbum> {
+            val comparator = when (sort) {
+                FileSortOption.NAME_ASC -> compareBy<PhotoAlbum>({ it.name.lowercase() }, { -it.latestModified })
+                FileSortOption.DATE_DESC -> compareByDescending<PhotoAlbum> { it.latestModified }
+                    .thenByDescending { it.count }
+                    .thenBy { it.name.lowercase() }
+                FileSortOption.SIZE_DESC -> compareByDescending<PhotoAlbum> { it.count }
+                    .thenByDescending { it.latestModified }
+                    .thenBy { it.name.lowercase() }
+                FileSortOption.TYPE -> compareBy<PhotoAlbum>({ it.name.lowercase() }, { -it.latestModified })
+            }
+            return albums.sortedWith(comparator)
         }
 
         fun groupPhotosIntoAlbums(photos: List<MediaEntry>): List<PhotoAlbum> {

@@ -52,6 +52,12 @@ sealed interface PinVerifyResult {
     data class LockedOut(val remainingSeconds: Int) : PinVerifyResult
 }
 
+enum class PinStrength {
+    STRONG,
+    WEAK_REPEATED,
+    WEAK_SEQUENTIAL
+}
+
 /**
  * PBKDF2-HMAC-SHA256 PIN manager with random 16-byte salt, constant-time equality check,
  * and automatic failed-attempt cooldown.
@@ -70,6 +76,21 @@ class VaultAuthManager(
 
     fun isValidPinFormat(pin: String): Boolean =
         pin.length == PIN_LENGTH && pin.all { it.isDigit() }
+
+    fun checkPinStrength(pin: String): PinStrength {
+        if (!isValidPinFormat(pin)) return PinStrength.WEAK_REPEATED
+        if (pin.all { it == pin[0] }) return PinStrength.WEAK_REPEATED
+        val digits = pin.map { it - '0' }
+        val isAscending = (0 until digits.lastIndex).all { i -> digits[i + 1] - digits[i] == 1 }
+        val isDescending = (0 until digits.lastIndex).all { i -> digits[i] - digits[i + 1] == 1 }
+        return if (isAscending || isDescending) PinStrength.WEAK_SEQUENTIAL else PinStrength.STRONG
+    }
+
+    fun isBiometricEnabled(): Boolean = prefs.getBoolean(KEY_BIOMETRIC_ENABLED, true)
+
+    fun setBiometricEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_BIOMETRIC_ENABLED, enabled).apply()
+    }
 
     fun setupPin(pin: String): Boolean {
         if (!isValidPinFormat(pin)) return false
@@ -178,6 +199,7 @@ class VaultAuthManager(
         private const val KEY_PIN_HASH = "pin_hash"
         private const val KEY_FAILED_ATTEMPTS = "failed_attempts"
         private const val KEY_LOCKOUT_UNTIL_MS = "lockout_until_ms"
+        private const val KEY_BIOMETRIC_ENABLED = "biometric_enabled"
     }
 }
 

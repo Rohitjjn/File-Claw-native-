@@ -20,9 +20,16 @@ enum class ApkInstallTab(val label: String) {
 
 enum class FileSortOption(val label: String) {
     NAME_ASC("Name (A–Z)"),
-    DATE_DESC("Newest first"),
+    DATE_DESC("Date modified"),
     SIZE_DESC("Largest first"),
     TYPE("Type")
+}
+
+enum class TrashSortOption(val label: String) {
+    TIME_TO_DELETION("Time to deletion"),
+    DATE_DESC("Date modified"),
+    NAME_ASC("Name (A–Z)"),
+    SIZE_DESC("Largest first")
 }
 
 data class DeviceStorageStats(
@@ -56,8 +63,139 @@ enum class SearchTypeFilter(val label: String) {
 enum class SearchSortOption(val label: String) {
     RELEVANCE("Relevance"),
     DATE_DESC("Newest"),
+    DATE_ASC("Oldest"),
     SIZE_DESC("Largest"),
-    NAME_ASC("Name A–Z")
+    SIZE_ASC("Smallest"),
+    NAME_ASC("Name A–Z"),
+    NAME_DESC("Name Z–A")
+}
+
+enum class SearchDateRange(val label: String) {
+    ANY("Any time"),
+    TODAY("Today"),
+    LAST_7_DAYS("Last 7 days"),
+    LAST_30_DAYS("Last 30 days"),
+    LAST_YEAR("Last year"),
+    CUSTOM("Custom…")
+}
+
+enum class SearchSizeRange(val label: String) {
+    ANY("Any size"),
+    UNDER_1_MB("< 1 MB"),
+    FROM_1_TO_10_MB("1–10 MB"),
+    FROM_10_TO_100_MB("10–100 MB"),
+    OVER_100_MB("> 100 MB"),
+    CUSTOM("Custom…")
+}
+
+enum class SearchLocationScope(val label: String) {
+    EVERYWHERE("Everywhere"),
+    INTERNAL_STORAGE("Internal storage"),
+    VOLUME("Volume"),
+    DOWNLOADS("Downloads"),
+    WHATSAPP("WhatsApp"),
+    CUSTOM_FOLDER("Choose folder…")
+}
+
+data class SearchFilters(
+    val type: SearchTypeFilter = SearchTypeFilter.ALL,
+    val dateRange: SearchDateRange = SearchDateRange.ANY,
+    val customDateFromMs: Long? = null,
+    val customDateToMs: Long? = null,
+    val sizeRange: SearchSizeRange = SearchSizeRange.ANY,
+    val customMinSizeBytes: Long? = null,
+    val customMaxSizeBytes: Long? = null,
+    val locationScope: SearchLocationScope = SearchLocationScope.EVERYWHERE,
+    val locationPath: String? = null,
+    val locationLabel: String = "Everywhere",
+    val includeHidden: Boolean = false,
+    val sort: SearchSortOption = SearchSortOption.RELEVANCE
+) {
+    val hasNonDefaultFilters: Boolean
+        get() = type != SearchTypeFilter.ALL ||
+            dateRange != SearchDateRange.ANY ||
+            sizeRange != SearchSizeRange.ANY ||
+            locationScope != SearchLocationScope.EVERYWHERE ||
+            includeHidden ||
+            sort != SearchSortOption.RELEVANCE
+
+    val hasSearchCriteria: Boolean
+        get() = type != SearchTypeFilter.ALL ||
+            dateRange != SearchDateRange.ANY ||
+            sizeRange != SearchSizeRange.ANY ||
+            locationScope != SearchLocationScope.EVERYWHERE ||
+            includeHidden
+
+    fun toJsonString(): String {
+        val sb = StringBuilder(256)
+        sb.append('{')
+        sb.append("\"type\":\"").append(type.name).append('"')
+        sb.append(",\"dateRange\":\"").append(dateRange.name).append('"')
+        if (customDateFromMs != null) sb.append(",\"customDateFromMs\":").append(customDateFromMs)
+        if (customDateToMs != null) sb.append(",\"customDateToMs\":").append(customDateToMs)
+        sb.append(",\"sizeRange\":\"").append(sizeRange.name).append('"')
+        if (customMinSizeBytes != null) sb.append(",\"customMinSizeBytes\":").append(customMinSizeBytes)
+        if (customMaxSizeBytes != null) sb.append(",\"customMaxSizeBytes\":").append(customMaxSizeBytes)
+        sb.append(",\"locationScope\":\"").append(locationScope.name).append('"')
+        if (!locationPath.isNullOrBlank()) {
+            sb.append(",\"locationPath\":").append(quoteJsonString(locationPath))
+        }
+        sb.append(",\"locationLabel\":").append(quoteJsonString(locationLabel))
+        sb.append(",\"includeHidden\":").append(includeHidden)
+        sb.append(",\"sort\":\"").append(sort.name).append('"')
+        sb.append('}')
+        return sb.toString()
+    }
+
+    companion object {
+        private fun quoteJsonString(value: String): String {
+            val sb = StringBuilder(value.length + 4)
+            sb.append('"')
+            for (ch in value) {
+                when (ch) {
+                    '\\' -> sb.append("\\\\")
+                    '"' -> sb.append("\\\"")
+                    '\n' -> sb.append("\\n")
+                    '\r' -> sb.append("\\r")
+                    '\t' -> sb.append("\\t")
+                    else -> sb.append(ch)
+                }
+            }
+            sb.append('"')
+            return sb.toString()
+        }
+
+        fun fromJsonString(raw: String?): SearchFilters {
+            if (raw.isNullOrBlank()) return SearchFilters()
+            return runCatching {
+                val map = FileManagerRouteStackSerializer.parseSingleObject(raw) ?: return SearchFilters()
+                val type = SearchTypeFilter.entries.firstOrNull { it.name == map["type"] }
+                    ?: SearchTypeFilter.ALL
+                val dateRange = SearchDateRange.entries.firstOrNull { it.name == map["dateRange"] }
+                    ?: SearchDateRange.ANY
+                val sizeRange = SearchSizeRange.entries.firstOrNull { it.name == map["sizeRange"] }
+                    ?: SearchSizeRange.ANY
+                val locationScope = SearchLocationScope.entries.firstOrNull { it.name == map["locationScope"] }
+                    ?: SearchLocationScope.EVERYWHERE
+                val sort = SearchSortOption.entries.firstOrNull { it.name == map["sort"] }
+                    ?: SearchSortOption.RELEVANCE
+                SearchFilters(
+                    type = type,
+                    dateRange = dateRange,
+                    customDateFromMs = map["customDateFromMs"]?.toLongOrNull(),
+                    customDateToMs = map["customDateToMs"]?.toLongOrNull(),
+                    sizeRange = sizeRange,
+                    customMinSizeBytes = map["customMinSizeBytes"]?.toLongOrNull(),
+                    customMaxSizeBytes = map["customMaxSizeBytes"]?.toLongOrNull(),
+                    locationScope = locationScope,
+                    locationPath = map["locationPath"]?.takeIf { it.isNotBlank() },
+                    locationLabel = map["locationLabel"]?.takeIf { it.isNotBlank() } ?: locationScope.label,
+                    includeHidden = map["includeHidden"]?.toBooleanStrictOrNull() ?: false,
+                    sort = sort
+                )
+            }.getOrDefault(SearchFilters())
+        }
+    }
 }
 
 data class CategoryCounts(
@@ -334,6 +472,12 @@ object FileManagerRouteStackSerializer {
             }
         }.getOrDefault(emptyList())
         return parsed.ifEmpty { listOf(FileManagerRoute.Dashboard) }
+    }
+
+    fun parseSingleObject(raw: String): Map<String, String>? {
+        val trimmed = raw.trim()
+        if (!trimmed.startsWith("{")) return null
+        return parseJsonObjectArray("[$trimmed]").firstOrNull()
     }
 
     private fun appendField(sb: StringBuilder, key: String, value: String, first: Boolean = false) {

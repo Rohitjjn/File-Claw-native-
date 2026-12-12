@@ -105,7 +105,8 @@ enum class FileOperationType(val label: String) {
     COPY("Copying"),
     MOVE("Moving"),
     DELETE("Deleting"),
-    EXTRACT("Extracting")
+    EXTRACT("Extracting"),
+    COMPRESS("Compressing")
 }
 
 /**
@@ -128,7 +129,8 @@ data class FileOperationProgress(
     val failedCount: Int = 0,
     val errorMessage: String? = null,
     val affectedPaths: List<String> = emptyList(),
-    val extractedDestPath: String? = null
+    val extractedDestPath: String? = null,
+    val destinationFolderPath: String? = null
 )
 
 /**

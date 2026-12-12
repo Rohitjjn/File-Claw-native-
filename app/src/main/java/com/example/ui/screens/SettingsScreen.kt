@@ -23,8 +23,6 @@ import androidx.compose.material.icons.outlined.LightMode
 import androidx.compose.material.icons.outlined.Security
 import androidx.compose.material.icons.outlined.Storage
 import androidx.compose.material.icons.outlined.TextFields
-import android.widget.Toast
-import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -333,21 +331,6 @@ fun SettingsScreen(
                         Text("Clear", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
                 }
-
-                HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
-
-                // Load Benchmark Sample Files
-                SettingsActionRow(
-                    title = "Generate Benchmark Sample Files",
-                    subtitle = "Creates formatted DOCX, PDF, LOG, TXT & MD test files",
-                    icon = Icons.Outlined.Description,
-                    iconColor = MaterialTheme.colorScheme.primary,
-                    onClick = {
-                        viewModel.seedBenchmarkSampleFiles { count ->
-                            Toast.makeText(context, "$count benchmark files generated in Recent Files", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                )
 
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.3f))
 

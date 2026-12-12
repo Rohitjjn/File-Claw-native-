@@ -230,13 +230,13 @@ object InternalFolderDropPolicy {
             return FolderDropEligibility(allowed = false, reason = "Use Delete to move items to Trash")
         }
         if (StoragePermissionManager.isScopedRestrictedDirectoryPath(destPath, sdkInt)) {
-            return FolderDropEligibility(allowed = false, reason = "Restricted folder cannot receive drops")
+            return FolderDropEligibility(allowed = false, reason = "System folders are protected")
         }
         val destGuardVerdict = PathGuard.evaluateMutationTarget(destinationDir, PathMutationOp.DROP_DEST)
         if (!destGuardVerdict.allowed) {
             return FolderDropEligibility(
                 allowed = false,
-                reason = destGuardVerdict.reason ?: "Restricted folder cannot receive drops"
+                reason = "System folders are protected"
             )
         }
         if (!canWriteDestination) {
@@ -247,11 +247,17 @@ object InternalFolderDropPolicy {
         val movable = ArrayList<String>(sourcePaths.size)
         for (rawSrc in sourcePaths) {
             val src = File(rawSrc)
+            if (PathGuard.isProtectedFolder(src)) {
+                return FolderDropEligibility(
+                    allowed = false,
+                    reason = "System folders are protected"
+                )
+            }
             val srcVerdict = PathGuard.evaluateMutationTarget(src, PathMutationOp.MOVE_SOURCE)
             if (!srcVerdict.allowed) {
                 return FolderDropEligibility(
                     allowed = false,
-                    reason = srcVerdict.reason ?: "Protected item cannot be moved"
+                    reason = "System folders are protected"
                 )
             }
             if (PathGuard.isInside(root = src, candidate = destinationDir)) {

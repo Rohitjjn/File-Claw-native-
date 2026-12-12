@@ -1,14 +1,24 @@
 package com.example.ui.filemanager
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,25 +35,31 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Refresh
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -54,6 +70,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -66,7 +83,8 @@ import com.example.domain.filemanager.CleanCategoryType
 import com.example.domain.filemanager.CleanEngineUiState
 import com.example.domain.filemanager.CleanHeroState
 import com.example.ui.component.formatFileSize
-import com.example.ui.theme.ClaudeOnyx
+import com.example.ui.mascot.MascotEmotionMapper
+import kotlin.math.roundToLong
 
 @Composable
 fun CleanHubScreen(
@@ -77,139 +95,298 @@ fun CleanHubScreen(
     onCancelScan: () -> Unit,
     onQuickCleanConfirmed: () -> Unit,
     onOpenCleaner: (CleanCategoryType) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    is3dAnimationsEnabled: Boolean = true,
+    onToggle3dAnimations: (Boolean) -> Unit = {}
 ) {
-    val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
-    val sageColor = if (isDark) Color(0xFF56C288) else Color(0xFF2E7D5B)
-    val secondaryTextColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.66f)
-    val animationsEnabled = rememberCleanAnimationsEnabled()
+    val cleanColors = rememberCleanColors()
+    val systemAnimationsEnabled = rememberCleanAnimationsEnabled()
     var showQuickCleanConfirm by remember { mutableStateOf(false) }
+    var showOverflowMenu by remember { mutableStateOf(false) }
 
-    val shimmerBrush = rememberCleanShimmerBrush(isDark = isDark)
+    val shimmerBrush = rememberCleanShimmerBrush(isDark = cleanColors.isDark)
+    val showStickyQuickCleanBar =
+        state.heroState == CleanHeroState.RESULTS && state.safestQuickCleanItems.isNotEmpty()
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxSize()
+            .background(cleanColors.background)
             .widthIn(max = 680.dp)
             .navigationBarsPadding()
             .testTag("clean_hub_screen")
     ) {
-        // Top Header
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            IconButton(
-                onClick = onBack,
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top Header
+            Row(
                 modifier = Modifier
-                    .size(48.dp)
-                    .testTag("clean_hub_back")
+                    .fillMaxWidth()
+                    .padding(horizontal = 8.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = "Back",
-                    tint = MaterialTheme.colorScheme.onSurface
-                )
-            }
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "Clean",
-                    fontFamily = FontFamily.Serif,
-                    fontSize = 21.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                val subText = if (storageStats.totalBytes > 0L) {
-                    "${formatFileSize(storageStats.freeBytes)} free of ${formatFileSize(storageStats.totalBytes)}"
-                } else {
-                    "Reclaim unused space safely"
-                }
-                Text(
-                    text = subText,
-                    fontSize = 12.sp,
-                    color = secondaryTextColor,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-            IconButton(
-                onClick = {
-                    if (state.heroState == CleanHeroState.SCANNING) onCancelScan() else onStartScan()
-                },
-                modifier = Modifier
-                    .size(48.dp)
-                    .testTag("clean_hub_rescan")
-            ) {
-                Icon(
-                    imageVector = Icons.Outlined.Refresh,
-                    contentDescription = if (state.heroState == CleanHeroState.SCANNING) "Cancel scan" else "Rescan storage",
-                    tint = MaterialTheme.colorScheme.primary
-                )
-            }
-        }
-
-        LazyColumn(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxWidth(),
-            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            item(key = "hero_card") {
-                CleanHeroCard(
-                    state = state,
-                    storageStats = storageStats,
-                    sageColor = sageColor,
-                    secondaryTextColor = secondaryTextColor,
-                    animationsEnabled = animationsEnabled,
-                    onStartScan = onStartScan,
-                    onCancelScan = onCancelScan,
-                    onQuickCleanClick = { showQuickCleanConfirm = true }
-                )
-            }
-
-            item(key = "section_header") {
-                Row(
+                IconButton(
+                    onClick = onBack,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(top = 6.dp, bottom = 2.dp, start = 4.dp, end = 4.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .size(48.dp)
+                        .testTag("clean_hub_back")
                 ) {
-                    Text(
-                        text = "CLEANERS",
-                        fontSize = 11.5.sp,
-                        letterSpacing = 0.8.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = secondaryTextColor
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = "Back",
+                        tint = cleanColors.textPrimary
                     )
-                    if (state.totalCleanableBytes > 0L) {
-                        Text(
-                            text = "${formatFileSize(state.totalCleanableBytes)} found",
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary
+                }
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Clean",
+                        fontFamily = FontFamily.Serif,
+                        fontSize = 21.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = cleanColors.textPrimary
+                    )
+                    val subText = if (storageStats.totalBytes > 0L) {
+                        "${formatFileSize(storageStats.freeBytes)} free of ${formatFileSize(storageStats.totalBytes)}"
+                    } else {
+                        "Reclaim unused space safely"
+                    }
+                    Text(
+                        text = subText,
+                        fontSize = 12.sp,
+                        color = cleanColors.textSecondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                IconButton(
+                    onClick = {
+                        if (state.heroState == CleanHeroState.SCANNING) onCancelScan() else onStartScan()
+                    },
+                    modifier = Modifier
+                        .size(48.dp)
+                        .testTag("clean_hub_rescan")
+                ) {
+                    Icon(
+                        imageVector = Icons.Outlined.Refresh,
+                        contentDescription = if (state.heroState == CleanHeroState.SCANNING) "Cancel scan" else "Rescan storage",
+                        tint = cleanColors.accentBlue
+                    )
+                }
+                Box {
+                    IconButton(
+                        onClick = { showOverflowMenu = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("clean_hub_more")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.MoreVert,
+                            contentDescription = "Clean settings",
+                            tint = cleanColors.textPrimary
+                        )
+                    }
+                    DropdownMenu(
+                        expanded = showOverflowMenu,
+                        onDismissRequest = { showOverflowMenu = false },
+                        modifier = Modifier.background(cleanColors.cardSurface)
+                    ) {
+                        DropdownMenuItem(
+                            text = {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.AutoAwesome,
+                                        contentDescription = null,
+                                        tint = cleanColors.accentBlue,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "3D animations",
+                                            fontSize = 14.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = cleanColors.textPrimary
+                                        )
+                                        Text(
+                                            text = "Interactive mascots",
+                                            fontSize = 11.sp,
+                                            color = cleanColors.textSecondary
+                                        )
+                                    }
+                                    Switch(
+                                        checked = is3dAnimationsEnabled,
+                                        onCheckedChange = { checked ->
+                                            onToggle3dAnimations(checked)
+                                        },
+                                        colors = SwitchDefaults.colors(
+                                            checkedThumbColor = Color.White,
+                                            checkedTrackColor = cleanColors.accentBlue
+                                        ),
+                                        modifier = Modifier.testTag("clean_3d_animations_switch")
+                                    )
+                                }
+                            },
+                            onClick = { onToggle3dAnimations(!is3dAnimationsEnabled) },
+                            modifier = Modifier.testTag("clean_menu_3d_toggle")
+                        )
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    text = if (state.heroState == CleanHeroState.SCANNING) "Cancel scan" else "Rescan storage",
+                                    color = cleanColors.textPrimary
+                                )
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = Icons.Outlined.Refresh,
+                                    contentDescription = null,
+                                    tint = cleanColors.accentBlue,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            },
+                            onClick = {
+                                showOverflowMenu = false
+                                if (state.heroState == CleanHeroState.SCANNING) onCancelScan() else onStartScan()
+                            },
+                            modifier = Modifier.testTag("clean_menu_rescan")
                         )
                     }
                 }
             }
 
-            items(
-                items = CleanCategoryType.entries,
-                key = { it.name }
-            ) { category ->
-                val summary = state.summaries[category] ?: CleanCategorySummary(category = category)
-                CleanCategoryCard(
-                    category = category,
-                    summary = summary,
-                    sageColor = sageColor,
-                    secondaryTextColor = secondaryTextColor,
-                    shimmerBrush = shimmerBrush,
-                    animationsEnabled = animationsEnabled,
-                    onClick = { onOpenCleaner(category) }
-                )
+            LazyColumn(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth(),
+                contentPadding = PaddingValues(
+                    start = 16.dp,
+                    end = 16.dp,
+                    top = 8.dp,
+                    bottom = if (showStickyQuickCleanBar) 96.dp else 18.dp
+                ),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                item(key = "hero_card") {
+                    CleanHeroCard(
+                        state = state,
+                        storageStats = storageStats,
+                        colors = cleanColors,
+                        animationsEnabled = systemAnimationsEnabled,
+                        is3dAnimationsEnabled = is3dAnimationsEnabled,
+                        onStartScan = onStartScan,
+                        onCancelScan = onCancelScan,
+                        onQuickCleanClick = { showQuickCleanConfirm = true }
+                    )
+                }
+
+                item(key = "section_header") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 6.dp, bottom = 2.dp, start = 4.dp, end = 4.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "CLEANERS",
+                            fontSize = 11.5.sp,
+                            letterSpacing = 0.8.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = cleanColors.textSecondary
+                        )
+                        if (state.totalCleanableBytes > 0L) {
+                            Text(
+                                text = "${formatFileSize(state.totalCleanableBytes)} found",
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = cleanColors.accentBlue
+                            )
+                        }
+                    }
+                }
+
+                itemsIndexed(
+                    items = CleanCategoryType.entries,
+                    key = { _, cat -> cat.name }
+                ) { index, category ->
+                    val summary = state.summaries[category] ?: CleanCategorySummary(category = category)
+                    CleanCategoryCard(
+                        index = index,
+                        category = category,
+                        summary = summary,
+                        colors = cleanColors,
+                        shimmerBrush = shimmerBrush,
+                        animationsEnabled = systemAnimationsEnabled,
+                        onClick = { onOpenCleaner(category) }
+                    )
+                }
+            }
+        }
+
+        // Sticky translucent Quick Clean bar
+        AnimatedVisibility(
+            visible = showStickyQuickCleanBar,
+            enter = slideInVertically { it } + fadeIn(),
+            exit = slideOutVertically { it } + fadeOut(),
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+        ) {
+            Surface(
+                tonalElevation = 3.dp,
+                shadowElevation = 6.dp,
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                color = cleanColors.cardSurface.copy(alpha = 0.94f),
+                border = BorderStroke(1.dp, cleanColors.border),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "${state.safestQuickCleanItems.size} safe junk items ready",
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = cleanColors.textPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = "${formatFileSize(state.safestQuickCleanBytes)} · 30-day Trash safety",
+                            fontSize = 11.5.sp,
+                            color = cleanColors.textSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Button(
+                        onClick = { showQuickCleanConfirm = true },
+                        shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = cleanColors.accentBlue,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("clean_sticky_quick_clean_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Outlined.CleaningServices,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Quick clean", fontWeight = FontWeight.SemiBold)
+                    }
+                }
             }
         }
     }
@@ -219,7 +396,10 @@ fun CleanHubScreen(
         val quickBytes = state.safestQuickCleanBytes
         AlertDialog(
             onDismissRequest = { showQuickCleanConfirm = false },
-            title = { Text("Quick clean safest items?") },
+            containerColor = cleanColors.cardSurface,
+            titleContentColor = cleanColors.textPrimary,
+            textContentColor = cleanColors.textSecondary,
+            title = { Text("Quick clean safest items?", fontWeight = FontWeight.SemiBold) },
             text = {
                 Text(
                     "Moves ${quickItems.size} safe junk item(s) (${formatFileSize(quickBytes)}) — empty folders, 0-byte files, temp/log files, thumbnail caches, and OS clutter — to Trash for 30 days. You can undo right away or restore from Trash anytime."
@@ -231,13 +411,20 @@ fun CleanHubScreen(
                         showQuickCleanConfirm = false
                         onQuickCleanConfirmed()
                     },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = cleanColors.accentRed,
+                        contentColor = Color.White
+                    ),
                     modifier = Modifier.testTag("clean_quick_confirm_btn")
                 ) {
-                    Text("Move to Trash")
+                    Text("Move to Trash", fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showQuickCleanConfirm = false }) {
+                TextButton(
+                    onClick = { showQuickCleanConfirm = false },
+                    colors = ButtonDefaults.textButtonColors(contentColor = cleanColors.textSecondary)
+                ) {
                     Text("Cancel")
                 }
             }
@@ -249,9 +436,9 @@ fun CleanHubScreen(
 private fun CleanHeroCard(
     state: CleanEngineUiState,
     storageStats: DeviceStorageStats,
-    sageColor: Color,
-    secondaryTextColor: Color,
+    colors: CleanColors,
     animationsEnabled: Boolean,
+    is3dAnimationsEnabled: Boolean,
     onStartScan: () -> Unit,
     onCancelScan: () -> Unit,
     onQuickCleanClick: () -> Unit
@@ -262,11 +449,22 @@ private fun CleanHeroCard(
         0.35f
     }
 
+    val targetCleanableFloat = state.totalCleanableBytes.toFloat()
+    val animatedCleanableBytes by animateFloatAsState(
+        targetValue = targetCleanableFloat,
+        animationSpec = tween(durationMillis = if (animationsEnabled) 550 else 0, easing = FastOutSlowInEasing),
+        label = "clean_count_up"
+    )
+    val displayedCleanableBytes = animatedCleanableBytes.roundToLong().coerceAtLeast(0L)
+    val heroEmotion = remember(state.heroState, state.totalCleanableBytes) {
+        MascotEmotionMapper.fromCleanHeroState(state.heroState, state.totalCleanableBytes)
+    }
+
     Surface(
         shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-        shadowElevation = 1.dp,
+        color = colors.cardSurface,
+        border = BorderStroke(1.dp, colors.border),
+        shadowElevation = if (colors.isDark) 0.dp else 1.5.dp,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("clean_hero_card")
@@ -282,33 +480,39 @@ private fun CleanHeroCard(
                 CleanHeroState.IDLE -> {
                     CleanHeroBroomRingIllustration(
                         progressFraction = usedFraction,
-                        animationsEnabled = animationsEnabled
+                        animationsEnabled = animationsEnabled,
+                        is3dAnimationsEnabled = is3dAnimationsEnabled,
+                        emotion = heroEmotion
                     )
                     Text(
                         text = "Scan device storage",
                         fontFamily = FontFamily.Serif,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = colors.textPrimary,
                         textAlign = TextAlign.Center
                     )
                     Text(
                         text = "Find large files, exact duplicates, junk clutter, old downloads, and APKs safely.",
                         fontSize = 13.sp,
                         lineHeight = 18.sp,
-                        color = secondaryTextColor,
+                        color = colors.textSecondary,
                         textAlign = TextAlign.Center
                     )
                     if (storageStats.totalBytes > 0L) {
                         StorageUsageSummaryPill(
                             storageStats = storageStats,
                             usedFraction = usedFraction,
-                            secondaryTextColor = secondaryTextColor
+                            colors = colors
                         )
                     }
                     Button(
                         onClick = onStartScan,
                         shape = RoundedCornerShape(14.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = colors.accentBlue,
+                            contentColor = Color.White
+                        ),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
@@ -325,24 +529,29 @@ private fun CleanHeroCard(
                 }
 
                 CleanHeroState.SCANNING -> {
-                    CleanRadarScanIllustration(animationsEnabled = animationsEnabled)
+                    CleanRadarScanIllustration(
+                        animationsEnabled = animationsEnabled,
+                        is3dAnimationsEnabled = is3dAnimationsEnabled
+                    )
                     Text(
                         text = "Scanning storage...",
                         fontFamily = FontFamily.Serif,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = colors.textPrimary,
                         textAlign = TextAlign.Center
                     )
                     val doneCount = state.completedStages.size
                     Text(
-                        text = "$doneCount of ${CleanCategoryType.entries.size} cleaners ready · ${formatFileSize(state.totalCleanableBytes)} found so far",
+                        text = "$doneCount of ${CleanCategoryType.entries.size} cleaners ready · ${formatFileSize(displayedCleanableBytes)} found so far",
                         fontSize = 12.5.sp,
-                        color = secondaryTextColor,
+                        color = colors.textSecondary,
                         textAlign = TextAlign.Center
                     )
                     LinearProgressIndicator(
                         progress = { state.scanProgressFraction.coerceIn(0.05f, 1f) },
+                        color = colors.accentBlue,
+                        trackColor = colors.trackNeutral,
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(6.dp)
@@ -351,6 +560,8 @@ private fun CleanHeroCard(
                     OutlinedButton(
                         onClick = onCancelScan,
                         shape = RoundedCornerShape(14.dp),
+                        border = BorderStroke(1.dp, colors.border),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.textPrimary),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
@@ -363,28 +574,30 @@ private fun CleanHeroCard(
                 CleanHeroState.RESULTS -> {
                     CleanHeroBroomRingIllustration(
                         progressFraction = (state.totalCleanableBytes.toFloat() / (1024f * 1024f * 1024f)).coerceIn(0.22f, 0.94f),
-                        animationsEnabled = animationsEnabled
+                        animationsEnabled = animationsEnabled,
+                        is3dAnimationsEnabled = is3dAnimationsEnabled,
+                        emotion = heroEmotion
                     )
                     Text(
-                        text = "${formatFileSize(state.totalCleanableBytes)} can be cleaned",
+                        text = "${formatFileSize(displayedCleanableBytes)} can be cleaned",
                         fontFamily = FontFamily.Serif,
                         fontSize = 21.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = colors.textPrimary,
                         textAlign = TextAlign.Center,
                         modifier = Modifier.testTag("clean_total_cleanable_text")
                     )
                     if (state.lastFreedBytes > 0L) {
                         Surface(
                             shape = RoundedCornerShape(999.dp),
-                            color = sageColor.copy(alpha = 0.14f),
-                            border = BorderStroke(0.8.dp, sageColor.copy(alpha = 0.28f))
+                            color = colors.accentGreenContainer,
+                            border = BorderStroke(0.8.dp, colors.accentGreenBorder)
                         ) {
                             Text(
                                 text = "Freed ${formatFileSize(state.lastFreedBytes)}",
                                 fontSize = 12.sp,
                                 fontWeight = FontWeight.SemiBold,
-                                color = sageColor,
+                                color = colors.accentGreen,
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
                             )
                         }
@@ -393,7 +606,7 @@ private fun CleanHeroCard(
                         StorageUsageSummaryPill(
                             storageStats = storageStats,
                             usedFraction = usedFraction,
-                            secondaryTextColor = secondaryTextColor
+                            colors = colors
                         )
                     }
                     val quickItems = state.safestQuickCleanItems
@@ -401,6 +614,10 @@ private fun CleanHeroCard(
                         Button(
                             onClick = onQuickCleanClick,
                             shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.accentBlue,
+                                contentColor = Color.White
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
@@ -421,6 +638,8 @@ private fun CleanHeroCard(
                         OutlinedButton(
                             onClick = onStartScan,
                             shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(1.dp, colors.accentBlueBorder),
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.accentBlue),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp)
@@ -432,13 +651,16 @@ private fun CleanHeroCard(
                 }
 
                 CleanHeroState.ALL_CLEAN -> {
-                    CleanAllClearCelebrationIllustration(animationsEnabled = animationsEnabled)
+                    CleanAllClearCelebrationIllustration(
+                        animationsEnabled = animationsEnabled,
+                        is3dAnimationsEnabled = is3dAnimationsEnabled
+                    )
                     Text(
                         text = "All clean!",
                         fontFamily = FontFamily.Serif,
                         fontSize = 21.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = colors.textPrimary,
                         textAlign = TextAlign.Center
                     )
                     Text(
@@ -448,13 +670,14 @@ private fun CleanHeroCard(
                             "No unnecessary files found right now"
                         },
                         fontSize = 13.sp,
-                        color = secondaryTextColor,
+                        color = colors.textSecondary,
                         textAlign = TextAlign.Center
                     )
                     OutlinedButton(
                         onClick = onStartScan,
                         shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.outlinedButtonColors(),
+                        border = BorderStroke(1.dp, colors.accentGreenBorder),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = colors.accentGreen),
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 48.dp)
@@ -472,7 +695,7 @@ private fun CleanHeroCard(
 private fun StorageUsageSummaryPill(
     storageStats: DeviceStorageStats,
     usedFraction: Float,
-    secondaryTextColor: Color
+    colors: CleanColors
 ) {
     Column(
         modifier = Modifier
@@ -487,22 +710,22 @@ private fun StorageUsageSummaryPill(
             Text(
                 text = "Used ${formatFileSize(storageStats.usedBytes)}",
                 fontSize = 11.5.sp,
-                color = secondaryTextColor
+                color = colors.textSecondary
             )
             Text(
                 text = "${(usedFraction * 100f).toInt()}% full",
                 fontSize = 11.5.sp,
                 fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.onSurface
+                color = colors.textPrimary
             )
         }
         LinearProgressIndicator(
             progress = { usedFraction },
-            color = MaterialTheme.colorScheme.primary,
-            trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.25f),
+            color = colors.accentBlue,
+            trackColor = colors.trackNeutral,
             modifier = Modifier
                 .fillMaxWidth()
-                .height(5.dp)
+                .height(6.dp)
                 .clip(RoundedCornerShape(3.dp))
         )
     }
@@ -510,23 +733,65 @@ private fun StorageUsageSummaryPill(
 
 @Composable
 private fun CleanCategoryCard(
+    index: Int,
     category: CleanCategoryType,
     summary: CleanCategorySummary,
-    sageColor: Color,
-    secondaryTextColor: Color,
+    colors: CleanColors,
     shimmerBrush: Brush,
     animationsEnabled: Boolean,
     onClick: () -> Unit
 ) {
+    val accent = remember(category, colors) { categoryAccentFor(category, colors) }
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val pressScale by animateFloatAsState(
+        targetValue = if (isPressed && animationsEnabled) 0.985f else 1f,
+        animationSpec = tween(durationMillis = 120),
+        label = "clean_card_press"
+    )
+
+    var visible by remember { mutableStateOf(!animationsEnabled) }
+    LaunchedEffect(animationsEnabled) {
+        visible = true
+    }
+    val staggerAlpha by animateFloatAsState(
+        targetValue = if (visible) 1f else 0f,
+        animationSpec = tween(
+            durationMillis = if (animationsEnabled) 220 else 0,
+            delayMillis = if (animationsEnabled) (index * 35).coerceAtMost(210) else 0,
+            easing = FastOutSlowInEasing
+        ),
+        label = "clean_card_alpha_$index"
+    )
+    val staggerOffsetY by animateFloatAsState(
+        targetValue = if (visible) 0f else 14f,
+        animationSpec = tween(
+            durationMillis = if (animationsEnabled) 220 else 0,
+            delayMillis = if (animationsEnabled) (index * 35).coerceAtMost(210) else 0,
+            easing = FastOutSlowInEasing
+        ),
+        label = "clean_card_slide_$index"
+    )
+
     Surface(
-        shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.50f)),
+        shape = RoundedCornerShape(16.dp),
+        color = colors.cardSurface,
+        border = BorderStroke(1.dp, colors.border),
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 74.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .clickable(onClick = onClick)
+            .heightIn(min = 76.dp)
+            .graphicsLayer {
+                alpha = staggerAlpha
+                translationY = staggerOffsetY
+                scaleX = pressScale
+                scaleY = pressScale
+            }
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(
+                interactionSource = interactionSource,
+                indication = LocalIndication.current,
+                onClick = onClick
+            )
             .testTag("clean_card_${category.name.lowercase()}")
     ) {
         Row(
@@ -546,7 +811,7 @@ private fun CleanCategoryCard(
                     text = category.title,
                     fontSize = 15.sp,
                     fontWeight = FontWeight.SemiBold,
-                    color = MaterialTheme.colorScheme.onSurface,
+                    color = colors.textPrimary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -554,7 +819,7 @@ private fun CleanCategoryCard(
                 Text(
                     text = category.description,
                     fontSize = 12.sp,
-                    color = secondaryTextColor,
+                    color = colors.textSecondary,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -590,10 +855,10 @@ private fun CleanCategoryCard(
                         },
                         fontSize = 14.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (summary.totalBytes > 0L) {
-                            MaterialTheme.colorScheme.primary
-                        } else {
-                            sageColor
+                        color = when {
+                            summary.totalBytes > 0L -> accent.tint
+                            summary.hasScannedOnce -> colors.accentGreen
+                            else -> colors.textSecondary
                         }
                     )
                     Text(
@@ -605,7 +870,7 @@ private fun CleanCategoryCard(
                             "Tap to inspect"
                         },
                         fontSize = 11.5.sp,
-                        color = secondaryTextColor
+                        color = colors.textSecondary
                     )
                 }
             }
@@ -613,7 +878,7 @@ private fun CleanCategoryCard(
             Icon(
                 imageVector = Icons.Filled.ChevronRight,
                 contentDescription = "Open ${category.title}",
-                tint = secondaryTextColor
+                tint = colors.textSecondary
             )
         }
     }
@@ -632,9 +897,9 @@ fun rememberCleanShimmerBrush(isDark: Boolean): Brush {
         label = "clean_shimmer_pos"
     )
     val colors = if (isDark) {
-        listOf(Color(0xFF2D2B27), Color(0xFF3F3C36), Color(0xFF2D2B27))
+        listOf(Color(0xFF282522), Color(0xFF3A3530), Color(0xFF282522))
     } else {
-        listOf(Color(0xFFE9E4DB), Color(0xFFF6F3EC), Color(0xFFE9E4DB))
+        listOf(Color(0xFFEBE4D7), Color(0xFFF6F2EA), Color(0xFFEBE4D7))
     }
     return Brush.linearGradient(
         colors = colors,

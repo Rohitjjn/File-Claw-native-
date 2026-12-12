@@ -47,10 +47,76 @@ class FileOperationRepository(
     private val _operationProgress = MutableStateFlow<FileOperationProgress?>(null)
     val operationProgress: StateFlow<FileOperationProgress?> = _operationProgress.asStateFlow()
 
+    private val _activeArchiveDisplayName = MutableStateFlow("")
+    val activeArchiveDisplayName: StateFlow<String> = _activeArchiveDisplayName.asStateFlow()
+
     private var activeWorkId: UUID? = null
     @Volatile private var latestEnqueuedWorkId: UUID? = null
     @Volatile private var headlessCancelled: Boolean = false
     private var activeObserver: Observer<WorkInfo?>? = null
+
+    private fun archivePrefs() = context.getSharedPreferences(PREFS_ARCHIVE_JOBS, Context.MODE_PRIVATE)
+
+    private fun persistActiveArchiveJob(
+        workId: UUID,
+        opType: FileOperationType,
+        displayName: String,
+        totalCount: Int,
+        totalBytes: Long
+    ) {
+        archivePrefs().edit()
+            .putString(KEY_PREF_ARCHIVE_WORK_ID, workId.toString())
+            .putString(KEY_PREF_ARCHIVE_OP_TYPE, opType.name)
+            .putString(KEY_PREF_ARCHIVE_NAME, displayName)
+            .putInt(KEY_PREF_ARCHIVE_TOTAL_COUNT, totalCount)
+            .putLong(KEY_PREF_ARCHIVE_TOTAL_BYTES, totalBytes)
+            .apply()
+    }
+
+    private fun clearPersistedArchiveJob() {
+        archivePrefs().edit().clear().apply()
+        _activeArchiveDisplayName.value = ""
+    }
+
+    fun hasRunningArchiveOperation(): Boolean {
+        val current = _operationProgress.value ?: return false
+        return current.isRunning &&
+            (current.operationType == FileOperationType.EXTRACT || current.operationType == FileOperationType.COMPRESS)
+    }
+
+    fun resumeActiveArchiveJobIfNeeded() {
+        val wm = workManager ?: return
+        val prefs = archivePrefs()
+        val rawId = prefs.getString(KEY_PREF_ARCHIVE_WORK_ID, null)?.takeIf { it.isNotBlank() } ?: return
+        val savedUuid = runCatching { UUID.fromString(rawId) }.getOrNull() ?: run {
+            clearPersistedArchiveJob()
+            return
+        }
+        val opType = prefs.getString(KEY_PREF_ARCHIVE_OP_TYPE, null)?.let { raw ->
+            runCatching { FileOperationType.valueOf(raw) }.getOrNull()
+        } ?: FileOperationType.EXTRACT
+        val displayName = prefs.getString(KEY_PREF_ARCHIVE_NAME, "").orEmpty()
+        val totalCount = prefs.getInt(KEY_PREF_ARCHIVE_TOTAL_COUNT, 1).coerceAtLeast(1)
+        val totalBytes = prefs.getLong(KEY_PREF_ARCHIVE_TOTAL_BYTES, 1L).coerceAtLeast(1L)
+
+        if (activeWorkId == savedUuid && _operationProgress.value?.isRunning == true) {
+            if (displayName.isNotBlank()) {
+                _activeArchiveDisplayName.value = displayName
+            }
+            return
+        }
+
+        mainScope.launch(Dispatchers.IO) {
+            val info = runCatching { wm.getWorkInfoById(savedUuid).get() }.getOrNull()
+            if (info == null || info.state.isFinished) {
+                clearPersistedArchiveJob()
+            } else {
+                latestEnqueuedWorkId = savedUuid
+                _activeArchiveDisplayName.value = displayName
+                observeWorkOnMain(wm, savedUuid, opType, totalCount, totalBytes, onCompleted = null)
+            }
+        }
+    }
 
     private fun protectedAppRoots(): List<File> = listOf(
         File(context.filesDir, "private_safe"),
@@ -149,23 +215,39 @@ class FileOperationRepository(
         onCompleted: ((FileOperationProgress) -> Unit)? = null
     ): UUID = withContext(Dispatchers.IO) {
         val protected = protectedAppRoots()
-        if (destinationDir != null && (type == FileOperationType.COPY || (type == FileOperationType.MOVE && !isTrashMove) || type == FileOperationType.EXTRACT)) {
+        if (destinationDir != null && (
+                type == FileOperationType.COPY ||
+                    (type == FileOperationType.MOVE && !isTrashMove) ||
+                    type == FileOperationType.EXTRACT ||
+                    type == FileOperationType.COMPRESS
+                )
+        ) {
             val destOp = when (type) {
                 FileOperationType.COPY -> PathMutationOp.COPY_DEST
                 FileOperationType.MOVE -> PathMutationOp.MOVE_DEST
                 FileOperationType.EXTRACT -> PathMutationOp.EXTRACT_DEST
+                FileOperationType.COMPRESS -> PathMutationOp.COMPRESS_DEST
                 FileOperationType.DELETE -> PathMutationOp.DELETE
             }
             PathGuard.requireMutationAllowed(destinationDir, destOp, protected)
         }
+        var firstRejectionReason: String? = null
         val safeSources = sources.filter { src ->
             val srcOp = when (type) {
                 FileOperationType.DELETE -> if (TrashVaultPolicy.isTrashPath(src.absolutePath)) PathMutationOp.PURGE_TRASH_ITEM else PathMutationOp.DELETE
                 FileOperationType.COPY -> PathMutationOp.COPY_SOURCE
                 FileOperationType.MOVE -> if (isTrashMove) PathMutationOp.TRASH else PathMutationOp.MOVE_SOURCE
                 FileOperationType.EXTRACT -> PathMutationOp.COPY_SOURCE
+                FileOperationType.COMPRESS -> PathMutationOp.COMPRESS_SOURCE
             }
-            PathGuard.evaluateMutationTarget(src, srcOp, protected).allowed
+            val verdict = PathGuard.evaluateMutationTarget(src, srcOp, protected)
+            if (!verdict.allowed && firstRejectionReason == null) {
+                firstRejectionReason = verdict.reason
+            }
+            verdict.allowed
+        }
+        if (sources.isNotEmpty() && safeSources.isEmpty()) {
+            throw SecurityException(firstRejectionReason ?: "Selected items are protected and cannot be modified")
         }
 
         val manifestFile = writeManifestFile(safeSources)
@@ -308,8 +390,16 @@ class FileOperationRepository(
         )
         _operationProgress.value = initial
 
+        val displayName = if (archives.size == 1) {
+            archives.first().name
+        } else {
+            "${archives.size} archives (${archives.firstOrNull()?.name.orEmpty()})"
+        }
+        _activeArchiveDisplayName.value = displayName
+
         val wm = workManager
         if (wm != null) {
+            persistActiveArchiveJob(request.id, FileOperationType.EXTRACT, displayName, archives.size, estimatedTotalBytes)
             observeWorkOnMain(wm, request.id, FileOperationType.EXTRACT, archives.size, estimatedTotalBytes, onCompleted)
             wm.enqueueUniqueWork(
                 "file_op_${request.id}",
@@ -377,6 +467,7 @@ class FileOperationRepository(
             if (extractedFilesAll.isNotEmpty()) {
                 categoryEngine.adjustForFiles(extractedFilesAll, isRemoval = false)
             }
+            val openDest = destFolders.firstOrNull()?.absolutePath
             val finished = initial.copy(
                 completedCount = archives.size,
                 copiedBytes = lastCopied,
@@ -394,8 +485,142 @@ class FileOperationRepository(
                 failedCount = failed,
                 errorMessage = errors.firstOrNull(),
                 affectedPaths = extractedPaths,
-                extractedDestPath = destFolders.firstOrNull()?.absolutePath
+                extractedDestPath = openDest,
+                destinationFolderPath = openDest
             )
+            clearPersistedArchiveJob()
+            _operationProgress.value = finished
+            onCompleted?.invoke(finished)
+        }
+        request.id
+    }
+
+    suspend fun enqueueCompressOperation(
+        sources: List<File>,
+        destinationDir: File,
+        archiveBaseName: String? = null,
+        onCompleted: ((FileOperationProgress) -> Unit)? = null
+    ): UUID = withContext(Dispatchers.IO) {
+        val protected = protectedAppRoots()
+        PathGuard.requireMutationAllowed(destinationDir, PathMutationOp.COMPRESS_DEST, protected)
+        val safeSources = sources.filter { src ->
+            PathGuard.evaluateMutationTarget(src, PathMutationOp.COMPRESS_SOURCE, protected).allowed
+        }
+        if (safeSources.isEmpty()) {
+            throw SecurityException("Selected items cannot be compressed")
+        }
+
+        val plannedArchive = ArchiveCompressor.resolveArchiveTargetFile(safeSources, destinationDir, archiveBaseName)
+        val displayName = plannedArchive.name
+        val totalSourceBytes = ArchiveCompressor.computeTotalSourceBytes(safeSources).coerceAtLeast(1L)
+        val manifestFile = writeManifestFile(safeSources)
+
+        val request = OneTimeWorkRequestBuilder<FileTransferWorker>()
+            .setInputData(
+                workDataOf(
+                    FileTransferWorker.KEY_OPERATION_TYPE to FileOperationType.COMPRESS.name,
+                    FileTransferWorker.KEY_DEST_DIR to destinationDir.absolutePath,
+                    FileTransferWorker.KEY_CONFLICT_POLICY to ConflictPolicy.KEEP_BOTH.name,
+                    FileTransferWorker.KEY_MANIFEST_PATH to manifestFile.absolutePath,
+                    FileTransferWorker.KEY_ARCHIVE_BASE_NAME to plannedArchive.nameWithoutExtension
+                )
+            )
+            .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .build()
+
+        headlessCancelled = false
+        latestEnqueuedWorkId = request.id
+        _activeArchiveDisplayName.value = displayName
+        val initial = FileOperationProgress(
+            workId = request.id.toString(),
+            operationType = FileOperationType.COMPRESS,
+            totalCount = safeSources.size,
+            completedCount = 0,
+            copiedBytes = 0L,
+            totalBytes = totalSourceBytes,
+            currentFileName = safeSources.firstOrNull()?.name.orEmpty(),
+            progressPercent = 0,
+            isRunning = true,
+            isFinished = false
+        )
+        _operationProgress.value = initial
+
+        val wm = workManager
+        if (wm != null) {
+            persistActiveArchiveJob(request.id, FileOperationType.COMPRESS, displayName, safeSources.size, totalSourceBytes)
+            observeWorkOnMain(wm, request.id, FileOperationType.COMPRESS, safeSources.size, totalSourceBytes, onCompleted)
+            wm.enqueueUniqueWork(
+                "file_op_${request.id}",
+                ExistingWorkPolicy.REPLACE,
+                request
+            )
+        } else {
+            var lastCopied = 0L
+            var lastTotal = totalSourceBytes
+            var succeeded = 0
+            var failed = 0
+            var cancelled = false
+            var errorMessage: String? = null
+            var createdArchive: File? = null
+
+            try {
+                val res = ArchiveCompressor.compressToZip(
+                    sources = safeSources,
+                    destinationDir = destinationDir,
+                    archiveBaseName = archiveBaseName,
+                    plannedTargetFile = plannedArchive,
+                    isCancelled = { headlessCancelled },
+                    onByteProgress = { bytesProcessed, byteTotal, completedItems, itemCount, entryName ->
+                        lastCopied = bytesProcessed
+                        lastTotal = byteTotal
+                        val pct = FileTransferExecutor.computePercent(bytesProcessed, byteTotal, completedItems, itemCount)
+                        _operationProgress.value = initial.copy(
+                            completedCount = completedItems,
+                            totalCount = itemCount,
+                            copiedBytes = bytesProcessed,
+                            totalBytes = byteTotal,
+                            currentFileName = entryName,
+                            progressPercent = pct
+                        )
+                    }
+                )
+                createdArchive = res.archiveFile
+                lastCopied = maxOf(lastCopied, res.totalBytesProcessed)
+                succeeded = 1
+            } catch (_: InterruptedException) {
+                cancelled = true
+            } catch (t: Throwable) {
+                failed = 1
+                errorMessage = t.message ?: "Compression failed"
+            }
+
+            runCatching { manifestFile.delete() }
+            val createdList = createdArchive?.let { listOf(it) }.orEmpty()
+            val createdPaths = createdList.map { it.absolutePath }
+            if (createdList.isNotEmpty()) {
+                scanPaths(createdPaths)
+                categoryEngine.adjustForFiles(createdList, isRemoval = false)
+            }
+            val finished = initial.copy(
+                completedCount = safeSources.size,
+                copiedBytes = lastCopied,
+                totalBytes = lastTotal,
+                progressPercent = if (cancelled) {
+                    FileTransferExecutor.computePercent(lastCopied, lastTotal, succeeded, 1)
+                } else {
+                    100
+                },
+                isRunning = false,
+                isFinished = true,
+                isCancelled = cancelled,
+                successfulCount = succeeded,
+                skippedCount = 0,
+                failedCount = failed,
+                errorMessage = errorMessage,
+                affectedPaths = createdPaths,
+                destinationFolderPath = destinationDir.absolutePath
+            )
+            clearPersistedArchiveJob()
             _operationProgress.value = finished
             onCompleted?.invoke(finished)
         }
@@ -408,6 +633,7 @@ class FileOperationRepository(
         if (workId != null) {
             workManager?.cancelWorkById(workId)
         }
+        clearPersistedArchiveJob()
         _operationProgress.value = _operationProgress.value?.copy(
             isRunning = false,
             isFinished = true,
@@ -482,6 +708,8 @@ class FileOperationRepository(
                         val affectedPaths = readAndDeleteAffectedManifest(affectedManifestPath)
                         val extractedDestPath = info.outputData.getString(FileTransferWorker.KEY_RESULT_EXTRACTED_DEST)
                             ?.takeIf { it.isNotBlank() }
+                        val destinationFolderPath = info.outputData.getString(FileTransferWorker.KEY_DEST_DIR)
+                            ?.takeIf { it.isNotBlank() } ?: extractedDestPath
                         val finished = FileOperationProgress(
                             workId = workId.toString(),
                             operationType = opType,
@@ -499,8 +727,12 @@ class FileOperationRepository(
                             failedCount = failed,
                             errorMessage = err,
                             affectedPaths = affectedPaths,
-                            extractedDestPath = extractedDestPath
+                            extractedDestPath = extractedDestPath,
+                            destinationFolderPath = destinationFolderPath
                         )
+                        if (opType == FileOperationType.EXTRACT || opType == FileOperationType.COMPRESS) {
+                            clearPersistedArchiveJob()
+                        }
                         _operationProgress.value = finished
                         detachObserver()
                         onCompleted?.invoke(finished)
@@ -555,5 +787,14 @@ class FileOperationRepository(
                 MediaScannerConnection.scanFile(context, chunk.toTypedArray(), null, null)
             }
         }
+    }
+
+    private companion object {
+        const val PREFS_ARCHIVE_JOBS = "file_op_archive_prefs"
+        const val KEY_PREF_ARCHIVE_WORK_ID = "active_archive_work_id"
+        const val KEY_PREF_ARCHIVE_OP_TYPE = "active_archive_op_type"
+        const val KEY_PREF_ARCHIVE_NAME = "active_archive_name"
+        const val KEY_PREF_ARCHIVE_TOTAL_COUNT = "active_archive_total_count"
+        const val KEY_PREF_ARCHIVE_TOTAL_BYTES = "active_archive_total_bytes"
     }
 }

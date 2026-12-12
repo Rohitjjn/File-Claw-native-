@@ -1,18 +1,24 @@
 package com.example.data.filemanager
 
+import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.media.MediaScannerConnection
 import android.os.Build
 import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.Data
 import androidx.work.ForegroundInfo
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import androidx.work.workDataOf
+import com.example.MainActivity
 import com.example.domain.filemanager.ConflictPolicy
 import com.example.domain.filemanager.FileOperationType
 import kotlinx.coroutines.Dispatchers
@@ -167,6 +173,12 @@ class FileTransferWorker(
                 CategoryStatsCache(applicationContext).adjustForFiles(extractedFilesAll, isRemoval = false)
             }
 
+            val openFolder = ArchiveNotificationDestinations.resolveCompletionFolder(
+                opType = FileOperationType.EXTRACT,
+                extractedDestDir = extractedDestDirs.firstOrNull(),
+                destinationParentDir = destDir
+            )
+
             val outputData: Data = workDataOf(
                 KEY_RESULT_SUCCEEDED to succeeded,
                 KEY_RESULT_SKIPPED to 0,
@@ -176,8 +188,156 @@ class FileTransferWorker(
                 KEY_COPIED_BYTES to lastCopiedBytes,
                 KEY_TOTAL_BYTES to lastTotalBytes,
                 KEY_RESULT_AFFECTED_MANIFEST to affectedManifestPath,
-                KEY_RESULT_EXTRACTED_DEST to (extractedDestDirs.firstOrNull()?.absolutePath ?: "")
+                KEY_RESULT_EXTRACTED_DEST to (extractedDestDirs.firstOrNull()?.absolutePath ?: ""),
+                KEY_DEST_DIR to (openFolder?.absolutePath ?: "")
             )
+
+            if (!cancelled && !isStopped && succeeded > 0) {
+                val summaryBody = openFolder?.name?.takeIf { it.isNotBlank() }
+                    ?: "$succeeded archive(s) extracted"
+                postArchiveCompletionNotification(
+                    title = "Extraction complete · Tap to open",
+                    contentText = summaryBody,
+                    openFolder = openFolder
+                )
+            }
+
+            return@withContext if (failed > 0 && succeeded == 0 && !cancelled) {
+                Result.failure(outputData)
+            } else {
+                Result.success(outputData)
+            }
+        }
+
+        if (opType == FileOperationType.COMPRESS) {
+            val archiveBaseName = inputData.getString(KEY_ARCHIVE_BASE_NAME)
+            val targetDestDir = destDir ?: sourceFiles.firstOrNull()?.parentFile
+            if (targetDestDir == null) {
+                manifestPath?.let { runCatching { File(it).delete() } }
+                return@withContext Result.failure(
+                    workDataOf(KEY_RESULT_ERROR to "No valid destination folder for archive")
+                )
+            }
+            val totalSourceBytes = ArchiveCompressor.computeTotalSourceBytes(sourceFiles).coerceAtLeast(1L)
+            var lastBytesProcessed = 0L
+            var lastTotalBytes = totalSourceBytes
+
+            runCatching {
+                setForeground(
+                    createForegroundInfo(
+                        notificationId = notificationId,
+                        opType = opType,
+                        copiedBytes = 0L,
+                        totalBytes = totalSourceBytes,
+                        completed = 0,
+                        total = total,
+                        currentFile = sourceFiles.firstOrNull()?.name.orEmpty()
+                    )
+                )
+            }
+
+            var cancelled = false
+            var succeeded = 0
+            var failed = 0
+            var errorMessage = ""
+            var createdArchive: File? = null
+
+            try {
+                val result = ArchiveCompressor.compressToZip(
+                    sources = sourceFiles,
+                    destinationDir = targetDestDir,
+                    archiveBaseName = archiveBaseName,
+                    isCancelled = { isStopped },
+                    onByteProgress = { bytesProcessed, byteTotal, completedItems, itemCount, currentName ->
+                        lastBytesProcessed = bytesProcessed
+                        lastTotalBytes = byteTotal
+                        val pct = FileTransferExecutor.computePercent(
+                            bytesProcessed,
+                            byteTotal,
+                            completedItems,
+                            itemCount
+                        )
+                        setProgressAsync(
+                            workDataOf(
+                                KEY_PROGRESS_COMPLETED to completedItems,
+                                KEY_PROGRESS_TOTAL to itemCount,
+                                KEY_COPIED_BYTES to bytesProcessed,
+                                KEY_TOTAL_BYTES to byteTotal,
+                                KEY_PROGRESS_PERCENT to pct,
+                                KEY_CURRENT_FILE to currentName,
+                                KEY_OPERATION_TYPE to opType.name
+                            )
+                        )
+                        runCatching {
+                            setForegroundAsync(
+                                createForegroundInfo(
+                                    notificationId = notificationId,
+                                    opType = opType,
+                                    copiedBytes = bytesProcessed,
+                                    totalBytes = byteTotal,
+                                    completed = completedItems,
+                                    total = itemCount,
+                                    currentFile = currentName
+                                )
+                            )
+                        }
+                    }
+                )
+                createdArchive = result.archiveFile
+                lastBytesProcessed = maxOf(lastBytesProcessed, result.totalBytesProcessed)
+                succeeded = 1
+            } catch (_: InterruptedException) {
+                cancelled = true
+            } catch (t: Throwable) {
+                failed = 1
+                errorMessage = t.message ?: "Compression failed"
+            }
+
+            manifestPath?.let { runCatching { File(it).delete() } }
+
+            val affectedList = createdArchive?.let { listOf(it) }.orEmpty()
+            val affectedPaths = affectedList.map { it.absolutePath }
+            val affectedManifestPath = if (affectedPaths.isNotEmpty()) {
+                writeAffectedManifest(affectedPaths)
+            } else {
+                ""
+            }
+            if (affectedPaths.isNotEmpty()) {
+                scanIndividualPaths(affectedPaths)
+                CategoryStatsCache(applicationContext).adjustForFiles(affectedList, isRemoval = false)
+            }
+
+            val openFolder = ArchiveNotificationDestinations.resolveCompletionFolder(
+                opType = FileOperationType.COMPRESS,
+                extractedDestDir = null,
+                destinationParentDir = targetDestDir
+            )
+
+            val outputData: Data = workDataOf(
+                KEY_RESULT_SUCCEEDED to succeeded,
+                KEY_RESULT_SKIPPED to 0,
+                KEY_RESULT_FAILED to failed,
+                KEY_RESULT_ERROR to errorMessage,
+                KEY_RESULT_CANCELLED to (cancelled || isStopped),
+                KEY_COPIED_BYTES to lastBytesProcessed,
+                KEY_TOTAL_BYTES to lastTotalBytes,
+                KEY_RESULT_AFFECTED_MANIFEST to affectedManifestPath,
+                KEY_DEST_DIR to (openFolder?.absolutePath ?: "")
+            )
+
+            if (!cancelled && !isStopped && succeeded > 0 && createdArchive != null) {
+                val folderLabel = openFolder?.name?.takeIf { it.isNotBlank() }.orEmpty()
+                val body = if (folderLabel.isNotBlank()) {
+                    "${createdArchive.name} in $folderLabel"
+                } else {
+                    createdArchive.name
+                }
+                postArchiveCompletionNotification(
+                    title = "Compression complete · Tap to open",
+                    contentText = body,
+                    openFolder = openFolder
+                )
+            }
 
             return@withContext if (failed > 0 && succeeded == 0 && !cancelled) {
                 Result.failure(outputData)
@@ -329,19 +489,80 @@ class FileTransferWorker(
 
     private fun ensureNotificationChannel() {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val existing = notificationManager.getNotificationChannel(CHANNEL_ID)
-            if (existing == null) {
+            if (notificationManager.getNotificationChannel(CHANNEL_ID) == null) {
                 val channel = NotificationChannel(
                     CHANNEL_ID,
                     "File Operations",
                     NotificationManager.IMPORTANCE_LOW
                 ).apply {
-                    description = "Shows progress for file copy, move, and delete tasks"
+                    description = "Shows progress for file copy, move, delete, and archive tasks"
                     setShowBadge(false)
                 }
                 notificationManager.createNotificationChannel(channel)
             }
+            if (notificationManager.getNotificationChannel(ARCHIVE_COMPLETE_CHANNEL_ID) == null) {
+                val doneChannel = NotificationChannel(
+                    ARCHIVE_COMPLETE_CHANNEL_ID,
+                    "Archive Tasks",
+                    NotificationManager.IMPORTANCE_DEFAULT
+                ).apply {
+                    description = "Notifications when archive extraction or compression completes"
+                }
+                notificationManager.createNotificationChannel(doneChannel)
+            }
         }
+    }
+
+    private fun buildOpenArchiveModalPendingIntent(notificationId: Int): PendingIntent {
+        val intent = Intent(applicationContext, MainActivity::class.java).apply {
+            action = "com.example.action.OPEN_ARCHIVE_MODAL"
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            putExtra(EXTRA_OPEN_ARCHIVE_MODAL, true)
+        }
+        return PendingIntent.getActivity(
+            applicationContext,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun postArchiveCompletionNotification(
+        title: String,
+        contentText: String,
+        openFolder: File?
+    ) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(
+                applicationContext,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) != PackageManager.PERMISSION_GRANTED
+        ) {
+            return
+        }
+        val completeId = NOTIFICATION_COMPLETE_ID_BASE + (id.hashCode() and 0x0FFF)
+        val intent = Intent(applicationContext, MainActivity::class.java).apply {
+            action = "com.example.action.OPEN_ARCHIVE_FOLDER"
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (openFolder != null) {
+                putExtra(EXTRA_OPEN_FOLDER_PATH, openFolder.absolutePath)
+            }
+        }
+        val contentIntent = PendingIntent.getActivity(
+            applicationContext,
+            completeId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val notification = NotificationCompat.Builder(applicationContext, ARCHIVE_COMPLETE_CHANNEL_ID)
+            .setSmallIcon(android.R.drawable.stat_sys_download_done)
+            .setContentTitle(title)
+            .setContentText(contentText)
+            .setAutoCancel(true)
+            .setContentIntent(contentIntent)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .build()
+        runCatching { notificationManager.notify(completeId, notification) }
     }
 
     private fun createForegroundInfo(
@@ -364,7 +585,7 @@ class FileTransferWorker(
 
         val cancelIntent = WorkManager.getInstance(applicationContext).createCancelPendingIntent(id)
 
-        val notification = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(applicationContext, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_sys_download)
             .setContentTitle(title)
             .setContentText(content)
@@ -372,7 +593,10 @@ class FileTransferWorker(
             .setOnlyAlertOnce(true)
             .setProgress(100, pct, false)
             .addAction(android.R.drawable.ic_menu_close_clear_cancel, "Cancel", cancelIntent)
-            .build()
+        if (opType == FileOperationType.EXTRACT || opType == FileOperationType.COMPRESS) {
+            builder.setContentIntent(buildOpenArchiveModalPendingIntent(notificationId))
+        }
+        val notification = builder.build()
 
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             ForegroundInfo(
@@ -387,7 +611,12 @@ class FileTransferWorker(
 
     companion object {
         const val CHANNEL_ID = "file_claw_file_ops"
+        const val ARCHIVE_COMPLETE_CHANNEL_ID = "file_claw_archive_done"
         private const val NOTIFICATION_ID_BASE = 4100
+        private const val NOTIFICATION_COMPLETE_ID_BASE = 5100
+
+        const val EXTRA_OPEN_ARCHIVE_MODAL = "com.example.extra.OPEN_ARCHIVE_MODAL"
+        const val EXTRA_OPEN_FOLDER_PATH = "com.example.extra.OPEN_FOLDER_PATH"
 
         const val KEY_OPERATION_TYPE = "op_type"
         const val KEY_DEST_DIR = "dest_dir"
@@ -395,6 +624,7 @@ class FileTransferWorker(
         const val KEY_MANIFEST_PATH = "manifest_path"
         const val KEY_IS_TRASH_MOVE = "is_trash_move"
         const val KEY_ARCHIVE_PASSWORD = "archive_password"
+        const val KEY_ARCHIVE_BASE_NAME = "archive_base_name"
 
         const val KEY_PROGRESS_COMPLETED = "progress_completed"
         const val KEY_PROGRESS_TOTAL = "progress_total"

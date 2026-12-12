@@ -1,3 +1,4 @@
+import java.net.URI
 import java.security.MessageDigest
 import java.util.Base64
 
@@ -235,4 +236,38 @@ tasks.register<JacocoCoverageVerification>("jacocoCoreVerify") {
             }
         }
     }
+}
+
+val fetchThreeTask = tasks.register("fetchThree") {
+    group = "assets"
+    description = "Ensures pinned three.js r160 module exists with expected SHA-256 checksum."
+    val destFile = file("src/main/assets/mascot3d/three.module.min.js")
+    val expectedSha256 = "3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6"
+    val sourceUrl = "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js"
+    outputs.file(destFile)
+
+    doLast {
+        if (!destFile.exists()) {
+            destFile.parentFile?.mkdirs()
+            val conn = URI(sourceUrl).toURL().openConnection()
+            conn.connectTimeout = 15_000
+            conn.readTimeout = 30_000
+            conn.getInputStream().use { input ->
+                destFile.outputStream().use { output -> input.copyTo(output) }
+            }
+        }
+        val actualSha256 = MessageDigest.getInstance("SHA-256")
+            .digest(destFile.readBytes())
+            .joinToString("") { "%02x".format(it) }
+        if (!actualSha256.equals(expectedSha256, ignoreCase = true)) {
+            destFile.delete()
+            throw GradleException(
+                "three.module.min.js SHA-256 mismatch: expected $expectedSha256, got $actualSha256"
+            )
+        }
+    }
+}
+
+tasks.matching { it.name == "preBuild" }.configureEach {
+    dependsOn(fetchThreeTask)
 }

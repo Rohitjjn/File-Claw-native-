@@ -52,11 +52,39 @@ object PathGuard {
         "/data/local"
     )
 
+    private val STANDARD_TOP_FOLDER_NAMES = setOf(
+        "dcim",
+        "pictures",
+        "movies",
+        "music",
+        "download",
+        "downloads",
+        "documents",
+        "alarms",
+        "notifications",
+        "ringtones",
+        "podcasts",
+        "audiobooks",
+        "recordings"
+    )
+
+    private val SYSTEM_JUNK_FOLDER_NAMES = setOf(
+        "lost.dir",
+        ".android_secure",
+        "system volume information",
+        "\$recycle.bin",
+        ".trashes",
+        ".spotlight-v100"
+    )
+
     private val INTERNAL_PROTECTED_SEGMENTS = setOf(
         "private_safe",
         "safe_preview_tmp",
         "saf_preview_tmp"
     )
+
+    private val VOLUME_ID_REGEX = Regex("^[0-9a-fA-F]{4}-[0-9a-fA-F]{4}$")
+    private val EMULATED_USER_REGEX = Regex("^\\d+$")
 
     /**
      * Turns an untrusted display name (from a content:// provider or an archive) into a safe single
@@ -108,11 +136,86 @@ object PathGuard {
         return md.take(12).joinToString("") { "%02x".format(it) }
     }
 
+    fun isVolumeRootPath(path: String?): Boolean {
+        val norm = normalizePath(path).lowercase(Locale.US)
+        if (norm.isEmpty()) return false
+        if (norm == "/" || norm == "/storage" || norm == "/storage/emulated" || norm == "/sdcard" || norm == "/storage/self" || norm == "/storage/self/primary") {
+            return true
+        }
+        val parts = norm.split('/').filter { it.isNotEmpty() }
+        if (parts.size == 3 && parts[0] == "storage" && parts[1] == "emulated" && EMULATED_USER_REGEX.matches(parts[2])) {
+            return true
+        }
+        if (parts.size == 2 && parts[0] == "storage" && parts[1] != "emulated" && parts[1] != "self") {
+            return true
+        }
+        if (parts.size == 3 && parts[0] == "mnt" && parts[1] == "media_rw") {
+            return true
+        }
+        return false
+    }
+
+    fun isRestrictedAndroidSubtree(file: File): Boolean {
+        val rawNorm = normalizePath(file.absolutePath).lowercase(Locale.US)
+        val canonNorm = normalizePath(runCatching { file.canonicalFile.path }.getOrElse { file.absolutePath }).lowercase(Locale.US)
+        return listOf(rawNorm, canonNorm).any { lower ->
+            lower.endsWith("/android") ||
+                lower.endsWith("/android/data") ||
+                lower.contains("/android/data/") ||
+                lower.endsWith("/android/obb") ||
+                lower.contains("/android/obb/")
+        }
+    }
+
+    fun isSystemJunkFolderName(name: String?): Boolean {
+        if (name.isNullOrBlank()) return false
+        return name.trim().lowercase(Locale.US) in SYSTEM_JUNK_FOLDER_NAMES
+    }
+
+    fun isProtectedFolder(file: File): Boolean {
+        if (file.exists() && file.isFile) return false
+        val rawNorm = normalizePath(file.absolutePath)
+        val canonNorm = normalizePath(runCatching { file.canonicalFile.path }.getOrElse { file.absolutePath })
+        val candidates = if (canonNorm != rawNorm) listOf(rawNorm, canonNorm) else listOf(rawNorm)
+        for (candidate in candidates) {
+            if (candidate.isEmpty()) continue
+            val lower = candidate.lowercase(Locale.US)
+            if (isVolumeRootPath(lower)) return true
+            if (PROTECTED_SYSTEM_PREFIXES.any { prefix -> lower == prefix || lower.startsWith("$prefix/") }) {
+                return true
+            }
+            if (lower.endsWith("/android") ||
+                lower.endsWith("/android/data") ||
+                lower.contains("/android/data/") ||
+                lower.endsWith("/android/obb") ||
+                lower.contains("/android/obb/")
+            ) {
+                return true
+            }
+            val segments = lower.split('/').filter { it.isNotEmpty() }
+            if (segments.any { it in INTERNAL_PROTECTED_SEGMENTS }) return true
+            val folderName = lower.substringAfterLast('/', "")
+            if (folderName in SYSTEM_JUNK_FOLDER_NAMES) return true
+            val parentPath = lower.substringBeforeLast('/', "")
+            if (isVolumeRootPath(parentPath) && (folderName in STANDARD_TOP_FOLDER_NAMES || folderName == "android")) {
+                return true
+            }
+        }
+        return false
+    }
+
+    fun protectedBlockedDialogMessage(file: File): String {
+        val display = file.name.ifBlank { file.absolutePath }
+        return "$display is a protected system folder and can't be changed."
+    }
+
     /**
      * Centralized safety gate for mutating/destructive file operations.
      * - Blocks system partitions (`/system`, `/vendor`, `/product`, `/apex`, `/proc`, `/sys`, `/dev`, `/data/data`, `/data/user`, `/data/system`, etc.)
+     * - Blocks volume roots, standard top-level folders (folder itself, not contents), and system junk folders
      * - Blocks scoped-storage restricted roots (`Android/data`, `Android/obb`, `/Android` root)
      * - Explicitly ALLOWS `Android/media` (WhatsApp / WhatsApp Business media)
+     * - Allows `COPY_SOURCE` out of protected standard top-level folders (except `Android`, `Android/data`, `Android/obb`, system partitions, junk, Trash/Safe)
      * - Blocks internal vault/trash/temp directories (`private_safe`, `file_trash`, `.FileClawTrash`, `safe_preview_tmp`, `saf_preview_tmp`)
      *   except when purging or restoring items strictly inside Trash via [PathMutationOp.PURGE_TRASH_ITEM] / [PathMutationOp.RESTORE_TRASH_ITEM].
      */
@@ -184,6 +287,55 @@ object PathGuard {
                 val childName = lower.substringAfterLast('/', "")
                 if (parentLower.endsWith("/android") && childName != "media") {
                     return PathSafetyVerdict(false, "Cannot create folders directly inside /Android")
+                }
+            }
+
+            // Block volume roots (except normal destination picker Copy/Move/Compress/Extract into mounted user volume root like /storage/emulated/0),
+            // and block all operations on system junk folders
+            if (segments.any { it in SYSTEM_JUNK_FOLDER_NAMES }) {
+                return PathSafetyVerdict(false, protectedBlockedDialogMessage(target))
+            }
+
+            if (isVolumeRootPath(lower)) {
+                val isMountRoot = lower == "/storage" || lower == "/storage/emulated" || lower == "/storage/self"
+                val allowAsDest = !isMountRoot && when (operation) {
+                    PathMutationOp.COPY_DEST,
+                    PathMutationOp.MOVE_DEST,
+                    PathMutationOp.COMPRESS_DEST,
+                    PathMutationOp.EXTRACT_DEST,
+                    PathMutationOp.CREATE_FOLDER -> true
+                    else -> false
+                }
+                if (!allowAsDest) {
+                    return PathSafetyVerdict(false, protectedBlockedDialogMessage(target))
+                }
+            }
+
+            val folderName = lower.substringAfterLast('/', "")
+            val parentLower = lower.substringBeforeLast('/', "")
+            val isDirectStandardTopFolder = !(target.exists() && target.isFile) &&
+                isVolumeRootPath(parentLower) &&
+                folderName in STANDARD_TOP_FOLDER_NAMES
+
+            if (isDirectStandardTopFolder) {
+                when (operation) {
+                    PathMutationOp.DELETE,
+                    PathMutationOp.TRASH,
+                    PathMutationOp.RENAME,
+                    PathMutationOp.MOVE_SOURCE,
+                    PathMutationOp.MOVE_TO_SAFE,
+                    PathMutationOp.COMPRESS_SOURCE -> {
+                        return PathSafetyVerdict(false, protectedBlockedDialogMessage(target))
+                    }
+                    PathMutationOp.COPY_SOURCE,
+                    PathMutationOp.COPY_DEST,
+                    PathMutationOp.MOVE_DEST,
+                    PathMutationOp.COMPRESS_DEST,
+                    PathMutationOp.EXTRACT_DEST,
+                    PathMutationOp.DROP_DEST,
+                    PathMutationOp.CREATE_FOLDER,
+                    PathMutationOp.PURGE_TRASH_ITEM,
+                    PathMutationOp.RESTORE_TRASH_ITEM -> Unit
                 }
             }
         }

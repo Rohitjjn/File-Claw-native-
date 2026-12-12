@@ -198,9 +198,35 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Handle App Shortcuts Intents
+                    // Handle App Shortcuts & Archive Notification Deep-Link Intents
                     LaunchedEffect(pendingShortcutIntent.value) {
                         pendingShortcutIntent.value?.let { actIntent ->
+                            val openModal = actIntent.getBooleanExtra(
+                                com.example.data.filemanager.FileTransferWorker.EXTRA_OPEN_ARCHIVE_MODAL,
+                                false
+                            )
+                            val openFolderPath = actIntent.getStringExtra(
+                                com.example.data.filemanager.FileTransferWorker.EXTRA_OPEN_FOLDER_PATH
+                            )?.takeIf { it.isNotBlank() }
+
+                            if (openModal || openFolderPath != null) {
+                                if (openModal) {
+                                    mainViewModel.requestFileManagerArchiveModal()
+                                }
+                                if (openFolderPath != null) {
+                                    mainViewModel.openFileManagerFolderFromNotification(openFolderPath)
+                                }
+                                val currentRoute = navController.currentBackStackEntry?.destination?.route
+                                if (currentRoute != null && currentRoute != "splash" && currentRoute != "home") {
+                                    navController.navigate("home") {
+                                        popUpTo("home") { inclusive = false }
+                                        launchSingleTop = true
+                                    }
+                                }
+                                pendingShortcutIntent.value = null
+                                return@LaunchedEffect
+                            }
+
                             val action = actIntent.action
                             if (action == "com.example.action.LAST_OPENED") {
                                 try {
@@ -321,6 +347,12 @@ class MainActivity : ComponentActivity() {
                         composable("splash") {
                             SplashScreen(
                                 onNavigateToHome = {
+                                    val isArchiveDeepLink = intent?.getBooleanExtra(
+                                        com.example.data.filemanager.FileTransferWorker.EXTRA_OPEN_ARCHIVE_MODAL,
+                                        false
+                                    ) == true || !intent?.getStringExtra(
+                                        com.example.data.filemanager.FileTransferWorker.EXTRA_OPEN_FOLDER_PATH
+                                    ).isNullOrBlank()
                                     val hasExternalAction = intent?.action == android.content.Intent.ACTION_VIEW ||
                                         pendingShortcutIntent.value?.action in setOf(
                                             "com.example.action.LAST_OPENED",
@@ -328,6 +360,7 @@ class MainActivity : ComponentActivity() {
                                             "com.example.action.SETTINGS"
                                         )
                                     val restoreRoute = when {
+                                        isArchiveDeepLink -> "home"
                                         hasExternalAction -> {
                                             mainViewModel.closeFileManagerViewer()
                                             "home"

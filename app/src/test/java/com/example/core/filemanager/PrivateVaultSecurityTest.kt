@@ -158,6 +158,24 @@ class PrivateVaultSecurityTest {
         assertEquals(PinVerifyResult.Success, auth.verifyPin("9142"))
     }
 
+    @Test
+    fun vaultAuthManager_detectsWeakPinsAndPersistsBiometricToggle() {
+        val auth = VaultAuthManager(context = FakePrefsContext())
+
+        assertEquals(PinStrength.WEAK_REPEATED, auth.checkPinStrength("0000"))
+        assertEquals(PinStrength.WEAK_REPEATED, auth.checkPinStrength("7777"))
+        assertEquals(PinStrength.WEAK_SEQUENTIAL, auth.checkPinStrength("1234"))
+        assertEquals(PinStrength.WEAK_SEQUENTIAL, auth.checkPinStrength("9876"))
+        assertEquals(PinStrength.STRONG, auth.checkPinStrength("2580"))
+        assertEquals(PinStrength.STRONG, auth.checkPinStrength("9142"))
+
+        assertTrue(auth.isBiometricEnabled())
+        auth.setBiometricEnabled(false)
+        assertFalse(auth.isBiometricEnabled())
+        auth.setBiometricEnabled(true)
+        assertTrue(auth.isBiometricEnabled())
+    }
+
     private class FakePrefsContext : ContextWrapper(null) {
         private val prefsStore = mutableMapOf<String, MutableMap<String, Any?>>()
 
@@ -172,6 +190,7 @@ class PrivateVaultSecurityTest {
                     "putString" -> { data[args[0] as String] = args[1]; null }
                     "putInt" -> { data[args[0] as String] = args[1]; null }
                     "putLong" -> { data[args[0] as String] = args[1]; null }
+                    "putBoolean" -> { data[args[0] as String] = args[1]; null }
                     "remove" -> { data.remove(args[0] as String); null }
                     "clear" -> { data.clear(); null }
                     "commit" -> true
@@ -188,6 +207,7 @@ class PrivateVaultSecurityTest {
                     "putString" -> { data[args[0] as String] = args[1]; proxy }
                     "putInt" -> { data[args[0] as String] = args[1]; proxy }
                     "putLong" -> { data[args[0] as String] = args[1]; proxy }
+                    "putBoolean" -> { data[args[0] as String] = args[1]; proxy }
                     "remove" -> { data.remove(args[0] as String); proxy }
                     "clear" -> { data.clear(); proxy }
                     "commit" -> true
@@ -205,6 +225,7 @@ class PrivateVaultSecurityTest {
                     "getString" -> (data[args[0] as String] as? String) ?: (args[1] as? String)
                     "getInt" -> (data[args[0] as String] as? Int) ?: (args[1] as Int)
                     "getLong" -> (data[args[0] as String] as? Long) ?: (args[1] as Long)
+                    "getBoolean" -> (data[args[0] as String] as? Boolean) ?: (args[1] as Boolean)
                     "contains" -> data.containsKey(args[0] as String)
                     "edit" -> wrappedEditor
                     else -> null

@@ -73,11 +73,12 @@ object FileTransferExecutor {
             )
         }
 
-        if (destinationDir != null && (type == FileOperationType.COPY || (type == FileOperationType.MOVE && !isTrashMove) || type == FileOperationType.EXTRACT)) {
+        if (destinationDir != null && (type == FileOperationType.COPY || (type == FileOperationType.MOVE && !isTrashMove) || type == FileOperationType.EXTRACT || type == FileOperationType.COMPRESS)) {
             val destOp = when (type) {
                 FileOperationType.COPY -> PathMutationOp.COPY_DEST
                 FileOperationType.MOVE -> PathMutationOp.MOVE_DEST
                 FileOperationType.EXTRACT -> PathMutationOp.EXTRACT_DEST
+                FileOperationType.COMPRESS -> PathMutationOp.COMPRESS_DEST
                 FileOperationType.DELETE -> PathMutationOp.DELETE
             }
             val destVerdict = PathGuard.evaluateMutationTarget(destinationDir, destOp)
@@ -395,8 +396,33 @@ object FileTransferExecutor {
                         affected.addAll(extractRes.extractedFiles)
                         scannedPaths.addAll(extractRes.extractedFiles.map { it.absolutePath })
                     }
+
+                    FileOperationType.COMPRESS -> {
+                        val dest = destinationDir!!
+                        val compressRes = ArchiveCompressor.compressToZip(
+                            sources = listOf(source),
+                            destinationDir = dest,
+                            isCancelled = isCancelled,
+                            onByteProgress = { bytesProcessed, _, _, _, entryName ->
+                                onByteProgress(
+                                    copiedBytes + bytesProcessed,
+                                    maxOf(totalBytes, copiedBytes + bytesProcessed),
+                                    completed,
+                                    total,
+                                    entryName
+                                )
+                            }
+                        )
+                        copiedBytes += compressRes.totalBytesProcessed
+                        succeeded++
+                        affected.add(compressRes.archiveFile)
+                        scannedPaths.add(compressRes.archiveFile.absolutePath)
+                    }
                 }
             } catch (_: OperationCancelledException) {
+                wasCancelled = true
+                break
+            } catch (_: InterruptedException) {
                 wasCancelled = true
                 break
             } catch (e: Exception) {
