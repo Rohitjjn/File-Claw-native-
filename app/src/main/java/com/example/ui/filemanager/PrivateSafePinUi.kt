@@ -232,7 +232,9 @@ fun SafePinLockView(
     fun completeUnlock() {
         isUnlockedMoment = true
         scope.launch {
-            if (is3dAnimationsEnabled) delay(120L)
+            if (is3dAnimationsEnabled) {
+                delay(com.example.ui.mascot.MascotMotionCurves.UNLOCK_HOLD_DURATION_MS)
+            }
             onUnlocked()
         }
     }
@@ -361,6 +363,7 @@ fun SafePinLockView(
                         MascotView(
                             scene = MascotScene.SMILEY,
                             emotion = smileyEmotion,
+                            lockoutSeconds = lockoutSeconds.toLong(),
                             is3dEnabled = is3dAnimationsEnabled,
                             size = if (isMaximized) 78.dp else 66.dp,
                             contentDescription = "Private Safe mascot"
@@ -1226,7 +1229,9 @@ fun SafePinAuthDialog(
     fun completeAuth() {
         isUnlockedMoment = true
         scope.launch {
-            if (is3dAnimationsEnabled) delay(100L)
+            if (is3dAnimationsEnabled) {
+                delay(com.example.ui.mascot.MascotMotionCurves.UNLOCK_HOLD_DURATION_MS)
+            }
             onAuthenticated()
         }
     }
@@ -1349,6 +1354,7 @@ fun SafePinAuthDialog(
                         MascotView(
                             scene = MascotScene.SMILEY,
                             emotion = smileyEmotion,
+                            lockoutSeconds = lockoutSeconds.toLong(),
                             is3dEnabled = is3dAnimationsEnabled,
                             size = 56.dp,
                             contentDescription = "Private Safe mascot"

@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -93,6 +94,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
@@ -122,11 +124,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
+import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.example.R
 import com.example.core.filemanager.VaultAuthManager
 import com.example.core.filemanager.VaultEntry
 import com.example.core.search.FileSearchEngine
 import com.example.core.search.FileSearchRanker
+import com.example.data.filemanager.ArchiveExtractor
 import com.example.data.filemanager.FileSystemBrowser
 import com.example.data.filemanager.StorageVolumeInfo
 import com.example.domain.filemanager.FileItem
@@ -137,11 +142,76 @@ import com.example.ui.mascot.MascotEmotion
 import com.example.ui.mascot.MascotScene
 import com.example.ui.mascot.MascotView
 import com.example.ui.theme.ClaudeOnyx
+import com.example.utils.AudioAlbumArtModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.text.NumberFormat
 import java.util.Locale
+
+enum class DocTileKind(val label: String) {
+    PDF("PDF"),
+    WORD("DOC"),
+    SHEETS("XLS"),
+    SLIDES("PPT"),
+    TEXT("TXT")
+}
+
+object CategoryGridVisualLogic {
+    fun classifyDocumentTileKind(extension: String, name: String): DocTileKind {
+        val ext = extension.ifBlank { name.substringAfterLast('.', "") }
+            .lowercase(Locale.US)
+            .trim()
+            .removePrefix(".")
+        return when (ext) {
+            "pdf" -> DocTileKind.PDF
+            "doc", "docx", "odt", "rtf" -> DocTileKind.WORD
+            "xls", "xlsx", "ods", "csv", "tsv" -> DocTileKind.SHEETS
+            "ppt", "pptx", "odp" -> DocTileKind.SLIDES
+            else -> DocTileKind.TEXT
+        }
+    }
+
+    // Strictly orange-free accent palette: Crimson, Cobalt, Emerald, Deep Cobalt, Slate
+    fun documentAccentHex(kind: DocTileKind, isDark: Boolean): Long = when (kind) {
+        DocTileKind.PDF -> if (isDark) 0xFFF87171L else 0xFFC62828L
+        DocTileKind.WORD -> if (isDark) 0xFF60A5FAL else 0xFF2563EBL
+        DocTileKind.SHEETS -> if (isDark) 0xFF4ADE80L else 0xFF2E7D5BL
+        DocTileKind.SLIDES -> if (isDark) 0xFF3B82F6L else 0xFF1E40AFL
+        DocTileKind.TEXT -> if (isDark) 0xFF94A3B8L else 0xFF475569L
+    }
+
+    fun formatApkGridSubtitle(versionName: String, sizeBytes: Long): String {
+        val sizeStr = formatFileSize(sizeBytes)
+        return if (versionName.isNotBlank()) "v$versionName · $sizeStr" else sizeStr
+    }
+
+    fun formatArchiveGridBadge(extension: String, name: String): String {
+        val lowerName = name.trim().lowercase(Locale.US)
+        return when {
+            lowerName.endsWith(".tar.gz") -> "TGZ"
+            lowerName.endsWith(".tar.xz") -> "TXZ"
+            else -> extension.ifBlank { name.substringAfterLast('.', "ARC") }
+                .trim()
+                .removePrefix(".")
+                .uppercase(Locale.US)
+                .ifBlank { "ARC" }
+                .take(4)
+        }
+    }
+
+    fun formatArchiveGridSubtitle(sizeBytes: Long, entryCount: Int?): String {
+        val sizeStr = formatFileSize(sizeBytes)
+        return if (entryCount != null && entryCount >= 0) {
+            val noun = if (entryCount == 1) "item" else "items"
+            "$sizeStr · $entryCount $noun"
+        } else {
+            sizeStr
+        }
+    }
+}
 
 enum class BrowserFileAction {
     OPEN,
@@ -564,7 +634,17 @@ fun MediaCategoryListView(
                 }
             )
             isGridView -> {
-                val cols = if (isMaximized) 3 else 2
+                val context = LocalContext.current
+                val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
+                val cobaltAccent = if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+                val isPhotosCategory = category == FileManagerCategory.PHOTOS
+                val cols = if (isPhotosCategory) 3 else 2
+                val gridGutter = if (isPhotosCategory) 1.dp else 8.dp
+                val gridPadding = if (isPhotosCategory) {
+                    PaddingValues(1.dp)
+                } else {
+                    PaddingValues(horizontal = 16.dp, vertical = 8.dp)
+                }
                 val gridState = rememberLazyGridState(
                     initialFirstVisibleItemIndex = initialScrollIndex,
                     initialFirstVisibleItemScrollOffset = initialScrollOffset
@@ -579,9 +659,9 @@ fun MediaCategoryListView(
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(cols),
-                    contentPadding = PaddingValues(vertical = 8.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = gridPadding,
+                    verticalArrangement = Arrangement.spacedBy(gridGutter),
+                    horizontalArrangement = Arrangement.spacedBy(gridGutter),
                     modifier = Modifier
                         .weight(1f)
                         .dragMultiSelectAndCrossAppDrop(
@@ -598,31 +678,77 @@ fun MediaCategoryListView(
                     items(
                         count = entries.itemCount,
                         key = { idx -> entries.peek(idx)?.path ?: "entry_grid_$idx" },
-                        contentType = { "media_entry_grid" }
+                        contentType = { "media_entry_grid_${category.name}" }
                     ) { idx ->
                         val entry = entries[idx] ?: return@items
                         val file = remember(entry.path) { entry.toFile() }
                         val isSelected = selectedPaths.contains(entry.path)
-                        val metaLabel = buildString {
-                            append(formatFileSize(entry.size))
-                            if (category == FileManagerCategory.APKS && entry.versionName.isNotBlank()) {
-                                append(" · v")
-                                append(entry.versionName)
-                            } else if (category == FileManagerCategory.AUDIO && entry.durationMs > 0L) {
-                                append(" · ")
-                                append(formatMediaDuration(entry.durationMs))
+
+                        if (isPhotosCategory) {
+                            Box(
+                                modifier = Modifier
+                                    .aspectRatio(1f)
+                                    .clip(RoundedCornerShape(4.dp))
+                                    .background(MaterialTheme.colorScheme.surfaceVariant)
+                                    .combinedClickable(
+                                        onClick = {
+                                            if (isSelectionMode) onToggleSelect(file) else onOpenMedia(entry)
+                                        },
+                                        onLongClick = {
+                                            if (!isSelected) {
+                                                runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                                onEnsurePathsSelected(listOf(file.absolutePath))
+                                            }
+                                        }
+                                    )
+                            ) {
+                                val photoRequest = remember(context, entry.contentUri, entry.path, entry.dateModified) {
+                                    ImageRequest.Builder(context)
+                                        .data(entry.contentUri ?: file)
+                                        .size(240)
+                                        .crossfade(true)
+                                        .build()
+                                }
+                                AsyncImage(
+                                    model = photoRequest,
+                                    contentDescription = entry.name,
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                if (isSelectionMode) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .background(
+                                                if (isSelected) Color.Black.copy(alpha = 0.36f)
+                                                else Color.Black.copy(alpha = 0.12f)
+                                            )
+                                    )
+                                    Icon(
+                                        imageVector = Icons.Filled.CheckCircle,
+                                        contentDescription = if (isSelected) "Selected" else "Select",
+                                        tint = if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.80f),
+                                        modifier = Modifier
+                                            .align(Alignment.TopEnd)
+                                            .padding(6.dp)
+                                            .size(22.dp)
+                                    )
+                                }
                             }
+                            return@items
                         }
+
+                        val cardShape = RoundedCornerShape(14.dp)
                         Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.1f) else MaterialTheme.colorScheme.surface,
+                            shape = cardShape,
+                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surface,
                             border = BorderStroke(
                                 1.dp,
-                                if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+                                if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.50f)
                             ),
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .clip(cardShape)
                                 .combinedClickable(
                                     onClick = {
                                         if (isSelectionMode) onToggleSelect(file) else onOpenMedia(entry)
@@ -636,39 +762,254 @@ fun MediaCategoryListView(
                                 )
                         ) {
                             Box(modifier = Modifier.padding(10.dp)) {
-                                Column(
-                                    modifier = Modifier.fillMaxWidth(),
-                                    horizontalAlignment = Alignment.CenterHorizontally
-                                ) {
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    MediaThumbnailOrIcon(
-                                        name = entry.name,
-                                        path = file.absolutePath,
-                                        extension = entry.extension,
-                                        contentUri = entry.contentUri,
-                                        lastModifiedMs = entry.dateModified,
-                                        sizeDp = 44,
-                                        cornerRadius = 10.dp
-                                    )
-                                    Spacer(modifier = Modifier.height(8.dp))
-                                    Text(
-                                        text = entry.name,
-                                        fontSize = 12.5.sp,
-                                        fontWeight = FontWeight.SemiBold,
-                                        color = MaterialTheme.colorScheme.onSurface,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center
-                                    )
-                                    Spacer(modifier = Modifier.height(2.dp))
-                                    Text(
-                                        text = metaLabel,
-                                        fontSize = 10.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        textAlign = TextAlign.Center
-                                    )
+                                when (category) {
+                                    FileManagerCategory.AUDIO -> {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(end = 18.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            val artKey = remember(entry.contentUri, entry.path, entry.dateModified) {
+                                                "${entry.contentUri ?: entry.path}:${entry.dateModified}"
+                                            }
+                                            var artFailed by remember(artKey) { mutableStateOf(false) }
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(48.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(cobaltAccent),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.MusicNote,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(22.dp)
+                                                )
+                                                if (!artFailed) {
+                                                    val artRequest = remember(context, artKey) {
+                                                        ImageRequest.Builder(context)
+                                                            .data(
+                                                                AudioAlbumArtModel(
+                                                                    path = file.absolutePath,
+                                                                    contentUri = entry.contentUri,
+                                                                    lastModifiedMs = entry.dateModified
+                                                                )
+                                                            )
+                                                            .size(160)
+                                                            .crossfade(true)
+                                                            .build()
+                                                    }
+                                                    AsyncImage(
+                                                        model = artRequest,
+                                                        contentDescription = entry.name,
+                                                        contentScale = ContentScale.Crop,
+                                                        onError = { artFailed = true },
+                                                        modifier = Modifier.fillMaxSize()
+                                                    )
+                                                }
+                                            }
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = entry.name,
+                                                    fontSize = 12.5.sp,
+                                                    fontWeight = FontWeight.SemiBold,
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                Spacer(modifier = Modifier.height(2.dp))
+                                                Text(
+                                                    text = buildString {
+                                                        if (entry.artist.isNotBlank()) {
+                                                            append(entry.artist)
+                                                            append(" · ")
+                                                        }
+                                                        append(formatFileSize(entry.size))
+                                                    },
+                                                    fontSize = 10.5.sp,
+                                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (entry.durationMs > 0L) {
+                                                    Spacer(modifier = Modifier.height(2.dp))
+                                                    Text(
+                                                        text = formatMediaDuration(entry.durationMs),
+                                                        fontSize = 10.5.sp,
+                                                        fontWeight = FontWeight.Medium,
+                                                        color = cobaltAccent,
+                                                        maxLines = 1
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+
+                                    FileManagerCategory.DOCUMENTS -> {
+                                        val docKind = remember(entry.extension, entry.name) {
+                                            CategoryGridVisualLogic.classifyDocumentTileKind(entry.extension, entry.name)
+                                        }
+                                        val docAccent = Color(CategoryGridVisualLogic.documentAccentHex(docKind, isDark))
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(44.dp)
+                                                    .clip(RoundedCornerShape(10.dp))
+                                                    .background(docAccent.copy(alpha = 0.14f)),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text(
+                                                    text = docKind.label,
+                                                    fontSize = 11.5.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = docAccent
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Text(
+                                                text = entry.name,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = buildString {
+                                                    append(formatFileSize(entry.size))
+                                                    if (entry.dateModified > 0L) {
+                                                        append(" · ")
+                                                        append(formatShortDate(entry.dateModified))
+                                                    }
+                                                },
+                                                fontSize = 10.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.60f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+
+                                    FileManagerCategory.APKS -> {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            MediaThumbnailOrIcon(
+                                                name = entry.name,
+                                                path = file.absolutePath,
+                                                extension = entry.extension,
+                                                contentUri = entry.contentUri,
+                                                lastModifiedMs = entry.dateModified,
+                                                sizeDp = 48,
+                                                cornerRadius = 12.dp
+                                            )
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Text(
+                                                text = entry.name,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center
+                                            )
+                                            Spacer(modifier = Modifier.height(3.dp))
+                                            Text(
+                                                text = CategoryGridVisualLogic.formatApkGridSubtitle(
+                                                    versionName = entry.versionName,
+                                                    sizeBytes = entry.size
+                                                ),
+                                                fontSize = 10.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.60f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
+
+                                    FileManagerCategory.ARCHIVES -> {
+                                        val badgeLabel = remember(entry.extension, entry.name) {
+                                            CategoryGridVisualLogic.formatArchiveGridBadge(entry.extension, entry.name)
+                                        }
+                                        val entryCount by produceState<Int?>(
+                                            initialValue = null,
+                                            key1 = entry.path,
+                                            key2 = entry.size,
+                                            key3 = entry.dateModified
+                                        ) {
+                                            value = withContext(Dispatchers.IO) {
+                                                ArchiveExtractor.countArchiveEntriesCached(file)
+                                            }
+                                        }
+                                        Column(modifier = Modifier.fillMaxWidth()) {
+                                            Surface(
+                                                shape = RoundedCornerShape(8.dp),
+                                                color = cobaltAccent.copy(alpha = 0.14f)
+                                            ) {
+                                                Text(
+                                                    text = badgeLabel,
+                                                    fontSize = 11.sp,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = cobaltAccent,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Text(
+                                                text = entry.name,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 2,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            Spacer(modifier = Modifier.height(4.dp))
+                                            Text(
+                                                text = CategoryGridVisualLogic.formatArchiveGridSubtitle(
+                                                    sizeBytes = entry.size,
+                                                    entryCount = entryCount
+                                                ),
+                                                fontSize = 10.5.sp,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.60f),
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                        }
+                                    }
+
+                                    else -> {
+                                        Column(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalAlignment = Alignment.CenterHorizontally
+                                        ) {
+                                            MediaThumbnailOrIcon(
+                                                name = entry.name,
+                                                path = file.absolutePath,
+                                                extension = entry.extension,
+                                                contentUri = entry.contentUri,
+                                                lastModifiedMs = entry.dateModified,
+                                                sizeDp = 44,
+                                                cornerRadius = 10.dp
+                                            )
+                                            Spacer(modifier = Modifier.height(8.dp))
+                                            Text(
+                                                text = entry.name,
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                textAlign = TextAlign.Center
+                                            )
+                                        }
+                                    }
                                 }
 
                                 if (isSelectionMode) {

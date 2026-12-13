@@ -22,13 +22,45 @@
 
 ## Task 4 — 3D Module Rework (`smiley` & `bin`)
 - **Files changed:**
-  - `app/src/main/assets/mascot3d/mascot.js`: Added `'smiley'` scene (single `#FFD966` rounded emoji head only with `#1F2937` eyes/mouth/brows, neutral/typing tracking, `error_shake` frown+shake, `unlocked` `^^` bounce, `sleepy` closed eyelids+head tilt+`Zzz`) and `'bin'` scene (Cobalt Blue + Gunmetal cylindrical dustbin with hinged lid, emerald recycle emblem, 12 crumpled paper balls driven by `fill` `0.0–1.0`, scanning swirl, joyful paper fly-out + lid flip + sparkles, proud open lid + sparkles, worried overflow wobble, sleepy dim + `Zzz`). Kept legacy scenes `'clawy'` and `'guardian'` intact.
-  - `app/src/main/java/com/example/ui/mascot/MascotView.kt`: Added `MascotScene.SMILEY` and `MascotScene.BIN`, `fillLevel` query param + `MascotBridge.setFillLevel(...)` bridge sync, mapped `isLockedOut` in `fromSafePinState` to `MascotEmotion.SLEEPY`, and drew orange-free `MascotStaticCanvasFallback` variants for `SMILEY` and `BIN`.
-  - `app/src/main/java/com/example/ui/filemanager/CleanVectors.kt`: Switched Clean hero mascot to `MascotScene.BIN` with `fillLevel`, and replaced deprecated `Icons.Outlined.InsertDriveFile` with `Icons.AutoMirrored.Outlined.InsertDriveFile`.
+  - `app/src/main/assets/mascot3d/mascot.js`: Added `'smiley'` scene and `'bin'` scene while preserving legacy scenes `'clawy'` and `'guardian'`.
+  - `app/src/main/java/com/example/ui/mascot/MascotView.kt`: Added `MascotScene.SMILEY` and `MascotScene.BIN`, `fillLevel` bridge sync, `SLEEPY` lockout mapping, and orange-free `MascotStaticCanvasFallback`.
+  - `app/src/main/java/com/example/ui/filemanager/CleanVectors.kt`: Switched Clean hero mascot to `MascotScene.BIN`.
 - **Assumptions:** Pinned `three.module.min.js` (r160, 670,681 bytes) and strict offline CSP in `index.html` remain unmodified.
 
-## Repo Hygiene & Tests
-- **Files changed / added / removed:**
-  - Removed unused AI Studio leftover `public/` directory at repo root.
-  - Added `.gitignore` (ignoring `.gradle/` and build outputs; no `.git/` directory exists in this workspace snapshot).
-  - Updated `app/src/test/java/com/example/ui/mascot/MascotLogicTest.kt` and `app/src/test/java/com/example/core/filemanager/PrivateVaultSecurityTest.kt` covering `SMILEY`/`BIN` scenes, `SLEEPY` lockout mapping, invalid input resilience, security question setup/normalization, 60s lockout, and post-recovery vault decryption.
+---
+
+# Round 10 — Task Notes
+
+## Task 1 — Mascot 3D Final Polish (`bin` & `smiley` State Machine)
+- **Files changed:**
+  - `app/src/main/assets/mascot3d/mascot.js`: Implemented deterministic fixed-seed Mulberry32 PRNG (`createDeterministicRng`), `ACTIVE (3–6s) -> REST (2–4s, 30% breathing amplitude, sway stopped)` rest cycle controller, generic `300–600ms easeInOutCubic` emotion/fill (`1.0s`) tween helper, pre-allocated color scratch objects (zero per-frame allocations in animation loop), breathing `sleepyMouth` + staggered floating/fading `Zzz` bubbles synced to `setLockoutSeconds`, damped `error_shake`, `unlocked` double-bounce, per-emotion blink cadence, `easeOutBack` bin tap overshoot, and decaying scan shake + parabolic paper fly-out.
+  - `app/src/main/java/com/example/ui/mascot/MascotView.kt`: Added deterministic Kotlin motion/timing helpers (`MascotDeterministicRng`, `MascotEasing`, `MascotScalarTween`, `MascotRestCycleController`, `MascotZzzLifecycle`, `MascotBlinkPolicy`, `MascotMotionCurves`) and wired `lockoutSeconds` into `MascotView` and `MascotBridge.setLockoutSeconds(...)`.
+  - `app/src/main/java/com/example/ui/filemanager/PrivateSafePinUi.kt`: Passed `lockoutSeconds` to `MascotView` and held `MascotMotionCurves.UNLOCK_HOLD_DURATION_MS` (`1,200ms`) on unlock/biometric success.
+  - `app/src/test/java/com/example/ui/mascot/MascotLogicTest.kt`: Added JVM unit tests for deterministic rest cycles, easings, 1s fill tween, staggered Zzz bubble lifecycle, lockout-synced Zzz cadence, and blink policies.
+- **Assumptions:** Pinned `three.module.min.js` (`SHA-256: 3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6`), CSP in `index.html`, and signing config remain untouched.
+
+## Task 2 — 6-Category Grid View Revamp
+- **Files changed:**
+  - `app/src/main/java/com/example/data/filemanager/ArchiveExtractor.kt`: Added `countArchiveEntriesCached(file: File)` with bounded 256-entry LRU cache (`entryCountCache`) supporting `.zip`/`.cbz`/`.jar`/`.7z`/`.tar`/`.tar.gz`/`.tgz`/`.tar.xz`/`.gz`/`.xz` and caching `-1` sentinel for unsupported/unreadable archives.
+  - `app/src/main/java/com/example/ui/filemanager/FileManagerBrowserViews.kt`: Revamped `AlbumPhotosGridView` (`3`-column full-bleed `1.dp` gap, `4.dp` corners, no footer/chrome) and `VideosBrowserView` grid (`3`-column `12.dp` rounded tiles, centered play badge, gunmetal duration pill, `8.dp` gutters).
+  - `app/src/main/java/com/example/ui/filemanager/FileManagerFolderAndMediaViews.kt`: Added `DocTileKind` and `CategoryGridVisualLogic` (orange-free Cobalt/Emerald/Crimson/Slate tokens) and updated `MediaCategoryListView` grid mode for `AUDIO`, `DOCUMENTS`, `APKS`, and `ARCHIVES` (`2`-column `16.dp` horizontal padding, `8.dp` gutters, async archive entry counts via `produceState`) while preserving list view, sort, filters, selection, and empty states.
+  - `app/src/test/java/com/example/ui/filemanager/FileManagerCategoryGridLogicTest.kt`: Added JVM unit tests covering orange-free doc classification/colors, APK/Archive formatters, and cached archive entry counting.
+- **Assumptions:** `.rar` archives remain unsupported for entry counting (`null` returned, size shown without count suffix).
+
+## Task 3 — Recent Section (`HomeSidebarDrawer` Tab 0 Only)
+- **Files changed:**
+  - `app/src/main/java/com/example/data/AppRepository.kt`: Removed the `historyLimit` trim block in `insertRecentFile()` so Opened History is unlimited in Room while preserving `SettingEntity.historyLimit` in the database schema for migration compatibility.
+  - `app/src/main/java/com/example/data/filemanager/MediaStoreCategoryEngine.kt`: Added keyed listener registration (`registerListener`/`unregisterListener`) alongside `startObserving`/`stopObserving` so the drawer observes MediaStore live without overwriting `FileManagerWorkspace`.
+  - `app/src/main/java/com/example/data/filemanager/RecentDeviceFilesHelper.kt`: Added `RecentDeviceFilesHelper` (timestamp normalization, Trash/hidden filtering, path deduplication, uncapped descending sort, `"Added ..."` formatting) and uncapped `RecentDeviceFilesPagingSource`.
+  - `app/src/main/java/com/example/core/filemanager/FileManagerRepository.kt`: Added `queryRecentDeviceFilesMerged()` and `pagedRecentDeviceFilesFlow(...)` merging `MediaStore.Files` (`DATE_MODIFIED`/`DATE_ADDED`) with common folders (`Downloads`, `Documents`, `File Claw`, `Bluetooth`, `imported`).
+  - `app/src/main/java/com/example/ui/filemanager/FileManagerSession.kt`: Added `recentDeviceFilesCount` and `recentDeviceFilesRefreshTick`.
+  - `app/src/main/java/com/example/ui/screens/HomeScreen.kt`: Updated `HomeSidebarDrawer` (`selectedDrawerTab == 0` only) with unlimited Opened History, `OPENED HISTORY` / `RECENT FILES` header pill toggle, Grid/List toggle, live Paging 3 `Recent Files` view, `"Files yahan dikhegi jab koi nayi file add hogi"` empty state, and 6-action overflow menu (`Open with`, `Share`, `Copy`, `Move`, `Delete -> Trash`, `Properties`). `FileManagerDashboard.kt` and the main `HomeScreen` `Scaffold` body remain untouched.
+  - `app/src/test/java/com/example/ui/screens/RecentFilesDrawerLogicTest.kt`: Added JVM unit tests for unlimited `AppRepository.insertRecentFile`, header labels, `RecentDeviceFilesHelper` merge/dedupe/filtering/formatting, and multi-page `RecentDeviceFilesPagingSource` loading.
+- **Assumptions:** `SettingEntity.historyLimit` remains in the Room schema to preserve existing migrations; UI enforcement in `HomeSidebarDrawer` was removed cleanly.
+
+## What Remains / Kya Bacha Hai
+- **On-device / streaming emulator visual & runtime verification** (no emulator/ADB available in this cloud build container):
+  - Verify WebGL 3D `bin` and `smiley` rest/transition/sleepy/Zzz/unlock animations visually on a real GPU/WebView (`MascotView`).
+  - Verify live `ContentObserver` auto-refresh in `HomeSidebarDrawer` `RECENT FILES` mode when external apps download/create files on device storage.
+  - Verify `6`-category grid thumbnails, APK icons, and archive entry counts visually in light & dark themes on a real device/emulator.
+- **Git metadata:** The workspace checkout contains no `.git` directory (`git status` unavailable locally), so exact commit/branch metadata should be verified from your upstream Git environment before tagging/pushing.

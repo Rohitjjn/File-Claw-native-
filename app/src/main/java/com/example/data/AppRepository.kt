@@ -23,19 +23,7 @@ class AppRepository(
         } else {
             if (file.id > 0) file else file.copy(id = 0)
         }
-        val id = recentFileDao.insertRecentFile(entityToInsert)
-        
-        // Trim history based on settings limit
-        val currentLimit = getSettingsDirect().historyLimit
-        val count = recentFileDao.getRecentFileCount()
-        if (count > currentLimit) {
-            val toDelete = count - currentLimit
-            val oldest = recentFileDao.getOldestFiles(toDelete)
-            oldest.forEach { 
-                recentFileDao.deleteRecentFileById(it.id)
-            }
-        }
-        return id
+        return recentFileDao.insertRecentFile(entityToInsert)
     }
 
     suspend fun getRecentFileByPath(path: String): RecentFileEntity? {

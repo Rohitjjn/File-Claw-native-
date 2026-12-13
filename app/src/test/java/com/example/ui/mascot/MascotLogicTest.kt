@@ -317,4 +317,112 @@ class MascotLogicTest {
         assertEquals(670_681L, threeFile.length())
         assertTrue(threeFile.inputStream().use { ThreeAssetChecksumVerifier.verifyExpectedThreeJs(it) })
     }
+
+    @Test
+    fun restCycle_isDeterministicAndTransitionsActiveToRestAndBack() {
+        val c1 = MascotRestCycleController(seed = 0x434C4157L, initialClockMs = 0L)
+        val c2 = MascotRestCycleController(seed = 0x434C4157L, initialClockMs = 0L)
+
+        // Starts ACTIVE with non-zero sway after initial edge blend
+        val fStart = c1.update(1_500L)
+        assertEquals(MascotRestCyclePhase.ACTIVE, fStart.phase)
+        assertTrue(fStart.swayAmplitudeScale > 0.9f)
+        assertEquals(fStart, c2.update(1_500L))
+
+        // Step in 500ms increments up to 10s: must visit REST where sway == 0 and breath == 0.30,
+        // and then transition back to ACTIVE.
+        var sawRest = false
+        var returnedActiveAfterRest = false
+        var nowMs = 0L
+        while (nowMs <= 12_000L) {
+            val frame = c1.update(nowMs)
+            assertEquals(frame, c2.update(nowMs))
+            if (frame.phase == MascotRestCyclePhase.REST) {
+                sawRest = true
+                assertEquals(0f, frame.swayAmplitudeScale, 0.0001f)
+                assertEquals(0.30f, frame.breathingAmplitudeScale, 0.0001f)
+                assertEquals(0f, frame.lookOffset, 0.0001f)
+            } else if (sawRest && frame.phase == MascotRestCyclePhase.ACTIVE) {
+                returnedActiveAfterRest = true
+                break
+            }
+            nowMs += 250L
+        }
+        assertTrue("Expected rest cycle to enter REST phase within 12s", sawRest)
+        assertTrue("Expected rest cycle to return to ACTIVE phase after REST", returnedActiveAfterRest)
+    }
+
+    @Test
+    fun easingAndScalarTween_supportSmooth300to600msAndOneSecondFillMorph() {
+        assertEquals(0f, MascotEasing.easeInOutCubic(0f), 0.0001f)
+        assertEquals(0.5f, MascotEasing.easeInOutCubic(0.5f), 0.0001f)
+        assertEquals(1f, MascotEasing.easeInOutCubic(1f), 0.0001f)
+        assertEquals(0f, MascotEasing.easeInOutSine(0f), 0.0001f)
+        assertEquals(1f, MascotEasing.easeInOutSine(1f), 0.0001f)
+        assertTrue("easeOutBack should overshoot > 1f mid-curve", MascotEasing.easeOutBack(0.6f) > 1.0f)
+        assertEquals(1f, MascotEasing.easeOutBack(1f), 0.0001f)
+
+        val fillTween = MascotScalarTween(initialValue = 0.2f, defaultDurationMs = 1_000f)
+        fillTween.retarget(0.8f, nowMs = 1_000L)
+        assertTrue(fillTween.isActive)
+        assertEquals(0.2f, fillTween.sample(1_000L), 0.0001f)
+        assertEquals(0.5f, fillTween.sample(1_500L), 0.001f)
+        assertEquals(0.8f, fillTween.sample(2_000L), 0.0001f)
+        assertFalse(fillTween.isActive)
+    }
+
+    @Test
+    fun sleepyZzzLifecycle_staggersThreeBubblesRisesAndSyncsWithLockoutCadence() {
+        val b0 = MascotZzzLifecycle.sampleBubble(index = 0, timeSec = 0.8f, lockoutSeconds = 0L)
+        val b1 = MascotZzzLifecycle.sampleBubble(index = 1, timeSec = 0.8f, lockoutSeconds = 0L)
+        val b2 = MascotZzzLifecycle.sampleBubble(index = 2, timeSec = 0.8f, lockoutSeconds = 0L)
+
+        // Distinct staggered progress & scale in [0.4, 0.9]
+        assertTrue(b0.progress != b1.progress && b1.progress != b2.progress)
+        listOf(b0, b1, b2).forEach { b ->
+            assertTrue(b.scale in 0.4f..0.9f)
+            assertTrue(b.offsetY >= 0f)
+            assertTrue(b.opacity in 0f..1f)
+        }
+
+        // Later time advances upward (y +0.25/s within cycle)
+        val early = MascotZzzLifecycle.sampleBubble(index = 0, timeSec = 0.5f, lockoutSeconds = 0L)
+        val later = MascotZzzLifecycle.sampleBubble(index = 0, timeSec = 1.5f, lockoutSeconds = 0L)
+        assertTrue(later.offsetY > early.offsetY)
+        assertTrue(later.scale > early.scale)
+
+        // Lockout cadence changes cleanly between high lockout (>20s) and near-unlock (<=8s)
+        assertTrue(MascotZzzLifecycle.cadenceMultiplier(30L) < MascotZzzLifecycle.cadenceMultiplier(5L))
+
+        // Sleepy mouth gently opens and closes over 1.5s cycle
+        assertEquals(0f, MascotZzzLifecycle.sleepyMouthOpenFactor(0f, 1.5f), 0.001f)
+        assertEquals(1f, MascotZzzLifecycle.sleepyMouthOpenFactor(0.75f, 1.5f), 0.001f)
+        assertEquals(0f, MascotZzzLifecycle.sleepyMouthOpenFactor(1.499f, 1.5f), 0.02f)
+    }
+
+    @Test
+    fun blinkAndMotionCurves_respectPerEmotionRatesAndDampedOscillations() {
+        assertEquals(null, MascotBlinkPolicy.blinkIntervalSec(MascotEmotion.SLEEPY, MascotRestCyclePhase.REST))
+        val surprised = MascotBlinkPolicy.blinkIntervalSec(MascotEmotion.SURPRISED, MascotRestCyclePhase.ACTIVE)!!
+        val normal = MascotBlinkPolicy.blinkIntervalSec(MascotEmotion.IDLE, MascotRestCyclePhase.ACTIVE)!!
+        val rested = MascotBlinkPolicy.blinkIntervalSec(MascotEmotion.IDLE, MascotRestCyclePhase.REST)!!
+        assertTrue(surprised < normal)
+        assertTrue(normal < rested)
+
+        // Wrong PIN shake peaks around +-0.22 rad and decays cleanly to 0 at end
+        val peakEarly = MascotMotionCurves.wrongPinHeadYaw(1f / 12f)
+        assertTrue(kotlin.math.abs(peakEarly) <= 0.22f)
+        assertTrue(kotlin.math.abs(peakEarly) > 0.17f)
+        assertEquals(0f, MascotMotionCurves.wrongPinHeadYaw(1f), 0.0001f)
+
+        // Scan shake envelope starts and ends at 0, peaking in the middle
+        assertEquals(0f, MascotMotionCurves.scanShakeEnvelope(0f), 0.0001f)
+        assertTrue(MascotMotionCurves.scanShakeEnvelope(0.45f) > 0.7f)
+        assertEquals(0f, MascotMotionCurves.scanShakeEnvelope(1f), 0.0001f)
+
+        // Tap lid pop overshoots before settling back to 0
+        val popPeak = MascotMotionCurves.tapLidPopAngleRad(0.28f, peakRad = -0.85f)
+        assertTrue(popPeak < -0.85f) // negative angle overshoot beyond -0.85 rad
+        assertEquals(0f, MascotMotionCurves.tapLidPopAngleRad(1f, peakRad = -0.85f), 0.0001f)
+    }
 }

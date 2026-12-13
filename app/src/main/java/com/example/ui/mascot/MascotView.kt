@@ -238,6 +238,276 @@ class CleanMascotStateMachine(
     }
 }
 
+/**
+ * Deterministic fixed-seed PRNG (Mulberry32-compatible 32-bit LCG/hash) matching mascot.js
+ * so rest cycles, micro-jitters, and blink intervals are repeatable and unit-testable.
+ */
+class MascotDeterministicRng(seed: Long = DEFAULT_SEED) {
+    private var state: Int = (seed and 0xFFFFFFFFL).toInt().let { if (it == 0) 0x6D2B79F5 else it }
+
+    fun nextFloat(): Float {
+        state = state + 0x6D2B79F5
+        var t = state
+        t = (t xor (t ushr 15)) * (t or 1)
+        t = t xor (t + ((t xor (t ushr 7)) * (t or 61)))
+        val unsigned = (t xor (t ushr 14)).toLong() and 0xFFFFFFFFL
+        return unsigned.toFloat() / 4294967296f
+    }
+
+    fun nextRange(min: Float, max: Float): Float = min + (max - min) * nextFloat()
+
+    companion object {
+        const val DEFAULT_SEED = 0x434C4157L // "CLAW"
+    }
+}
+
+object MascotEasing {
+    fun clamp01(t: Float): Float = if (t.isFinite()) t.coerceIn(0f, 1f) else 0f
+
+    fun easeInOutCubic(t: Float): Float {
+        val x = clamp01(t)
+        return if (x < 0.5f) 4f * x * x * x else 1f - ((-2f * x + 2f).let { it * it * it } / 2f)
+    }
+
+    fun easeInOutSine(t: Float): Float {
+        val x = clamp01(t)
+        return (-(kotlin.math.cos(Math.PI * x)) + 1.0).toFloat() * 0.5f
+    }
+
+    fun easeOutBack(t: Float): Float {
+        val x = clamp01(t)
+        val c1 = 1.70158f
+        val c3 = c1 + 1f
+        val xm1 = x - 1f
+        return 1f + c3 * xm1 * xm1 * xm1 + c1 * xm1 * xm1
+    }
+}
+
+/**
+ * Zero-allocation reusable scalar tween over 300–600ms (or custom duration such as 1000ms fill morph).
+ */
+class MascotScalarTween(
+    initialValue: Float,
+    private val defaultDurationMs: Float = 420f
+) {
+    var startValue: Float = initialValue
+        private set
+    var targetValue: Float = initialValue
+        private set
+    var currentValue: Float = initialValue
+        private set
+    var startTimeMs: Long = 0L
+        private set
+    var durationMs: Float = defaultDurationMs
+        private set
+    var isActive: Boolean = false
+        private set
+
+    fun retarget(newTarget: Float, nowMs: Long, newDurationMs: Float = defaultDurationMs) {
+        val safeTarget = if (newTarget.isFinite()) newTarget else targetValue
+        if (kotlin.math.abs(safeTarget - targetValue) < 1e-4f) return
+        startValue = currentValue
+        targetValue = safeTarget
+        startTimeMs = nowMs
+        durationMs = newDurationMs.coerceAtLeast(1f)
+        isActive = true
+    }
+
+    fun snapTo(value: Float) {
+        val safe = if (value.isFinite()) value else currentValue
+        startValue = safe
+        targetValue = safe
+        currentValue = safe
+        isActive = false
+    }
+
+    fun sample(nowMs: Long): Float {
+        if (!isActive) return currentValue
+        val elapsed = (nowMs - startTimeMs).coerceAtLeast(0L).toFloat()
+        val rawT = (elapsed / durationMs).coerceIn(0f, 1f)
+        val eased = MascotEasing.easeInOutCubic(rawT)
+        currentValue = startValue + (targetValue - startValue) * eased
+        if (rawT >= 1f) {
+            currentValue = targetValue
+            isActive = false
+        }
+        return currentValue
+    }
+}
+
+enum class MascotRestCyclePhase {
+    ACTIVE,
+    REST
+}
+
+data class MascotRestCycleFrame(
+    val phase: MascotRestCyclePhase,
+    val breathingAmplitudeScale: Float,
+    val swayAmplitudeScale: Float,
+    val lookOffset: Float,
+    val phaseProgress: Float
+)
+
+/**
+ * Deterministic ACTIVE (3–6s) -> REST (2–4s) -> ACTIVE controller matching mascot.js.
+ * During REST, sway stops completely (0f) and breathing drops to ~30% (0.30f).
+ */
+class MascotRestCycleController(
+    seed: Long = MascotDeterministicRng.DEFAULT_SEED,
+    private val initialClockMs: Long = 0L
+) {
+    private val rng = MascotDeterministicRng(seed)
+    var phase: MascotRestCyclePhase = MascotRestCyclePhase.ACTIVE
+        private set
+    private var phaseStartedMs: Long = initialClockMs
+    private var phaseDurationMs: Long = pickDurationMs(MascotRestCyclePhase.ACTIVE)
+    private var targetLookOffset: Float = rng.nextRange(-0.08f, 0.08f)
+
+    private fun pickDurationMs(p: MascotRestCyclePhase): Long = when (p) {
+        MascotRestCyclePhase.ACTIVE -> rng.nextRange(3_000f, 6_000f).toLong()
+        MascotRestCyclePhase.REST -> rng.nextRange(2_000f, 4_000f).toLong()
+    }
+
+    fun update(nowMs: Long): MascotRestCycleFrame {
+        var elapsed = (nowMs - phaseStartedMs).coerceAtLeast(0L)
+        while (elapsed >= phaseDurationMs) {
+            phaseStartedMs += phaseDurationMs
+            elapsed = (nowMs - phaseStartedMs).coerceAtLeast(0L)
+            phase = if (phase == MascotRestCyclePhase.ACTIVE) {
+                MascotRestCyclePhase.REST
+            } else {
+                targetLookOffset = rng.nextRange(-0.10f, 0.10f)
+                MascotRestCyclePhase.ACTIVE
+            }
+            phaseDurationMs = pickDurationMs(phase)
+        }
+        val progress = (elapsed.toFloat() / phaseDurationMs.toFloat().coerceAtLeast(1f)).coerceIn(0f, 1f)
+        // Smooth edge blend in first/last 15% of phase transitions so sway/breathing never snap
+        val edge = when {
+            progress < 0.15f -> MascotEasing.easeInOutSine(progress / 0.15f)
+            progress > 0.85f -> MascotEasing.easeInOutSine((1f - progress) / 0.15f)
+            else -> 1f
+        }
+        return if (phase == MascotRestCyclePhase.ACTIVE) {
+            MascotRestCycleFrame(
+                phase = MascotRestCyclePhase.ACTIVE,
+                breathingAmplitudeScale = 0.30f + 0.70f * edge,
+                swayAmplitudeScale = edge,
+                lookOffset = targetLookOffset * kotlin.math.sin(progress * Math.PI).toFloat(),
+                phaseProgress = progress
+            )
+        } else {
+            MascotRestCycleFrame(
+                phase = MascotRestCyclePhase.REST,
+                breathingAmplitudeScale = 0.30f,
+                swayAmplitudeScale = 0f,
+                lookOffset = 0f,
+                phaseProgress = progress
+            )
+        }
+    }
+}
+
+data class MascotZzzBubbleSample(
+    val index: Int,
+    val progress: Float,
+    val offsetX: Float,
+    val offsetY: Float,
+    val scale: Float,
+    val opacity: Float
+)
+
+/**
+ * Continuous 3-bubble staggered Zzz lifecycle (~0.6s offset, y +0.25/s, x sine wobble,
+ * scale 0.4 -> 0.9, opacity 1 -> 0) synchronized with lockout countdown cadence.
+ */
+object MascotZzzLifecycle {
+    const val BUBBLE_COUNT = 3
+    const val STAGGER_SEC = 0.6f
+    const val BASE_CYCLE_SEC = 2.4f
+    const val RISE_SPEED_Y = 0.25f
+
+    fun cadenceMultiplier(lockoutSeconds: Long): Float = when {
+        lockoutSeconds <= 0L -> 1.0f
+        lockoutSeconds > 20L -> 0.78f
+        lockoutSeconds > 8L -> 0.95f
+        else -> 1.18f
+    }
+
+    fun sampleBubble(index: Int, timeSec: Float, lockoutSeconds: Long = 0L): MascotZzzBubbleSample {
+        val cycleSec = BASE_CYCLE_SEC / cadenceMultiplier(lockoutSeconds)
+        val shifted = (timeSec + index * STAGGER_SEC).coerceAtLeast(0f)
+        val progress = ((shifted % cycleSec) / cycleSec).coerceIn(0f, 1f)
+        val travelSec = progress * BASE_CYCLE_SEC
+        val offsetY = travelSec * RISE_SPEED_Y
+        val offsetX = progress * 0.18f + kotlin.math.sin((progress * Math.PI * 2.0) + index).toFloat() * 0.045f
+        val scale = 0.4f + 0.5f * progress
+        val fadeIn = (progress / 0.15f).coerceIn(0f, 1f)
+        val opacity = fadeIn * (1f - progress).coerceIn(0f, 1f)
+        return MascotZzzBubbleSample(
+            index = index,
+            progress = progress,
+            offsetX = offsetX,
+            offsetY = offsetY,
+            scale = scale,
+            opacity = opacity
+        )
+    }
+
+    fun sleepyMouthOpenFactor(timeSec: Float, periodSec: Float = 1.5f): Float {
+        val safePeriod = periodSec.coerceIn(1.2f, 1.8f)
+        val phase = ((timeSec % safePeriod) / safePeriod).coerceIn(0f, 1f)
+        val pingPong = if (phase < 0.5f) phase * 2f else (1f - phase) * 2f
+        return MascotEasing.easeInOutSine(pingPong)
+    }
+}
+
+object MascotBlinkPolicy {
+    fun blinkIntervalSec(emotion: MascotEmotion, restPhase: MascotRestCyclePhase): Float? = when (emotion) {
+        MascotEmotion.SLEEPY -> null // Eyes closed while sleeping
+        MascotEmotion.SURPRISED -> 1.25f // Fast surprised blink rate
+        else -> if (restPhase == MascotRestCyclePhase.REST) 5.4f else 4.0f
+    }
+}
+
+object MascotMotionCurves {
+    const val WRONG_PIN_AMPLITUDE_RAD = 0.22f
+    const val WRONG_PIN_OSCILLATIONS = 3f
+    const val UNLOCK_HOLD_DURATION_MS = 1_200L
+
+    /**
+     * Wrong PIN head shake: ±0.22 rad over 3 damped oscillations with decay.
+     */
+    fun wrongPinHeadYaw(progress01: Float): Float {
+        val p = MascotEasing.clamp01(progress01)
+        val decay = 1f - p
+        return kotlin.math.sin(p * Math.PI * 2.0 * WRONG_PIN_OSCILLATIONS).toFloat() *
+            WRONG_PIN_AMPLITUDE_RAD * decay
+    }
+
+    /**
+     * Scan shake decaying envelope (0 -> max -> 0) per scan pulse cycle.
+     */
+    fun scanShakeEnvelope(cycleProgress01: Float): Float {
+        val p = MascotEasing.clamp01(cycleProgress01)
+        val bell = kotlin.math.sin(p * Math.PI).toFloat().coerceAtLeast(0f)
+        return bell * (1f - 0.35f * p)
+    }
+
+    /**
+     * Tap lid pop angle in radians using easeOutBack overshoot.
+     */
+    fun tapLidPopAngleRad(progress01: Float, peakRad: Float = -0.85f): Float {
+        val p = MascotEasing.clamp01(progress01)
+        return if (p < 0.45f) {
+            peakRad * MascotEasing.easeOutBack(p / 0.45f)
+        } else {
+            val settle = (p - 0.45f) / 0.55f
+            peakRad * (1f - MascotEasing.easeInOutCubic(settle))
+        }
+    }
+}
+
 object MascotEmotionMapper {
     fun fromCleanState(
         heroState: CleanHeroState,
@@ -339,6 +609,7 @@ fun MascotView(
     size: Dp = 84.dp,
     intensity: Float = 1.0f,
     fillLevel: Float = 0.35f,
+    lockoutSeconds: Long = 0L,
     contentDescription: String? = null,
     onTap: (() -> Unit)? = null
 ) {
@@ -349,6 +620,7 @@ fun MascotView(
     val isLowRam = remember(context) { MascotFallbackPolicy.isLowRamEnvironment(context) }
     val latestOnTap by rememberUpdatedState(onTap)
     val clampedFill = if (fillLevel.isFinite()) fillLevel.coerceIn(0f, 1f) else 0.35f
+    val safeLockout = lockoutSeconds.coerceAtLeast(0L)
 
     var webGlFailed by remember { mutableStateOf(false) }
     var isWebGlReady by remember { mutableStateOf(false) }
@@ -377,7 +649,17 @@ fun MascotView(
         }
     }
 
-    LaunchedEffect(webViewRef, isWebGlReady, scene, emotion, intensity, clampedFill, isDark, useStaticFallback) {
+    LaunchedEffect(
+        webViewRef,
+        isWebGlReady,
+        scene,
+        emotion,
+        intensity,
+        clampedFill,
+        safeLockout,
+        isDark,
+        useStaticFallback
+    ) {
         if (!useStaticFallback && isWebGlReady) {
             val safeIntensity = if (intensity.isFinite()) intensity.coerceIn(0.25f, 3.0f) else 1.0f
             runCatching {
@@ -385,6 +667,7 @@ fun MascotView(
                     "window.MascotBridge?.setScene('${scene.wireName}');" +
                         "window.MascotBridge?.setEmotion('${emotion.wireName}', $safeIntensity);" +
                         "window.MascotBridge?.setFillLevel($clampedFill);" +
+                        "window.MascotBridge?.setLockoutSeconds($safeLockout);" +
                         "window.MascotBridge?.setDarkTheme(${if (isDark) "true" else "false"});",
                     null
                 )
@@ -466,7 +749,7 @@ fun MascotView(
                     .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
                     .build()
             }
-            val startUrl = remember(scene, emotion, intensity, clampedFill, isDark, isLowRam, systemAnimationsEnabled) {
+            val startUrl = remember(scene, emotion, intensity, clampedFill, safeLockout, isDark, isLowRam, systemAnimationsEnabled) {
                 val safeIntensity = if (intensity.isFinite()) intensity.coerceIn(0.25f, 3.0f) else 1.0f
                 Uri.Builder()
                     .scheme("https")
@@ -476,6 +759,7 @@ fun MascotView(
                     .appendQueryParameter("emotion", emotion.wireName)
                     .appendQueryParameter("intensity", safeIntensity.toString())
                     .appendQueryParameter("fill", clampedFill.toString())
+                    .appendQueryParameter("lockout", safeLockout.toString())
                     .appendQueryParameter("dark", if (isDark) "1" else "0")
                     .appendQueryParameter("aa", if (isLowRam) "0" else "1")
                     .appendQueryParameter("static", if (systemAnimationsEnabled) "0" else "1")

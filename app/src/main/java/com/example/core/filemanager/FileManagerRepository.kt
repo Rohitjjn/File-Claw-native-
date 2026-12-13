@@ -481,6 +481,132 @@ class FileManagerRepository(private val context: Context) {
         ).flow
     }
 
+    fun pagedRecentDeviceFilesFlow(
+        onCountUpdated: ((Int) -> Unit)? = null
+    ): Flow<PagingData<MediaEntry>> {
+        return Pager(
+            config = PagingConfig(
+                pageSize = com.example.data.filemanager.RecentDeviceFilesHelper.DEFAULT_RECENT_PAGE_SIZE,
+                initialLoadSize = com.example.data.filemanager.RecentDeviceFilesHelper.DEFAULT_RECENT_PAGE_SIZE,
+                prefetchDistance = 24,
+                enablePlaceholders = false
+            ),
+            pagingSourceFactory = {
+                com.example.data.filemanager.RecentDeviceFilesPagingSource {
+                    val merged = queryRecentDeviceFilesMerged()
+                    onCountUpdated?.invoke(merged.size)
+                    merged
+                }
+            }
+        ).flow
+    }
+
+    suspend fun queryRecentDeviceFilesMerged(): List<MediaEntry> = withContext(Dispatchers.IO) {
+        val mediaStoreEntries = ArrayList<MediaEntry>(256)
+        val uri = MediaStore.Files.getContentUri("external")
+        val projection = arrayOf(
+            MediaStore.Files.FileColumns._ID,
+            MediaStore.Files.FileColumns.DISPLAY_NAME,
+            MediaStore.Files.FileColumns.DATA,
+            MediaStore.Files.FileColumns.SIZE,
+            MediaStore.Files.FileColumns.DATE_MODIFIED,
+            MediaStore.Files.FileColumns.DATE_ADDED,
+            MediaStore.Files.FileColumns.MIME_TYPE
+        )
+        val sortOrder = "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC, ${MediaStore.Files.FileColumns.DATE_ADDED} DESC"
+        runCatching {
+            context.contentResolver.query(uri, projection, null, null, sortOrder)?.use { cursor ->
+                val idCol = cursor.getColumnIndex(MediaStore.Files.FileColumns._ID)
+                val nameCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DISPLAY_NAME)
+                val dataCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATA)
+                val sizeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.SIZE)
+                val modCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_MODIFIED)
+                val addCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.DATE_ADDED)
+                val mimeCol = cursor.getColumnIndex(MediaStore.Files.FileColumns.MIME_TYPE)
+
+                while (cursor.moveToNext()) {
+                    val path = if (dataCol >= 0) cursor.getString(dataCol) else null
+                    if (path.isNullOrBlank()) continue
+                    val size = if (sizeCol >= 0) cursor.getLong(sizeCol).coerceAtLeast(0L) else 0L
+                    if (!com.example.data.filemanager.RecentDeviceFilesHelper.isEligibleRecentFile(path, size)) continue
+                    val mime = if (mimeCol >= 0) cursor.getString(mimeCol) else null
+                    if (mime.isNullOrBlank() && size == 0L && File(path).isDirectory) continue
+
+                    val id = if (idCol >= 0) cursor.getLong(idCol) else 0L
+                    val name = (if (nameCol >= 0) cursor.getString(nameCol) else null)
+                        ?.takeIf { it.isNotBlank() }
+                        ?: path.substringAfterLast('/')
+                    val dateModSec = if (modCol >= 0) cursor.getLong(modCol).coerceAtLeast(0L) else 0L
+                    val dateAddSec = if (addCol >= 0) cursor.getLong(addCol).coerceAtLeast(0L) else 0L
+                    val timestampMs = com.example.data.filemanager.RecentDeviceFilesHelper.effectiveTimestampMs(
+                        dateModifiedSec = dateModSec,
+                        dateAddedSec = dateAddSec,
+                        fileLastModifiedMs = 0L
+                    )
+                    val folderPath = path.substringBeforeLast('/', "")
+                    val folderName = folderPath.substringAfterLast('/', "Recent")
+                    val itemUri = if (id > 0L) ContentUris.withAppendedId(uri, id).toString() else null
+
+                    mediaStoreEntries.add(
+                        MediaEntry(
+                            id = id,
+                            name = name,
+                            path = path,
+                            contentUri = itemUri,
+                            size = size,
+                            dateModified = timestampMs,
+                            albumName = folderName,
+                            folderPath = folderPath
+                        )
+                    )
+                }
+            }
+        }
+
+        val commonRoots = listOfNotNull(
+            resolveDownloadsDir(),
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
+            File(rootStorageDir, "Documents"),
+            File(rootStorageDir, com.example.core.io.EditCopyStorage.ROOT_FOLDER_NAME),
+            resolveBluetoothDir(),
+            File(context.filesDir, "imported")
+        )
+            .filter { it.exists() && it.isDirectory }
+            .distinctBy { it.absolutePath.replace('\\', '/').trimEnd('/') }
+
+        val commonEntries = ArrayList<MediaEntry>(128)
+        var syntheticId = -1L
+        for (dir in commonRoots) {
+            runCatching {
+                dir.walkTopDown()
+                    .maxDepth(5)
+                    .onEnter { sub ->
+                        val n = sub.name
+                        !n.startsWith(".") &&
+                            !n.equals("Android", ignoreCase = true) &&
+                            !n.contains("cache", ignoreCase = true) &&
+                            !TrashVaultPolicy.isTrashPath(sub.absolutePath)
+                    }
+                    .filter { file ->
+                        file.isFile &&
+                            com.example.data.filemanager.RecentDeviceFilesHelper.isEligibleRecentFile(
+                                path = file.absolutePath,
+                                sizeBytes = file.length(),
+                                isDirectory = false
+                            )
+                    }
+                    .forEach { file ->
+                        commonEntries.add(file.toMediaEntry(syntheticId--, dir.name.ifBlank { "Recent" }))
+                    }
+            }
+        }
+
+        com.example.data.filemanager.RecentDeviceFilesHelper.mergeAndDeduplicateRecentFiles(
+            mediaStoreEntries = mediaStoreEntries,
+            commonDirEntries = commonEntries
+        )
+    }
+
     suspend fun queryMatchingPathsForAlbum(album: PhotoAlbum): List<String> = withContext(Dispatchers.IO) {
         val (sel, args) = MediaStoreQueryBuilder.buildAlbumSelection(album)
         val fromStore = queryPathsFromMediaStore(

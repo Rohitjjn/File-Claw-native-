@@ -1115,9 +1115,9 @@ fun AlbumPhotosGridView(
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(3),
-                    contentPadding = PaddingValues(if (isMaximized) 10.dp else 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    contentPadding = PaddingValues(1.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                    horizontalArrangement = Arrangement.spacedBy(1.dp),
                     modifier = Modifier
                         .weight(1f)
                         .dragMultiSelectAndCrossAppDrop(
@@ -1143,7 +1143,7 @@ fun AlbumPhotosGridView(
                         Box(
                             modifier = Modifier
                                 .aspectRatio(1f)
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(4.dp))
                                 .background(MaterialTheme.colorScheme.surfaceVariant)
                                 .combinedClickable(
                                     onClick = {
@@ -1172,10 +1172,18 @@ fun AlbumPhotosGridView(
                             )
 
                             if (isSelectionMode) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            if (isSelected) Color.Black.copy(alpha = 0.36f)
+                                            else Color.Black.copy(alpha = 0.12f)
+                                        )
+                                )
                                 Icon(
                                     imageVector = Icons.Filled.CheckCircle,
                                     contentDescription = if (isSelected) "Selected" else "Not selected",
-                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.72f),
+                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.80f),
                                     modifier = Modifier
                                         .align(Alignment.TopEnd)
                                         .padding(6.dp)
@@ -1379,7 +1387,6 @@ fun VideosBrowserView(
                 subtitle = "Grant video permission or add video files to browse them here."
             )
             isGridView -> {
-                val cols = if (isMaximized) 3 else 2
                 val gridState = rememberLazyGridState(
                     initialFirstVisibleItemIndex = initialScrollIndex,
                     initialFirstVisibleItemScrollOffset = initialScrollOffset
@@ -1393,10 +1400,10 @@ fun VideosBrowserView(
                 }
                 LazyVerticalGrid(
                     state = gridState,
-                    columns = GridCells.Fixed(cols),
-                    contentPadding = PaddingValues(vertical = 8.dp, horizontal = if (isMaximized) 14.dp else 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    columns = GridCells.Fixed(3),
+                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier
                         .weight(1f)
                         .dragMultiSelectAndCrossAppDrop(
@@ -1423,16 +1430,12 @@ fun VideosBrowserView(
                         }
                         var thumbFailed by remember(thumbKey) { mutableStateOf(false) }
 
-                        Surface(
-                            shape = RoundedCornerShape(14.dp),
-                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(
-                                1.dp,
-                                if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
-                            ),
+                        Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
+                                .aspectRatio(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(if (!thumbFailed) Color(0xFF1E293B) else MaterialTheme.colorScheme.surfaceVariant)
                                 .combinedClickable(
                                     onClick = {
                                         if (isSelectionMode) onToggleSelect(file) else onOpenMedia(video)
@@ -1443,135 +1446,82 @@ fun VideosBrowserView(
                                             onEnsurePathsSelected(listOf(file.absolutePath))
                                         }
                                     }
-                                )
+                                ),
+                            contentAlignment = Alignment.Center
                         ) {
-                            Column {
+                            if (!thumbFailed) {
+                                val videoRequest = remember(context, thumbKey) {
+                                    val data: Any = video.contentUri
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?.let(Uri::parse) ?: file
+                                    ImageRequest.Builder(context)
+                                        .data(data)
+                                        .size(280)
+                                        .videoFrameMillis(1_000L)
+                                        .crossfade(true)
+                                        .build()
+                                }
+                                AsyncImage(
+                                    model = videoRequest,
+                                    contentDescription = video.name,
+                                    contentScale = ContentScale.Crop,
+                                    onError = { thumbFailed = true },
+                                    modifier = Modifier.fillMaxSize()
+                                )
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .aspectRatio(1.45f)
-                                        .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
-                                        .background(if (!thumbFailed) Color(0xFF1F1D1B) else MaterialTheme.colorScheme.surfaceVariant),
+                                        .size(30.dp)
+                                        .clip(CircleShape)
+                                        .background(Color(0x990F172A)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    if (!thumbFailed) {
-                                        val videoRequest = remember(context, thumbKey) {
-                                            val data: Any = video.contentUri
-                                                ?.takeIf { it.isNotBlank() }
-                                                ?.let(Uri::parse) ?: file
-                                            ImageRequest.Builder(context)
-                                                .data(data)
-                                                .size(280)
-                                                .videoFrameMillis(1_000L)
-                                                .crossfade(true)
-                                                .build()
-                                        }
-                                        AsyncImage(
-                                            model = videoRequest,
-                                            contentDescription = video.name,
-                                            contentScale = ContentScale.Crop,
-                                            onError = { thumbFailed = true },
-                                            modifier = Modifier.fillMaxSize()
-                                        )
-                                        Box(
-                                            modifier = Modifier
-                                                .size(28.dp)
-                                                .clip(CircleShape)
-                                                .background(Color.Black.copy(alpha = 0.56f)),
-                                            contentAlignment = Alignment.Center
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Filled.PlayArrow,
-                                                contentDescription = null,
-                                                tint = Color.White,
-                                                modifier = Modifier.size(18.dp)
-                                            )
-                                        }
-                                    } else {
-                                        FileIcon(extension = video.extension, size = 44)
-                                    }
-
-                                    if (video.durationMs > 0L) {
-                                        Surface(
-                                            shape = RoundedCornerShape(6.dp),
-                                            color = Color.Black.copy(alpha = 0.7f),
-                                            modifier = Modifier
-                                                .align(Alignment.BottomEnd)
-                                                .padding(6.dp)
-                                        ) {
-                                            Text(
-                                                text = formatMediaDuration(video.durationMs),
-                                                fontSize = 10.sp,
-                                                fontWeight = FontWeight.Medium,
-                                                color = Color.White,
-                                                modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
-                                            )
-                                        }
-                                    }
-
-                                    if (isSelectionMode) {
-                                        Icon(
-                                            imageVector = Icons.Filled.CheckCircle,
-                                            contentDescription = null,
-                                            tint = if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.78f),
-                                            modifier = Modifier
-                                                .align(Alignment.TopEnd)
-                                                .padding(6.dp)
-                                                .size(22.dp)
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = Icons.Filled.PlayArrow,
+                                        contentDescription = null,
+                                        tint = Color.White,
+                                        modifier = Modifier.size(18.dp)
+                                    )
                                 }
-                                Row(
+                            } else {
+                                FileIcon(extension = video.extension, size = 42)
+                            }
+
+                            if (video.durationMs > 0L) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = Color(0xCC1E293B),
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                                    verticalAlignment = Alignment.CenterVertically
+                                        .align(Alignment.BottomStart)
+                                        .padding(6.dp)
                                 ) {
-                                    Column(modifier = Modifier.weight(1f)) {
-                                        Text(
-                                            text = video.name,
-                                            fontSize = 12.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                        Spacer(modifier = Modifier.height(2.dp))
-                                        Text(
-                                            text = formatFileSize(video.size),
-                                            fontSize = 11.sp,
-                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis
-                                        )
-                                    }
-                                    if (!isSelectionMode && onItemAction != null) {
-                                        var cardMenuExpanded by remember(video.path) { mutableStateOf(false) }
-                                        Box {
-                                            IconButton(
-                                                onClick = { cardMenuExpanded = true },
-                                                modifier = Modifier.size(32.dp)
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Default.MoreVert,
-                                                    contentDescription = "Options for ${video.name}",
-                                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.56f),
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                            }
-                                            FileItemDropdownMenu(
-                                                expanded = cardMenuExpanded,
-                                                onDismiss = { cardMenuExpanded = false },
-                                                isDirectory = false,
-                                                canOpenParentFolder = true,
-                                                onAction = { action ->
-                                                    cardMenuExpanded = false
-                                                    onItemAction(video, action)
-                                                }
-                                            )
-                                        }
-                                    }
+                                    Text(
+                                        text = formatMediaDuration(video.durationMs),
+                                        fontSize = 10.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
                                 }
+                            }
+
+                            if (isSelectionMode) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(
+                                            if (isSelected) Color.Black.copy(alpha = 0.36f)
+                                            else Color.Black.copy(alpha = 0.12f)
+                                        )
+                                )
+                                Icon(
+                                    imageVector = Icons.Filled.CheckCircle,
+                                    contentDescription = if (isSelected) "Selected" else "Not selected",
+                                    tint = if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.80f),
+                                    modifier = Modifier
+                                        .align(Alignment.TopEnd)
+                                        .padding(6.dp)
+                                        .size(22.dp)
+                                )
                             }
                         }
                     }

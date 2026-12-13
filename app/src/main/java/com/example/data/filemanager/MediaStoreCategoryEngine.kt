@@ -44,6 +44,7 @@ class MediaStoreCategoryEngine(
     private val observerLock = Any()
     private val pendingAffectedCategories = mutableSetOf<StorageCategory>()
     private var pendingNeedsFullRefresh = false
+    private val keyedListeners = java.util.concurrent.ConcurrentHashMap<String, () -> Unit>()
     private var onReconciledListener: (() -> Unit)? = null
 
     private val contentObserver = object : ContentObserver(Handler(Looper.getMainLooper())) {
@@ -56,12 +57,7 @@ class MediaStoreCategoryEngine(
         }
     }
 
-    /**
-     * Registers a debounced `ContentObserver` on `MediaStore.Files.getContentUri("external")`.
-     * Call cleanly from lifecycle `ON_START` / `DisposableEffect`.
-     */
-    fun startObserving(onUpdated: (() -> Unit)? = null) {
-        onReconciledListener = onUpdated
+    private fun ensureObserverRegistered() {
         if (observerRegistered) return
         runCatching {
             context.contentResolver.registerContentObserver(
@@ -73,22 +69,59 @@ class MediaStoreCategoryEngine(
         }
     }
 
-    /**
-     * Unregisters the `ContentObserver` and cancels pending debounce jobs cleanly.
-     */
-    fun stopObserving() {
+    private fun unregisterObserverIfIdle() {
+        if (onReconciledListener != null || keyedListeners.isNotEmpty()) return
         debounceJob?.cancel()
         debounceJob = null
         synchronized(observerLock) {
             pendingAffectedCategories.clear()
             pendingNeedsFullRefresh = false
         }
-        onReconciledListener = null
         if (!observerRegistered) return
         runCatching {
             context.contentResolver.unregisterContentObserver(contentObserver)
         }
         observerRegistered = false
+    }
+
+    /**
+     * Registers a keyed listener alongside [startObserving] so independent UI surfaces
+     * (such as the sidebar Recent Files drawer) can observe MediaStore changes without
+     * overwriting [FileManagerWorkspace]'s primary listener.
+     */
+    fun registerListener(key: String, onUpdated: () -> Unit) {
+        keyedListeners[key] = onUpdated
+        ensureObserverRegistered()
+    }
+
+    fun unregisterListener(key: String) {
+        keyedListeners.remove(key)
+        unregisterObserverIfIdle()
+    }
+
+    internal fun dispatchReconciledNotificationsForTest() {
+        onReconciledListener?.invoke()
+        keyedListeners.values.forEach { listener ->
+            runCatching { listener.invoke() }
+        }
+    }
+
+    /**
+     * Registers a debounced `ContentObserver` on `MediaStore.Files.getContentUri("external")`.
+     * Call cleanly from lifecycle `ON_START` / `DisposableEffect`.
+     */
+    fun startObserving(onUpdated: (() -> Unit)? = null) {
+        onReconciledListener = onUpdated
+        ensureObserverRegistered()
+    }
+
+    /**
+     * Unregisters the primary listener and cancels pending debounce jobs if no keyed
+     * listeners remain active.
+     */
+    fun stopObserving() {
+        onReconciledListener = null
+        unregisterObserverIfIdle()
     }
 
     private fun scheduleDebouncedRefresh(uri: Uri? = null) {
@@ -123,7 +156,7 @@ class MediaStoreCategoryEngine(
                 val queried = queryMediaStoreSinglePass(currentGen)
                 cache.saveAndEmit(queried)
             }
-            onReconciledListener?.invoke()
+            dispatchReconciledNotificationsForTest()
         }
     }
 

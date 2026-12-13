@@ -23,6 +23,7 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
+import java.util.Collections
 import java.util.Locale
 
 enum class SupportedArchiveFormat {
@@ -715,6 +716,41 @@ object ArchiveExtractor {
             entryName
         )
         return written
+    }
+
+    private val entryCountCache: MutableMap<String, Int> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, Int>(256, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Int>?): Boolean = size > 256
+        }
+    )
+
+    /**
+     * Off-main-thread cached entry counter for supported archives (.zip, .cbz, .jar, .7z, .tar, .tar.gz, .tgz, .tar.xz, .gz, .xz).
+     * Returns null for unsupported/corrupted files (e.g. .rar) and caches negative sentinel to avoid repeated I/O while scrolling.
+     */
+    fun countArchiveEntriesCached(file: File): Int? {
+        if (!file.isFile) return null
+        val key = "${file.absolutePath}|${file.length()}|${file.lastModified()}"
+        entryCountCache[key]?.let { cached ->
+            return if (cached >= 0) cached else null
+        }
+        val lower = file.name.trim().lowercase(Locale.US)
+        val counted = runCatching {
+            when {
+                lower.endsWith(".cbz") || lower.endsWith(".jar") -> {
+                    java.util.zip.ZipFile(file).use { it.size() }
+                }
+                detectFormat(file.name) == SupportedArchiveFormat.ZIP -> {
+                    java.util.zip.ZipFile(file).use { it.size() }
+                }
+                detectFormat(file.name) != null -> {
+                    inspectArchive(file).entryCount
+                }
+                else -> -1
+            }
+        }.getOrElse { -1 }
+        entryCountCache[key] = counted
+        return if (counted >= 0) counted else null
     }
 
     /** Prevents closing the outer [TarArchiveInputStream] between entries while enforcing [limit]. */

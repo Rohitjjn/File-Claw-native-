@@ -159,6 +159,8 @@ class FileManagerWorkspaceSession(appContext: Context) {
 
     var refreshTick by mutableIntStateOf(0)
     var mutationTick by mutableIntStateOf(0)
+    var recentDeviceFilesCount by mutableIntStateOf(0)
+    var recentDeviceFilesRefreshTick by mutableIntStateOf(0)
     var forceDashboardRefreshTick by mutableIntStateOf(0)
     var handledForceTick by mutableIntStateOf(0)
 
