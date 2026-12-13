@@ -177,7 +177,8 @@ data class CleanEngineUiState(
     val oldDownloadItems: List<CleanCandidateItem> = emptyList(),
     val installedApkItems: List<CleanCandidateItem> = emptyList(),
     val screenshotWhatsappItems: List<CleanCandidateItem> = emptyList(),
-    val hasMoreLargeFiles: Boolean = false
+    val hasMoreLargeFiles: Boolean = false,
+    val scanError: String? = null
 ) {
     val totalCleanableBytes: Long
         get() = CleanCategoryType.entries.sumOf { cat ->

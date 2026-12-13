@@ -366,6 +366,7 @@ fun FileManagerWorkspace(
     }
 
     var vaultAutoLockSecondsRemaining by remember { mutableIntStateOf(60) }
+    var showVaultAutoLockChip by remember { mutableStateOf(false) }
 
     // Re-lock Private Safe automatically whenever leaving the PrivateSafe route
     LaunchedEffect(currentRoute) {
@@ -378,27 +379,31 @@ fun FileManagerWorkspace(
         }
     }
 
-    // 60-second Private Safe inactivity auto-lock timer
+    // 60-second Private Safe inactivity auto-lock timer driven by VaultAutoLockController
     LaunchedEffect(currentRoute, activeSession.isVaultUnlocked, activeSession.lastVaultActivityAtMs) {
         if (currentRoute is FileManagerRoute.PrivateSafe && activeSession.isVaultUnlocked) {
+            val controller = activeSession.vaultAutoLockController
+            controller.startIfNeeded()
             if (activeSession.lastVaultActivityAtMs <= 0L) {
                 activeSession.touchVaultActivity()
             }
             while (activeSession.isVaultUnlocked) {
-                val elapsedMs = System.currentTimeMillis() - activeSession.lastVaultActivityAtMs
-                val remaining = (((60_000L - elapsedMs) + 999L) / 1000L).toInt().coerceAtLeast(0)
-                vaultAutoLockSecondsRemaining = remaining
-                if (remaining <= 0) {
+                val now = System.currentTimeMillis()
+                vaultAutoLockSecondsRemaining = controller.remainingSeconds(now)
+                showVaultAutoLockChip = controller.shouldShowChip(now)
+                if (controller.shouldLock(now)) {
                     activeSession.isVaultUnlocked = false
+                    showVaultAutoLockChip = false
                     clearSelection()
                     repository.clearVaultTempPreviews()
                     Toast.makeText(context, "Private Safe auto-locked after inactivity", Toast.LENGTH_SHORT).show()
                     break
                 }
-                delay(1_000L)
+                delay(500L)
             }
         } else {
             vaultAutoLockSecondsRemaining = 60
+            showVaultAutoLockChip = false
         }
     }
 
@@ -1819,6 +1824,7 @@ fun FileManagerWorkspace(
                         onScrollPositionChanged = { idx, off -> scrollCache.update(routeKey, idx, off) },
                         is3dAnimationsEnabled = activeSession.is3dAnimationsEnabled,
                         autoLockRemainingSeconds = vaultAutoLockSecondsRemaining,
+                        showAutoLockChip = showVaultAutoLockChip,
                         onVaultInteraction = { activeSession.touchVaultActivity() }
                     )
                 }
@@ -1926,6 +1932,7 @@ fun FileManagerWorkspace(
                             activeSession.cleanSelectedPaths = emptySet()
                             pushRoute(FileManagerRoute.CleanDetail(category))
                         },
+                        hasStoragePermission = activeSession.hasMediaPermission || activeSession.hasFullFileAccess,
                         is3dAnimationsEnabled = activeSession.is3dAnimationsEnabled,
                         onToggle3dAnimations = { enabled ->
                             activeSession.is3dAnimationsEnabled = enabled

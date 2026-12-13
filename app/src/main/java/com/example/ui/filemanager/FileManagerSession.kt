@@ -179,9 +179,12 @@ class FileManagerWorkspaceSession(appContext: Context) {
     var apkTab by mutableStateOf(ApkInstallTab.NOT_INSTALLED)
 
     var isVaultUnlocked by mutableStateOf(false)
+    val vaultAutoLockController = com.example.domain.filemanager.VaultAutoLockController()
     var lastVaultActivityAtMs by androidx.compose.runtime.mutableLongStateOf(0L)
     fun touchVaultActivity() {
-        lastVaultActivityAtMs = System.currentTimeMillis()
+        val now = System.currentTimeMillis()
+        vaultAutoLockController.recordInteraction(now)
+        lastVaultActivityAtMs = now
     }
     var isSelectionMode by mutableStateOf(false)
     var selectedPaths by mutableStateOf<Set<String>>(emptySet())

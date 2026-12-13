@@ -186,6 +186,7 @@ class CleanScanEngine(
                 activeStages = allStages,
                 completedStages = emptySet(),
                 scanProgressFraction = 0.05f,
+                scanError = null,
                 summaries = workingState.summaries.mapValues { (cat, s) ->
                     s.copy(isScanning = true)
                 }
@@ -263,6 +264,7 @@ class CleanScanEngine(
                     completedStages = completed.toSet(),
                     scanProgressFraction = 1f,
                     lastScanCompletedAtMs = now,
+                    scanError = null,
                     summaries = finalSummaries
                 )
                 emitState(force = true)
@@ -280,6 +282,24 @@ class CleanScanEngine(
                         else -> CleanHeroState.ALL_CLEAN
                     },
                     activeStages = emptySet(),
+                    summaries = resetSummaries
+                )
+                emitState(force = true)
+            } catch (t: Throwable) {
+                val resetSummaries = rebuildSummaries(
+                    state = workingState,
+                    activeStages = emptySet(),
+                    fromCache = true
+                )
+                val anyItems = resetSummaries.values.sumOf { it.itemCount } > 0
+                workingState = workingState.copy(
+                    heroState = when {
+                        workingState.lastScanCompletedAtMs <= 0L && !anyItems -> CleanHeroState.IDLE
+                        anyItems -> CleanHeroState.RESULTS
+                        else -> CleanHeroState.ALL_CLEAN
+                    },
+                    activeStages = emptySet(),
+                    scanError = t.message?.takeIf { it.isNotBlank() } ?: "Unable to scan storage",
                     summaries = resetSummaries
                 )
                 emitState(force = true)

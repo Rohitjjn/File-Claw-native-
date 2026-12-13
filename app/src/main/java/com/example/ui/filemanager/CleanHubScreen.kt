@@ -61,6 +61,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -71,6 +72,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -83,7 +86,10 @@ import com.example.domain.filemanager.CleanCategoryType
 import com.example.domain.filemanager.CleanEngineUiState
 import com.example.domain.filemanager.CleanHeroState
 import com.example.ui.component.formatFileSize
-import com.example.ui.mascot.MascotEmotionMapper
+import com.example.ui.mascot.CleanMascotInput
+import com.example.ui.mascot.CleanMascotStateMachine
+import com.example.ui.mascot.MascotEmotion
+import kotlinx.coroutines.delay
 import kotlin.math.roundToLong
 
 @Composable
@@ -96,6 +102,7 @@ fun CleanHubScreen(
     onQuickCleanConfirmed: () -> Unit,
     onOpenCleaner: (CleanCategoryType) -> Unit,
     modifier: Modifier = Modifier,
+    hasStoragePermission: Boolean = true,
     is3dAnimationsEnabled: Boolean = true,
     onToggle3dAnimations: (Boolean) -> Unit = {}
 ) {
@@ -103,6 +110,33 @@ fun CleanHubScreen(
     val systemAnimationsEnabled = rememberCleanAnimationsEnabled()
     var showQuickCleanConfirm by remember { mutableStateOf(false) }
     var showOverflowMenu by remember { mutableStateOf(false) }
+
+    val mascotStateMachine = remember { CleanMascotStateMachine() }
+    var mascotClockTick by remember { mutableIntStateOf(0) }
+    val usedFraction = if (storageStats.totalBytes > 0L) {
+        (storageStats.usedBytes.toFloat() / storageStats.totalBytes.toFloat()).coerceIn(0.04f, 0.99f)
+    } else {
+        0.35f
+    }
+    val mascotInput = CleanMascotInput(
+        heroState = state.heroState,
+        usedStorageFraction = usedFraction,
+        totalCleanableBytes = state.totalCleanableBytes,
+        lastFreedBytes = state.lastFreedBytes,
+        lastFreedAtMs = state.lastFreedAtMs,
+        hasStoragePermission = hasStoragePermission,
+        hasScanError = !state.scanError.isNullOrBlank()
+    )
+    val mascotUpdate = remember(mascotInput, mascotClockTick) {
+        mascotStateMachine.evaluate(mascotInput)
+    }
+    LaunchedEffect(mascotUpdate.emotion, mascotUpdate.nextTransitionInMs, mascotClockTick) {
+        val nextMs = mascotUpdate.nextTransitionInMs
+        if (nextMs != null) {
+            delay(nextMs)
+            mascotClockTick++
+        }
+    }
 
     val shimmerBrush = rememberCleanShimmerBrush(isDark = cleanColors.isDark)
     val showStickyQuickCleanBar =
@@ -114,6 +148,15 @@ fun CleanHubScreen(
             .background(cleanColors.background)
             .widthIn(max = 680.dp)
             .navigationBarsPadding()
+            .pointerInput(mascotStateMachine) {
+                awaitPointerEventScope {
+                    while (true) {
+                        awaitPointerEvent(PointerEventPass.Initial)
+                        mascotStateMachine.recordInteraction()
+                        mascotClockTick++
+                    }
+                }
+            }
             .testTag("clean_hub_screen")
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
@@ -275,9 +318,28 @@ fun CleanHubScreen(
                         colors = cleanColors,
                         animationsEnabled = systemAnimationsEnabled,
                         is3dAnimationsEnabled = is3dAnimationsEnabled,
-                        onStartScan = onStartScan,
-                        onCancelScan = onCancelScan,
-                        onQuickCleanClick = { showQuickCleanConfirm = true }
+                        mascotEmotion = mascotUpdate.emotion,
+                        mascotIntensity = mascotUpdate.intensity,
+                        hasStoragePermission = hasStoragePermission,
+                        onMascotTap = {
+                            mascotStateMachine.recordInteraction()
+                            mascotClockTick++
+                        },
+                        onStartScan = {
+                            mascotStateMachine.recordInteraction()
+                            mascotClockTick++
+                            onStartScan()
+                        },
+                        onCancelScan = {
+                            mascotStateMachine.recordInteraction()
+                            mascotClockTick++
+                            onCancelScan()
+                        },
+                        onQuickCleanClick = {
+                            mascotStateMachine.recordInteraction()
+                            mascotClockTick++
+                            showQuickCleanConfirm = true
+                        }
                     )
                 }
 
@@ -439,12 +501,16 @@ private fun CleanHeroCard(
     colors: CleanColors,
     animationsEnabled: Boolean,
     is3dAnimationsEnabled: Boolean,
+    mascotEmotion: MascotEmotion,
+    mascotIntensity: Float,
+    hasStoragePermission: Boolean,
+    onMascotTap: () -> Unit,
     onStartScan: () -> Unit,
     onCancelScan: () -> Unit,
     onQuickCleanClick: () -> Unit
 ) {
     val usedFraction = if (storageStats.totalBytes > 0L) {
-        (storageStats.usedBytes.toFloat() / storageStats.totalBytes.toFloat()).coerceIn(0.04f, 0.98f)
+        (storageStats.usedBytes.toFloat() / storageStats.totalBytes.toFloat()).coerceIn(0.04f, 0.99f)
     } else {
         0.35f
     }
@@ -456,9 +522,6 @@ private fun CleanHeroCard(
         label = "clean_count_up"
     )
     val displayedCleanableBytes = animatedCleanableBytes.roundToLong().coerceAtLeast(0L)
-    val heroEmotion = remember(state.heroState, state.totalCleanableBytes) {
-        MascotEmotionMapper.fromCleanHeroState(state.heroState, state.totalCleanableBytes)
-    }
 
     Surface(
         shape = RoundedCornerShape(24.dp),
@@ -476,13 +539,47 @@ private fun CleanHeroCard(
             horizontalAlignment = Alignment.CenterHorizontally,
             verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
+            if (!hasStoragePermission) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = colors.accentRedContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = "Storage permission is needed to scan all folders",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.accentRed,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            } else if (!state.scanError.isNullOrBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(10.dp),
+                    color = colors.accentRedContainer,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text(
+                        text = state.scanError,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = colors.accentRed,
+                        textAlign = TextAlign.Center,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+
             when (state.heroState) {
                 CleanHeroState.IDLE -> {
                     CleanHeroBroomRingIllustration(
                         progressFraction = usedFraction,
                         animationsEnabled = animationsEnabled,
                         is3dAnimationsEnabled = is3dAnimationsEnabled,
-                        emotion = heroEmotion
+                        emotion = mascotEmotion,
+                        emotionIntensity = mascotIntensity,
+                        onMascotTap = onMascotTap
                     )
                     Text(
                         text = "Scan device storage",
@@ -531,7 +628,8 @@ private fun CleanHeroCard(
                 CleanHeroState.SCANNING -> {
                     CleanRadarScanIllustration(
                         animationsEnabled = animationsEnabled,
-                        is3dAnimationsEnabled = is3dAnimationsEnabled
+                        is3dAnimationsEnabled = is3dAnimationsEnabled,
+                        onMascotTap = onMascotTap
                     )
                     Text(
                         text = "Scanning storage...",
@@ -576,7 +674,9 @@ private fun CleanHeroCard(
                         progressFraction = (state.totalCleanableBytes.toFloat() / (1024f * 1024f * 1024f)).coerceIn(0.22f, 0.94f),
                         animationsEnabled = animationsEnabled,
                         is3dAnimationsEnabled = is3dAnimationsEnabled,
-                        emotion = heroEmotion
+                        emotion = mascotEmotion,
+                        emotionIntensity = mascotIntensity,
+                        onMascotTap = onMascotTap
                     )
                     Text(
                         text = "${formatFileSize(displayedCleanableBytes)} can be cleaned",
@@ -653,7 +753,10 @@ private fun CleanHeroCard(
                 CleanHeroState.ALL_CLEAN -> {
                     CleanAllClearCelebrationIllustration(
                         animationsEnabled = animationsEnabled,
-                        is3dAnimationsEnabled = is3dAnimationsEnabled
+                        is3dAnimationsEnabled = is3dAnimationsEnabled,
+                        emotion = mascotEmotion,
+                        emotionIntensity = mascotIntensity,
+                        onMascotTap = onMascotTap
                     )
                     Text(
                         text = "All clean!",
@@ -897,9 +1000,9 @@ fun rememberCleanShimmerBrush(isDark: Boolean): Brush {
         label = "clean_shimmer_pos"
     )
     val colors = if (isDark) {
-        listOf(Color(0xFF282522), Color(0xFF3A3530), Color(0xFF282522))
+        listOf(Color(0xFF232830), Color(0xFF333A46), Color(0xFF232830))
     } else {
-        listOf(Color(0xFFEBE4D7), Color(0xFFF6F2EA), Color(0xFFEBE4D7))
+        listOf(Color(0xFFE2E8F0), Color(0xFFF1F5F9), Color(0xFFE2E8F0))
     }
     return Brush.linearGradient(
         colors = colors,

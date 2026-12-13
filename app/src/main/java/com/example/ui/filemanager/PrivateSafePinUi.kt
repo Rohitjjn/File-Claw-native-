@@ -183,7 +183,7 @@ fun SafePinLockView(
     val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
     val errorColor = if (isDark) Color(0xFFEF9A9A) else Color(0xFFC62828)
-    val warnColor = if (isDark) Color(0xFFE8A55A) else Color(0xFFB57224)
+    val warnColor = if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
@@ -694,7 +694,7 @@ fun SafePinAuthDialog(
     val context = LocalContext.current
     val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
     val errorColor = if (isDark) Color(0xFFEF9A9A) else Color(0xFFC62828)
-    val warnColor = if (isDark) Color(0xFFE8A55A) else Color(0xFFB57224)
+    val warnColor = if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
 
@@ -1009,7 +1009,7 @@ fun ChangeSafePinDialog(
 ) {
     val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
     val errorColor = if (isDark) Color(0xFFEF9A9A) else Color(0xFFC62828)
-    val warnColor = if (isDark) Color(0xFFE8A55A) else Color(0xFFB57224)
+    val warnColor = if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
     val scope = rememberCoroutineScope()
     var step by remember { mutableStateOf(0) } // 0 = current, 1 = new, 2 = confirm
     var currentPin by remember { mutableStateOf("") }

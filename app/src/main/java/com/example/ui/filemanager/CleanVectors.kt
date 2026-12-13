@@ -57,8 +57,8 @@ import kotlin.math.cos
 import kotlin.math.sin
 
 /**
- * Claude-harmonized Clean palette (warm alabaster/obsidian surfaces, terracotta primary,
- * sage green safe/clean badges, and muted crimson destructive accents).
+ * Orange-free Clean palette: crisp light/dark neutrals, Cobalt Blue primary,
+ * Emerald Green clean/safe accents, and Crimson Red destructive indicators.
  */
 @Immutable
 internal data class CleanColors(
@@ -95,42 +95,42 @@ internal fun rememberCleanColors(): CleanColors {
         if (isDark) {
             CleanColors(
                 isDark = true,
-                background = Color(0xFF1C1B18),
-                cardSurface = Color(0xFF252320),
-                subtleSurface = Color(0xFF2E2B27),
-                elevatedSurface = Color(0xFF38342F),
-                textPrimary = Color(0xFFFAF9F5),
-                textSecondary = Color(0xFFA09D96),
-                border = Color(0xFF36332E),
-                accentBlue = Color(0xFFCC785C),
-                accentBlueContainer = Color(0xFF38241C),
-                accentBlueBorder = Color(0xFF8C4F3B),
-                accentGreen = Color(0xFF56C288),
-                accentGreenContainer = Color(0xFF162C22),
+                background = Color(0xFF141619),
+                cardSurface = Color(0xFF1C2026),
+                subtleSurface = Color(0xFF232830),
+                elevatedSurface = Color(0xFF2B313B),
+                textPrimary = Color(0xFFF8FAFC),
+                textSecondary = Color(0xFF94A3B8),
+                border = Color(0xFF2E3540),
+                accentBlue = Color(0xFF60A5FA),
+                accentBlueContainer = Color(0xFF172554),
+                accentBlueBorder = Color(0xFF1D4ED8),
+                accentGreen = Color(0xFF4ADE80),
+                accentGreenContainer = Color(0xFF142B21),
                 accentGreenBorder = Color(0xFF2E7D5B),
-                accentRed = Color(0xFFEF9A9A),
+                accentRed = Color(0xFFF87171),
                 accentRedContainer = Color(0xFF3D1919),
-                trackNeutral = Color(0xFF36322C)
+                trackNeutral = Color(0xFF2A313D)
             )
         } else {
             CleanColors(
                 isDark = false,
-                background = Color(0xFFFAF9F5),
+                background = Color(0xFFF6F8FB),
                 cardSurface = Color(0xFFFFFFFF),
-                subtleSurface = Color(0xFFF3EFE6),
-                elevatedSurface = Color(0xFFEBE4D7),
-                textPrimary = Color(0xFF1C1B18),
-                textSecondary = Color(0xFF6C6A64),
-                border = Color(0xFFE6DFD8),
-                accentBlue = Color(0xFFCC785C),
-                accentBlueContainer = Color(0xFFFBEDE7),
-                accentBlueBorder = Color(0xFFE8B9A8),
+                subtleSurface = Color(0xFFEEF2F7),
+                elevatedSurface = Color(0xFFE2E8F0),
+                textPrimary = Color(0xFF0F172A),
+                textSecondary = Color(0xFF475569),
+                border = Color(0xFFDDE3EC),
+                accentBlue = Color(0xFF2563EB),
+                accentBlueContainer = Color(0xFFEFF6FF),
+                accentBlueBorder = Color(0xFFBFDBFE),
                 accentGreen = Color(0xFF2E7D5B),
                 accentGreenContainer = Color(0xFFEBF7F1),
                 accentGreenBorder = Color(0xFFB3DFCA),
                 accentRed = Color(0xFFC62828),
                 accentRedContainer = Color(0xFFFDEDED),
-                trackNeutral = Color(0xFFE6DFD8)
+                trackNeutral = Color(0xFFE2E8F0)
             )
         }
     }
@@ -140,47 +140,47 @@ internal fun categoryAccentFor(category: CleanCategoryType, colors: CleanColors)
     return if (colors.isDark) {
         when (category) {
             CleanCategoryType.LARGE_FILES -> CleanCategoryAccent(
-                tint = Color(0xFFCC785C),
-                container = Color(0xFF38241C),
-                border = Color(0xFF7D4837)
+                tint = Color(0xFF60A5FA),
+                container = Color(0xFF172554),
+                border = Color(0xFF1E40AF)
             )
             CleanCategoryType.DUPLICATES -> CleanCategoryAccent(
-                tint = Color(0xFFE8A55A),
-                container = Color(0xFF352818),
-                border = Color(0xFF785A34)
+                tint = Color(0xFF818CF8),
+                container = Color(0xFF1E1B4B),
+                border = Color(0xFF4338CA)
             )
             CleanCategoryType.JUNK_AND_EMPTY -> CleanCategoryAccent(
-                tint = Color(0xFFEF9A9A),
+                tint = Color(0xFFF87171),
                 container = Color(0xFF3D1919),
-                border = Color(0xFF7C3535)
+                border = Color(0xFF7F1D1D)
             )
             CleanCategoryType.OLD_DOWNLOADS -> CleanCategoryAccent(
-                tint = Color(0xFF74B8C8),
-                container = Color(0xFF1A2D33),
-                border = Color(0xFF365E69)
+                tint = Color(0xFF38BDF8),
+                container = Color(0xFF0C2A3B),
+                border = Color(0xFF0369A1)
             )
             CleanCategoryType.INSTALLED_APKS -> CleanCategoryAccent(
-                tint = Color(0xFF56C288),
-                container = Color(0xFF162C22),
+                tint = Color(0xFF4ADE80),
+                container = Color(0xFF142B21),
                 border = Color(0xFF2E7D5B)
             )
             CleanCategoryType.SCREENSHOTS_AND_WHATSAPP -> CleanCategoryAccent(
-                tint = Color(0xFFB896C9),
-                container = Color(0xFF2C2233),
-                border = Color(0xFF5E476C)
+                tint = Color(0xFFA78BFA),
+                container = Color(0xFF271E3E),
+                border = Color(0xFF5B21B6)
             )
         }
     } else {
         when (category) {
             CleanCategoryType.LARGE_FILES -> CleanCategoryAccent(
-                tint = Color(0xFFCC785C),
-                container = Color(0xFFFBEDE7),
-                border = Color(0xFFE8B9A8)
+                tint = Color(0xFF2563EB),
+                container = Color(0xFFEFF6FF),
+                border = Color(0xFFBFDBFE)
             )
             CleanCategoryType.DUPLICATES -> CleanCategoryAccent(
-                tint = Color(0xFFB57224),
-                container = Color(0xFFFAF0E2),
-                border = Color(0xFFE6C99E)
+                tint = Color(0xFF4F46E5),
+                container = Color(0xFFEEF2FF),
+                border = Color(0xFFC7D2FE)
             )
             CleanCategoryType.JUNK_AND_EMPTY -> CleanCategoryAccent(
                 tint = Color(0xFFC62828),
@@ -188,9 +188,9 @@ internal fun categoryAccentFor(category: CleanCategoryType, colors: CleanColors)
                 border = Color(0xFFF1B8B8)
             )
             CleanCategoryType.OLD_DOWNLOADS -> CleanCategoryAccent(
-                tint = Color(0xFF356D7A),
-                container = Color(0xFFECF5F7),
-                border = Color(0xFFB5D6DE)
+                tint = Color(0xFF0284C7),
+                container = Color(0xFFF0F9FF),
+                border = Color(0xFFBAE6FD)
             )
             CleanCategoryType.INSTALLED_APKS -> CleanCategoryAccent(
                 tint = Color(0xFF2E7D5B),
@@ -198,9 +198,9 @@ internal fun categoryAccentFor(category: CleanCategoryType, colors: CleanColors)
                 border = Color(0xFFB3DFCA)
             )
             CleanCategoryType.SCREENSHOTS_AND_WHATSAPP -> CleanCategoryAccent(
-                tint = Color(0xFF775688),
-                container = Color(0xFFF4EFF7),
-                border = Color(0xFFD4C1DF)
+                tint = Color(0xFF6D28D9),
+                container = Color(0xFFF5F3FF),
+                border = Color(0xFFDDD6FE)
             )
         }
     }
@@ -227,7 +227,9 @@ fun CleanHeroBroomRingIllustration(
     modifier: Modifier = Modifier,
     size: Dp = 122.dp,
     is3dAnimationsEnabled: Boolean = true,
-    emotion: MascotEmotion = MascotEmotion.IDLE
+    emotion: MascotEmotion = MascotEmotion.IDLE,
+    emotionIntensity: Float = 1.0f,
+    onMascotTap: (() -> Unit)? = null
 ) {
     val colors = rememberCleanColors()
     val animatedFraction by animateFloatAsState(
@@ -250,6 +252,12 @@ fun CleanHeroBroomRingIllustration(
         value
     } else {
         1f
+    }
+
+    val ringColors = when (emotion) {
+        MascotEmotion.WORRIED, MascotEmotion.SAD -> listOf(colors.accentRed, colors.accentBlue, colors.accentRed)
+        MascotEmotion.JOYFUL, MascotEmotion.PROUD -> listOf(colors.accentGreen, colors.accentBlue, colors.accentGreen)
+        else -> listOf(colors.accentBlue, colors.accentGreen, colors.accentBlue)
     }
 
     Box(
@@ -280,9 +288,7 @@ fun CleanHeroBroomRingIllustration(
             )
 
             drawArc(
-                brush = Brush.sweepGradient(
-                    colors = listOf(colors.accentBlue, colors.accentGreen, colors.accentBlue)
-                ),
+                brush = Brush.sweepGradient(colors = ringColors),
                 startAngle = -90f,
                 sweepAngle = animatedFraction * 360f,
                 useCenter = false,
@@ -302,10 +308,11 @@ fun CleanHeroBroomRingIllustration(
                 MascotView(
                     scene = MascotScene.CLAWY,
                     emotion = emotion,
+                    intensity = emotionIntensity,
                     is3dEnabled = is3dAnimationsEnabled,
                     size = size * 0.72f,
                     contentDescription = "Clawy storage companion",
-                    onTap = {}
+                    onTap = { onMascotTap?.invoke() }
                 )
             }
         }
@@ -317,7 +324,8 @@ fun CleanRadarScanIllustration(
     animationsEnabled: Boolean,
     modifier: Modifier = Modifier,
     size: Dp = 122.dp,
-    is3dAnimationsEnabled: Boolean = true
+    is3dAnimationsEnabled: Boolean = true,
+    onMascotTap: (() -> Unit)? = null
 ) {
     val colors = rememberCleanColors()
 
@@ -396,10 +404,11 @@ fun CleanRadarScanIllustration(
             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                 MascotView(
                     scene = MascotScene.CLAWY,
-                    emotion = MascotEmotion.SCANNING,
+                    emotion = MascotEmotion.CURIOUS_SCANNING,
                     is3dEnabled = is3dAnimationsEnabled,
                     size = size * 0.70f,
-                    contentDescription = "Scanning storage"
+                    contentDescription = "Scanning storage",
+                    onTap = { onMascotTap?.invoke() }
                 )
             }
         }
@@ -411,7 +420,10 @@ fun CleanAllClearCelebrationIllustration(
     animationsEnabled: Boolean,
     modifier: Modifier = Modifier,
     size: Dp = 118.dp,
-    is3dAnimationsEnabled: Boolean = true
+    is3dAnimationsEnabled: Boolean = true,
+    emotion: MascotEmotion = MascotEmotion.PROUD,
+    emotionIntensity: Float = 1.0f,
+    onMascotTap: (() -> Unit)? = null
 ) {
     val colors = rememberCleanColors()
 
@@ -480,10 +492,12 @@ fun CleanAllClearCelebrationIllustration(
             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                 MascotView(
                     scene = MascotScene.CLAWY,
-                    emotion = MascotEmotion.CELEBRATING,
+                    emotion = emotion,
+                    intensity = emotionIntensity,
                     is3dEnabled = is3dAnimationsEnabled,
                     size = size * 0.70f,
-                    contentDescription = "All clean"
+                    contentDescription = "All clean",
+                    onTap = { onMascotTap?.invoke() }
                 )
             }
         }
