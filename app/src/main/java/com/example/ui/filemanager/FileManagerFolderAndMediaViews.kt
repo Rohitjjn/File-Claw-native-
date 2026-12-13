@@ -25,11 +25,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.material.icons.outlined.LockOpen
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
@@ -75,7 +74,6 @@ import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material.icons.outlined.Tune
 import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenuItem
@@ -1779,6 +1777,10 @@ fun PrivateSafeVaultView(
     val haptic = LocalHapticFeedback.current
     val hasBiometricHardware = remember(context) { BiometricVaultHelper.canUseBiometric(context) }
     var biometricEnabled by remember(authManager) { mutableStateOf(authManager.isBiometricEnabled()) }
+    var hasSecurityQuestion by remember(authManager, isUnlocked) {
+        mutableStateOf(authManager.hasSecurityQuestion())
+    }
+    var dismissedSecurityMigration by remember(isUnlocked) { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -1854,7 +1856,70 @@ fun PrivateSafeVaultView(
             } else {
                 null
             },
-            expandableSortSection = true
+            expandableSortSection = true,
+            headerTrailingActions = if (isUnlocked) {
+                {
+                    if (hasBiometricHardware) {
+                        IconButton(
+                            onClick = {
+                                onVaultInteraction()
+                                val next = !biometricEnabled
+                                biometricEnabled = next
+                                authManager.setBiometricEnabled(next)
+                            },
+                            modifier = Modifier
+                                .size(48.dp)
+                                .testTag("fm_vault_biometric_toggle")
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (biometricEnabled) {
+                                    MaterialTheme.colorScheme.primaryContainer
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant
+                                },
+                                modifier = Modifier.size(36.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Outlined.Fingerprint,
+                                        contentDescription = if (biometricEnabled) "Biometric unlock enabled" else "Biometric unlock disabled",
+                                        tint = if (biometricEnabled) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.size(19.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    IconButton(
+                        onClick = onLockSafe,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("fm_lock_safe_button")
+                    ) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.size(36.dp)
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Lock,
+                                    contentDescription = "Lock Safe",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(19.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                null
+            }
         )
 
         if (!isUnlocked) {
@@ -1868,132 +1933,38 @@ fun PrivateSafeVaultView(
             )
         } else {
             val isVaultDark = MaterialTheme.colorScheme.background == ClaudeOnyx
-            val vaultSageTint = if (isVaultDark) Color(0xFF4ADE80) else Color(0xFF2E7D5B)
-            val countdownTint = if (isVaultDark) Color(0xFFF87171) else Color(0xFFDC2626)
+            val countdownTint = if (isVaultDark) Color(0xFFF87171) else Color(0xFFC62828)
 
-            Spacer(modifier = Modifier.height(6.dp))
-
-            // Separated status strip with lock state + calm green AES-256-GCM status + final-10s chip + Lock
-            Surface(
-                shape = RoundedCornerShape(14.dp),
-                color = vaultSageTint.copy(alpha = if (isVaultDark) 0.14f else 0.09f),
-                border = BorderStroke(0.9.dp, vaultSageTint.copy(alpha = 0.28f)),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = if (isMaximized) 14.dp else 6.dp, vertical = 4.dp)
-            ) {
-                Row(
+            if (showAutoLockChip && autoLockRemainingSeconds in 1..10) {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 10.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        .padding(top = 4.dp, bottom = 2.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Outlined.LockOpen,
-                        contentDescription = "Vault unlocked",
-                        tint = vaultSageTint,
-                        modifier = Modifier.size(15.dp)
-                    )
-                    Text(
-                        text = "Unlocked · AES-256-GCM",
-                        fontSize = 11.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = vaultSageTint,
-                        modifier = Modifier.weight(1f),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-
-                    if (showAutoLockChip && autoLockRemainingSeconds in 1..10) {
-                        Surface(
-                            shape = CircleShape,
-                            color = countdownTint.copy(alpha = 0.15f),
-                            border = BorderStroke(0.8.dp, countdownTint.copy(alpha = 0.45f)),
-                            modifier = Modifier.testTag("fm_vault_autolock_chip")
-                        ) {
-                            Text(
-                                text = "Locks in ${autoLockRemainingSeconds}s",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = countdownTint,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                            )
-                        }
-                    }
-
-                    if (hasBiometricHardware) {
-                        Surface(
-                            onClick = {
-                                onVaultInteraction()
-                                val next = !biometricEnabled
-                                biometricEnabled = next
-                                authManager.setBiometricEnabled(next)
-                            },
-                            shape = CircleShape,
-                            color = if (biometricEnabled) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = if (isVaultDark) 0.20f else 0.12f)
-                            } else {
-                                MaterialTheme.colorScheme.surface
-                            },
-                            border = BorderStroke(
-                                0.9.dp,
-                                if (biometricEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)
-                            ),
-                            modifier = Modifier
-                                .minimumInteractiveComponentSize()
-                                .testTag("fm_vault_biometric_toggle")
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Outlined.Fingerprint,
-                                    contentDescription = if (biometricEnabled) "Biometric unlock enabled" else "Biometric unlock disabled",
-                                    tint = if (biometricEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f),
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = if (biometricEnabled) "Bio" else "Off",
-                                    fontSize = 11.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = if (biometricEnabled) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
-                                )
-                            }
-                        }
-                    }
-
                     Surface(
-                        onClick = onLockSafe,
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface,
-                        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .testTag("fm_lock_safe_button")
+                        color = countdownTint.copy(alpha = 0.12f),
+                        border = BorderStroke(0.8.dp, countdownTint.copy(alpha = 0.42f)),
+                        modifier = Modifier.testTag("fm_vault_autolock_chip")
                     ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.Lock,
-                                contentDescription = "Lock Safe",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Spacer(modifier = Modifier.width(4.dp))
-                            Text(
-                                text = "Lock",
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = MaterialTheme.colorScheme.primary
-                            )
-                        }
+                        Text(
+                            text = "Locks in ${autoLockRemainingSeconds}s",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = countdownTint,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                        )
                     }
                 }
+            }
+
+            if (authManager.isPinSet() && !hasSecurityQuestion && !dismissedSecurityMigration) {
+                SetSecurityQuestionDialog(
+                    authManager = authManager,
+                    onDismiss = { dismissedSecurityMigration = true },
+                    onSaved = { hasSecurityQuestion = true }
+                )
             }
 
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
@@ -2032,7 +2003,7 @@ fun PrivateSafeVaultView(
                             )
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Select device files to encrypt them with AES-256-GCM inside your PIN-protected Private Safe.",
+                                text = "Select device files to encrypt them inside your PIN-protected Private Safe.",
                                 fontSize = 12.5.sp,
                                 lineHeight = 18.sp,
                                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
@@ -2074,7 +2045,7 @@ fun PrivateSafeVaultView(
                                 start = if (isMaximized) 14.dp else 4.dp,
                                 end = if (isMaximized) 14.dp else 4.dp,
                                 top = 6.dp,
-                                bottom = if (!isSelectionMode) 88.dp else 18.dp
+                                bottom = if (!isSelectionMode) 108.dp else 18.dp
                             ),
                             verticalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier
@@ -2237,7 +2208,8 @@ fun PrivateSafeVaultView(
                         contentColor = Color.White,
                         modifier = Modifier
                             .align(Alignment.BottomEnd)
-                            .padding(end = if (isMaximized) 18.dp else 10.dp, bottom = 14.dp)
+                            .navigationBarsPadding()
+                            .padding(end = if (isMaximized) 18.dp else 10.dp, bottom = 34.dp)
                             .testTag("fm_add_to_safe_fab")
                     )
                 }

@@ -8,6 +8,7 @@ import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
+import android.widget.Toast
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -17,7 +18,6 @@ import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -38,17 +38,20 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Backspace
 import androidx.compose.material.icons.outlined.Fingerprint
 import androidx.compose.material.icons.outlined.Info
-import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -71,6 +74,8 @@ import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
@@ -87,12 +92,14 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.Locale
 import kotlin.math.roundToInt
 
 private enum class PinStage {
     VERIFY_UNLOCK,
     CREATE_NEW,
-    CONFIRM_NEW
+    CONFIRM_NEW,
+    SETUP_SECURITY_QUESTION
 }
 
 object BiometricVaultHelper {
@@ -275,18 +282,9 @@ fun SafePinLockView(
                 }
                 PinStage.CONFIRM_NEW -> {
                     if (next == pendingNewPin) {
-                        isBusy = true
-                        scope.launch {
-                            val ok = withContext(Dispatchers.Default) {
-                                runCatching { authManager.setupPin(next) }.getOrDefault(false)
-                            }
-                            isBusy = false
-                            if (ok) {
-                                completeUnlock()
-                            } else {
-                                triggerShake("Could not save PIN. Try again")
-                            }
-                        }
+                        enteredPin = ""
+                        errorMessage = null
+                        stage = PinStage.SETUP_SECURITY_QUESTION
                     } else {
                         pendingNewPin = ""
                         weakPinHint = null
@@ -294,6 +292,7 @@ fun SafePinLockView(
                         triggerShake("PINs did not match. Try again")
                     }
                 }
+                PinStage.SETUP_SECURITY_QUESTION -> Unit
             }
         }
     }
@@ -302,6 +301,7 @@ fun SafePinLockView(
         PinStage.VERIFY_UNLOCK -> "Unlock Private Safe"
         PinStage.CREATE_NEW -> "Create Safe PIN"
         PinStage.CONFIRM_NEW -> "Confirm Safe PIN"
+        PinStage.SETUP_SECURITY_QUESTION -> "Set Recovery Question"
     }
     val subtitle = when (stage) {
         PinStage.VERIFY_UNLOCK -> if (encryptedCount > 0) {
@@ -311,9 +311,10 @@ fun SafePinLockView(
         }
         PinStage.CREATE_NEW -> "Set a 4-digit PIN to guard your encrypted files"
         PinStage.CONFIRM_NEW -> "Re-enter your 4-digit PIN to confirm"
+        PinStage.SETUP_SECURITY_QUESTION -> "Used to reset your PIN if you forget it"
     }
 
-    val guardianEmotion = remember(enteredPin.length, errorMessage, lockoutSeconds, isUnlockedMoment) {
+    val smileyEmotion = remember(enteredPin.length, errorMessage, lockoutSeconds, isUnlockedMoment) {
         MascotEmotionMapper.fromSafePinState(
             enteredDigits = enteredPin.length,
             hasError = errorMessage != null,
@@ -324,7 +325,7 @@ fun SafePinLockView(
 
     val cardBg = if (isDark) Color(0xFF1E1D1B) else MaterialTheme.colorScheme.surface
     val cardBorder = if (isDark) Color(0xFF33302B) else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-    val emblemBg = if (isDark) Color(0xFF282622) else Color(0xFFF6F2EC)
+    val emblemBg = if (isDark) Color(0xFF232830) else Color(0xFFF1F5F9)
 
     Box(
         modifier = modifier
@@ -358,11 +359,11 @@ fun SafePinLockView(
                 ) {
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                         MascotView(
-                            scene = MascotScene.GUARDIAN,
-                            emotion = guardianEmotion,
+                            scene = MascotScene.SMILEY,
+                            emotion = smileyEmotion,
                             is3dEnabled = is3dAnimationsEnabled,
                             size = if (isMaximized) 78.dp else 66.dp,
-                            contentDescription = "Private Safe guardian"
+                            contentDescription = "Private Safe mascot"
                         )
                     }
                 }
@@ -389,6 +390,38 @@ fun SafePinLockView(
                 )
 
                 Spacer(modifier = Modifier.height(18.dp))
+
+                if (stage == PinStage.SETUP_SECURITY_QUESTION) {
+                    SecurityQuestionSetupForm(
+                        primaryActionLabel = "Save & Unlock",
+                        secondaryActionLabel = "Back",
+                        isBusy = isBusy,
+                        onSecondaryClick = {
+                            pendingNewPin = ""
+                            enteredPin = ""
+                            weakPinHint = null
+                            errorMessage = null
+                            stage = PinStage.CREATE_NEW
+                        },
+                        onSubmit = { questionId, customQuestion, answer ->
+                            isBusy = true
+                            scope.launch {
+                                val ok = withContext(Dispatchers.Default) {
+                                    runCatching {
+                                        authManager.setupPin(pendingNewPin) &&
+                                            authManager.setSecurityQuestion(questionId, customQuestion, answer)
+                                    }.getOrDefault(false)
+                                }
+                                isBusy = false
+                                if (ok) {
+                                    completeUnlock()
+                                } else {
+                                    errorMessage = "Could not save PIN and recovery question"
+                                }
+                            }
+                        }
+                    )
+                } else {
 
                 // 4 animated PIN Dots with shake animation
                 Row(
@@ -559,65 +592,523 @@ fun SafePinLockView(
                         )
                     }
                 } else {
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                 }
-
-                val badgeTint = if (isDark) Color(0xFF56C288) else Color(0xFF2E7D5B)
-                Surface(
-                    shape = CircleShape,
-                    color = badgeTint.copy(alpha = if (isDark) 0.14f else 0.09f),
-                    border = BorderStroke(0.8.dp, badgeTint.copy(alpha = 0.25f))
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.VerifiedUser,
-                            contentDescription = null,
-                            tint = badgeTint,
-                            modifier = Modifier.size(13.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = "AES-256-GCM File Encryption",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = badgeTint
-                        )
-                    }
-                }
+                } // end else (PIN keypad stages)
             }
         }
     }
 
     if (showForgotPinDialog) {
-        AlertDialog(
-            onDismissRequest = { showForgotPinDialog = false },
-            icon = {
-                Icon(
-                    imageVector = Icons.Outlined.Info,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.primary
+        if (authManager.hasSecurityQuestion()) {
+            ForgotPinRecoveryDialog(
+                authManager = authManager,
+                onLockoutUpdated = { secs -> lockoutSeconds = secs },
+                onDismiss = { showForgotPinDialog = false },
+                onPinReset = {
+                    showForgotPinDialog = false
+                    enteredPin = ""
+                    pendingNewPin = ""
+                    errorMessage = null
+                    lockoutSeconds = 0
+                    stage = PinStage.VERIFY_UNLOCK
+                    Toast.makeText(context, "PIN updated", Toast.LENGTH_SHORT).show()
+                }
+            )
+        } else {
+            AlertDialog(
+                onDismissRequest = { showForgotPinDialog = false },
+                icon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Info,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                },
+                title = { Text("Forgot your Private Safe PIN?", fontWeight = FontWeight.SemiBold) },
+                text = {
+                    Text(
+                        "No recovery question is set up yet for this PIN. If biometric unlock is enabled on this device, you can unlock with your fingerprint and configure a recovery question.",
+                        fontSize = 13.5.sp,
+                        lineHeight = 19.sp
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = { showForgotPinDialog = false },
+                        colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+                    ) {
+                        Text("Got it")
+                    }
+                }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SecurityQuestionSetupForm(
+    primaryActionLabel: String,
+    secondaryActionLabel: String,
+    isBusy: Boolean,
+    onSecondaryClick: () -> Unit,
+    onSubmit: (questionId: Int, customQuestion: String?, answer: String) -> Unit
+) {
+    val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
+    val errorColor = if (isDark) Color(0xFFEF9A9A) else Color(0xFFC62828)
+    var selectedQuestionId by remember { mutableIntStateOf(0) }
+    var customQuestion by remember { mutableStateOf("") }
+    var answer by remember { mutableStateOf("") }
+    var confirmAnswer by remember { mutableStateOf("") }
+    var validationError by remember { mutableStateOf<String?>(null) }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        VaultAuthManager.PRESET_SECURITY_QUESTIONS.forEachIndexed { index, questionText ->
+            val selected = selectedQuestionId == index
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(enabled = !isBusy) {
+                        selectedQuestionId = index
+                        validationError = null
+                    }
+                    .padding(vertical = 4.dp, horizontal = 4.dp)
+            ) {
+                RadioButton(
+                    selected = selected,
+                    onClick = {
+                        selectedQuestionId = index
+                        validationError = null
+                    }
                 )
-            },
-            title = { Text("Forgot your Private Safe PIN?", fontWeight = FontWeight.SemiBold) },
-            text = {
+                Spacer(modifier = Modifier.width(4.dp))
                 Text(
-                    "File Claw hashes your PIN locally with PBKDF2-SHA256 and encrypts every vault file with AES-256-GCM backed by Android Keystore.\n\nFor privacy, there is no plaintext backup or master override PIN. If biometric unlock is enabled on this device, you can still unlock with your fingerprint.",
-                    fontSize = 13.5.sp,
-                    lineHeight = 19.sp
+                    text = questionText,
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface
                 )
+            }
+        }
+
+        Row(
+            verticalAlignment = Alignment.CenterVertically,
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(enabled = !isBusy) {
+                    selectedQuestionId = -1
+                    validationError = null
+                }
+                .padding(vertical = 4.dp, horizontal = 4.dp)
+        ) {
+            RadioButton(
+                selected = selectedQuestionId == -1,
+                onClick = {
+                    selectedQuestionId = -1
+                    validationError = null
+                }
+            )
+            Spacer(modifier = Modifier.width(4.dp))
+            Text(
+                text = "Custom question",
+                fontSize = 12.5.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+        }
+
+        if (selectedQuestionId == -1) {
+            OutlinedTextField(
+                value = customQuestion,
+                onValueChange = {
+                    customQuestion = it
+                    validationError = null
+                },
+                label = { Text("Your security question") },
+                singleLine = true,
+                enabled = !isBusy,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("fm_safe_custom_question_input")
+            )
+        }
+
+        OutlinedTextField(
+            value = answer,
+            onValueChange = {
+                answer = it
+                validationError = null
             },
-            confirmButton = {
-                Button(
-                    onClick = { showForgotPinDialog = false },
-                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary)
+            label = { Text("Answer (min 3 characters)") },
+            singleLine = true,
+            enabled = !isBusy,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("fm_safe_sec_answer_input")
+        )
+
+        OutlinedTextField(
+            value = confirmAnswer,
+            onValueChange = {
+                confirmAnswer = it
+                validationError = null
+            },
+            label = { Text("Confirm answer") },
+            singleLine = true,
+            enabled = !isBusy,
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("fm_safe_sec_confirm_input")
+        )
+
+        if (validationError != null) {
+            Text(
+                text = validationError!!,
+                fontSize = 12.sp,
+                color = errorColor
+            )
+        }
+
+        Spacer(modifier = Modifier.height(4.dp))
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            OutlinedButton(
+                onClick = onSecondaryClick,
+                enabled = !isBusy,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp)
+            ) {
+                Text(secondaryActionLabel)
+            }
+            Button(
+                onClick = {
+                    val customTrimmed = customQuestion.trim()
+                    val normA = answer.trim().lowercase(Locale.US)
+                    val normB = confirmAnswer.trim().lowercase(Locale.US)
+                    when {
+                        selectedQuestionId == -1 && customTrimmed.length < VaultAuthManager.MIN_QUESTION_LENGTH -> {
+                            validationError = "Enter a question (at least 3 characters)"
+                        }
+                        normA.length < VaultAuthManager.MIN_SECURITY_ANSWER_LENGTH -> {
+                            validationError = "Answer must be at least 3 characters"
+                        }
+                        normA != normB -> {
+                            validationError = "Answers do not match"
+                        }
+                        else -> {
+                            onSubmit(
+                                selectedQuestionId,
+                                if (selectedQuestionId == -1) customTrimmed else null,
+                                answer.trim()
+                            )
+                        }
+                    }
+                },
+                enabled = !isBusy,
+                modifier = Modifier
+                    .weight(1.3f)
+                    .heightIn(min = 48.dp)
+                    .testTag("fm_safe_sec_save_btn")
+            ) {
+                Text(primaryActionLabel)
+            }
+        }
+    }
+}
+
+@Composable
+fun SetSecurityQuestionDialog(
+    authManager: VaultAuthManager,
+    onDismiss: () -> Unit,
+    onSaved: () -> Unit
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var isBusy by remember { mutableStateOf(false) }
+
+    Dialog(onDismissRequest = { if (!isBusy) onDismiss() }) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f))
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text(
+                    text = "Set up security question",
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Add a recovery question so you can reset your Private Safe PIN if you ever forget it.",
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f)
+                )
+                SecurityQuestionSetupForm(
+                    primaryActionLabel = "Save",
+                    secondaryActionLabel = "Later",
+                    isBusy = isBusy,
+                    onSecondaryClick = onDismiss,
+                    onSubmit = { questionId, customQuestion, answer ->
+                        isBusy = true
+                        scope.launch {
+                            val saved = withContext(Dispatchers.Default) {
+                                runCatching {
+                                    authManager.setSecurityQuestion(questionId, customQuestion, answer)
+                                }.getOrDefault(false)
+                            }
+                            isBusy = false
+                            if (saved) {
+                                Toast.makeText(context, "Recovery question saved", Toast.LENGTH_SHORT).show()
+                                onSaved()
+                            } else {
+                                Toast.makeText(context, "Unable to save recovery question", Toast.LENGTH_SHORT).show()
+                            }
+                        }
+                    }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ForgotPinRecoveryDialog(
+    authManager: VaultAuthManager,
+    onLockoutUpdated: (Int) -> Unit,
+    onDismiss: () -> Unit,
+    onPinReset: () -> Unit
+) {
+    val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
+    val errorColor = if (isDark) Color(0xFFEF9A9A) else Color(0xFFC62828)
+    val warnColor = if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+    val scope = rememberCoroutineScope()
+
+    val question = remember(authManager) { authManager.getSecurityQuestion().orEmpty() }
+    var step by remember { mutableIntStateOf(0) } // 0 = answer, 1 = new PIN + confirm PIN
+    var answerInput by remember { mutableStateOf("") }
+    var verifiedAnswer by remember { mutableStateOf("") }
+    var newPin by remember { mutableStateOf("") }
+    var confirmPin by remember { mutableStateOf("") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+    var lockoutSeconds by remember { mutableIntStateOf(authManager.remainingLockoutSeconds()) }
+    var isBusy by remember { mutableStateOf(false) }
+
+    LaunchedEffect(lockoutSeconds) {
+        if (lockoutSeconds > 0) {
+            delay(1000L)
+            val remaining = authManager.remainingLockoutSeconds()
+            lockoutSeconds = remaining
+            onLockoutUpdated(remaining)
+            if (remaining == 0) errorText = null
+        }
+    }
+
+    Dialog(onDismissRequest = { if (!isBusy) onDismiss() }) {
+        Surface(
+            shape = RoundedCornerShape(22.dp),
+            color = MaterialTheme.colorScheme.surface,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
+            modifier = Modifier.testTag("fm_safe_forgot_pin_dialog")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState())
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = if (step == 0) "Reset Safe PIN" else "Create New Safe PIN",
+                    fontFamily = FontFamily.Serif,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+
+                if (step == 0) {
+                    Text(
+                        text = question,
+                        fontSize = 13.5.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    OutlinedTextField(
+                        value = answerInput,
+                        onValueChange = {
+                            answerInput = it
+                            errorText = null
+                        },
+                        label = { Text("Security answer") },
+                        singleLine = true,
+                        enabled = !isBusy && lockoutSeconds == 0,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("fm_forgot_pin_answer_input")
+                    )
+                } else {
+                    Text(
+                        text = "Enter and confirm a new 4-digit PIN for your Private Safe.",
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.70f)
+                    )
+                    OutlinedTextField(
+                        value = newPin,
+                        onValueChange = { value ->
+                            if (value.length <= VaultAuthManager.PIN_LENGTH && value.all { it.isDigit() }) {
+                                newPin = value
+                                errorText = null
+                            }
+                        },
+                        label = { Text("New 4-digit PIN") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("fm_forgot_pin_new_input")
+                    )
+                    if (newPin.length == VaultAuthManager.PIN_LENGTH &&
+                        authManager.checkPinStrength(newPin) != PinStrength.STRONG
+                    ) {
+                        Text(
+                            text = "Tip: Avoid repeated or sequential digits",
+                            fontSize = 11.5.sp,
+                            color = warnColor
+                        )
+                    }
+                    OutlinedTextField(
+                        value = confirmPin,
+                        onValueChange = { value ->
+                            if (value.length <= VaultAuthManager.PIN_LENGTH && value.all { it.isDigit() }) {
+                                confirmPin = value
+                                errorText = null
+                            }
+                        },
+                        label = { Text("Confirm new PIN") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.NumberPassword),
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("fm_forgot_pin_confirm_input")
+                    )
+                }
+
+                if (lockoutSeconds > 0) {
+                    Text(
+                        text = "Too many wrong answers. Try again in ${lockoutSeconds}s.",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = errorColor
+                    )
+                } else if (errorText != null) {
+                    Text(
+                        text = errorText!!,
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = errorColor
+                    )
+                }
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.End
                 ) {
-                    Text("Got it")
+                    TextButton(
+                        onClick = onDismiss,
+                        enabled = !isBusy,
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text("Cancel")
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            if (step == 0) {
+                                isBusy = true
+                                scope.launch {
+                                    val res = withContext(Dispatchers.Default) {
+                                        runCatching { authManager.verifySecurityAnswerAttempt(answerInput) }.getOrNull()
+                                    }
+                                    isBusy = false
+                                    when (res) {
+                                        is PinVerifyResult.Success -> {
+                                            verifiedAnswer = answerInput
+                                            errorText = null
+                                            step = 1
+                                        }
+                                        is PinVerifyResult.Mismatch -> {
+                                            errorText = "Incorrect answer (${res.remainingAttempts} ${if (res.remainingAttempts == 1) "try" else "tries"} left)"
+                                        }
+                                        is PinVerifyResult.LockedOut -> {
+                                            lockoutSeconds = res.remainingSeconds
+                                            onLockoutUpdated(res.remainingSeconds)
+                                            errorText = null
+                                        }
+                                        null -> {
+                                            errorText = "Verification failed"
+                                        }
+                                    }
+                                }
+                            } else {
+                                when {
+                                    !authManager.isValidPinFormat(newPin) -> {
+                                        errorText = "Enter a 4-digit PIN"
+                                    }
+                                    newPin != confirmPin -> {
+                                        errorText = "PINs did not match"
+                                    }
+                                    else -> {
+                                        isBusy = true
+                                        scope.launch {
+                                            val res = withContext(Dispatchers.Default) {
+                                                runCatching {
+                                                    authManager.resetPinWithSecurityAnswer(verifiedAnswer, newPin)
+                                                }.getOrNull()
+                                            }
+                                            isBusy = false
+                                            when (res) {
+                                                is PinVerifyResult.Success -> onPinReset()
+                                                is PinVerifyResult.LockedOut -> {
+                                                    lockoutSeconds = res.remainingSeconds
+                                                    onLockoutUpdated(res.remainingSeconds)
+                                                    step = 0
+                                                }
+                                                else -> errorText = "Could not update PIN"
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                        enabled = !isBusy && lockoutSeconds == 0,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("fm_forgot_pin_submit_btn")
+                    ) {
+                        Text(if (step == 0) "Verify" else "Reset PIN")
+                    }
                 }
             }
-        )
+        }
     }
 }
 
@@ -804,6 +1295,7 @@ fun SafePinAuthDialog(
                         triggerShake("PINs did not match. Try again")
                     }
                 }
+                PinStage.SETUP_SECURITY_QUESTION -> Unit
             }
         }
     }
@@ -812,13 +1304,15 @@ fun SafePinAuthDialog(
         PinStage.VERIFY_UNLOCK -> title
         PinStage.CREATE_NEW -> "Set Private Safe PIN"
         PinStage.CONFIRM_NEW -> "Confirm Safe PIN"
+        PinStage.SETUP_SECURITY_QUESTION -> "Set Recovery Question"
     }
     val dialogSubtitle = when (stage) {
         PinStage.VERIFY_UNLOCK -> subtitle
         PinStage.CREATE_NEW -> "Create a 4-digit PIN before encrypting files into Private Safe"
         PinStage.CONFIRM_NEW -> "Re-enter your 4-digit PIN to confirm"
+        PinStage.SETUP_SECURITY_QUESTION -> "Used to reset your PIN if you forget it"
     }
-    val guardianEmotion = remember(enteredPin.length, errorMessage, lockoutSeconds, isUnlockedMoment) {
+    val smileyEmotion = remember(enteredPin.length, errorMessage, lockoutSeconds, isUnlockedMoment) {
         MascotEmotionMapper.fromSafePinState(
             enteredDigits = enteredPin.length,
             hasError = errorMessage != null,
@@ -853,11 +1347,11 @@ fun SafePinAuthDialog(
                 ) {
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                         MascotView(
-                            scene = MascotScene.GUARDIAN,
-                            emotion = guardianEmotion,
+                            scene = MascotScene.SMILEY,
+                            emotion = smileyEmotion,
                             is3dEnabled = is3dAnimationsEnabled,
                             size = 56.dp,
-                            contentDescription = "Private Safe guardian"
+                            contentDescription = "Private Safe mascot"
                         )
                     }
                 }

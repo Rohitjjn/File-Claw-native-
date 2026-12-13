@@ -22,9 +22,9 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Android
 import androidx.compose.material.icons.outlined.Collections
 import androidx.compose.material.icons.outlined.CopyAll
+import androidx.compose.material.icons.automirrored.outlined.InsertDriveFile
 import androidx.compose.material.icons.outlined.DeleteSweep
 import androidx.compose.material.icons.outlined.History
-import androidx.compose.material.icons.outlined.InsertDriveFile
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -229,6 +229,7 @@ fun CleanHeroBroomRingIllustration(
     is3dAnimationsEnabled: Boolean = true,
     emotion: MascotEmotion = MascotEmotion.IDLE,
     emotionIntensity: Float = 1.0f,
+    fillLevel: Float = 0.35f,
     onMascotTap: (() -> Unit)? = null
 ) {
     val colors = rememberCleanColors()
@@ -306,12 +307,13 @@ fun CleanHeroBroomRingIllustration(
         ) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                 MascotView(
-                    scene = MascotScene.CLAWY,
+                    scene = MascotScene.BIN,
                     emotion = emotion,
                     intensity = emotionIntensity,
+                    fillLevel = fillLevel,
                     is3dEnabled = is3dAnimationsEnabled,
                     size = size * 0.72f,
-                    contentDescription = "Clawy storage companion",
+                    contentDescription = "Storage bin status",
                     onTap = { onMascotTap?.invoke() }
                 )
             }
@@ -325,6 +327,7 @@ fun CleanRadarScanIllustration(
     modifier: Modifier = Modifier,
     size: Dp = 122.dp,
     is3dAnimationsEnabled: Boolean = true,
+    fillLevel: Float = 0.35f,
     onMascotTap: (() -> Unit)? = null
 ) {
     val colors = rememberCleanColors()
@@ -403,8 +406,9 @@ fun CleanRadarScanIllustration(
         ) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                 MascotView(
-                    scene = MascotScene.CLAWY,
+                    scene = MascotScene.BIN,
                     emotion = MascotEmotion.CURIOUS_SCANNING,
+                    fillLevel = fillLevel,
                     is3dEnabled = is3dAnimationsEnabled,
                     size = size * 0.70f,
                     contentDescription = "Scanning storage",
@@ -423,6 +427,7 @@ fun CleanAllClearCelebrationIllustration(
     is3dAnimationsEnabled: Boolean = true,
     emotion: MascotEmotion = MascotEmotion.PROUD,
     emotionIntensity: Float = 1.0f,
+    fillLevel: Float = 0.05f,
     onMascotTap: (() -> Unit)? = null
 ) {
     val colors = rememberCleanColors()
@@ -491,9 +496,10 @@ fun CleanAllClearCelebrationIllustration(
         ) {
             Box(contentAlignment = Alignment.Center, modifier = Modifier.fillMaxSize()) {
                 MascotView(
-                    scene = MascotScene.CLAWY,
+                    scene = MascotScene.BIN,
                     emotion = emotion,
                     intensity = emotionIntensity,
+                    fillLevel = fillLevel,
                     is3dEnabled = is3dAnimationsEnabled,
                     size = size * 0.70f,
                     contentDescription = "All clean",
@@ -521,7 +527,7 @@ fun CleanCategoryIllustration(
     )
 
     val icon = when (category) {
-        CleanCategoryType.LARGE_FILES -> Icons.Outlined.InsertDriveFile
+        CleanCategoryType.LARGE_FILES -> Icons.AutoMirrored.Outlined.InsertDriveFile
         CleanCategoryType.DUPLICATES -> Icons.Outlined.CopyAll
         CleanCategoryType.JUNK_AND_EMPTY -> Icons.Outlined.DeleteSweep
         CleanCategoryType.OLD_DOWNLOADS -> Icons.Outlined.History

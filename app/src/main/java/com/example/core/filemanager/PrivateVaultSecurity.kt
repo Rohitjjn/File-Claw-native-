@@ -20,6 +20,7 @@ import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.SecureRandom
 import java.util.Base64
+import java.util.Locale
 import java.util.UUID
 import java.util.zip.ZipEntry
 import java.util.zip.ZipInputStream
@@ -176,6 +177,118 @@ class VaultAuthManager(
         return check
     }
 
+    fun hasSecurityQuestion(): Boolean {
+        val q = prefs.getString(KEY_SEC_QUESTION, null)
+        val salt = prefs.getString(KEY_SEC_ANSWER_SALT, null)
+        val hash = prefs.getString(KEY_SEC_ANSWER_HASH, null)
+        return !q.isNullOrBlank() && !salt.isNullOrBlank() && !hash.isNullOrBlank()
+    }
+
+    fun getSecurityQuestion(): String? =
+        prefs.getString(KEY_SEC_QUESTION, null)?.takeIf { it.isNotBlank() }
+
+    fun setSecurityQuestion(questionId: Int, customQuestion: String?, answer: String): Boolean {
+        val resolvedQuestion = if (!customQuestion.isNullOrBlank()) {
+            customQuestion.trim()
+        } else {
+            PRESET_SECURITY_QUESTIONS.getOrNull(questionId)?.trim().orEmpty()
+        }
+        if (resolvedQuestion.length < MIN_QUESTION_LENGTH) return false
+
+        val normalized = normalizeSecurityAnswer(answer)
+        if (normalized.length < MIN_SECURITY_ANSWER_LENGTH) return false
+
+        val salt = ByteArray(16).also { SecureRandom().nextBytes(it) }
+        val hash = hashSecurityAnswer(normalized, salt)
+        prefs.edit()
+            .putString(KEY_SEC_QUESTION, resolvedQuestion)
+            .putString(KEY_SEC_ANSWER_SALT, Base64.getEncoder().encodeToString(salt))
+            .putString(KEY_SEC_ANSWER_HASH, Base64.getEncoder().encodeToString(hash))
+            .apply()
+        return true
+    }
+
+    fun verifySecurityAnswer(answer: String): Boolean {
+        if (remainingLockoutSeconds() > 0) return false
+        val saltB64 = prefs.getString(KEY_SEC_ANSWER_SALT, null) ?: return false
+        val hashB64 = prefs.getString(KEY_SEC_ANSWER_HASH, null) ?: return false
+        val normalized = normalizeSecurityAnswer(answer)
+        if (normalized.length < MIN_SECURITY_ANSWER_LENGTH) return false
+        val salt = runCatching { Base64.getDecoder().decode(saltB64) }.getOrNull() ?: return false
+        val expectedHash = runCatching { Base64.getDecoder().decode(hashB64) }.getOrNull() ?: return false
+        val candidateHash = hashSecurityAnswer(normalized, salt)
+        return MessageDigest.isEqual(expectedHash, candidateHash)
+    }
+
+    fun verifySecurityAnswerAttempt(answer: String): PinVerifyResult {
+        val now = clockMs()
+        val lockoutUntil = prefs.getLong(KEY_LOCKOUT_UNTIL_MS, 0L)
+        if (lockoutUntil > now) {
+            val secs = (((lockoutUntil - now) + 999L) / 1000L).toInt().coerceAtLeast(1)
+            return PinVerifyResult.LockedOut(secs)
+        }
+        if (!hasSecurityQuestion()) {
+            return PinVerifyResult.Mismatch(MAX_ATTEMPTS)
+        }
+        return if (verifySecurityAnswer(answer)) {
+            prefs.edit()
+                .putInt(KEY_FAILED_ATTEMPTS, 0)
+                .putLong(KEY_LOCKOUT_UNTIL_MS, 0L)
+                .apply()
+            PinVerifyResult.Success
+        } else {
+            recordSecurityAnswerFailure(now)
+        }
+    }
+
+    fun resetPinWithSecurityAnswer(answer: String, newPin: String): PinVerifyResult {
+        val now = clockMs()
+        val lockoutUntil = prefs.getLong(KEY_LOCKOUT_UNTIL_MS, 0L)
+        if (lockoutUntil > now) {
+            val secs = (((lockoutUntil - now) + 999L) / 1000L).toInt().coerceAtLeast(1)
+            return PinVerifyResult.LockedOut(secs)
+        }
+        if (!hasSecurityQuestion()) {
+            return PinVerifyResult.Mismatch(MAX_ATTEMPTS)
+        }
+        if (!verifySecurityAnswer(answer)) {
+            return recordSecurityAnswerFailure(now)
+        }
+        if (!isValidPinFormat(newPin)) {
+            return PinVerifyResult.Mismatch(MAX_ATTEMPTS)
+        }
+        return if (setupPin(newPin)) {
+            PinVerifyResult.Success
+        } else {
+            PinVerifyResult.Mismatch(MAX_ATTEMPTS)
+        }
+    }
+
+    private fun recordSecurityAnswerFailure(now: Long): PinVerifyResult {
+        val fails = prefs.getInt(KEY_FAILED_ATTEMPTS, 0) + 1
+        return if (fails >= MAX_ATTEMPTS) {
+            val until = now + SECURITY_LOCKOUT_DURATION_MS
+            prefs.edit()
+                .putInt(KEY_FAILED_ATTEMPTS, 0)
+                .putLong(KEY_LOCKOUT_UNTIL_MS, until)
+                .apply()
+            PinVerifyResult.LockedOut((SECURITY_LOCKOUT_DURATION_MS / 1000L).toInt())
+        } else {
+            prefs.edit().putInt(KEY_FAILED_ATTEMPTS, fails).apply()
+            PinVerifyResult.Mismatch(MAX_ATTEMPTS - fails)
+        }
+    }
+
+    private fun normalizeSecurityAnswer(answer: String): String =
+        answer.trim().lowercase(Locale.US)
+
+    private fun hashSecurityAnswer(normalizedAnswer: String, salt: ByteArray): ByteArray {
+        val digest = MessageDigest.getInstance("SHA-256")
+        digest.update(salt)
+        digest.update(normalizedAnswer.toByteArray(Charsets.UTF_8))
+        return digest.digest()
+    }
+
     private fun derivePinHash(pin: String, salt: ByteArray): ByteArray {
         val spec = PBEKeySpec(pin.toCharArray(), salt, PBKDF2_ITERATIONS, 256)
         return try {
@@ -190,8 +303,16 @@ class VaultAuthManager(
 
     companion object {
         const val PIN_LENGTH = 4
+        const val MIN_QUESTION_LENGTH = 3
+        const val MIN_SECURITY_ANSWER_LENGTH = 3
+        val PRESET_SECURITY_QUESTIONS = listOf(
+            "What was your first school's name?",
+            "What is your pet's name?",
+            "What is your mother's maiden name?"
+        )
         private const val MAX_ATTEMPTS = 5
         private const val LOCKOUT_DURATION_MS = 30_000L
+        private const val SECURITY_LOCKOUT_DURATION_MS = 60_000L
         private const val PBKDF2_ITERATIONS = 100_000
 
         private const val PREFS_NAME = "safe_auth_prefs"
@@ -200,6 +321,9 @@ class VaultAuthManager(
         private const val KEY_FAILED_ATTEMPTS = "failed_attempts"
         private const val KEY_LOCKOUT_UNTIL_MS = "lockout_until_ms"
         private const val KEY_BIOMETRIC_ENABLED = "biometric_enabled"
+        private const val KEY_SEC_QUESTION = "sec_question"
+        private const val KEY_SEC_ANSWER_SALT = "sec_answer_salt"
+        private const val KEY_SEC_ANSWER_HASH = "sec_answer_hash"
     }
 }
 

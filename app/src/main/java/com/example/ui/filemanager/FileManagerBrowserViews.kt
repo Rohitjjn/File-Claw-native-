@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
@@ -166,7 +167,8 @@ fun FileManagerSubHeader(
     onChangeSafePin: (() -> Unit)? = null,
     onRefresh: (() -> Unit)? = null,
     refreshFirst: Boolean = false,
-    expandableSortSection: Boolean = false
+    expandableSortSection: Boolean = false,
+    headerTrailingActions: (@Composable RowScope.() -> Unit)? = null
 ) {
     var headerMenuExpanded by remember { mutableStateOf(false) }
     var sortExpanded by remember { mutableStateOf(false) }
@@ -218,7 +220,10 @@ fun FileManagerSubHeader(
             Column(
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .padding(horizontal = 52.dp),
+                    .padding(
+                        start = 52.dp,
+                        end = if (!showSelectionHeader && headerTrailingActions != null) 144.dp else 52.dp
+                    ),
                 horizontalAlignment = Alignment.CenterHorizontally
             ) {
                 Text(
@@ -247,11 +252,14 @@ fun FileManagerSubHeader(
                 }
             }
 
-            // Right: Select All / 3-dot options menu + Maximize/Minimize toggle
+            // Right: Optional trailing actions + Select All / 3-dot options menu
             Row(
                 modifier = Modifier.align(Alignment.CenterEnd),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                if (!showSelectionHeader && headerTrailingActions != null) {
+                    headerTrailingActions()
+                }
                 Box {
                     if (showSelectionHeader) {
                         if (onSelectAll != null) {

@@ -2,14 +2,23 @@ package com.example
 
 import android.app.Application
 import android.content.ComponentCallbacks2
+import android.util.Log
 import com.example.data.filemanager.TrashAutoPurgeWorker
 import com.example.data.filemanager.TrashVaultPolicy
 import com.example.utils.CacheManager
 import com.example.utils.SmartCacheWorker
+import java.util.concurrent.atomic.AtomicBoolean
 
 class FileClawApp : Application(), ComponentCallbacks2 {
     override fun onCreate() {
         super.onCreate()
+        if (BuildConfig.DEBUG && crashHandlerInstalled.compareAndSet(false, true)) {
+            val previousHandler = Thread.getDefaultUncaughtExceptionHandler()
+            Thread.setDefaultUncaughtExceptionHandler { thread, throwable ->
+                Log.e("CleanCrash", "Uncaught exception on thread ${thread.name}", throwable)
+                previousHandler?.uncaughtException(thread, throwable)
+            }
+        }
         TrashVaultPolicy.configureAppContext(this)
         CacheManager.getInstance(this).setupCoil()
         SmartCacheWorker.schedule(this) // Auto-start background cleanup
@@ -24,5 +33,9 @@ class FileClawApp : Application(), ComponentCallbacks2 {
     override fun onTrimMemory(level: Int) {
         super.onTrimMemory(level)
         CacheManager.getInstance(this).onTrimMemory(level)
+    }
+
+    private companion object {
+        val crashHandlerInstalled = AtomicBoolean(false)
     }
 }

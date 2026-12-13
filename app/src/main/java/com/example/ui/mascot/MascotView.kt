@@ -4,13 +4,16 @@ import android.app.ActivityManager
 import android.content.Context
 import android.graphics.Color as AndroidColor
 import android.net.Uri
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -66,7 +69,9 @@ import java.security.MessageDigest
 
 enum class MascotScene(val wireName: String) {
     CLAWY("clawy"),
-    GUARDIAN("guardian")
+    GUARDIAN("guardian"),
+    SMILEY("smiley"),
+    BIN("bin")
 }
 
 enum class MascotEmotion(val wireName: String) {
@@ -132,27 +137,34 @@ class CleanMascotStateMachine(
 
     fun evaluate(input: CleanMascotInput): MascotEmotionUpdate {
         val now = clockMs()
+        val safeUsedFraction = if (input.usedStorageFraction.isFinite()) {
+            input.usedStorageFraction.coerceIn(0f, 1f)
+        } else {
+            0f
+        }
+        val safeTotalCleanable = input.totalCleanableBytes.coerceAtLeast(0L)
+        val safeLastFreed = input.lastFreedBytes.coerceAtLeast(0L)
 
         // Detect newly freed space (> 0 B)
-        val freedIncreased = input.lastFreedBytes > 0L && (
+        val freedIncreased = safeLastFreed > 0L && (
             (input.lastFreedAtMs > 0L && input.lastFreedAtMs != lastObservedFreedAtMs) ||
-                input.lastFreedBytes > lastObservedFreedBytes
+                safeLastFreed > lastObservedFreedBytes
             )
         if (freedIncreased) {
             lastObservedFreedAtMs = input.lastFreedAtMs
-            lastObservedFreedBytes = input.lastFreedBytes
+            lastObservedFreedBytes = safeLastFreed
             joyfulUntilMs = now + joyfulDurationMs
-            joyfulIntensity = if (input.lastFreedBytes > ONE_GB_BYTES) 2.0f else 1.0f
+            joyfulIntensity = if (safeLastFreed > ONE_GB_BYTES) 2.0f else 1.0f
             lastInteractionAtMs = now
         } else {
             lastObservedFreedAtMs = input.lastFreedAtMs
-            lastObservedFreedBytes = input.lastFreedBytes
+            lastObservedFreedBytes = safeLastFreed
         }
 
         // Detect transition into RESULTS with cleanable items -> transient SURPRISED -> DETERMINED
         val enteredResults = input.heroState == CleanHeroState.RESULTS &&
             lastObservedHeroState != CleanHeroState.RESULTS &&
-            input.totalCleanableBytes > 0L
+            safeTotalCleanable > 0L
         if (enteredResults && !freedIncreased) {
             surprisedUntilMs = now + surprisedDurationMs
         }
@@ -186,14 +198,14 @@ class CleanMascotStateMachine(
             )
         }
 
-        val idleMs = now - lastInteractionAtMs
+        val idleMs = (now - lastInteractionAtMs).coerceAtLeast(0L)
         if (idleMs >= sleepyTimeoutMs) {
             return MascotEmotionUpdate(MascotEmotion.SLEEPY)
         }
 
         val untilSleepyMs = (sleepyTimeoutMs - idleMs).coerceAtLeast(16L)
 
-        if (input.usedStorageFraction >= WORRIED_STORAGE_THRESHOLD) {
+        if (safeUsedFraction >= WORRIED_STORAGE_THRESHOLD) {
             return MascotEmotionUpdate(
                 emotion = MascotEmotion.WORRIED,
                 nextTransitionInMs = untilSleepyMs
@@ -253,7 +265,8 @@ object MascotEmotionMapper {
     ): MascotEmotion = when {
         isUnlocked && isVaultEmpty -> MascotEmotion.INVITING_WAVE
         isUnlocked -> MascotEmotion.UNLOCKED
-        hasError || isLockedOut -> MascotEmotion.ERROR_SHAKE
+        isLockedOut -> MascotEmotion.SLEEPY
+        hasError -> MascotEmotion.ERROR_SHAKE
         enteredDigits > 0 -> MascotEmotion.TYPING
         else -> MascotEmotion.IDLE
     }
@@ -325,6 +338,7 @@ fun MascotView(
     modifier: Modifier = Modifier,
     size: Dp = 84.dp,
     intensity: Float = 1.0f,
+    fillLevel: Float = 0.35f,
     contentDescription: String? = null,
     onTap: (() -> Unit)? = null
 ) {
@@ -334,6 +348,7 @@ fun MascotView(
     val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
     val isLowRam = remember(context) { MascotFallbackPolicy.isLowRamEnvironment(context) }
     val latestOnTap by rememberUpdatedState(onTap)
+    val clampedFill = if (fillLevel.isFinite()) fillLevel.coerceIn(0f, 1f) else 0.35f
 
     var webGlFailed by remember { mutableStateOf(false) }
     var isWebGlReady by remember { mutableStateOf(false) }
@@ -362,15 +377,18 @@ fun MascotView(
         }
     }
 
-    LaunchedEffect(webViewRef, isWebGlReady, scene, emotion, intensity, isDark, useStaticFallback) {
+    LaunchedEffect(webViewRef, isWebGlReady, scene, emotion, intensity, clampedFill, isDark, useStaticFallback) {
         if (!useStaticFallback && isWebGlReady) {
-            val safeIntensity = intensity.coerceIn(0.25f, 3.0f)
-            webViewRef?.evaluateJavascript(
-                "window.MascotBridge?.setScene('${scene.wireName}');" +
-                    "window.MascotBridge?.setEmotion('${emotion.wireName}', $safeIntensity);" +
-                    "window.MascotBridge?.setDarkTheme(${if (isDark) "true" else "false"});",
-                null
-            )
+            val safeIntensity = if (intensity.isFinite()) intensity.coerceIn(0.25f, 3.0f) else 1.0f
+            runCatching {
+                webViewRef?.evaluateJavascript(
+                    "window.MascotBridge?.setScene('${scene.wireName}');" +
+                        "window.MascotBridge?.setEmotion('${emotion.wireName}', $safeIntensity);" +
+                        "window.MascotBridge?.setFillLevel($clampedFill);" +
+                        "window.MascotBridge?.setDarkTheme(${if (isDark) "true" else "false"});",
+                    null
+                )
+            }
         }
     }
 
@@ -379,12 +397,16 @@ fun MascotView(
             val observer = LifecycleEventObserver { _, event ->
                 when (event) {
                     Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
-                        webViewRef?.evaluateJavascript("window.MascotBridge?.pause();", null)
-                        webViewRef?.onPause()
+                        runCatching {
+                            webViewRef?.evaluateJavascript("window.MascotBridge?.pause();", null)
+                            webViewRef?.onPause()
+                        }
                     }
                     Lifecycle.Event.ON_RESUME -> {
-                        webViewRef?.onResume()
-                        webViewRef?.evaluateJavascript("window.MascotBridge?.resume();", null)
+                        runCatching {
+                            webViewRef?.onResume()
+                            webViewRef?.evaluateJavascript("window.MascotBridge?.resume();", null)
+                        }
                     }
                     else -> Unit
                 }
@@ -411,7 +433,9 @@ fun MascotView(
                         indication = null,
                         onClick = {
                             if (!useStaticFallback && isWebGlReady) {
-                                webViewRef?.evaluateJavascript("window.MascotBridge?.triggerTap();", null)
+                                runCatching {
+                                    webViewRef?.evaluateJavascript("window.MascotBridge?.triggerTap();", null)
+                                }
                             }
                             latestOnTap?.invoke()
                         }
@@ -427,6 +451,7 @@ fun MascotView(
                 scene = scene,
                 emotion = emotion,
                 intensity = intensity,
+                fillLevel = clampedFill,
                 animationsEnabled = systemAnimationsEnabled && is3dEnabled,
                 systemAnimationsEnabled = systemAnimationsEnabled,
                 isDark = isDark,
@@ -441,14 +466,16 @@ fun MascotView(
                     .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(context))
                     .build()
             }
-            val startUrl = remember(scene, emotion, intensity, isDark, isLowRam, systemAnimationsEnabled) {
+            val startUrl = remember(scene, emotion, intensity, clampedFill, isDark, isLowRam, systemAnimationsEnabled) {
+                val safeIntensity = if (intensity.isFinite()) intensity.coerceIn(0.25f, 3.0f) else 1.0f
                 Uri.Builder()
                     .scheme("https")
                     .authority("appassets.androidplatform.net")
                     .path("/assets/mascot3d/index.html")
                     .appendQueryParameter("scene", scene.wireName)
                     .appendQueryParameter("emotion", emotion.wireName)
-                    .appendQueryParameter("intensity", intensity.coerceIn(0.25f, 3.0f).toString())
+                    .appendQueryParameter("intensity", safeIntensity.toString())
+                    .appendQueryParameter("fill", clampedFill.toString())
                     .appendQueryParameter("dark", if (isDark) "1" else "0")
                     .appendQueryParameter("aa", if (isLowRam) "0" else "1")
                     .appendQueryParameter("static", if (systemAnimationsEnabled) "0" else "1")
@@ -458,81 +485,105 @@ fun MascotView(
 
             AndroidView(
                 factory = { ctx ->
-                    WebView(ctx).apply {
-                        layoutParams = ViewGroup.LayoutParams(
-                            ViewGroup.LayoutParams.MATCH_PARENT,
-                            ViewGroup.LayoutParams.MATCH_PARENT
-                        )
-                        setBackgroundColor(AndroidColor.TRANSPARENT)
-                        setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
-                        isVerticalScrollBarEnabled = false
-                        isHorizontalScrollBarEnabled = false
-                        overScrollMode = android.view.View.OVER_SCROLL_NEVER
+                    runCatching<View> {
+                        WebView(ctx).apply {
+                            layoutParams = ViewGroup.LayoutParams(
+                                ViewGroup.LayoutParams.MATCH_PARENT,
+                                ViewGroup.LayoutParams.MATCH_PARENT
+                            )
+                            setBackgroundColor(AndroidColor.TRANSPARENT)
+                            setLayerType(View.LAYER_TYPE_HARDWARE, null)
+                            isVerticalScrollBarEnabled = false
+                            isHorizontalScrollBarEnabled = false
+                            overScrollMode = View.OVER_SCROLL_NEVER
 
-                        settings.apply {
-                            javaScriptEnabled = true
-                            domStorageEnabled = false
-                            allowFileAccess = false
-                            allowContentAccess = false
-                            @Suppress("DEPRECATION")
-                            allowFileAccessFromFileURLs = false
-                            @Suppress("DEPRECATION")
-                            allowUniversalAccessFromFileURLs = false
-                            cacheMode = WebSettings.LOAD_NO_CACHE
-                            mediaPlaybackRequiresUserGesture = true
-                        }
+                            settings.apply {
+                                javaScriptEnabled = true
+                                domStorageEnabled = false
+                                allowFileAccess = false
+                                allowContentAccess = false
+                                @Suppress("DEPRECATION")
+                                allowFileAccessFromFileURLs = false
+                                @Suppress("DEPRECATION")
+                                allowUniversalAccessFromFileURLs = false
+                                cacheMode = WebSettings.LOAD_NO_CACHE
+                                mediaPlaybackRequiresUserGesture = true
+                            }
 
-                        addJavascriptInterface(
-                            MascotJsBridge(
-                                onReadyCallback = {
-                                    post { isWebGlReady = true }
-                                },
-                                onErrorCallback = {
-                                    post { webGlFailed = true }
-                                },
-                                onTapCallback = {
-                                    post { latestOnTap?.invoke() }
+                            addJavascriptInterface(
+                                MascotJsBridge(
+                                    onReadyCallback = {
+                                        post { isWebGlReady = true }
+                                    },
+                                    onErrorCallback = {
+                                        post { webGlFailed = true }
+                                    },
+                                    onTapCallback = {
+                                        post { latestOnTap?.invoke() }
+                                    }
+                                ),
+                                "AndroidMascotCallback"
+                            )
+
+                            webViewClient = object : WebViewClient() {
+                                override fun shouldInterceptRequest(
+                                    view: WebView,
+                                    request: WebResourceRequest
+                                ): WebResourceResponse? {
+                                    val uri = request.url
+                                    return if (uri.scheme == "https" &&
+                                        uri.host == "appassets.androidplatform.net" &&
+                                        (uri.path?.startsWith("/assets/mascot3d/") == true)
+                                    ) {
+                                        assetLoader.shouldInterceptRequest(uri)
+                                    } else {
+                                        WebResourceResponse(
+                                            "text/plain",
+                                            "UTF-8",
+                                            403,
+                                            "Blocked",
+                                            emptyMap(),
+                                            "".byteInputStream()
+                                        )
+                                    }
                                 }
-                            ),
-                            "AndroidMascotCallback"
-                        )
 
-                        webViewClient = object : WebViewClient() {
-                            override fun shouldInterceptRequest(
-                                view: WebView,
-                                request: WebResourceRequest
-                            ): WebResourceResponse? {
-                                val uri = request.url
-                                return if (uri.scheme == "https" &&
-                                    uri.host == "appassets.androidplatform.net" &&
-                                    (uri.path?.startsWith("/assets/mascot3d/") == true)
-                                ) {
-                                    assetLoader.shouldInterceptRequest(uri)
-                                } else {
-                                    WebResourceResponse(
-                                        "text/plain",
-                                        "UTF-8",
-                                        403,
-                                        "Blocked",
-                                        emptyMap(),
-                                        "".byteInputStream()
-                                    )
+                                override fun onRenderProcessGone(
+                                    view: WebView,
+                                    detail: RenderProcessGoneDetail
+                                ): Boolean {
+                                    runCatching {
+                                        view.stopLoading()
+                                        view.removeJavascriptInterface("AndroidMascotCallback")
+                                        view.destroy()
+                                    }
+                                    if (webViewRef === view) {
+                                        webViewRef = null
+                                    }
+                                    webGlFailed = true
+                                    return true
                                 }
                             }
-                        }
 
-                        loadUrl(startUrl)
-                    }.also { created ->
-                        webViewRef = created
+                            loadUrl(startUrl)
+                        }.also { created ->
+                            webViewRef = created
+                        }
+                    }.getOrElse {
+                        View(ctx).apply {
+                            post { webGlFailed = true }
+                        }
                     }
                 },
                 update = { },
                 onRelease = { view ->
                     runCatching {
-                        view.evaluateJavascript("window.MascotBridge?.dispose();", null)
-                        view.removeJavascriptInterface("AndroidMascotCallback")
-                        view.stopLoading()
-                        view.destroy()
+                        (view as? WebView)?.let { webView ->
+                            webView.evaluateJavascript("window.MascotBridge?.dispose();", null)
+                            webView.removeJavascriptInterface("AndroidMascotCallback")
+                            webView.stopLoading()
+                            webView.destroy()
+                        }
                     }
                     if (webViewRef === view) {
                         webViewRef = null
@@ -551,14 +602,14 @@ private fun MascotStaticFallback(
     scene: MascotScene,
     emotion: MascotEmotion,
     intensity: Float,
+    fillLevel: Float,
     animationsEnabled: Boolean,
     systemAnimationsEnabled: Boolean,
     isDark: Boolean,
     contentDescription: String?,
     modifier: Modifier = Modifier
 ) {
-    // Use pre-bundled WebP/PNG drawables for calm standard states and Guardian inviting wave,
-    // and orange-free Compose Canvas vectors for rich emotion states (worried, joyful, sleepy, sad, etc.).
+    val context = LocalContext.current
     val drawableRes: Int? = when {
         scene == MascotScene.GUARDIAN && (emotion == MascotEmotion.IDLE || emotion == MascotEmotion.INVITING_WAVE) ->
             R.drawable.safe_3d_guardian
@@ -568,8 +619,13 @@ private fun MascotStaticFallback(
             if (animationsEnabled && systemAnimationsEnabled) R.drawable.clean_3d_all_clean_anim else R.drawable.clean_3d_all_clean
         else -> null
     }
+    val canLoadDrawable = remember(context, drawableRes) {
+        drawableRes != null && runCatching {
+            ContextCompat.getDrawable(context, drawableRes) != null
+        }.getOrDefault(false)
+    }
 
-    if (drawableRes != null) {
+    if (drawableRes != null && canLoadDrawable) {
         val bobOffset = if (animationsEnabled && systemAnimationsEnabled) {
             val infinite = rememberInfiniteTransition(label = "mascot_drawable_bob")
             val value by infinite.animateFloat(
@@ -598,6 +654,7 @@ private fun MascotStaticFallback(
             scene = scene,
             emotion = emotion,
             intensity = intensity,
+            fillLevel = fillLevel,
             animationsEnabled = animationsEnabled && systemAnimationsEnabled,
             isDark = isDark,
             modifier = modifier
@@ -612,9 +669,10 @@ fun MascotStaticCanvasFallback(
     animationsEnabled: Boolean,
     isDark: Boolean,
     modifier: Modifier = Modifier,
-    intensity: Float = 1.0f
+    intensity: Float = 1.0f,
+    fillLevel: Float = 0.35f
 ) {
-    val bobOffset = if (animationsEnabled) {
+    val bobOffset = if (animationsEnabled && emotion != MascotEmotion.SLEEPY) {
         val infinite = rememberInfiniteTransition(label = "mascot_fallback_bob")
         val value by infinite.animateFloat(
             initialValue = -2.5f,
@@ -630,17 +688,24 @@ fun MascotStaticCanvasFallback(
         0f
     }
 
-    // Orange-free palette: Clawy lobster red, Cobalt Blue, Emerald Green, Crimson Red, Neutral Greys
+    // Orange-free palette: Emoji Yellow #FFD966 (smiley face only), Cobalt Blue, Emerald Green, Crimson Red, Gunmetal/Slate
     val lobsterRed = Color(0xFFD32F2F)
     val lobsterDeep = Color(0xFFB71C1C)
+    val smileyYellow = Color(0xFFFFD966)
+    val smileyRim = Color(0xFFE5B842)
+    val smileyBlush = Color(0xFFFDA4AF)
+    val smileyInk = Color(0xFF1F2937)
     val cobalt = if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
+    val cobaltDeep = if (isDark) Color(0xFF2563EB) else Color(0xFF1D4ED8)
     val emerald = if (isDark) Color(0xFF4ADE80) else Color(0xFF2E7D5B)
-    val crimson = if (isDark) Color(0xFFF87171) else Color(0xFFDC2626)
+    val crimson = if (isDark) Color(0xFFF87171) else Color(0xFFC62828)
     val sweatBlue = Color(0xFF38BDF8)
     val slateMuted = if (isDark) Color(0xFF94A3B8) else Color(0xFF64748B)
+    val gunmetal = if (isDark) Color(0xFF334155) else Color(0xFF1E293B)
     val visorBg = if (isDark) Color(0xFF1E293B) else Color(0xFF0F172A)
     val eyeWhite = Color(0xFFFFFFFF)
     val pupilInk = Color(0xFF0F172A)
+    val clampedFill = if (fillLevel.isFinite()) fillLevel.coerceIn(0f, 1f) else 0.35f
 
     val accent = when (emotion) {
         MascotEmotion.ERROR_SHAKE, MascotEmotion.WORRIED -> crimson
@@ -649,132 +714,385 @@ fun MascotStaticCanvasFallback(
         else -> cobalt
     }
 
+    val dimmedAlpha = if (emotion == MascotEmotion.SLEEPY) 0.72f else 1f
+
     Canvas(
-        modifier = modifier.graphicsLayer {
-            translationY = bobOffset
-        }
+        modifier = modifier
+            .alpha(dimmedAlpha)
+            .graphicsLayer {
+                translationY = bobOffset
+            }
     ) {
         val w = this.size.width
         val h = this.size.height
         val cx = w / 2f
         val cy = h / 2f
 
-        if (scene == MascotScene.CLAWY) {
-            val clawLift = when (emotion) {
-                MascotEmotion.JOYFUL, MascotEmotion.PROUD, MascotEmotion.SURPRISED -> -h * 0.08f
-                MascotEmotion.SAD, MascotEmotion.SLEEPY -> h * 0.05f
-                else -> 0f
-            }
-            // Left & right claws
-            drawCircle(
-                color = lobsterDeep,
-                radius = w * 0.14f,
-                center = Offset(cx - w * 0.30f, cy - h * 0.04f + clawLift)
-            )
-            drawCircle(
-                color = lobsterDeep,
-                radius = w * 0.14f,
-                center = Offset(cx + w * 0.30f, cy - h * 0.04f + clawLift)
-            )
-            // Body dome
-            drawCircle(
-                color = lobsterRed,
-                radius = w * 0.25f,
-                center = Offset(cx, cy + h * 0.04f)
-            )
-            // Antennae
-            drawLine(
-                color = lobsterDeep,
-                start = Offset(cx - w * 0.10f, cy - h * 0.16f),
-                end = Offset(cx - w * 0.20f, cy - h * 0.34f),
-                strokeWidth = w * 0.035f,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = lobsterDeep,
-                start = Offset(cx + w * 0.10f, cy - h * 0.16f),
-                end = Offset(cx + w * 0.20f, cy - h * 0.34f),
-                strokeWidth = w * 0.035f,
-                cap = StrokeCap.Round
-            )
-            // Eyes / heart eyes
-            val isHeartEyes = emotion == MascotEmotion.JOYFUL && intensity >= 2.0f
-            val eyeScaleY = when (emotion) {
-                MascotEmotion.SLEEPY -> 0.28f
-                MascotEmotion.SURPRISED -> 1.22f
-                MascotEmotion.SAD -> 0.72f
-                else -> 1.0f
-            }
-            listOf(-0.09f, 0.09f).forEach { dx ->
-                if (isHeartEyes) {
-                    drawCircle(
-                        color = Color(0xFFE11D48),
-                        radius = w * 0.048f,
-                        center = Offset(cx + w * dx, cy - h * 0.01f)
-                    )
-                } else {
-                    drawOval(
-                        color = eyeWhite,
-                        topLeft = Offset(cx + w * dx - w * 0.055f, cy - h * 0.06f * eyeScaleY),
-                        size = Size(w * 0.11f, w * 0.11f * eyeScaleY)
-                    )
-                    drawCircle(
-                        color = pupilInk,
-                        radius = w * 0.028f * eyeScaleY.coerceAtMost(1f),
-                        center = Offset(cx + w * dx, cy - h * 0.01f)
-                    )
+        when (scene) {
+            MascotScene.SMILEY -> {
+                val headOffsetY = if (emotion == MascotEmotion.SLEEPY) h * 0.05f else 0f
+                val headR = w * 0.36f
+                // Soft rim and single rounded emoji head (#FFD966)
+                drawCircle(
+                    color = smileyYellow,
+                    radius = headR,
+                    center = Offset(cx, cy + headOffsetY)
+                )
+                drawCircle(
+                    color = smileyRim,
+                    radius = headR,
+                    center = Offset(cx, cy + headOffsetY),
+                    style = Stroke(width = w * 0.03f)
+                )
+                // Subtle rose blush cheeks
+                drawOval(
+                    color = smileyBlush.copy(alpha = 0.42f),
+                    topLeft = Offset(cx - w * 0.25f, cy + headOffsetY + h * 0.02f),
+                    size = Size(w * 0.12f, h * 0.07f)
+                )
+                drawOval(
+                    color = smileyBlush.copy(alpha = 0.42f),
+                    topLeft = Offset(cx + w * 0.13f, cy + headOffsetY + h * 0.02f),
+                    size = Size(w * 0.12f, h * 0.07f)
+                )
+
+                val eyeY = cy + headOffsetY - h * 0.06f
+                val eyeStroke = w * 0.042f
+                when (emotion) {
+                    MascotEmotion.UNLOCKED -> {
+                        // Happy ^^ curved eyes
+                        listOf(-0.12f, 0.12f).forEach { dx ->
+                            drawArc(
+                                color = smileyInk,
+                                startAngle = 200f,
+                                sweepAngle = 140f,
+                                useCenter = false,
+                                topLeft = Offset(cx + w * dx - w * 0.065f, eyeY - h * 0.035f),
+                                size = Size(w * 0.13f, h * 0.10f),
+                                style = Stroke(width = eyeStroke, cap = StrokeCap.Round)
+                            )
+                        }
+                        // Big celebratory smile
+                        drawArc(
+                            color = smileyInk,
+                            startAngle = 15f,
+                            sweepAngle = 150f,
+                            useCenter = false,
+                            topLeft = Offset(cx - w * 0.17f, cy + headOffsetY - h * 0.01f),
+                            size = Size(w * 0.34f, h * 0.21f),
+                            style = Stroke(width = eyeStroke * 1.1f, cap = StrokeCap.Round)
+                        )
+                    }
+                    MascotEmotion.SLEEPY -> {
+                        // Closed downward eyelids
+                        listOf(-0.12f, 0.12f).forEach { dx ->
+                            drawArc(
+                                color = smileyInk,
+                                startAngle = 20f,
+                                sweepAngle = 140f,
+                                useCenter = false,
+                                topLeft = Offset(cx + w * dx - w * 0.065f, eyeY - h * 0.02f),
+                                size = Size(w * 0.13f, h * 0.07f),
+                                style = Stroke(width = eyeStroke * 0.9f, cap = StrokeCap.Round)
+                            )
+                        }
+                        // Soft resting mouth
+                        drawLine(
+                            color = smileyInk,
+                            start = Offset(cx - w * 0.07f, cy + headOffsetY + h * 0.13f),
+                            end = Offset(cx + w * 0.07f, cy + headOffsetY + h * 0.13f),
+                            strokeWidth = eyeStroke * 0.85f,
+                            cap = StrokeCap.Round
+                        )
+                        // Floating Zzz bubbles
+                        drawCircle(color = slateMuted, radius = w * 0.032f, center = Offset(cx + w * 0.28f, cy - h * 0.22f))
+                        drawCircle(color = slateMuted, radius = w * 0.044f, center = Offset(cx + w * 0.36f, cy - h * 0.32f))
+                    }
+                    MascotEmotion.ERROR_SHAKE -> {
+                        // Disapprove eyes + furrowed brows + frown
+                        listOf(-0.12f, 0.12f).forEach { dx ->
+                            drawCircle(
+                                color = smileyInk,
+                                radius = w * 0.044f,
+                                center = Offset(cx + w * dx, eyeY)
+                            )
+                        }
+                        drawLine(
+                            color = smileyInk,
+                            start = Offset(cx - w * 0.19f, eyeY - h * 0.10f),
+                            end = Offset(cx - w * 0.06f, eyeY - h * 0.05f),
+                            strokeWidth = eyeStroke * 0.85f,
+                            cap = StrokeCap.Round
+                        )
+                        drawLine(
+                            color = smileyInk,
+                            start = Offset(cx + w * 0.19f, eyeY - h * 0.10f),
+                            end = Offset(cx + w * 0.06f, eyeY - h * 0.05f),
+                            strokeWidth = eyeStroke * 0.85f,
+                            cap = StrokeCap.Round
+                        )
+                        drawArc(
+                            color = smileyInk,
+                            startAngle = 205f,
+                            sweepAngle = 130f,
+                            useCenter = false,
+                            topLeft = Offset(cx - w * 0.15f, cy + headOffsetY + h * 0.09f),
+                            size = Size(w * 0.30f, h * 0.16f),
+                            style = Stroke(width = eyeStroke, cap = StrokeCap.Round)
+                        )
+                    }
+                    else -> {
+                        // Neutral / typing attentive eyes + subtle warm smile
+                        val lookOffsetX = if (emotion == MascotEmotion.TYPING) w * 0.015f else 0f
+                        val lookOffsetY = if (emotion == MascotEmotion.TYPING) h * 0.02f else 0f
+                        listOf(-0.12f, 0.12f).forEach { dx ->
+                            drawCircle(
+                                color = smileyInk,
+                                radius = w * 0.048f,
+                                center = Offset(cx + w * dx + lookOffsetX, eyeY + lookOffsetY)
+                            )
+                            drawCircle(
+                                color = Color.White,
+                                radius = w * 0.016f,
+                                center = Offset(cx + w * dx + lookOffsetX - w * 0.015f, eyeY + lookOffsetY - h * 0.015f)
+                            )
+                        }
+                        drawArc(
+                            color = smileyInk,
+                            startAngle = 22f,
+                            sweepAngle = 136f,
+                            useCenter = false,
+                            topLeft = Offset(cx - w * 0.14f, cy + headOffsetY + h * 0.03f),
+                            size = Size(w * 0.28f, h * 0.14f),
+                            style = Stroke(width = eyeStroke * 0.95f, cap = StrokeCap.Round)
+                        )
+                    }
                 }
             }
 
-            // Sweat drop for WORRIED
-            if (emotion == MascotEmotion.WORRIED) {
+            MascotScene.BIN -> {
+                // Cobalt + Gunmetal cylindrical recycle bin (orange-free)
+                val binLeft = cx - w * 0.23f
+                val binWidth = w * 0.46f
+                val binTop = cy - h * 0.11f
+                val binHeight = h * 0.44f
+                val effectiveFill = when (emotion) {
+                    MascotEmotion.PROUD -> 0.02f
+                    MascotEmotion.JOYFUL -> 0.05f
+                    else -> clampedFill
+                }
+                val lidTiltedOpen = effectiveFill < 0.10f ||
+                    emotion == MascotEmotion.PROUD ||
+                    emotion == MascotEmotion.JOYFUL ||
+                    emotion == MascotEmotion.CURIOUS_SCANNING ||
+                    effectiveFill >= 0.90f
+
+                // Crumpled papers inside/at rim based on fillLevel
+                val paperLight = if (isDark) Color(0xFFE2E8F0) else Color(0xFFF8FAFC)
+                val paperMid = if (isDark) Color(0xFFCBD5E1) else Color(0xFFDBEAFE)
+                val paperCount = when {
+                    effectiveFill < 0.10f -> 0
+                    effectiveFill < 0.40f -> 2
+                    effectiveFill < 0.70f -> 4
+                    effectiveFill < 0.90f -> 6
+                    else -> 8
+                }
+                val paperOffsets = listOf(
+                    Offset(-0.09f, 0.21f),
+                    Offset(0.08f, 0.22f),
+                    Offset(-0.10f, 0.11f),
+                    Offset(0.09f, 0.10f),
+                    Offset(0.00f, 0.01f),
+                    Offset(-0.11f, -0.04f),
+                    Offset(0.09f, -0.10f),
+                    Offset(-0.02f, -0.14f)
+                )
+                for (i in 0 until paperCount) {
+                    val off = paperOffsets[i]
+                    drawCircle(
+                        color = if (i % 2 == 0) paperLight else paperMid,
+                        radius = w * 0.068f,
+                        center = Offset(cx + w * off.x, cy + h * off.y)
+                    )
+                }
+
+                // Bin body (tapered rounded canister)
+                val bodyPath = Path().apply {
+                    moveTo(binLeft, binTop)
+                    lineTo(binLeft + binWidth, binTop)
+                    lineTo(binLeft + binWidth * 0.90f, binTop + binHeight)
+                    lineTo(binLeft + binWidth * 0.10f, binTop + binHeight)
+                    close()
+                }
+                drawPath(path = bodyPath, color = cobalt)
+                drawPath(
+                    path = bodyPath,
+                    color = cobaltDeep,
+                    style = Stroke(width = w * 0.028f)
+                )
+
+                // Front recycle emblem on bin (three clean chevrons / circle ring)
                 drawCircle(
-                    color = sweatBlue,
-                    radius = w * 0.042f,
-                    center = Offset(cx + w * 0.23f, cy - h * 0.14f)
+                    color = Color.White.copy(alpha = 0.90f),
+                    radius = w * 0.095f,
+                    center = Offset(cx, binTop + binHeight * 0.54f),
+                    style = Stroke(width = w * 0.026f, cap = StrokeCap.Round)
+                )
+                drawCircle(
+                    color = emerald,
+                    radius = w * 0.032f,
+                    center = Offset(cx, binTop + binHeight * 0.54f)
+                )
+
+                // Bin rim collar
+                drawRoundRect(
+                    color = gunmetal,
+                    topLeft = Offset(binLeft - w * 0.025f, binTop - h * 0.03f),
+                    size = Size(binWidth + w * 0.05f, h * 0.055f),
+                    cornerRadius = CornerRadius(w * 0.03f, w * 0.03f)
+                )
+
+                // Lid (open/tilted vs closed)
+                val lidShiftY = if (lidTiltedOpen) -h * 0.14f else -h * 0.045f
+                val lidShiftX = if (lidTiltedOpen) -w * 0.04f else 0f
+                drawRoundRect(
+                    color = gunmetal,
+                    topLeft = Offset(binLeft - w * 0.03f + lidShiftX, binTop + lidShiftY),
+                    size = Size(binWidth + w * 0.06f, h * 0.06f),
+                    cornerRadius = CornerRadius(w * 0.03f, w * 0.03f)
+                )
+                drawRoundRect(
+                    color = cobalt,
+                    topLeft = Offset(cx - w * 0.07f + lidShiftX, binTop + lidShiftY - h * 0.038f),
+                    size = Size(w * 0.14f, h * 0.04f),
+                    cornerRadius = CornerRadius(w * 0.02f, w * 0.02f)
+                )
+
+                // Sparkles when empty / proud / joyful
+                if (effectiveFill < 0.10f || emotion == MascotEmotion.PROUD || emotion == MascotEmotion.JOYFUL) {
+                    drawCircle(color = emerald, radius = w * 0.032f, center = Offset(cx - w * 0.28f, cy - h * 0.26f))
+                    drawCircle(color = cobalt, radius = w * 0.028f, center = Offset(cx + w * 0.29f, cy - h * 0.24f))
+                }
+
+                // Overflow alert dot when >= 90% or worried
+                if (effectiveFill >= 0.90f || emotion == MascotEmotion.WORRIED) {
+                    drawCircle(color = crimson, radius = w * 0.048f, center = Offset(cx + w * 0.27f, cy - h * 0.26f))
+                }
+
+                // Zzz indicator when sleepy
+                if (emotion == MascotEmotion.SLEEPY) {
+                    drawCircle(color = slateMuted, radius = w * 0.028f, center = Offset(cx + w * 0.26f, cy - h * 0.24f))
+                    drawCircle(color = slateMuted, radius = w * 0.038f, center = Offset(cx + w * 0.33f, cy - h * 0.32f))
+                }
+            }
+
+            MascotScene.CLAWY -> {
+                val clawLift = when (emotion) {
+                    MascotEmotion.JOYFUL, MascotEmotion.PROUD, MascotEmotion.SURPRISED -> -h * 0.08f
+                    MascotEmotion.SAD, MascotEmotion.SLEEPY -> h * 0.05f
+                    else -> 0f
+                }
+                drawCircle(
+                    color = lobsterDeep,
+                    radius = w * 0.14f,
+                    center = Offset(cx - w * 0.30f, cy - h * 0.04f + clawLift)
+                )
+                drawCircle(
+                    color = lobsterDeep,
+                    radius = w * 0.14f,
+                    center = Offset(cx + w * 0.30f, cy - h * 0.04f + clawLift)
+                )
+                drawCircle(
+                    color = lobsterRed,
+                    radius = w * 0.25f,
+                    center = Offset(cx, cy + h * 0.04f)
+                )
+                drawLine(
+                    color = lobsterDeep,
+                    start = Offset(cx - w * 0.10f, cy - h * 0.16f),
+                    end = Offset(cx - w * 0.20f, cy - h * 0.34f),
+                    strokeWidth = w * 0.035f,
+                    cap = StrokeCap.Round
+                )
+                drawLine(
+                    color = lobsterDeep,
+                    start = Offset(cx + w * 0.10f, cy - h * 0.16f),
+                    end = Offset(cx + w * 0.20f, cy - h * 0.34f),
+                    strokeWidth = w * 0.035f,
+                    cap = StrokeCap.Round
+                )
+                val isHeartEyes = emotion == MascotEmotion.JOYFUL && intensity >= 2.0f
+                val eyeScaleY = when (emotion) {
+                    MascotEmotion.SLEEPY -> 0.28f
+                    MascotEmotion.SURPRISED -> 1.22f
+                    MascotEmotion.SAD -> 0.72f
+                    else -> 1.0f
+                }
+                listOf(-0.09f, 0.09f).forEach { dx ->
+                    if (isHeartEyes) {
+                        drawCircle(
+                            color = Color(0xFFE11D48),
+                            radius = w * 0.048f,
+                            center = Offset(cx + w * dx, cy - h * 0.01f)
+                        )
+                    } else {
+                        drawOval(
+                            color = eyeWhite,
+                            topLeft = Offset(cx + w * dx - w * 0.055f, cy - h * 0.06f * eyeScaleY),
+                            size = Size(w * 0.11f, w * 0.11f * eyeScaleY)
+                        )
+                        drawCircle(
+                            color = pupilInk,
+                            radius = w * 0.028f * eyeScaleY.coerceAtMost(1f),
+                            center = Offset(cx + w * dx, cy - h * 0.01f)
+                        )
+                    }
+                }
+                if (emotion == MascotEmotion.WORRIED) {
+                    drawCircle(
+                        color = sweatBlue,
+                        radius = w * 0.042f,
+                        center = Offset(cx + w * 0.23f, cy - h * 0.14f)
+                    )
+                }
+                if (emotion == MascotEmotion.SLEEPY) {
+                    drawCircle(color = slateMuted, radius = w * 0.028f, center = Offset(cx + w * 0.26f, cy - h * 0.24f))
+                    drawCircle(color = slateMuted, radius = w * 0.038f, center = Offset(cx + w * 0.33f, cy - h * 0.32f))
+                }
+                drawCircle(
+                    color = accent,
+                    radius = w * 0.052f,
+                    center = Offset(cx + w * 0.26f, cy - h * 0.26f)
                 )
             }
-            // Zzz indicator for SLEEPY
-            if (emotion == MascotEmotion.SLEEPY) {
-                drawCircle(color = slateMuted, radius = w * 0.028f, center = Offset(cx + w * 0.26f, cy - h * 0.24f))
-                drawCircle(color = slateMuted, radius = w * 0.038f, center = Offset(cx + w * 0.33f, cy - h * 0.32f))
+
+            MascotScene.GUARDIAN -> {
+                val shield = Path().apply {
+                    moveTo(cx, cy - h * 0.36f)
+                    lineTo(cx + w * 0.30f, cy - h * 0.22f)
+                    lineTo(cx + w * 0.26f, cy + h * 0.10f)
+                    quadraticBezierTo(cx + w * 0.16f, cy + h * 0.31f, cx, cy + h * 0.39f)
+                    quadraticBezierTo(cx - w * 0.16f, cy + h * 0.31f, cx - w * 0.26f, cy + h * 0.10f)
+                    lineTo(cx - w * 0.30f, cy - h * 0.22f)
+                    close()
+                }
+                drawPath(path = shield, color = visorBg)
+                drawPath(
+                    path = shield,
+                    color = cobalt,
+                    style = Stroke(width = w * 0.045f, cap = StrokeCap.Round)
+                )
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.08f),
+                    topLeft = Offset(cx - w * 0.18f, cy - h * 0.11f),
+                    size = Size(w * 0.36f, h * 0.18f),
+                    cornerRadius = CornerRadius(w * 0.09f, w * 0.09f)
+                )
+                val eyeR = if (emotion == MascotEmotion.SLEEPY) w * 0.022f else w * 0.040f
+                drawCircle(color = accent, radius = eyeR, center = Offset(cx - w * 0.075f, cy - h * 0.02f))
+                drawCircle(color = accent, radius = eyeR, center = Offset(cx + w * 0.075f, cy - h * 0.02f))
+                drawCircle(color = accent.copy(alpha = 0.9f), radius = w * 0.045f, center = Offset(cx, cy + h * 0.16f))
             }
-            // Status badge dot
-            drawCircle(
-                color = accent,
-                radius = w * 0.052f,
-                center = Offset(cx + w * 0.26f, cy - h * 0.26f)
-            )
-        } else {
-            // Guardian geometric shield (orange-free cobalt + gunmetal + emerald/crimson)
-            val shield = Path().apply {
-                moveTo(cx, cy - h * 0.36f)
-                lineTo(cx + w * 0.30f, cy - h * 0.22f)
-                lineTo(cx + w * 0.26f, cy + h * 0.10f)
-                quadraticBezierTo(cx + w * 0.16f, cy + h * 0.31f, cx, cy + h * 0.39f)
-                quadraticBezierTo(cx - w * 0.16f, cy + h * 0.31f, cx - w * 0.26f, cy + h * 0.10f)
-                lineTo(cx - w * 0.30f, cy - h * 0.22f)
-                close()
-            }
-            drawPath(path = shield, color = visorBg)
-            drawPath(
-                path = shield,
-                color = cobalt,
-                style = Stroke(width = w * 0.045f, cap = StrokeCap.Round)
-            )
-            // Inner visor pill
-            drawRoundRect(
-                color = Color.White.copy(alpha = 0.08f),
-                topLeft = Offset(cx - w * 0.18f, cy - h * 0.11f),
-                size = Size(w * 0.36f, h * 0.18f),
-                cornerRadius = CornerRadius(w * 0.09f, w * 0.09f)
-            )
-            // Glowing Guardian eyes
-            val eyeR = if (emotion == MascotEmotion.SLEEPY) w * 0.022f else w * 0.040f
-            drawCircle(color = accent, radius = eyeR, center = Offset(cx - w * 0.075f, cy - h * 0.02f))
-            drawCircle(color = accent, radius = eyeR, center = Offset(cx + w * 0.075f, cy - h * 0.02f))
-            // Core gem
-            drawCircle(color = accent.copy(alpha = 0.9f), radius = w * 0.045f, center = Offset(cx, cy + h * 0.16f))
         }
     }
 }

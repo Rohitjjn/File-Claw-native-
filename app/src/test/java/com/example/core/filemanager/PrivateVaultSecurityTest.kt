@@ -176,6 +176,83 @@ class PrivateVaultSecurityTest {
         assertTrue(auth.isBiometricEnabled())
     }
 
+    @Test
+    fun vaultAuthManager_securityQuestionSetupAndRecoveryWithSixtySecondLockout() {
+        var nowMs = 2_000_000L
+        val context = FakePrefsContext()
+        val auth = VaultAuthManager(context = context, clockMs = { nowMs })
+
+        assertTrue(auth.setupPin("2580"))
+        assertFalse(auth.hasSecurityQuestion())
+        assertNull(auth.getSecurityQuestion())
+
+        // Rejects too-short answers or questions
+        assertFalse(auth.setSecurityQuestion(questionId = 1, customQuestion = null, answer = "ab"))
+        assertFalse(auth.setSecurityQuestion(questionId = -1, customQuestion = "Q?", answer = "Fluffy"))
+        assertFalse(auth.hasSecurityQuestion())
+
+        // Accepts preset question and normalizes trim + lowercase
+        assertTrue(auth.setSecurityQuestion(questionId = 1, customQuestion = null, answer = "  Fluffy  "))
+        assertTrue(auth.hasSecurityQuestion())
+        assertEquals(VaultAuthManager.PRESET_SECURITY_QUESTIONS[1], auth.getSecurityQuestion())
+        assertTrue(auth.verifySecurityAnswer("fluffy"))
+        assertTrue(auth.verifySecurityAnswer("  FLUFFY "))
+        assertFalse(auth.verifySecurityAnswer("spot"))
+
+        // Also supports custom security question
+        assertTrue(
+            auth.setSecurityQuestion(
+                questionId = -1,
+                customQuestion = "  What city were you born in?  ",
+                answer = "Seattle"
+            )
+        )
+        assertEquals("What city were you born in?", auth.getSecurityQuestion())
+
+        // 4 wrong answers count down; 5th triggers 60-second lockout
+        for (attempt in 1..4) {
+            val res = auth.verifySecurityAnswerAttempt("Portland")
+            assertEquals(PinVerifyResult.Mismatch(5 - attempt), res)
+        }
+        val lockedOut = auth.verifySecurityAnswerAttempt("Portland")
+        assertTrue(lockedOut is PinVerifyResult.LockedOut)
+        assertEquals(60, (lockedOut as PinVerifyResult.LockedOut).remainingSeconds)
+
+        // Even the right answer is blocked during cooldown
+        assertFalse(auth.verifySecurityAnswer("Seattle"))
+        assertTrue(auth.resetPinWithSecurityAnswer("Seattle", "9142") is PinVerifyResult.LockedOut)
+
+        // Advance mocked clock past 60s -> recovery succeeds and updates PIN
+        nowMs += 61_000L
+        assertEquals(0, auth.remainingLockoutSeconds())
+        assertEquals(PinVerifyResult.Success, auth.resetPinWithSecurityAnswer("  seattle ", "9142"))
+        assertTrue(auth.isPinSet())
+        assertTrue(auth.verifyPin("2580") is PinVerifyResult.Mismatch)
+        assertEquals(PinVerifyResult.Success, auth.verifyPin("9142"))
+    }
+
+    @Test
+    fun vaultFilesRemainDecryptableAfterPinResetViaSecurityQuestion() {
+        val context = FakePrefsContext()
+        val auth = VaultAuthManager(context = context)
+        val key = testKey()
+        val crypto = PrivateVaultCrypto(keyProvider = { key })
+
+        val vaultDir = tempFolder.newFolder("vault_recover")
+        val restoreDir = tempFolder.newFolder("restore_recover")
+        val source = tempFolder.newFile("recovery_note.txt").apply {
+            writeText("Still decryptable after PIN recovery")
+        }
+
+        val entry = crypto.encryptToVault(source, vaultDir)
+        assertTrue(auth.setupPin("2580"))
+        assertTrue(auth.setSecurityQuestion(0, null, "Oakwood"))
+        assertEquals(PinVerifyResult.Success, auth.resetPinWithSecurityAnswer("oakwood", "7410"))
+
+        val restored = crypto.decryptToDestination(entry.vaultFile, restoreDir)
+        assertEquals("Still decryptable after PIN recovery", restored.readText())
+    }
+
     private class FakePrefsContext : ContextWrapper(null) {
         private val prefsStore = mutableMapOf<String, MutableMap<String, Any?>>()
 

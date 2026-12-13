@@ -128,7 +128,8 @@ fun CleanHubScreen(
         hasScanError = !state.scanError.isNullOrBlank()
     )
     val mascotUpdate = remember(mascotInput, mascotClockTick) {
-        mascotStateMachine.evaluate(mascotInput)
+        runCatching { mascotStateMachine.evaluate(mascotInput) }
+            .getOrElse { com.example.ui.mascot.MascotEmotionUpdate(MascotEmotion.IDLE) }
     }
     LaunchedEffect(mascotUpdate.emotion, mascotUpdate.nextTransitionInMs, mascotClockTick) {
         val nextMs = mascotUpdate.nextTransitionInMs
@@ -149,11 +150,18 @@ fun CleanHubScreen(
             .widthIn(max = 680.dp)
             .navigationBarsPadding()
             .pointerInput(mascotStateMachine) {
+                var lastBumpMs = 0L
                 awaitPointerEventScope {
                     while (true) {
                         awaitPointerEvent(PointerEventPass.Initial)
-                        mascotStateMachine.recordInteraction()
-                        mascotClockTick++
+                        val now = System.currentTimeMillis()
+                        if (now - lastBumpMs >= 100L) {
+                            lastBumpMs = now
+                            mascotStateMachine.recordInteraction()
+                            if (mascotUpdate.emotion == MascotEmotion.SLEEPY) {
+                                mascotClockTick++
+                            }
+                        }
                     }
                 }
             }
@@ -579,6 +587,7 @@ private fun CleanHeroCard(
                         is3dAnimationsEnabled = is3dAnimationsEnabled,
                         emotion = mascotEmotion,
                         emotionIntensity = mascotIntensity,
+                        fillLevel = usedFraction,
                         onMascotTap = onMascotTap
                     )
                     Text(
@@ -629,6 +638,7 @@ private fun CleanHeroCard(
                     CleanRadarScanIllustration(
                         animationsEnabled = animationsEnabled,
                         is3dAnimationsEnabled = is3dAnimationsEnabled,
+                        fillLevel = usedFraction,
                         onMascotTap = onMascotTap
                     )
                     Text(
@@ -676,6 +686,7 @@ private fun CleanHeroCard(
                         is3dAnimationsEnabled = is3dAnimationsEnabled,
                         emotion = mascotEmotion,
                         emotionIntensity = mascotIntensity,
+                        fillLevel = usedFraction,
                         onMascotTap = onMascotTap
                     )
                     Text(
@@ -756,6 +767,7 @@ private fun CleanHeroCard(
                         is3dAnimationsEnabled = is3dAnimationsEnabled,
                         emotion = mascotEmotion,
                         emotionIntensity = mascotIntensity,
+                        fillLevel = usedFraction,
                         onMascotTap = onMascotTap
                     )
                     Text(

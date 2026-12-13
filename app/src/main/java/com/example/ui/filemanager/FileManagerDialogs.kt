@@ -391,6 +391,23 @@ fun FileManagerBatchActionBar(
                             onDismissRequest = { moreExpanded = false }
                         ) {
                             val menuTint = MaterialTheme.colorScheme.onSurface
+                            if (menuPolicy.showOpenWith) {
+                                DropdownMenuItem(
+                                    text = { Text("Open with", color = menuTint, fontWeight = FontWeight.Medium) },
+                                    leadingIcon = {
+                                        Icon(
+                                            Icons.AutoMirrored.Outlined.OpenInNew,
+                                            contentDescription = null,
+                                            tint = menuTint,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    },
+                                    onClick = {
+                                        moreExpanded = false
+                                        onOpenWith()
+                                    }
+                                )
+                            }
                             if (menuPolicy.showCopy) {
                                 val canCopy = !hasRestrictedAndroid
                                 DropdownMenuItem(
@@ -497,23 +514,6 @@ fun FileManagerBatchActionBar(
                                     onClick = {
                                         moreExpanded = false
                                         onCompress()
-                                    }
-                                )
-                            }
-                            if (menuPolicy.showOpenWith) {
-                                DropdownMenuItem(
-                                    text = { Text("Open with", color = menuTint, fontWeight = FontWeight.Medium) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.AutoMirrored.Outlined.OpenInNew,
-                                            contentDescription = null,
-                                            tint = menuTint,
-                                            modifier = Modifier.size(20.dp)
-                                        )
-                                    },
-                                    onClick = {
-                                        moreExpanded = false
-                                        onOpenWith()
                                     }
                                 )
                             }
@@ -1176,11 +1176,12 @@ fun DeleteConfirmDialog(
             )
         },
         text = {
+            val itemLabel = if (itemCount == 1) "item" else "items"
             Text(
                 if (alreadyInTrashOrSafe) {
                     "This action cannot be undone. Selected items will be removed permanently."
                 } else {
-                    "Move to Recently deleted so you can restore later, or delete permanently."
+                    "Move $itemCount $itemLabel to Recently deleted? You can restore them later."
                 },
                 fontSize = 14.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
@@ -1195,13 +1196,8 @@ fun DeleteConfirmDialog(
                     Text("Delete forever")
                 }
             } else {
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    TextButton(onClick = onDeletePermanently) {
-                        Text("Forever", color = Color(0xFFC62828))
-                    }
-                    Button(onClick = onMoveToTrash) {
-                        Text("Move to Trash")
-                    }
+                Button(onClick = onMoveToTrash) {
+                    Text("Move to Trash")
                 }
             }
         },

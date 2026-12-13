@@ -86,7 +86,7 @@ class MascotLogicTest {
             )
         )
         assertEquals(
-            MascotEmotion.ERROR_SHAKE,
+            MascotEmotion.SLEEPY,
             MascotEmotionMapper.fromSafePinState(
                 enteredDigits = 0,
                 hasError = false,
@@ -114,6 +114,43 @@ class MascotLogicTest {
                 isVaultEmpty = true
             )
         )
+        assertEquals("smiley", MascotScene.SMILEY.wireName)
+        assertEquals("bin", MascotScene.BIN.wireName)
+    }
+
+    @Test
+    fun stateMachine_sanitizesInvalidInputsWithoutThrowing() {
+        val sm = CleanMascotStateMachine(clockMs = { 1_000L })
+
+        val nanUpdate = sm.evaluate(
+            CleanMascotInput(
+                heroState = CleanHeroState.RESULTS,
+                usedStorageFraction = Float.NaN,
+                totalCleanableBytes = -500L,
+                lastFreedBytes = -10L
+            )
+        )
+        assertEquals(MascotEmotion.DETERMINED, nanUpdate.emotion)
+
+        val infUpdate = sm.evaluate(
+            CleanMascotInput(
+                heroState = CleanHeroState.IDLE,
+                usedStorageFraction = Float.POSITIVE_INFINITY,
+                totalCleanableBytes = 0L,
+                lastFreedBytes = Long.MAX_VALUE
+            )
+        )
+        assertEquals(MascotEmotion.JOYFUL, infUpdate.emotion)
+        assertEquals(2.0f, infUpdate.intensity, 0.01f)
+
+        val deniedUpdate = sm.evaluate(
+            CleanMascotInput(
+                heroState = CleanHeroState.IDLE,
+                usedStorageFraction = Float.NEGATIVE_INFINITY,
+                hasStoragePermission = false
+            )
+        )
+        assertEquals(MascotEmotion.SAD, deniedUpdate.emotion)
     }
 
     @Test
