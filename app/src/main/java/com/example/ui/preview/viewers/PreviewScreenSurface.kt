@@ -192,6 +192,8 @@ internal fun PreviewScreenSurface(
                     saveSpreadsheet = { file, rows -> viewModel.saveSpreadsheetFile(file, rows) },
                     toggleZipExpanded = { path -> viewModel.toggleZipPathExpanded(path) },
                     openZipEntry = { file, node, password -> viewModel.openZipEntry(file, node, password) },
+                    extractZipEntry = { file, node, password -> viewModel.extractSingleZipEntry(file, node, password) },
+                    extractAllArchive = { file, password -> viewModel.extractAllArchive(file, password) },
                     onPdfScrollHandled = { screenState.scrollToPage = null },
                     onPdfScrubJump = { page -> screenState.scrollToPage = page - 1; screenState.pageJumpToken++ },
                     onPdfSearchSnapshot = { snapshot, searching ->

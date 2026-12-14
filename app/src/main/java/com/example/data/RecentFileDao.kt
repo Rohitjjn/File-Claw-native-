@@ -38,4 +38,7 @@ interface RecentFileDao {
 
     @Query("SELECT * FROM recent_files ORDER BY lastOpened ASC LIMIT :limit")
     suspend fun getOldestFiles(limit: Int): List<RecentFileEntity>
+
+    @Query("DELETE FROM recent_files WHERE lastOpened < :cutoffMs")
+    suspend fun deleteOlderThan(cutoffMs: Long): Int
 }

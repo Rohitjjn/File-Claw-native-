@@ -769,19 +769,23 @@ private fun VerticalQuickOptionRow(
             .testTag(item.testTag),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box(
-            modifier = Modifier
-                .size(36.dp)
-                .clip(RoundedCornerShape(10.dp))
-                .background(if (isDark) item.darkBg else item.lightBg),
-            contentAlignment = Alignment.Center
-        ) {
-            Icon(
-                imageVector = item.icon,
-                contentDescription = item.label,
-                tint = if (isDark) item.darkFg else item.lightFg,
-                modifier = Modifier.size(19.dp)
-            )
+        if (item.testTag == "fm_pill_whatsapp") {
+            WhatsAppLogoGlyph(modifier = Modifier.size(36.dp))
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(36.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (isDark) item.darkBg else item.lightBg),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = item.icon,
+                    contentDescription = item.label,
+                    tint = if (isDark) item.darkFg else item.lightFg,
+                    modifier = Modifier.size(19.dp)
+                )
+            }
         }
 
         Spacer(modifier = Modifier.width(12.dp))
@@ -852,19 +856,23 @@ private fun RoundedQuickOptionPill(
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(if (isDark) item.darkBg else item.lightBg),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = item.icon,
-                    contentDescription = null,
-                    tint = if (isDark) item.darkFg else item.lightFg,
-                    modifier = Modifier.size(13.dp)
-                )
+            if (item.testTag == "fm_pill_whatsapp") {
+                WhatsAppLogoGlyph(modifier = Modifier.size(22.dp))
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(22.dp)
+                        .clip(CircleShape)
+                        .background(if (isDark) item.darkBg else item.lightBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = item.icon,
+                        contentDescription = null,
+                        tint = if (isDark) item.darkFg else item.lightFg,
+                        modifier = Modifier.size(13.dp)
+                    )
+                }
             }
             Spacer(modifier = Modifier.width(6.dp))
             Text(
@@ -892,6 +900,66 @@ private fun RoundedQuickOptionPill(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun WhatsAppLogoGlyph(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.clip(CircleShape)) {
+        val w = size.width
+        val h = size.height
+        val s = minOf(w, h)
+        val cx = w / 2f
+        val cy = h / 2f
+
+        drawCircle(color = Color(0xFF25D366))
+
+        val strokeWidth = (s * 0.085f).coerceAtLeast(1.5f)
+        val radius = s * 0.28f
+        val bubbleCx = cx + s * 0.01f
+        val bubbleCy = cy - s * 0.01f
+
+        drawArc(
+            color = Color.White,
+            startAngle = 152f,
+            sweepAngle = 318f,
+            useCenter = false,
+            topLeft = Offset(bubbleCx - radius, bubbleCy - radius),
+            size = Size(radius * 2f, radius * 2f),
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+
+        val tailPath = Path().apply {
+            moveTo(bubbleCx - radius * 0.34f, bubbleCy + radius * 0.94f)
+            lineTo(cx - s * 0.31f, cy + s * 0.31f)
+            lineTo(bubbleCx - radius * 0.88f, bubbleCy + radius * 0.47f)
+        }
+        drawPath(
+            path = tailPath,
+            color = Color.White,
+            style = Stroke(width = strokeWidth, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+
+        val phonePath = Path().apply {
+            moveTo(cx - s * 0.11f, cy - s * 0.13f)
+            cubicTo(
+                cx - s * 0.17f, cy - s * 0.02f,
+                cx - s * 0.02f, cy + s * 0.16f,
+                cx + s * 0.12f, cy + s * 0.13f
+            )
+            lineTo(cx + s * 0.15f, cy + s * 0.08f)
+            lineTo(cx + s * 0.09f, cy + s * 0.04f)
+            lineTo(cx + s * 0.06f, cy + s * 0.07f)
+            cubicTo(
+                cx - s * 0.02f, cy + s * 0.05f,
+                cx - s * 0.05f, cy + s * 0.01f,
+                cx - s * 0.07f, cy - s * 0.07f
+            )
+            lineTo(cx - s * 0.04f, cy - s * 0.10f)
+            lineTo(cx - s * 0.08f, cy - s * 0.15f)
+            close()
+        }
+        drawPath(path = phonePath, color = Color.White)
     }
 }
 

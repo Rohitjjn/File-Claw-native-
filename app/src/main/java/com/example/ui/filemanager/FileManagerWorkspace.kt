@@ -803,17 +803,7 @@ fun FileManagerWorkspace(
     }
 
     val promptInstallApk: (File) -> Unit = { file ->
-        runCatching {
-            val uri = androidx.core.content.FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, "application/vnd.android.package-archive")
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            }
-            context.startActivity(intent)
-        }.onFailure {
-            Toast.makeText(context, "Unable to install APK: ${it.message}", Toast.LENGTH_SHORT).show()
-        }
+        com.example.utils.ApkInstallHelper.promptInstallApk(context, file)
     }
 
     val handleOpenFile: (File) -> Unit = { file ->

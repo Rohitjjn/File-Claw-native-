@@ -8,8 +8,16 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
+import java.time.Instant
+import java.time.ZoneId
+import java.time.temporal.ChronoUnit
 import java.util.Date
 import java.util.Locale
+
+data class RecentDayGroup(
+    val label: String,
+    val entries: List<MediaEntry>
+)
 
 /**
  * Pure-Kotlin logic and Paging 3 source powering the drawer's Recent Files view.
@@ -17,6 +25,8 @@ import java.util.Locale
 object RecentDeviceFilesHelper {
 
     const val DEFAULT_RECENT_PAGE_SIZE = 60
+    const val RECENT_RETENTION_DAYS = 7
+    const val MILLIS_PER_DAY = 86_400_000L
 
     fun resolveDrawerSectionHeader(showRecentFilesMode: Boolean): String =
         if (showRecentFilesMode) "RECENT FILES" else "OPENED HISTORY"
@@ -30,6 +40,10 @@ object RecentDeviceFilesHelper {
         val addMs = if (dateAddedSec > 0L) dateAddedSec * 1000L else 0L
         val fileMs = fileLastModifiedMs.coerceAtLeast(0L)
         return maxOf(modMs, addMs, fileMs)
+    }
+
+    fun groupingTimestampMs(entry: MediaEntry): Long {
+        return if (entry.dateAdded > 0L) entry.dateAdded else entry.dateModified
     }
 
     fun normalizePathKey(path: String): String =
@@ -75,6 +89,7 @@ object RecentDeviceFilesHelper {
                 val chosenUri = existing.contentUri ?: entry.contentUri
                 val chosenId = if (existing.id > 0L) existing.id else entry.id
                 val chosenDate = maxOf(existing.dateModified, entry.dateModified)
+                val chosenDateAdded = maxOf(existing.dateAdded, entry.dateAdded)
                 val chosenSize = maxOf(existing.size, entry.size)
                 val chosenName = existing.name.ifBlank { entry.name }
                 merged[key] = existing.copy(
@@ -82,7 +97,8 @@ object RecentDeviceFilesHelper {
                     name = chosenName,
                     contentUri = chosenUri,
                     size = chosenSize,
-                    dateModified = chosenDate
+                    dateModified = chosenDate,
+                    dateAdded = chosenDateAdded
                 )
             }
         }
@@ -95,9 +111,59 @@ object RecentDeviceFilesHelper {
         }
 
         return merged.values.sortedWith(
-            compareByDescending<MediaEntry> { it.dateModified }
+            compareByDescending<MediaEntry> { groupingTimestampMs(it) }
+                .thenByDescending { it.dateModified }
                 .thenBy { it.name.lowercase(Locale.US) }
         )
+    }
+
+    fun filterWithinRetentionDays(
+        entries: List<MediaEntry>,
+        retentionDays: Int = RECENT_RETENTION_DAYS,
+        nowMs: Long = System.currentTimeMillis()
+    ): List<MediaEntry> {
+        val cutoffMs = nowMs - retentionDays.coerceAtLeast(1).toLong() * MILLIS_PER_DAY
+        return entries.filter { entry ->
+            val ts = groupingTimestampMs(entry)
+            ts > 0L && ts >= cutoffMs
+        }
+    }
+
+    fun dayGroupLabel(
+        timestampMs: Long,
+        nowMs: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): String {
+        if (timestampMs <= 0L) return "Today"
+        val today = Instant.ofEpochMilli(nowMs).atZone(zoneId).toLocalDate()
+        val entryDay = Instant.ofEpochMilli(timestampMs).atZone(zoneId).toLocalDate()
+        val daysAgo = ChronoUnit.DAYS.between(entryDay, today).toInt()
+        return when {
+            daysAgo <= 0 -> "Today"
+            daysAgo == 1 -> "Yesterday"
+            else -> "$daysAgo days ago"
+        }
+    }
+
+    fun groupRecentFilesByDay(
+        entries: List<MediaEntry>,
+        nowMs: Long = System.currentTimeMillis(),
+        zoneId: ZoneId = ZoneId.systemDefault()
+    ): List<RecentDayGroup> {
+        if (entries.isEmpty()) return emptyList()
+        val sorted = entries.sortedWith(
+            compareByDescending<MediaEntry> { groupingTimestampMs(it) }
+                .thenByDescending { it.dateModified }
+                .thenBy { it.name.lowercase(Locale.US) }
+        )
+        val grouped = LinkedHashMap<String, MutableList<MediaEntry>>()
+        for (entry in sorted) {
+            val label = dayGroupLabel(groupingTimestampMs(entry), nowMs, zoneId)
+            grouped.getOrPut(label) { mutableListOf() }.add(entry)
+        }
+        return grouped.entries.map { (label, list) ->
+            RecentDayGroup(label = label, entries = list)
+        }
     }
 
     fun formatAddedAgo(timestampMs: Long, nowMs: Long = System.currentTimeMillis()): String {

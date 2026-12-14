@@ -52,7 +52,7 @@ private val DarkColorScheme = darkColorScheme(
 
 @Composable
 fun FilesClawTheme(
-    themeSetting: String = "Light", // "Light", "Dark", "System"
+    themeSetting: String = "System", // "Light", "Dark", "System"
     content: @Composable () -> Unit
 ) {
     val darkTheme = when (themeSetting) {

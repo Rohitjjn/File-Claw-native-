@@ -139,6 +139,13 @@ fun FilePreviewScreen(
 
     val context = LocalContext.current
     val printScope = rememberCoroutineScope()
+    val pendingApkInstallFile by viewModel.pendingApkInstallFile.collectAsState()
+
+    LaunchedEffect(pendingApkInstallFile) {
+        val apkFile = pendingApkInstallFile ?: return@LaunchedEffect
+        viewModel.consumePendingApkInstall()
+        com.example.utils.ApkInstallHelper.promptInstallApk(context, apkFile)
+    }
 
     LaunchedEffect(activeFile?.path) {
         docxViewerState.installPrintAction {

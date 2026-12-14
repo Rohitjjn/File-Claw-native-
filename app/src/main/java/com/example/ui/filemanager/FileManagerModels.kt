@@ -303,7 +303,8 @@ data class MediaEntry(
     val artist: String = "",
     val packageName: String = "",
     val versionName: String = "",
-    val isPackageInstalled: Boolean? = null
+    val isPackageInstalled: Boolean? = null,
+    val dateAdded: Long = 0L
 ) {
     val extension: String get() = name.substringAfterLast('.', "").lowercase()
     fun toFile(): File = File(path)

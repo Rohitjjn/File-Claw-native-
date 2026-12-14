@@ -46,7 +46,6 @@ import com.example.ui.component.dismissTextToolbarOnOutsideTap
 import com.example.ui.component.formatFileSize
 import com.example.ui.component.premiumLoadingPulse
 import com.example.ui.filemanager.toRecentFileEntity
-import com.example.ui.theme.ClaudeOrangeAccent
 import com.example.viewmodel.MainViewModel
 import java.io.File
 
@@ -68,10 +67,10 @@ fun SearchScreen(
     val deviceResults by viewModel.deviceSearchResults.collectAsState()
     val deviceSearchTruncated by viewModel.deviceSearchTruncated.collectAsState()
     val isSearchingDevice by viewModel.isSearchingDevice.collectAsState()
-    val isIndexing by viewModel.isIndexing.collectAsState()
     val searchTermsHistory by viewModel.searchTermsHistory.collectAsState()
 
     var showAllHistory by remember { mutableStateOf(false) }
+    var showClearHistoryConfirm by remember { mutableStateOf(false) }
     var propertiesEntity by remember { mutableStateOf<RecentFileEntity?>(null) }
     val focusRequester = remember { FocusRequester() }
     val keyboardController = LocalSoftwareKeyboardController.current
@@ -84,7 +83,7 @@ fun SearchScreen(
     LaunchedEffect(Unit) {
         focusRequester.requestFocus()
         keyboardController?.show()
-        viewModel.triggerStorageIndexRefresh()
+        viewModel.ensureStorageIndexBuiltOnce()
     }
 
     DisposableEffect(Unit) {
@@ -258,9 +257,11 @@ fun SearchScreen(
                                     modifier = Modifier.weight(1f)
                                 )
                                 TextButton(
-                                    onClick = { viewModel.clearSearchTermsHistory() },
+                                    onClick = { showClearHistoryConfirm = true },
                                     contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                                    modifier = Modifier.height(28.dp)
+                                    modifier = Modifier
+                                        .height(28.dp)
+                                        .testTag("search_clear_all_button")
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.DeleteSweep,
@@ -330,7 +331,7 @@ fun SearchScreen(
                     contentPadding = PaddingValues(16.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    // 1. RECENT HISTORY MATCHES (signature terracotta scheme)
+                    // 1. RECENT HISTORY MATCHES
                     item(contentType = "HistoryHeader") {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -474,7 +475,7 @@ fun SearchScreen(
                         }
                     }
 
-                    // 2. DEVICE DIRECT FILES MATCHES (warm amber accent)
+                    // 2. DEVICE DIRECT FILES MATCHES
                     item(contentType = "DeviceHeader") {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -487,15 +488,15 @@ fun SearchScreen(
                                 text = "DEVICE STORAGE SEARCH",
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = ClaudeOrangeAccent,
+                                color = MaterialTheme.colorScheme.primary,
                                 modifier = Modifier.weight(1f, fill = false)
                             )
                             Spacer(modifier = Modifier.width(8.dp))
-                            if (isSearchingDevice || isIndexing) {
+                            if (isSearchingDevice) {
                                 Text(
-                                    text = if (isIndexing) "Building index... " else "Searching... ",
+                                    text = "Searching... ",
                                     fontSize = 11.sp,
-                                    color = ClaudeOrangeAccent,
+                                    color = MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.premiumLoadingPulse(true)
                                 )
                             } else if (deviceResults.isNotEmpty()) {
@@ -503,7 +504,7 @@ fun SearchScreen(
                                     text = if (deviceSearchTruncated) "first ${deviceResults.size} of 150+" else "${deviceResults.size} found",
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = ClaudeOrangeAccent.copy(alpha = 0.75f)
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.78f)
                                 )
                             }
                         }
@@ -518,7 +519,7 @@ fun SearchScreen(
                                 contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = if (isIndexing) "Building index... Please wait." else if (isSearchingDevice) "Scanning local directories..." else "No local device files found matching \"$searchQuery\"",
+                                    text = if (isSearchingDevice) "Searching local storage..." else "No local device files found matching \"$searchQuery\"",
                                     fontSize = 13.sp,
                                     color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
                                 )
@@ -615,6 +616,32 @@ fun SearchScreen(
     }
     }
 
+    if (showClearHistoryConfirm) {
+        AlertDialog(
+            onDismissRequest = { showClearHistoryConfirm = false },
+            title = { Text("Clear recent searches?") },
+            text = {
+                Text("This removes all saved search terms from your recent searches list.")
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showClearHistoryConfirm = false
+                        viewModel.clearSearchTermsHistory()
+                    },
+                    modifier = Modifier.testTag("confirm_clear_search_history")
+                ) {
+                    Text("Clear all", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClearHistoryConfirm = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
     propertiesEntity?.let { entity ->
         FilePropertiesBottomSheet(
             fileEntity = entity,
@@ -624,7 +651,7 @@ fun SearchScreen(
 }
 
 /**
- * File name with the matched substring painted in the signature terracotta tone
+ * File name with the matched substring painted in the primary Cobalt accent
  * and bold, so users can instantly see why a result matched.
  */
 @Composable

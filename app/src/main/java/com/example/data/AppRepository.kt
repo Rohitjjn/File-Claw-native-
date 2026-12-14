@@ -5,7 +5,8 @@ import kotlinx.coroutines.flow.map
 
 class AppRepository(
     private val recentFileDao: RecentFileDao,
-    private val settingDao: SettingDao
+    private val settingDao: SettingDao,
+    private val nowProvider: () -> Long = { System.currentTimeMillis() }
 ) {
     val allRecentFiles: Flow<List<RecentFileEntity>> = recentFileDao.getAllRecentFiles()
 
@@ -15,7 +16,16 @@ class AppRepository(
         return settingDao.getSettingsDirect() ?: SettingEntity()
     }
 
+    suspend fun purgeExpiredHistory(
+        retentionDays: Long = RECENT_RETENTION_DAYS,
+        nowMs: Long = nowProvider()
+    ): Int {
+        val cutoffMs = nowMs - retentionDays.coerceAtLeast(1L) * MILLIS_PER_DAY
+        return recentFileDao.deleteOlderThan(cutoffMs)
+    }
+
     suspend fun insertRecentFile(file: RecentFileEntity): Long {
+        purgeExpiredHistory()
         // Enforce existing file matching to prevent duplicates and preserve stable IDs
         val existing = recentFileDao.getRecentFileByPath(file.path)
         val entityToInsert = if (existing != null) {
@@ -52,5 +62,10 @@ class AppRepository(
 
     suspend fun updateSettings(settings: SettingEntity) {
         settingDao.insertSettings(settings)
+    }
+
+    companion object {
+        const val RECENT_RETENTION_DAYS = 7L
+        const val MILLIS_PER_DAY = 86_400_000L
     }
 }

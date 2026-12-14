@@ -64,3 +64,55 @@
   - Verify live `ContentObserver` auto-refresh in `HomeSidebarDrawer` `RECENT FILES` mode when external apps download/create files on device storage.
   - Verify `6`-category grid thumbnails, APK icons, and archive entry counts visually in light & dark themes on a real device/emulator.
 - **Git metadata:** The workspace checkout contains no `.git` directory (`git status` unavailable locally), so exact commit/branch metadata should be verified from your upstream Git environment before tagging/pushing.
+
+---
+
+# Round 11 — Task Notes (Recent Screen Rework, Category Defaults, Preview & Search Upgrades)
+
+## Package A — Recent Drawer Screen (`HomeScreen.kt`, `RecentFileDao.kt`, `AppRepository.kt`, `RecentDeviceFilesHelper.kt`, `FileManagerRepository.kt`)
+- **Files changed:**
+  - `app/src/main/java/com/example/ui/screens/HomeScreen.kt`: Removed Grid/List toggle and grid branches from Recent drawer tab (list-only); removed total-count chip (`"N files"`) from Recent header; replaced right-side mode toggle with a `44.dp × 24.dp` animated `Role.Switch` (`drawer_recent_mode_toggle`) switching Opened History ↔ Recent Files; grouped Recent Files by day (`Today`, `Yesterday`, `N days ago`) skipping empty days; switched Opened History selection cards to uniform `1.dp` border + Cobalt tint (`primary.copy(alpha = 0.14f)`), whole-card tap toggle, leading check icon, and hidden trailing menu while selecting; hid Settings footer divider + row during drawer selection mode; replaced Hinglish empty-state string with English copy.
+  - `app/src/main/java/com/example/data/RecentFileDao.kt` & `app/src/main/java/com/example/data/AppRepository.kt`: Added `deleteOlderThan(cutoffMs)` and `purgeExpiredHistory()` (7-day retention) invoked on `MainViewModel` startup and before `insertRecentFile()` without modifying Room schema `version = 5`.
+  - `app/src/main/java/com/example/ui/filemanager/FileManagerModels.kt`, `app/src/main/java/com/example/data/filemanager/RecentDeviceFilesHelper.kt`, `app/src/main/java/com/example/core/filemanager/FileManagerRepository.kt`: Added `MediaEntry.dateAdded`, 7-day retention filtering (`RECENT_RETENTION_DAYS = 7`), DST-safe `dayGroupLabel()`, and `groupRecentFilesByDay()`.
+
+## Package B & E — Category Defaults, Video Thumbnail Smoothness & Photo Albums 2-Column Grid
+- **Files changed:**
+  - `app/src/main/java/com/example/core/filemanager/FileManagerRepository.kt`: Verified `resolveCategorySortOption(null)` defaults all 6 categories to `FileSortOption.DATE_DESC` (newest first) while folder browsing keeps `NAME_ASC`; updated `loadVideoThumbnail()` with `.size(256, 256)` and explicit `memoryCacheKey` + `diskCacheKey`.
+  - `app/src/main/java/com/example/ui/component/MediaThumbnailOrIcon.kt`: Bounded thumbnail decoding (`size(256, 256)`), explicit Coil `memoryCacheKey`/`diskCacheKey`, `ColorDrawable` neutral placeholder, `.crossfade(120)`, and `Color(0xFF1E293B)` video slot.
+  - `app/src/main/java/com/example/ui/filemanager/FileManagerBrowserViews.kt`: Updated `VideosBrowserView` thumbnails to `256×256` keyed Coil requests and redesigned `PhotoAlbumsView` 2-column grid with `1.05f` cover ratio, `16.dp` rounded corners, `10.dp` gutters, explicit album cover cache keys, and crisp folder typography.
+
+## Package C — Default System Theme
+- **Files changed:**
+  - `app/src/main/java/com/example/data/SettingEntity.kt` & `app/src/main/java/com/example/ui/theme/Theme.kt`: Changed default theme from `"Light"` to `"System"` for fresh installs while preserving existing persisted user preferences.
+
+## Package D — Zip Preview Visual Revamp & Safe Entry Actions
+- **Files changed:**
+  - `app/src/main/java/com/example/core/archive/ArchiveActionHelper.kt`: Added pure helpers for `.apk` entry detection, safe extraction parent resolution (`PathGuard.isInside` check for app-internal directories), traversal-safe unique destination naming, and cache staging paths (`zip_extracts`).
+  - `app/src/main/java/com/example/utils/ApkInstallHelper.kt`: Shared `FileProvider` + `ACTION_VIEW` (`application/vnd.android.package-archive`) installer helper.
+  - `app/src/main/java/com/example/viewmodel/MainViewModel.kt`, `app/src/main/java/com/example/ui/preview/viewers/ArchiveAndImagePreviews.kt`, `PreviewContent.kt`, `PreviewScreenSurface.kt`, `FileManagerWorkspace.kt`: Redesigned `ZipPreview` with clean Material 3 neutral surfaces and Cobalt accents, added `"Extract all"`, inline expandable folders, flat searchable entry list, per-entry `"Extract"` (`Icons.Outlined.Download`), `archivePassword` forwarding, and safe APK-in-ZIP staging + Android install prompt without switching preview state to Hex/Binary.
+
+## Package F — File Properties Sheet Overhaul
+- **Files changed:**
+  - `app/src/main/java/com/example/ui/component/FilePropertiesMetadataHelper.kt` & `app/src/main/java/com/example/ui/component/FilePropertiesBottomSheet.kt`: Built scrollable grouped sections (`General`, `Media`/`Package`, `Location`, `Integrity`) with exact byte sizes, size on disk (`StatFs`), created/modified timestamps, image/audio/video/APK metadata (`MediaMetadataRetriever`, `MediaExtractor`, `PackageManager`), long-press-to-copy rows, and async on-demand `"Compute MD5 & SHA-256"` hashing.
+
+## Package G — Search One-Time Index & Clear-History Confirmation
+- **Files changed:**
+  - `app/src/main/java/com/example/core/search/StorageSearchIndex.kt`, `app/src/main/java/com/example/viewmodel/MainViewModel.kt`, `app/src/main/java/com/example/ui/screens/SearchScreen.kt`: Replaced per-keystroke disk scanning with one-time `StorageSearchIndex` (`seedFromCache` + single `ensureStorageIndexBuiltOnce()` + incremental updates on add/move/delete + multi-token ranking + `200ms` debounce), removed `"Building index..."` flicker while typing, removed `ClaudeOrangeAccent` usage in `SearchScreen.kt`, and added an `AlertDialog` confirmation before `"Clear all"` recent searches.
+
+## Package H — WhatsApp Quick Destination Brand Icon
+- **Files changed:**
+  - `app/src/main/java/com/example/ui/filemanager/FileManagerDashboard.kt`: Added vector-drawn `WhatsAppLogoGlyph` (`#25D366` green circle + white speech bubble + phone handset) used strictly for `fm_pill_whatsapp`. Zero other edits in `FileManagerDashboard.kt`.
+
+## Verification Summary (Round 11)
+- `./gradlew testDebugUnitTest assembleDebug --console=plain`: **PASSED** (`410` tests run, `0` failures, `0` errors, `0` skipped — including `7` tests in `RecentFilesDrawerLogicTest` and `5` tests in `Round11FeaturesTest`).
+- `sha256sum app/src/main/assets/mascot3d/three.module.min.js`: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (unchanged).
+- Repo hygiene: `.gradle/` in `.gitignore`, no `public/` folder at repo root, no orange hex values added in Round 11 files (`#25D366` used solely in `WhatsAppLogoGlyph`).
+
+## What Is Still Left
+- **On-device / streaming emulator verification** (no emulator or ADB available in this container):
+  - Confirm `"System"` theme follows OS Light/Dark mode on a clean install.
+  - Confirm Recent Files day headers (`Today`, `Yesterday`, `N days ago`) and 7-day purge against real `MediaStore` rows + Room history.
+  - Confirm smooth video thumbnail scrolling (`VideosBrowserView` / drawer) and 2-column `PhotoAlbumsView` visual spacing.
+  - Confirm tapping an `.apk` inside `ZipPreview` stages and launches the Android package installer confirmation dialog, and `"Extract"` / `"Extract all"` write to the expected folder.
+  - Confirm File Properties sheet long-press-to-copy toast/clipboard behavior and async MD5/SHA-256 digest calculation on device files.
+  - Confirm Search drawer/screen responsiveness during fast typing without index rebuild flicker, and visual appearance of the `#25D366` WhatsApp quick pill.

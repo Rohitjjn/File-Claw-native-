@@ -20,6 +20,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.Dp
@@ -120,7 +121,7 @@ fun MediaThumbnailOrIcon(
     }
 
     val containerBg = when (kind) {
-        MediaThumbKind.VIDEO -> Color(0xFF1F1D1B)
+        MediaThumbKind.VIDEO -> Color(0xFF1E293B)
         MediaThumbKind.APK -> Color.Transparent
         else -> MaterialTheme.colorScheme.surfaceVariant
     }
@@ -132,16 +133,21 @@ fun MediaThumbnailOrIcon(
             .background(containerBg),
         contentAlignment = Alignment.Center
     ) {
-        val request = remember(context, modelData, kind, key) {
+        val coilCacheKey = remember(key) { "thumb:$key" }
+        val placeholderColorArgb = containerBg.toArgb()
+        val request = remember(context, modelData, kind, coilCacheKey, placeholderColorArgb) {
             ImageRequest.Builder(context)
                 .data(modelData)
-                .size(240)
+                .size(256, 256)
+                .memoryCacheKey(coilCacheKey)
+                .diskCacheKey(coilCacheKey)
+                .placeholder(android.graphics.drawable.ColorDrawable(placeholderColorArgb))
                 .apply {
                     if (kind == MediaThumbKind.VIDEO) {
                         videoFrameMillis(1_000L)
                     }
                 }
-                .crossfade(true)
+                .crossfade(120)
                 .build()
         }
 

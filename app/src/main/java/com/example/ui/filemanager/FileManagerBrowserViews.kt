@@ -728,38 +728,40 @@ fun PhotoAlbumsView(
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(columns),
-                    contentPadding = PaddingValues(if (isMaximized) 14.dp else 6.dp),
+                    contentPadding = PaddingValues(if (isMaximized) 14.dp else 10.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                     horizontalArrangement = Arrangement.spacedBy(10.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     item(key = "all_photos_shortcut") {
                         val firstCover = sortedAlbums.first()
+                        val allCoverKey = remember(firstCover.coverUri, firstCover.coverPath, firstCover.latestModified) {
+                            "album_all:${firstCover.coverUri ?: firstCover.coverPath}:${firstCover.latestModified}"
+                        }
                         Surface(
                             onClick = onOpenAllPhotos,
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f))
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)),
+                            modifier = Modifier.testTag("fm_album_all_photos")
                         ) {
                             Column {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .aspectRatio(1.1f)
+                                        .aspectRatio(1.05f)
                                         .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)),
+                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    val allCoverRequest = remember(
-                                        context,
-                                        firstCover.coverUri,
-                                        firstCover.coverPath,
-                                        firstCover.latestModified
-                                    ) {
+                                    val allCoverRequest = remember(context, allCoverKey) {
                                         ImageRequest.Builder(context)
                                             .data(firstCover.coverUri ?: File(firstCover.coverPath))
-                                            .size(240)
-                                            .crossfade(true)
+                                            .size(256, 256)
+                                            .memoryCacheKey(allCoverKey)
+                                            .diskCacheKey(allCoverKey)
+                                            .placeholder(android.graphics.drawable.ColorDrawable(0xFF1E293B.toInt()))
+                                            .crossfade(120)
                                             .build()
                                     }
                                     AsyncImage(
@@ -771,7 +773,7 @@ fun PhotoAlbumsView(
                                     Box(
                                         modifier = Modifier
                                             .fillMaxSize()
-                                            .background(Color.Black.copy(alpha = 0.25f)),
+                                            .background(Color.Black.copy(alpha = 0.28f)),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
@@ -782,19 +784,24 @@ fun PhotoAlbumsView(
                                         )
                                     }
                                 }
-                                Column(modifier = Modifier.padding(10.dp)) {
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
                                     Text(
                                         text = "All Photos",
-                                        fontSize = 13.sp,
+                                        fontSize = 13.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.primary,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "$totalPhotos items",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f)
+                                        text = "$totalPhotos ${if (totalPhotos == 1) "item" else "items"}",
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -806,41 +813,48 @@ fun PhotoAlbumsView(
                         key = { it.id },
                         contentType = { "photo_album" }
                     ) { album ->
+                        val albumCoverKey = remember(album.id, album.coverUri, album.coverPath, album.latestModified) {
+                            "album_cover:${album.id}:${album.coverUri ?: album.coverPath}:${album.latestModified}"
+                        }
                         Surface(
                             onClick = { onOpenAlbum(album) },
                             shape = RoundedCornerShape(16.dp),
                             color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
                             modifier = Modifier.testTag("fm_album_${album.name}")
                         ) {
                             Column {
-                                val albumCoverRequest = remember(
-                                    context,
-                                    album.id,
-                                    album.coverUri,
-                                    album.coverPath,
-                                    album.latestModified
-                                ) {
-                                    ImageRequest.Builder(context)
-                                        .data(album.coverUri ?: File(album.coverPath))
-                                        .size(240)
-                                        .crossfade(true)
-                                        .build()
-                                }
-                                AsyncImage(
-                                    model = albumCoverRequest,
-                                    contentDescription = album.name,
-                                    contentScale = ContentScale.Crop,
+                                Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .aspectRatio(1.1f)
+                                        .aspectRatio(1.05f)
                                         .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
                                         .background(MaterialTheme.colorScheme.surfaceVariant)
-                                )
-                                Column(modifier = Modifier.padding(10.dp)) {
+                                ) {
+                                    val albumCoverRequest = remember(context, albumCoverKey) {
+                                        ImageRequest.Builder(context)
+                                            .data(album.coverUri ?: File(album.coverPath))
+                                            .size(256, 256)
+                                            .memoryCacheKey(albumCoverKey)
+                                            .diskCacheKey(albumCoverKey)
+                                            .placeholder(android.graphics.drawable.ColorDrawable(0xFF1E293B.toInt()))
+                                            .crossfade(120)
+                                            .build()
+                                    }
+                                    AsyncImage(
+                                        model = albumCoverRequest,
+                                        contentDescription = album.name,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                }
+                                Column(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
                                     Text(
                                         text = album.name,
-                                        fontSize = 13.sp,
+                                        fontSize = 13.5.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
@@ -848,8 +862,10 @@ fun PhotoAlbumsView(
                                     )
                                     Text(
                                         text = "${album.count} ${if (album.count == 1) "photo" else "photos"}",
-                                        fontSize = 11.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f)
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
                             }
@@ -1454,11 +1470,15 @@ fun VideosBrowserView(
                                     val data: Any = video.contentUri
                                         ?.takeIf { it.isNotBlank() }
                                         ?.let(Uri::parse) ?: file
+                                    val cacheKey = "video_thumb:$thumbKey"
                                     ImageRequest.Builder(context)
                                         .data(data)
-                                        .size(280)
+                                        .size(256, 256)
+                                        .memoryCacheKey(cacheKey)
+                                        .diskCacheKey(cacheKey)
+                                        .placeholder(android.graphics.drawable.ColorDrawable(0xFF1E293B.toInt()))
                                         .videoFrameMillis(1_000L)
-                                        .crossfade(true)
+                                        .crossfade(120)
                                         .build()
                                 }
                                 AsyncImage(
@@ -1602,7 +1622,7 @@ fun VideosBrowserView(
                                         .width(if (isMaximized) 88.dp else 68.dp)
                                         .height(if (isMaximized) 58.dp else 48.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(if (!thumbFailed) Color(0xFF1F1D1B) else Color.Transparent),
+                                        .background(if (!thumbFailed) Color(0xFF1E293B) else Color.Transparent),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (!thumbFailed) {
@@ -1610,11 +1630,15 @@ fun VideosBrowserView(
                                             val data: Any = video.contentUri
                                                 ?.takeIf { it.isNotBlank() }
                                                 ?.let(Uri::parse) ?: file
+                                            val cacheKey = "video_thumb:$thumbKey"
                                             ImageRequest.Builder(context)
                                                 .data(data)
-                                                .size(240)
+                                                .size(256, 256)
+                                                .memoryCacheKey(cacheKey)
+                                                .diskCacheKey(cacheKey)
+                                                .placeholder(android.graphics.drawable.ColorDrawable(0xFF1E293B.toInt()))
                                                 .videoFrameMillis(1_000L)
-                                                .crossfade(true)
+                                                .crossfade(120)
                                                 .build()
                                         }
                                         AsyncImage(

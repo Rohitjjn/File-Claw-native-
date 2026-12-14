@@ -502,6 +502,10 @@ class FileManagerRepository(private val context: Context) {
     }
 
     suspend fun queryRecentDeviceFilesMerged(): List<MediaEntry> = withContext(Dispatchers.IO) {
+        val nowMs = System.currentTimeMillis()
+        val retentionCutoffMs = nowMs -
+            com.example.data.filemanager.RecentDeviceFilesHelper.RECENT_RETENTION_DAYS.toLong() *
+            com.example.data.filemanager.RecentDeviceFilesHelper.MILLIS_PER_DAY
         val mediaStoreEntries = ArrayList<MediaEntry>(256)
         val uri = MediaStore.Files.getContentUri("external")
         val projection = arrayOf(
@@ -513,7 +517,7 @@ class FileManagerRepository(private val context: Context) {
             MediaStore.Files.FileColumns.DATE_ADDED,
             MediaStore.Files.FileColumns.MIME_TYPE
         )
-        val sortOrder = "${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC, ${MediaStore.Files.FileColumns.DATE_ADDED} DESC"
+        val sortOrder = "${MediaStore.Files.FileColumns.DATE_ADDED} DESC, ${MediaStore.Files.FileColumns.DATE_MODIFIED} DESC"
         runCatching {
             context.contentResolver.query(uri, projection, null, null, sortOrder)?.use { cursor ->
                 val idCol = cursor.getColumnIndex(MediaStore.Files.FileColumns._ID)
@@ -532,10 +536,6 @@ class FileManagerRepository(private val context: Context) {
                     val mime = if (mimeCol >= 0) cursor.getString(mimeCol) else null
                     if (mime.isNullOrBlank() && size == 0L && File(path).isDirectory) continue
 
-                    val id = if (idCol >= 0) cursor.getLong(idCol) else 0L
-                    val name = (if (nameCol >= 0) cursor.getString(nameCol) else null)
-                        ?.takeIf { it.isNotBlank() }
-                        ?: path.substringAfterLast('/')
                     val dateModSec = if (modCol >= 0) cursor.getLong(modCol).coerceAtLeast(0L) else 0L
                     val dateAddSec = if (addCol >= 0) cursor.getLong(addCol).coerceAtLeast(0L) else 0L
                     val timestampMs = com.example.data.filemanager.RecentDeviceFilesHelper.effectiveTimestampMs(
@@ -543,6 +543,14 @@ class FileManagerRepository(private val context: Context) {
                         dateAddedSec = dateAddSec,
                         fileLastModifiedMs = 0L
                     )
+                    val dateAddedMs = if (dateAddSec > 0L) dateAddSec * 1000L else timestampMs
+                    val effectiveGroupTs = if (dateAddedMs > 0L) dateAddedMs else timestampMs
+                    if (effectiveGroupTs <= 0L || effectiveGroupTs < retentionCutoffMs) continue
+
+                    val id = if (idCol >= 0) cursor.getLong(idCol) else 0L
+                    val name = (if (nameCol >= 0) cursor.getString(nameCol) else null)
+                        ?.takeIf { it.isNotBlank() }
+                        ?: path.substringAfterLast('/')
                     val folderPath = path.substringBeforeLast('/', "")
                     val folderName = folderPath.substringAfterLast('/', "Recent")
                     val itemUri = if (id > 0L) ContentUris.withAppendedId(uri, id).toString() else null
@@ -556,7 +564,8 @@ class FileManagerRepository(private val context: Context) {
                             size = size,
                             dateModified = timestampMs,
                             albumName = folderName,
-                            folderPath = folderPath
+                            folderPath = folderPath,
+                            dateAdded = dateAddedMs
                         )
                     )
                 }
@@ -589,6 +598,7 @@ class FileManagerRepository(private val context: Context) {
                     }
                     .filter { file ->
                         file.isFile &&
+                            file.lastModified() >= retentionCutoffMs &&
                             com.example.data.filemanager.RecentDeviceFilesHelper.isEligibleRecentFile(
                                 path = file.absolutePath,
                                 sizeBytes = file.length(),
@@ -596,14 +606,19 @@ class FileManagerRepository(private val context: Context) {
                             )
                     }
                     .forEach { file ->
-                        commonEntries.add(file.toMediaEntry(syntheticId--, dir.name.ifBlank { "Recent" }))
+                        val entry = file.toMediaEntry(syntheticId--, dir.name.ifBlank { "Recent" })
+                        commonEntries.add(entry.copy(dateAdded = entry.dateModified))
                     }
             }
         }
 
-        com.example.data.filemanager.RecentDeviceFilesHelper.mergeAndDeduplicateRecentFiles(
+        val merged = com.example.data.filemanager.RecentDeviceFilesHelper.mergeAndDeduplicateRecentFiles(
             mediaStoreEntries = mediaStoreEntries,
             commonDirEntries = commonEntries
+        )
+        com.example.data.filemanager.RecentDeviceFilesHelper.filterWithinRetentionDays(
+            entries = merged,
+            nowMs = nowMs
         )
     }
 
@@ -2129,9 +2144,12 @@ class FileManagerRepository(private val context: Context) {
         runCatching {
             val loader = Coil.imageLoader(context)
             val data: Any = entry.contentUri?.takeIf { it.isNotBlank() }?.let(Uri::parse) ?: File(entry.path)
+            val thumbCacheKey = "video_thumb:${entry.contentUri?.takeIf { it.isNotBlank() } ?: entry.path}:${entry.dateModified}"
             val request = ImageRequest.Builder(context)
                 .data(data)
-                .size(240)
+                .size(256, 256)
+                .memoryCacheKey(thumbCacheKey)
+                .diskCacheKey(thumbCacheKey)
                 .build()
             val result = loader.execute(request) as? SuccessResult
             (result?.drawable as? BitmapDrawable)?.bitmap

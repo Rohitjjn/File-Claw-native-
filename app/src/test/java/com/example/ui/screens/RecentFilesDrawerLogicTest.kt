@@ -19,6 +19,7 @@ import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.ZoneOffset
 
 class RecentFilesDrawerLogicTest {
 
@@ -75,6 +76,13 @@ class RecentFilesDrawerLogicTest {
         override suspend fun getOldestFiles(limit: Int): List<RecentFileEntity> {
             return items.values.sortedBy { it.lastOpened }.take(limit)
         }
+
+        override suspend fun deleteOlderThan(cutoffMs: Long): Int {
+            val staleKeys = items.values.filter { it.lastOpened < cutoffMs }.map { it.id }
+            staleKeys.forEach { items.remove(it) }
+            if (staleKeys.isNotEmpty()) emit()
+            return staleKeys.size
+        }
     }
 
     private class FakeSettingDao(initial: SettingEntity = SettingEntity(historyLimit = 20)) : SettingDao {
@@ -93,7 +101,8 @@ class RecentFilesDrawerLogicTest {
     fun appRepository_insertRecentFile_isUnlimitedRegardlessOfHistoryLimit() = runBlocking {
         val recentDao = FakeRecentFileDao()
         val settingDao = FakeSettingDao(SettingEntity(historyLimit = 10))
-        val repository = AppRepository(recentDao, settingDao)
+        val fixedNow = 1_750_000_000_000L
+        val repository = AppRepository(recentDao, settingDao, nowProvider = { fixedNow })
 
         for (i in 1..35) {
             repository.insertRecentFile(
@@ -102,7 +111,7 @@ class RecentFilesDrawerLogicTest {
                     name = "file_$i.pdf",
                     size = i * 1024L,
                     extension = "pdf",
-                    lastOpened = 1_000_000L + i
+                    lastOpened = fixedNow - 10_000L + i
                 )
             )
         }
@@ -111,17 +120,18 @@ class RecentFilesDrawerLogicTest {
         assertEquals(35, stored.size)
 
         // Updating an existing path preserves stable row without creating a duplicate
+        val updatedTimestamp = fixedNow + 5_000L
         repository.insertRecentFile(
             RecentFileEntity(
                 path = "/storage/emulated/0/Download/file_1.pdf",
                 name = "file_1.pdf",
                 size = 2048L,
                 extension = "pdf",
-                lastOpened = 9_999_999L
+                lastOpened = updatedTimestamp
             )
         )
         assertEquals(35, repository.getAllRecentFilesDirect().size)
-        assertEquals(9_999_999L, repository.getRecentFileByPath("/storage/emulated/0/Download/file_1.pdf")?.lastOpened)
+        assertEquals(updatedTimestamp, repository.getRecentFileByPath("/storage/emulated/0/Download/file_1.pdf")?.lastOpened)
     }
 
     @Test
@@ -265,5 +275,113 @@ class RecentFilesDrawerLogicTest {
         assertNull(page3.nextKey)
         assertNotNull(page3.data.lastOrNull())
         assertEquals("doc_150.pdf", page3.data.last().name)
+    }
+
+    @Test
+    fun appRepository_purgeExpiredHistory_removesOlderThan7DaysAndKeepsRecent() = runBlocking {
+        val recentDao = FakeRecentFileDao()
+        val settingDao = FakeSettingDao()
+        val fixedNow = 1_750_000_000_000L
+        val repository = AppRepository(recentDao, settingDao, nowProvider = { fixedNow })
+
+        recentDao.insertRecentFile(
+            RecentFileEntity(
+                path = "/storage/emulated/0/Download/old.pdf",
+                name = "old.pdf",
+                size = 100L,
+                extension = "pdf",
+                lastOpened = fixedNow - 8L * AppRepository.MILLIS_PER_DAY
+            )
+        )
+        recentDao.insertRecentFile(
+            RecentFileEntity(
+                path = "/storage/emulated/0/Download/recent.pdf",
+                name = "recent.pdf",
+                size = 200L,
+                extension = "pdf",
+                lastOpened = fixedNow - 6L * AppRepository.MILLIS_PER_DAY
+            )
+        )
+
+        val purged = repository.purgeExpiredHistory()
+        assertEquals(1, purged)
+        val remaining = repository.getAllRecentFilesDirect()
+        assertEquals(1, remaining.size)
+        assertEquals("recent.pdf", remaining.first().name)
+
+        // Inserting a fresh entry also purges newly-expired rows
+        val laterNow = fixedNow + 2L * AppRepository.MILLIS_PER_DAY
+        val laterRepo = AppRepository(recentDao, settingDao, nowProvider = { laterNow })
+        laterRepo.insertRecentFile(
+            RecentFileEntity(
+                path = "/storage/emulated/0/Download/today.pdf",
+                name = "today.pdf",
+                size = 300L,
+                extension = "pdf",
+                lastOpened = laterNow
+            )
+        )
+        val afterInsert = laterRepo.getAllRecentFilesDirect()
+        assertEquals(listOf("today.pdf"), afterInsert.map { it.name })
+    }
+
+    @Test
+    fun filterWithinRetentionDays_and_groupRecentFilesByDay_workCorrectly() {
+        val fixedNow = 1_750_000_000_000L // fixed UTC reference
+        val dayMs = RecentDeviceFilesHelper.MILLIS_PER_DAY
+        val zone = ZoneOffset.UTC
+
+        val todayEntry = MediaEntry(
+            id = 1L,
+            name = "today_note.txt",
+            path = "/storage/emulated/0/Download/today_note.txt",
+            contentUri = null,
+            size = 10L,
+            dateModified = fixedNow - 2_000L,
+            dateAdded = fixedNow - 1_000L
+        )
+        val yesterdayEntry = MediaEntry(
+            id = 2L,
+            name = "yesterday.jpg",
+            path = "/storage/emulated/0/Pictures/yesterday.jpg",
+            contentUri = null,
+            size = 20L,
+            dateModified = fixedNow - dayMs,
+            dateAdded = fixedNow - dayMs
+        )
+        val threeDaysAgoEntry = MediaEntry(
+            id = 3L,
+            name = "three_days.pdf",
+            path = "/storage/emulated/0/Documents/three_days.pdf",
+            contentUri = null,
+            size = 30L,
+            dateModified = fixedNow - 3L * dayMs,
+            dateAdded = fixedNow - 3L * dayMs
+        )
+        val eightDaysAgoEntry = MediaEntry(
+            id = 4L,
+            name = "expired.zip",
+            path = "/storage/emulated/0/Download/expired.zip",
+            contentUri = null,
+            size = 40L,
+            dateModified = fixedNow - 8L * dayMs,
+            dateAdded = fixedNow - 8L * dayMs
+        )
+
+        val retained = RecentDeviceFilesHelper.filterWithinRetentionDays(
+            entries = listOf(todayEntry, yesterdayEntry, threeDaysAgoEntry, eightDaysAgoEntry),
+            retentionDays = 7,
+            nowMs = fixedNow
+        )
+        assertEquals(
+            listOf("today_note.txt", "yesterday.jpg", "three_days.pdf"),
+            retained.map { it.name }
+        )
+
+        val groups = RecentDeviceFilesHelper.groupRecentFilesByDay(retained, nowMs = fixedNow, zoneId = zone)
+        assertEquals(listOf("Today", "Yesterday", "3 days ago"), groups.map { it.label })
+        assertEquals(listOf("today_note.txt"), groups[0].entries.map { it.name })
+        assertEquals(listOf("yesterday.jpg"), groups[1].entries.map { it.name })
+        assertEquals(listOf("three_days.pdf"), groups[2].entries.map { it.name })
     }
 }

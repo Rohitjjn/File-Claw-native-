@@ -158,6 +158,7 @@ import androidx.compose.material.icons.filled.FolderZip
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.UnfoldLess
 import androidx.compose.material.icons.filled.UnfoldMore
+import androidx.compose.material.icons.outlined.Download
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.WarningAmber
@@ -174,7 +175,10 @@ fun ZipPreview(
     expandedPaths: Set<String>,
     onToggleExpand: (String) -> Unit,
     onZipEntryClick: (FileManager.ZipNode, String) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    archivePassword: String = "",
+    onExtractEntry: (FileManager.ZipNode, String) -> Unit = { _, _ -> },
+    onExtractAll: (String) -> Unit = {}
 ) {
     val listState = rememberSaveable(saver = LazyListState.Saver) {
         LazyListState()
@@ -218,151 +222,171 @@ fun ZipPreview(
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             item(contentType = "ZipSummaryCard") {
-                val claudeOrange = MaterialTheme.colorScheme.primary
+                val accent = MaterialTheme.colorScheme.primary
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
-                    color = claudeOrange,
-                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.24f)),
-                    shadowElevation = 2.dp,
+                    shape = RoundedCornerShape(18.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                    shadowElevation = 1.dp,
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("zip_summary_card")
                 ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
+                    Column(
+                        modifier = Modifier.padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Surface(
-                                shape = RoundedCornerShape(14.dp),
-                                color = Color.White.copy(alpha = 0.18f),
-                                modifier = Modifier.size(48.dp)
+                                shape = RoundedCornerShape(12.dp),
+                                color = accent.copy(alpha = 0.12f),
+                                modifier = Modifier.size(44.dp)
                             ) {
                                 Box(contentAlignment = Alignment.Center) {
                                     Icon(
                                         imageVector = Icons.Default.FolderZip,
                                         contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(26.dp)
+                                        tint = accent,
+                                        modifier = Modifier.size(24.dp)
                                     )
                                 }
                             }
-                            Spacer(modifier = Modifier.width(14.dp))
+                            Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = zipRoot.name,
                                     fontSize = 15.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
-                                Spacer(modifier = Modifier.height(4.dp))
+                                Spacer(modifier = Modifier.height(3.dp))
                                 Text(
                                     text = "${archiveStats.fileCount} files · ${archiveStats.folderCount} folders · ${formatFileSize(archiveStats.totalUncompressedBytes)} extracted",
                                     fontSize = 12.sp,
-                                    color = Color.White.copy(alpha = 0.86f)
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.64f)
                                 )
                             }
                             Surface(
                                 shape = RoundedCornerShape(8.dp),
-                                color = Color.White.copy(alpha = 0.20f)
+                                color = accent.copy(alpha = 0.12f)
                             ) {
                                 Text(
                                     text = fileEntity.extension.uppercase().ifEmpty { "ARCHIVE" },
                                     fontSize = 10.5.sp,
                                     fontWeight = FontWeight.Bold,
-                                    color = Color.White,
+                                    color = accent,
                                     modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                 )
                             }
                         }
-
-                        Spacer(modifier = Modifier.height(12.dp))
 
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Surface(
+                            Button(
+                                onClick = { onExtractAll(archivePassword) },
                                 shape = RoundedCornerShape(12.dp),
-                                color = Color.White.copy(alpha = 0.16f),
-                                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                                contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
                                 modifier = Modifier
                                     .weight(1f)
-                                    .height(42.dp)
+                                    .height(40.dp)
+                                    .testTag("zip_extract_all_button")
                             ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.padding(horizontal = 12.dp)
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Outlined.Search,
-                                        contentDescription = null,
-                                        tint = Color.White,
-                                        modifier = Modifier.size(16.dp)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                                        if (entryFilter.isEmpty()) {
-                                            Text(
-                                                text = "Filter entries...",
-                                                fontSize = 12.5.sp,
-                                                color = Color.White.copy(alpha = 0.72f)
-                                            )
-                                        }
-                                        androidx.compose.foundation.text.BasicTextField(
-                                            value = entryFilter,
-                                            onValueChange = { entryFilter = it },
-                                            singleLine = true,
-                                            textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                                fontSize = 12.5.sp,
-                                                color = Color.White
-                                            ),
-                                            cursorBrush = androidx.compose.ui.graphics.SolidColor(Color.White),
-                                            modifier = Modifier.fillMaxWidth()
-                                        )
-                                    }
-                                    if (entryFilter.isNotEmpty()) {
-                                        IconButton(
-                                            onClick = { entryFilter = "" },
-                                            modifier = Modifier.size(28.dp)
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Default.Clear,
-                                                contentDescription = "Clear filter",
-                                                tint = Color.White.copy(alpha = 0.85f),
-                                                modifier = Modifier.size(15.dp)
-                                            )
-                                        }
-                                    }
-                                }
+                                Icon(
+                                    imageVector = Icons.Outlined.Download,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "Extract all",
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
                             }
-
                             if (archiveStats.folderCount > 0 && entryFilter.isBlank()) {
                                 val allExpanded = expandAllOverride == true
-                                Surface(
+                                OutlinedButton(
+                                    onClick = { expandAllOverride = !allExpanded },
                                     shape = RoundedCornerShape(12.dp),
-                                    color = Color.White.copy(alpha = 0.20f),
-                                    border = BorderStroke(1.dp, Color.White.copy(alpha = 0.28f)),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+                                    contentPadding = PaddingValues(horizontal = 12.dp, vertical = 9.dp),
                                     modifier = Modifier
-                                        .height(42.dp)
-                                        .clickable { expandAllOverride = !allExpanded }
+                                        .height(40.dp)
+                                        .testTag("zip_expand_all_button")
                                 ) {
-                                    Row(
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        modifier = Modifier.padding(horizontal = 10.dp)
+                                    Icon(
+                                        imageVector = if (allExpanded) Icons.Default.UnfoldLess else Icons.Default.UnfoldMore,
+                                        contentDescription = if (allExpanded) "Collapse all folders" else "Expand all folders",
+                                        tint = accent,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Text(
+                                        text = if (allExpanded) "Collapse" else "Expand",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                }
+                            }
+                        }
+
+                        Surface(
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(42.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.padding(horizontal = 12.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Search,
+                                    contentDescription = null,
+                                    tint = accent,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                                    if (entryFilter.isEmpty()) {
+                                        Text(
+                                            text = "Search files inside archive...",
+                                            fontSize = 12.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f)
+                                        )
+                                    }
+                                    androidx.compose.foundation.text.BasicTextField(
+                                        value = entryFilter,
+                                        onValueChange = { entryFilter = it },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = 12.5.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        cursorBrush = androidx.compose.ui.graphics.SolidColor(accent),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("zip_search_input")
+                                    )
+                                }
+                                if (entryFilter.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { entryFilter = "" },
+                                        modifier = Modifier.size(28.dp)
                                     ) {
                                         Icon(
-                                            imageVector = if (allExpanded) Icons.Default.UnfoldLess else Icons.Default.UnfoldMore,
-                                            contentDescription = if (allExpanded) "Collapse all folders" else "Expand all folders",
-                                            tint = Color.White,
-                                            modifier = Modifier.size(16.dp)
-                                        )
-                                        Spacer(modifier = Modifier.width(4.dp))
-                                        Text(
-                                            text = if (allExpanded) "Collapse" else "Expand",
-                                            fontSize = 11.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = Color.White
+                                            imageVector = Icons.Default.Clear,
+                                            contentDescription = "Clear filter",
+                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                                            modifier = Modifier.size(15.dp)
                                         )
                                     }
                                 }
@@ -376,8 +400,8 @@ fun ZipPreview(
                 item(contentType = "ZipEmptyState") {
                     Surface(
                         shape = RoundedCornerShape(16.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.92f),
-                        border = BorderStroke(1.dp, Color.White.copy(alpha = 0.22f)),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)),
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Text(
@@ -387,7 +411,7 @@ fun ZipPreview(
                                 "This archive is empty."
                             },
                             fontSize = 13.sp,
-                            color = Color.White,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                             modifier = Modifier.padding(20.dp)
                         )
                     }
@@ -397,16 +421,21 @@ fun ZipPreview(
                     val isExpanded = effectiveExpandedPaths.contains(node.path)
                     val indentDp = (depth.coerceAtMost(5) * 16).dp
                     val entryExt = node.name.substringAfterLast('.', "").lowercase()
-                    val cardOrange = MaterialTheme.colorScheme.primary
+                    val isApkEntry = !node.isDirectory &&
+                        com.example.core.archive.ArchiveActionHelper.isApkEntryName(node.name)
+                    val accent = MaterialTheme.colorScheme.primary
 
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = if (node.isDirectory) cardOrange else cardOrange.copy(alpha = 0.94f),
+                        color = if (node.isDirectory) {
+                            MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.50f)
+                        } else {
+                            MaterialTheme.colorScheme.surface
+                        },
                         border = BorderStroke(
                             1.dp,
-                            Color.White.copy(alpha = if (node.isDirectory) 0.28f else 0.20f)
+                            MaterialTheme.colorScheme.outline.copy(alpha = if (node.isDirectory) 0.40f else 0.32f)
                         ),
-                        shadowElevation = 1.dp,
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(start = indentDp)
@@ -417,28 +446,28 @@ fun ZipPreview(
                                     expandAllOverride = null
                                     onToggleExpand(node.path)
                                 } else {
-                                    onZipEntryClick(node, "")
+                                    onZipEntryClick(node, archivePassword)
                                 }
                             }
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                .padding(start = 12.dp, end = 6.dp, top = 9.dp, bottom = 9.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             if (node.isDirectory) {
                                 Icon(
                                     imageVector = if (isExpanded) Icons.Default.KeyboardArrowDown else Icons.AutoMirrored.Filled.KeyboardArrowRight,
                                     contentDescription = if (isExpanded) "Collapse folder" else "Expand folder",
-                                    tint = Color.White,
+                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.7f),
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Icon(
                                     imageVector = Icons.Outlined.Folder,
                                     contentDescription = "Folder",
-                                    tint = Color.White,
+                                    tint = accent,
                                     modifier = Modifier.size(20.dp)
                                 )
                                 Spacer(modifier = Modifier.width(10.dp))
@@ -446,52 +475,60 @@ fun ZipPreview(
                                     text = node.name,
                                     fontSize = 14.sp,
                                     fontWeight = FontWeight.SemiBold,
-                                    color = Color.White,
+                                    color = MaterialTheme.colorScheme.onSurface,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis,
                                     modifier = Modifier.weight(1f)
                                 )
                                 Surface(
                                     shape = RoundedCornerShape(8.dp),
-                                    color = Color.White.copy(alpha = 0.20f)
+                                    color = accent.copy(alpha = 0.12f),
+                                    modifier = Modifier.padding(end = 6.dp)
                                 ) {
                                     Text(
                                         text = "${node.children.size}",
                                         fontSize = 11.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = Color.White,
+                                        color = accent,
                                         modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                     )
                                 }
                             } else {
                                 Surface(
                                     shape = RoundedCornerShape(9.dp),
-                                    color = Color.White.copy(alpha = 0.95f),
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                                     modifier = Modifier.size(34.dp)
                                 ) {
                                     Box(contentAlignment = Alignment.Center) {
                                         FileIcon(extension = entryExt, size = 24)
                                     }
                                 }
-                                Spacer(modifier = Modifier.width(12.dp))
+                                Spacer(modifier = Modifier.width(10.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
                                         text = node.name,
                                         fontSize = 13.5.sp,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = Color.White,
+                                        color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
-                                    val subLabel = if (entryFilter.isNotBlank() && node.path.contains('/')) {
-                                        node.path.substringBeforeLast('/')
-                                    } else {
-                                        "${entryExt.uppercase().ifEmpty { "FILE" }} · ${formatFileSize(node.size)}"
+                                    val subLabel = when {
+                                        entryFilter.isNotBlank() && node.path.contains('/') ->
+                                            "${node.path.substringBeforeLast('/')} · ${formatFileSize(node.size)}"
+                                        isApkEntry ->
+                                            "APK · Tap to install · ${formatFileSize(node.size)}"
+                                        else ->
+                                            "${entryExt.uppercase().ifEmpty { "FILE" }} · ${formatFileSize(node.size)}"
                                     }
                                     Text(
                                         text = subLabel,
                                         fontSize = 11.sp,
-                                        color = Color.White.copy(alpha = 0.84f),
+                                        color = if (isApkEntry) {
+                                            accent
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
+                                        },
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -500,29 +537,38 @@ fun ZipPreview(
                                     Icon(
                                         imageVector = Icons.Outlined.WarningAmber,
                                         contentDescription = "Unsafe entry",
-                                        tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier
+                                            .padding(end = 8.dp)
+                                            .size(18.dp)
                                     )
                                 } else {
                                     Surface(
                                         shape = RoundedCornerShape(8.dp),
-                                        color = Color.White.copy(alpha = 0.20f)
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
                                     ) {
                                         Text(
                                             text = formatFileSize(node.size),
                                             fontSize = 10.5.sp,
-                                            fontWeight = FontWeight.SemiBold,
-                                            color = Color.White,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                                             modifier = Modifier.padding(horizontal = 7.dp, vertical = 3.dp)
                                         )
                                     }
-                                    Spacer(modifier = Modifier.width(4.dp))
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                                        contentDescription = "Open entry",
-                                        tint = Color.White.copy(alpha = 0.88f),
-                                        modifier = Modifier.size(18.dp)
-                                    )
+                                    Spacer(modifier = Modifier.width(2.dp))
+                                    IconButton(
+                                        onClick = { onExtractEntry(node, archivePassword) },
+                                        modifier = Modifier
+                                            .size(38.dp)
+                                            .testTag("zip_extract_entry_${node.path}")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Download,
+                                            contentDescription = "Extract ${node.name}",
+                                            tint = accent,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
                                 }
                             }
                         }

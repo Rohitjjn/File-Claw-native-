@@ -6,7 +6,7 @@ import androidx.room.PrimaryKey
 @Entity(tableName = "settings")
 data class SettingEntity(
     @PrimaryKey val id: Int = 1,
-    val theme: String = "Light", // "Light", "Dark", "System"
+    val theme: String = "System", // "Light", "Dark", "System"
     val fontSize: String = "Medium", // "Small", "Medium", "Large"
     val showLineNumbers: Boolean = true,
     val wordWrap: Boolean = true,

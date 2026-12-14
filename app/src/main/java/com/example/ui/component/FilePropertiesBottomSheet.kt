@@ -13,17 +13,20 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.outlined.ContentCopy
+import androidx.compose.material.icons.outlined.VerifiedUser
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -31,8 +34,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
@@ -53,20 +57,17 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
 import java.text.NumberFormat
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+
+private sealed class HashDigestState {
+    object Idle : HashDigestState()
+    object Computing : HashDigestState()
+    data class Ready(val digests: FileHashDigests) : HashDigestState()
+    object Unavailable : HashDigestState()
+}
 
 /**
- * Minimal bottom-sliding Properties overlay designed to remain contained within its parent container
- * (so inside minimized sidebar File Manager it stays strictly inside the 316.dp drawer).
- *
- * Surfaces strictly 5 details:
- * 1. File name
- * 2. Type
- * 3. Size
- * 4. Modified date & time
- * 5. Location (tap/icon to copy)
+ * Grouped, scrollable Properties overlay contained within its parent bounds
+ * (fits cleanly inside the 316.dp Home drawer as well as the full-screen preview dialog).
  */
 @Composable
 fun FilePropertiesOverlayPanel(
@@ -94,12 +95,6 @@ fun FilePropertiesOverlayPanel(
         }
     }
 
-    val modifiedDateTime = remember(fileEntity.path, fileEntity.lastOpened) {
-        val sdf = SimpleDateFormat("MMM d, yyyy · h:mm a", Locale.getDefault())
-        val stamp = if (file.exists() && file.lastModified() > 0L) file.lastModified() else fileEntity.lastOpened
-        sdf.format(Date(stamp))
-    }
-
     val locationText = remember(fileEntity.path, fileEntity.parentZipPath) {
         if (fileEntity.parentZipPath != null) {
             val archiveName = File(fileEntity.parentZipPath).name
@@ -111,18 +106,22 @@ fun FilePropertiesOverlayPanel(
     }
 
     val isDirectory = remember(fileEntity.path) { file.exists() && file.isDirectory }
+    val isRegularFile = remember(fileEntity.path) { file.exists() && file.isFile }
     var resolvedSizeBytes by remember(fileEntity.path, fileEntity.size) {
         mutableStateOf(
             if (file.exists() && file.isFile) file.length() else fileEntity.size
         )
     }
     var folderStats by remember(fileEntity.path) { mutableStateOf<FolderSizeStats?>(null) }
+    var metadata by remember(fileEntity.path) { mutableStateOf<FilePropertiesMetadata?>(null) }
+    var digestState by remember(fileEntity.path) { mutableStateOf<HashDigestState>(HashDigestState.Idle) }
 
     var visible by remember { mutableStateOf(false) }
     var isDismissing by remember { mutableStateOf(false) }
 
     LaunchedEffect(fileEntity.path, isDismissing) {
         if (isDismissing) return@LaunchedEffect
+        metadata = FilePropertiesMetadataHelper.loadMetadata(context, fileEntity)
         if (file.exists() && file.isDirectory) {
             FolderSizeCalculator.observeFolderSize(file).collect { stats ->
                 folderStats = stats
@@ -196,17 +195,17 @@ fun FilePropertiesOverlayPanel(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
+                        .heightIn(max = 560.dp)
                         .then(if (applyNavigationBarsPadding) Modifier.navigationBarsPadding() else Modifier)
-                        .padding(start = 18.dp, end = 14.dp, top = 16.dp, bottom = 18.dp),
+                        .padding(start = 16.dp, end = 14.dp, top = 16.dp, bottom = 16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-
-                    // 1. File Name header + Close
+                    // Header: File name + close
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        if (file.isDirectory) {
+                        if (isDirectory) {
                             Box(
                                 modifier = Modifier
                                     .size(36.dp)
@@ -230,10 +229,12 @@ fun FilePropertiesOverlayPanel(
                         Spacer(modifier = Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "File name",
+                                text = "Properties · Long-press any value to copy",
                                 fontSize = 10.sp,
                                 fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f)
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
                             )
                             Text(
                                 text = fileEntity.name,
@@ -259,61 +260,133 @@ fun FilePropertiesOverlayPanel(
                         }
                     }
 
-                    // 2. Type, 3. Size, 4. Modified date & time, 5. Location
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-                        modifier = Modifier.fillMaxWidth()
+                    // Scrollable grouped sections
+                    Column(
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .fillMaxWidth()
+                            .verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 12.dp, vertical = 10.dp),
-                            verticalArrangement = Arrangement.spacedBy(9.dp)
-                        ) {
-                            PropertyKeyValueRow(
-                                label = "Type",
-                                value = typeLabel
-                            )
-                            HorizontalDivider(
-                                thickness = 0.7.dp,
-                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                            )
-                            val sizeDisplayText = remember(isDirectory, resolvedSizeBytes, folderStats) {
-                                if (!isDirectory) {
-                                    formatFileSize(resolvedSizeBytes)
-                                } else {
-                                    val stats = folderStats
-                                    when {
-                                        stats == null -> "Calculating..."
-                                        !stats.isComplete -> "Calculating... (${formatFileSize(stats.totalBytes)})"
-                                        else -> {
-                                            val nf = NumberFormat.getIntegerInstance()
-                                            val fLabel = if (stats.fileCount == 1) "file" else "files"
-                                            val dLabel = if (stats.folderCount == 1) "folder" else "folders"
-                                            "${formatFileSize(stats.totalBytes)} (${nf.format(stats.fileCount)} $fLabel, ${nf.format(stats.folderCount)} $dLabel)"
-                                        }
+                        val sizeDisplayText = remember(isDirectory, resolvedSizeBytes, folderStats, metadata) {
+                            if (!isDirectory) {
+                                FilePropertiesMetadataHelper.formatExactByteSize(
+                                    metadata?.sizeBytes ?: resolvedSizeBytes
+                                )
+                            } else {
+                                val stats = folderStats
+                                when {
+                                    stats == null -> "Calculating..."
+                                    !stats.isComplete -> "Calculating... (${formatFileSize(stats.totalBytes)})"
+                                    else -> {
+                                        val nf = NumberFormat.getIntegerInstance()
+                                        val fLabel = if (stats.fileCount == 1) "file" else "files"
+                                        val dLabel = if (stats.folderCount == 1) "folder" else "folders"
+                                        "${formatFileSize(stats.totalBytes)} (${nf.format(stats.fileCount)} $fLabel, ${nf.format(stats.folderCount)} $dLabel)"
                                     }
                                 }
                             }
+                        }
+
+                        // 1. General section
+                        PropertiesSectionBox(title = "General") {
+                            PropertyKeyValueRow(
+                                label = "Type",
+                                value = typeLabel,
+                                onCopy = { copyToClipboard(context, "Type", typeLabel) }
+                            )
+                            metadata?.mimeType?.let { mime ->
+                                PropertiesRowDivider()
+                                PropertyKeyValueRow(
+                                    label = "MIME type",
+                                    value = mime,
+                                    onCopy = { copyToClipboard(context, "MIME type", mime) }
+                                )
+                            }
+                            PropertiesRowDivider()
                             PropertyKeyValueRow(
                                 label = "Size",
                                 value = sizeDisplayText,
-                                maxLines = if (isDirectory) 2 else 1
+                                maxLines = 2,
+                                onCopy = { copyToClipboard(context, "Size", sizeDisplayText) }
                             )
-                            HorizontalDivider(
-                                thickness = 0.7.dp,
-                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
-                            )
+                            metadata?.sizeOnDiskBytes?.let { onDisk ->
+                                val onDiskText = FilePropertiesMetadataHelper.formatExactByteSize(onDisk)
+                                PropertiesRowDivider()
+                                PropertyKeyValueRow(
+                                    label = "Size on disk",
+                                    value = onDiskText,
+                                    maxLines = 2,
+                                    onCopy = { copyToClipboard(context, "Size on disk", onDiskText) }
+                                )
+                            }
+                            metadata?.createdAtMs?.let { created ->
+                                val createdText = FilePropertiesMetadataHelper.formatDetailedTimestamp(created)
+                                PropertiesRowDivider()
+                                PropertyKeyValueRow(
+                                    label = "Created",
+                                    value = createdText,
+                                    onCopy = { copyToClipboard(context, "Created", createdText) }
+                                )
+                            }
+                            val modifiedText = remember(metadata, fileEntity.lastOpened) {
+                                val stamp = metadata?.modifiedAtMs
+                                    ?: if (file.exists() && file.lastModified() > 0L) file.lastModified() else fileEntity.lastOpened
+                                FilePropertiesMetadataHelper.formatDetailedTimestamp(stamp)
+                            }
+                            PropertiesRowDivider()
                             PropertyKeyValueRow(
                                 label = "Modified",
-                                value = modifiedDateTime
+                                value = modifiedText,
+                                onCopy = { copyToClipboard(context, "Modified", modifiedText) }
                             )
-                            HorizontalDivider(
-                                thickness = 0.7.dp,
-                                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f)
+                        }
+
+                        // 2. Media / Package section (shown only when rich metadata exists)
+                        val loadedMeta = metadata
+                        val hasMediaOrPackage = loadedMeta != null && (
+                            (loadedMeta.imageWidth != null && loadedMeta.imageHeight != null) ||
+                                loadedMeta.mediaDurationMs != null ||
+                                loadedMeta.mediaResolution != null ||
+                                loadedMeta.mediaCodec != null ||
+                                loadedMeta.mediaBitrateKbps != null ||
+                                loadedMeta.audioSampleRateHz != null ||
+                                loadedMeta.apkPackageName != null
                             )
+                        if (hasMediaOrPackage && loadedMeta != null) {
+                            val sectionTitle = if (loadedMeta.apkPackageName != null) "Package" else "Media"
+                            PropertiesSectionBox(title = sectionTitle) {
+                                val rows = buildList {
+                                    if (loadedMeta.imageWidth != null && loadedMeta.imageHeight != null) {
+                                        add("Dimensions" to "${loadedMeta.imageWidth} × ${loadedMeta.imageHeight} px")
+                                    }
+                                    loadedMeta.mediaResolution?.let { add("Resolution" to it) }
+                                    loadedMeta.mediaDurationMs?.let {
+                                        add("Duration" to FilePropertiesMetadataHelper.formatDuration(it))
+                                    }
+                                    loadedMeta.mediaCodec?.let { add("Codec" to it) }
+                                    loadedMeta.mediaBitrateKbps?.let { add("Bitrate" to "$it kbps") }
+                                    loadedMeta.audioSampleRateHz?.let { add("Sample rate" to "$it Hz") }
+                                    loadedMeta.apkPackageName?.let { add("Package ID" to it) }
+                                    loadedMeta.apkVersionName?.let { ver ->
+                                        val codeSuffix = loadedMeta.apkVersionCode?.let { " ($it)" }.orEmpty()
+                                        add("Version" to "$ver$codeSuffix")
+                                    }
+                                }
+                                rows.forEachIndexed { idx, (label, value) ->
+                                    if (idx > 0) PropertiesRowDivider()
+                                    PropertyKeyValueRow(
+                                        label = label,
+                                        value = value,
+                                        maxLines = 2,
+                                        onCopy = { copyToClipboard(context, label, value) }
+                                    )
+                                }
+                            }
+                        }
+
+                        // 3. Location section
+                        PropertiesSectionBox(title = "Location") {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 modifier = Modifier
@@ -324,7 +397,7 @@ fun FilePropertiesOverlayPanel(
                             ) {
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Location",
+                                        text = "Full path",
                                         fontSize = 10.5.sp,
                                         fontWeight = FontWeight.Medium,
                                         color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
@@ -334,8 +407,8 @@ fun FilePropertiesOverlayPanel(
                                         text = locationText,
                                         fontSize = 11.5.sp,
                                         fontFamily = FontFamily.Monospace,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.88f),
-                                        maxLines = 2,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+                                        maxLines = 4,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
@@ -352,11 +425,133 @@ fun FilePropertiesOverlayPanel(
                                 }
                             }
                         }
+
+                        // 4. Integrity (Checksums) section for regular files
+                        if (isRegularFile) {
+                            PropertiesSectionBox(title = "Integrity") {
+                                when (val currentDigest = digestState) {
+                                    HashDigestState.Idle -> {
+                                        OutlinedButton(
+                                            onClick = {
+                                                digestState = HashDigestState.Computing
+                                                scope.launch {
+                                                    val computed = FilePropertiesMetadataHelper.computeDigests(file)
+                                                    digestState = if (computed != null) {
+                                                        HashDigestState.Ready(computed)
+                                                    } else {
+                                                        HashDigestState.Unavailable
+                                                    }
+                                                }
+                                            },
+                                            shape = RoundedCornerShape(10.dp),
+                                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("properties_compute_hashes_button")
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.VerifiedUser,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "Compute MD5 & SHA-256",
+                                                fontSize = 12.5.sp,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                    HashDigestState.Computing -> {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(vertical = 6.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            CircularProgressIndicator(
+                                                strokeWidth = 2.dp,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                            Text(
+                                                text = "Computing MD5 & SHA-256 checksums…",
+                                                fontSize = 12.sp,
+                                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f)
+                                            )
+                                        }
+                                    }
+                                    is HashDigestState.Ready -> {
+                                        PropertyHashRow(
+                                            label = "MD5",
+                                            hashValue = currentDigest.digests.md5,
+                                            onCopy = { copyToClipboard(context, "MD5", currentDigest.digests.md5) }
+                                        )
+                                        PropertiesRowDivider()
+                                        PropertyHashRow(
+                                            label = "SHA-256",
+                                            hashValue = currentDigest.digests.sha256,
+                                            onCopy = { copyToClipboard(context, "SHA-256", currentDigest.digests.sha256) }
+                                        )
+                                    }
+                                    HashDigestState.Unavailable -> {
+                                        Text(
+                                            text = "Could not read file bytes to compute checksums.",
+                                            fontSize = 12.sp,
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             }
         }
     }
+}
+
+@Composable
+private fun PropertiesSectionBox(
+    title: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(
+            text = title.uppercase(),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.SemiBold,
+            letterSpacing = 0.6.sp,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.52f),
+            modifier = Modifier.padding(horizontal = 4.dp)
+        )
+        Surface(
+            shape = RoundedCornerShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                content = content
+            )
+        }
+    }
+}
+
+@Composable
+private fun PropertiesRowDivider() {
+    HorizontalDivider(
+        thickness = 0.7.dp,
+        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.32f)
+    )
 }
 
 @Composable
@@ -399,14 +594,27 @@ fun FilePropertiesBottomSheet(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PropertyKeyValueRow(
     label: String,
     value: String,
-    maxLines: Int = 1
+    maxLines: Int = 1,
+    onCopy: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
     Row(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .combinedClickable(
+                onClick = {},
+                onLongClick = {
+                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                    onCopy()
+                }
+            )
+            .padding(vertical = 2.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
@@ -419,7 +627,7 @@ private fun PropertyKeyValueRow(
         Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = value,
-            fontSize = 12.5.sp,
+            fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
             color = MaterialTheme.colorScheme.onSurface,
             textAlign = TextAlign.End,
@@ -427,6 +635,59 @@ private fun PropertyKeyValueRow(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f, fill = false)
         )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun PropertyHashRow(
+    label: String,
+    hashValue: String,
+    onCopy: () -> Unit
+) {
+    val haptic = LocalHapticFeedback.current
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .combinedClickable(
+                onClick = onCopy,
+                onLongClick = {
+                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                    onCopy()
+                }
+            )
+            .padding(vertical = 2.dp)
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = label,
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Medium,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.55f)
+            )
+            Spacer(modifier = Modifier.height(2.dp))
+            Text(
+                text = hashValue,
+                fontSize = 11.sp,
+                fontFamily = FontFamily.Monospace,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.9f),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        IconButton(
+            onClick = onCopy,
+            modifier = Modifier.size(36.dp)
+        ) {
+            Icon(
+                imageVector = Icons.Outlined.ContentCopy,
+                contentDescription = "Copy $label",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(15.dp)
+            )
+        }
     }
 }
 

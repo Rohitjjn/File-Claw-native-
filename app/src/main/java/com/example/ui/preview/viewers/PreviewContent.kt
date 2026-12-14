@@ -73,6 +73,8 @@ data class PreviewContentActions(
     val saveSpreadsheet: (RecentFileEntity, List<List<String>>) -> Unit,
     val toggleZipExpanded: (String) -> Unit,
     val openZipEntry: (RecentFileEntity, FileManager.ZipNode, String) -> Unit,
+    val extractZipEntry: (RecentFileEntity, FileManager.ZipNode, String) -> Unit = { _, _, _ -> },
+    val extractAllArchive: (RecentFileEntity, String) -> Unit = { _, _ -> },
     val onPdfScrollHandled: () -> Unit,
     val onPdfScrubJump: (Int) -> Unit,
     val onPdfSearchSnapshot: (PdfSearchSnapshot, Boolean) -> Unit,
@@ -297,6 +299,13 @@ fun PreviewContent(state: PreviewContentState, actions: PreviewContentActions, m
                                 },
                                 onZipEntryClick = { node, pwd ->
                                     actions.openZipEntry(routedState.file, node, pwd)
+                                },
+                                archivePassword = routedState.password,
+                                onExtractEntry = { node, pwd ->
+                                    actions.extractZipEntry(routedState.file, node, pwd)
+                                },
+                                onExtractAll = { pwd ->
+                                    actions.extractAllArchive(routedState.file, pwd)
                                 },
                                 modifier = Modifier.fillMaxSize()
                             )

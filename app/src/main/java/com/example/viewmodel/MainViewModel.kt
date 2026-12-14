@@ -54,11 +54,19 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         com.example.ui.filemanager.FileManagerWorkspaceSession(application)
     }
 
-    // Indexing for super-fast search
-    private val allIndexedFiles = java.util.Collections.synchronizedList(mutableListOf<String>())
+    // Indexing for super-fast search (built once per session and updated incrementally)
+    private val storageSearchIndex = com.example.core.search.StorageSearchIndex()
+    private var initialIndexJob: kotlinx.coroutines.Job? = null
     
     private val _isIndexing = MutableStateFlow(false)
     val isIndexing: StateFlow<Boolean> = _isIndexing.asStateFlow()
+
+    private val _pendingApkInstallFile = MutableStateFlow<File?>(null)
+    val pendingApkInstallFile: StateFlow<File?> = _pendingApkInstallFile.asStateFlow()
+
+    fun consumePendingApkInstall() {
+        _pendingApkInstallFile.value = null
+    }
 
     private val _searchTermsHistory = MutableStateFlow<List<String>>(emptyList())
     val searchTermsHistory: StateFlow<List<String>> = _searchTermsHistory.asStateFlow()
@@ -376,8 +384,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 repository.updateSettings(SettingEntity())
             }
 
-            // Delete previously created sample files from database to ensure fresh start
+            // Delete previously created sample files and history older than 7 days
             repository.deleteSampleFiles()
+            repository.purgeExpiredHistory()
 
             // Legacy per-open copies are no longer made; reclaim any left behind by older versions.
             File(application.cacheDir, "file_cache").deleteRecursively()
@@ -387,7 +396,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val cacheFile = File(getApplication<Application>().cacheDir, "device_files_cache.txt")
                 if (cacheFile.exists()) {
                     val lines = cacheFile.readLines()
-                    allIndexedFiles.addAll(lines)
+                    storageSearchIndex.seedFromCache(lines)
                 }
             } catch (e: Exception) {
                 e.printStackTrace()
@@ -395,91 +404,100 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    fun buildStorageIndex() {
-        viewModelScope.launch(Dispatchers.IO) {
-            if (_isIndexing.value) return@launch
-            _isIndexing.value = true
-            try {
-                val rootDir = File("/storage/emulated/0")
-                val appFilesDir = getApplication<Application>().filesDir
-                val externalFilesDir = getApplication<Application>().getExternalFilesDir(null)
-                val freshList = mutableListOf<String>()
+    fun ensureStorageIndexBuiltOnce() {
+        if (storageSearchIndex.hasCompletedInitialBuild && !storageSearchIndex.isEmpty()) return
+        if (initialIndexJob?.isActive == true) return
+        initialIndexJob = viewModelScope.launch(Dispatchers.IO) {
+            scanAndPopulateStorageIndex()
+        }
+    }
 
-                val dirsToScan = mutableListOf<File>()
-                if (rootDir.exists()) {
-                    dirsToScan.add(rootDir)
-                    val defaultDirs = listOf("Download", "Documents", "DCIM", "Pictures", "Music")
-                    for (dirName in defaultDirs) {
-                        val sub = File(rootDir, dirName)
-                        if (sub.exists() && sub.isDirectory) {
-                            dirsToScan.add(sub)
-                        }
+    fun buildStorageIndex() {
+        if (initialIndexJob?.isActive == true) return
+        initialIndexJob = viewModelScope.launch(Dispatchers.IO) {
+            scanAndPopulateStorageIndex()
+        }
+    }
+
+    private suspend fun scanAndPopulateStorageIndex() {
+        if (_isIndexing.value) return
+        val showProgress = storageSearchIndex.isEmpty()
+        if (showProgress) {
+            _isIndexing.value = true
+        }
+        try {
+            val rootDir = File("/storage/emulated/0")
+            val appFilesDir = getApplication<Application>().filesDir
+            val externalFilesDir = getApplication<Application>().getExternalFilesDir(null)
+            val freshList = mutableListOf<String>()
+
+            val dirsToScan = mutableListOf<File>()
+            if (rootDir.exists()) {
+                dirsToScan.add(rootDir)
+                val defaultDirs = listOf("Download", "Documents", "DCIM", "Pictures", "Music")
+                for (dirName in defaultDirs) {
+                    val sub = File(rootDir, dirName)
+                    if (sub.exists() && sub.isDirectory) {
+                        dirsToScan.add(sub)
                     }
                 }
-                if (appFilesDir.exists()) {
-                    dirsToScan.add(appFilesDir)
-                }
-                if (externalFilesDir != null && externalFilesDir.exists()) {
-                    dirsToScan.add(externalFilesDir)
-                }
+            }
+            if (appFilesDir.exists()) {
+                dirsToScan.add(appFilesDir)
+            }
+            if (externalFilesDir != null && externalFilesDir.exists()) {
+                dirsToScan.add(externalFilesDir)
+            }
 
-                for (dir in dirsToScan.distinctBy { it.absolutePath }) {
-                    if (dir.exists()) {
-                        dir.walkTopDown()
-                            .maxDepth(INDEX_MAX_DEPTH)
-                            .onEnter { d ->
-                                val name = d.name
-                                !name.startsWith(".") && 
+            for (dir in dirsToScan.distinctBy { it.absolutePath }) {
+                if (dir.exists()) {
+                    dir.walkTopDown()
+                        .maxDepth(INDEX_MAX_DEPTH)
+                        .onEnter { d ->
+                            val name = d.name
+                            !name.startsWith(".") &&
                                 !name.equals("Android", ignoreCase = true) &&
                                 !name.contains("cache", ignoreCase = true) &&
                                 !name.contains("tmp", ignoreCase = true) &&
                                 !name.contains("com.", ignoreCase = true)
+                        }
+                        .filter { it.isFile }
+                        .take(INDEX_MAX_FILES)
+                        .forEach {
+                            if (freshList.size < INDEX_MAX_FILES) {
+                                freshList.add(it.absolutePath)
                             }
-                            .filter { it.isFile }
-                            .take(INDEX_MAX_FILES)
-                            .forEach {
-                                if (freshList.size < INDEX_MAX_FILES) {
-                                    freshList.add(it.absolutePath)
-                                }
-                            }
-                    }
+                        }
                 }
+            }
 
-                val uniqueList = freshList.distinct()
+            val uniqueList = freshList.distinct()
+            storageSearchIndex.replaceAll(uniqueList, markInitialBuilt = true)
 
-                synchronized(allIndexedFiles) {
-                    allIndexedFiles.clear()
-                    allIndexedFiles.addAll(uniqueList)
-                }
-
-                // Persist the updated flat files cache
-                try {
-                    val cacheFile = File(getApplication<Application>().cacheDir, "device_files_cache.txt")
-                    cacheFile.writeText(uniqueList.joinToString("\n"))
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
+            // Persist the updated flat files cache
+            try {
+                val cacheFile = File(getApplication<Application>().cacheDir, "device_files_cache.txt")
+                cacheFile.writeText(uniqueList.joinToString("\n"))
             } catch (e: Exception) {
                 e.printStackTrace()
-            } finally {
-                _isIndexing.value = false
             }
+        } catch (e: Exception) {
+            storageSearchIndex.markInitialBuildCompleted()
+            e.printStackTrace()
+        } finally {
+            _isIndexing.value = false
         }
     }
 
     // Call this whenever files are modified, saved, or imported, to dynamically update search results!
     private fun indexFile(filePath: String) {
         viewModelScope.launch(Dispatchers.IO) {
-            synchronized(allIndexedFiles) {
-                if (!allIndexedFiles.contains(filePath)) {
-                    allIndexedFiles.add(filePath)
-                    // Persist to cache file in background
-                    try {
-                        val cacheFile = File(getApplication<Application>().cacheDir, "device_files_cache.txt")
-                        cacheFile.appendText(filePath + "\n")
-                    } catch (e: java.io.IOException) {
-                        e.printStackTrace()
-                    }
+            if (storageSearchIndex.addOrUpdate(filePath)) {
+                try {
+                    val cacheFile = File(getApplication<Application>().cacheDir, "device_files_cache.txt")
+                    cacheFile.appendText(filePath + "\n")
+                } catch (e: java.io.IOException) {
+                    e.printStackTrace()
                 }
             }
         }
@@ -983,6 +1001,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun openZipEntry(parentZipEntity: RecentFileEntity, node: FileManager.ZipNode, password: String = "") {
+        if (!node.isDirectory && com.example.core.archive.ArchiveActionHelper.isApkEntryName(node.name)) {
+            viewModelScope.launch(Dispatchers.IO) {
+                try {
+                    if (node.unsafe) {
+                        _fileEvent.value = "This APK entry has an unsafe path and was not extracted."
+                        return@launch
+                    }
+                    val context = getApplication<Application>()
+                    val localFile = com.example.core.archive.ArchiveActionHelper.resolveApkStagingFile(
+                        cacheDir = context.cacheDir,
+                        archiveId = parentZipEntity.id,
+                        entryPath = node.path,
+                        entryName = node.name
+                    )
+                    val pwdParam = password.ifEmpty { null }
+                    val extracted = fileManager.extractZipEntry(parentZipEntity.path, node.path, localFile, pwdParam)
+                    if (extracted && localFile.exists()) {
+                        _pendingApkInstallFile.value = localFile
+                    } else {
+                        _fileEvent.value = "Could not extract APK: ${node.name}"
+                    }
+                } catch (e: Exception) {
+                    _fileEvent.value = "Failed to open APK entry: ${e.message}"
+                }
+            }
+            return
+        }
+
         _currentFileState.value = FileContentState.Loading(parentZipEntity)
         viewModelScope.launch(Dispatchers.IO) {
             try {
@@ -1032,6 +1078,107 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (!_fileManagerViewerOpen.value) {
                     _navigationEvent.send(NavigationEvent.NavigateToPreview(_currentFileState.value))
                 }
+            }
+        }
+    }
+
+    fun extractSingleZipEntry(parentZipEntity: RecentFileEntity, node: FileManager.ZipNode, password: String = "") {
+        if (node.isDirectory) return
+        if (node.unsafe) {
+            _fileEvent.value = "This entry has an unsafe path and cannot be extracted."
+            return
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val context = getApplication<Application>()
+                val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(
+                    android.os.Environment.DIRECTORY_DOWNLOADS
+                )
+                val destParent = com.example.core.archive.ArchiveActionHelper.resolveArchiveExtractParentDir(
+                    archiveFile = File(parentZipEntity.path),
+                    downloadsDir = downloadsDir,
+                    appCacheDir = context.cacheDir,
+                    appFilesDir = context.filesDir
+                )
+                val destFile = com.example.core.archive.ArchiveActionHelper.resolveSingleEntryDestinationFile(
+                    entryName = node.name,
+                    destinationParentDir = destParent
+                )
+                val extracted = fileManager.extractZipEntry(
+                    zipFilePath = parentZipEntity.path,
+                    entryPath = node.path,
+                    destFile = destFile,
+                    password = password.ifEmpty { null }
+                )
+                if (extracted && destFile.exists()) {
+                    indexFile(destFile.absolutePath)
+                    android.media.MediaScannerConnection.scanFile(
+                        context,
+                        arrayOf(destFile.absolutePath),
+                        null,
+                        null
+                    )
+                    fileManagerSession.repository.invalidateDashboardCache()
+                    fileManagerSession.mutationTick++
+                    fileManagerSession.refreshTick++
+                    _fileEvent.value = "Extracted ${destFile.name} to ${destParent.name}"
+                } else {
+                    _fileEvent.value = "Could not extract ${node.name}"
+                }
+            } catch (e: Exception) {
+                _fileEvent.value = "Extraction failed: ${e.message}"
+            }
+        }
+    }
+
+    fun extractAllArchive(fileEntity: RecentFileEntity, password: String = "") {
+        viewModelScope.launch(Dispatchers.IO) {
+            try {
+                val context = getApplication<Application>()
+                val archiveFile = File(fileEntity.path)
+                if (!archiveFile.exists()) {
+                    _fileEvent.value = "Archive not found on disk."
+                    return@launch
+                }
+                if (!com.example.data.filemanager.ArchiveExtractor.isSupportedArchive(archiveFile)) {
+                    _fileEvent.value = "Full extraction is not supported for this archive format."
+                    return@launch
+                }
+                val downloadsDir = android.os.Environment.getExternalStoragePublicDirectory(
+                    android.os.Environment.DIRECTORY_DOWNLOADS
+                )
+                val destParent = com.example.core.archive.ArchiveActionHelper.resolveArchiveExtractParentDir(
+                    archiveFile = archiveFile,
+                    downloadsDir = downloadsDir,
+                    appCacheDir = context.cacheDir,
+                    appFilesDir = context.filesDir
+                )
+                val destFolder = com.example.data.filemanager.ArchiveExtractor.resolveDestinationSubfolder(
+                    archiveFile = archiveFile,
+                    destinationParent = destParent
+                )
+                val result = com.example.data.filemanager.ArchiveExtractor.extractArchive(
+                    archiveFile = archiveFile,
+                    destinationFolder = destFolder,
+                    password = password.ifEmpty { null }
+                )
+                result.extractedFiles.forEach { extracted ->
+                    indexFile(extracted.absolutePath)
+                }
+                if (result.extractedFiles.isNotEmpty()) {
+                    android.media.MediaScannerConnection.scanFile(
+                        context,
+                        result.extractedFiles.map { it.absolutePath }.toTypedArray(),
+                        null,
+                        null
+                    )
+                }
+                fileManagerSession.repository.invalidateDashboardCache()
+                fileManagerSession.mutationTick++
+                fileManagerSession.refreshTick++
+                _fileEvent.value = "Extracted ${result.entriesExtracted} file(s) to ${result.destinationFolder.name}"
+            } catch (e: Exception) {
+                _fileEvent.value = e.message ?: "Archive extraction failed"
             }
         }
     }
@@ -1403,9 +1550,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = BatchFileOperations.deleteFiles(files)
             for (file in result.affectedFiles) {
                 repository.removeRecentFileByPath(file.absolutePath)
-                synchronized(allIndexedFiles) {
-                    allIndexedFiles.remove(file.absolutePath)
-                }
+                storageSearchIndex.remove(file.absolutePath)
             }
             val current = _currentFileState.value.fileOrNull
             if (current != null && result.affectedFiles.any { it.absolutePath == current.path }) {
@@ -1458,9 +1603,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             val result = BatchFileOperations.moveFiles(files, destinationDir, overwrite)
             for (file in files) {
                 repository.removeRecentFileByPath(file.absolutePath)
-                synchronized(allIndexedFiles) {
-                    allIndexedFiles.remove(file.absolutePath)
-                }
+                storageSearchIndex.remove(file.absolutePath)
             }
             for (destFile in result.affectedFiles) {
                 indexFile(destFile.absolutePath)
@@ -1517,9 +1660,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (deleteFromDisk) {
                     val f = File(entity.path)
                     if (f.exists()) f.delete()
-                    synchronized(allIndexedFiles) {
-                        allIndexedFiles.remove(entity.path)
-                    }
+                    storageSearchIndex.remove(entity.path)
                 }
             }
             val aliasRows = repository.getAllRecentFilesDirect().filter { row ->
@@ -1651,9 +1792,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val isSearchingDevice: StateFlow<Boolean> = _isSearchingDevice.asStateFlow()
 
     fun triggerStorageIndexRefresh() {
-        viewModelScope.launch(Dispatchers.IO) {
-            buildStorageIndex()
-        }
+        ensureStorageIndexBuiltOnce()
     }
 
     private var searchJob: kotlinx.coroutines.Job? = null
@@ -1666,51 +1805,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             _isSearchingDevice.value = false
             return
         }
-        
+
         searchJob = viewModelScope.launch(Dispatchers.Default) {
-            kotlinx.coroutines.delay(150L) // 150ms debounce
+            kotlinx.coroutines.delay(200L) // 200ms debounce without rebuilding storage index
             _isSearchingDevice.value = true
             try {
                 val pattern = query.trim()
-                val resultsList = mutableListOf<File>()
-                
-                // If the indexed list is completely empty, let's build it immediately on Dispatchers.IO
-                val isEmpty = synchronized(allIndexedFiles) { allIndexedFiles.isEmpty() }
-                if (isEmpty) {
-                    buildStorageIndex()
-                }
-
-                // Gather matches from the indexed snapshot (name-based, no disk IO per file).
-                val currentSnapshot = synchronized(allIndexedFiles) { ArrayList(allIndexedFiles) }
-                var matchCount = 0
-                val candidates = ArrayList<File>(256)
-                for (path in currentSnapshot) {
-                    val file = File(path)
-                    if (file.name.contains(pattern, ignoreCase = true)) {
-                        matchCount++
-                        // Buffer a small overshoot so relevance ranking can fill the cap
-                        // even after dropping files that no longer exist on disk.
-                        if (candidates.size < 300) {
-                            candidates.add(file)
-                        }
+                if (!storageSearchIndex.hasCompletedInitialBuild && storageSearchIndex.isEmpty()) {
+                    withContext(Dispatchers.IO) {
+                        scanAndPopulateStorageIndex()
                     }
                 }
 
-                // Rank by relevance (exact > prefix > word-boundary > substring), then drop
-                // entries whose files were deleted from storage, then apply the display cap.
-                val ranked = com.example.core.search.FileSearchRanker.rank(
-                    items = candidates.distinctBy { it.absolutePath },
+                val (resultsList, isTruncated) = storageSearchIndex.search(
                     query = pattern,
-                    nameOf = { it.name },
-                    limit = 400
+                    limit = 150,
+                    filterExists = true
                 )
-                val existing = ranked.filter { it.isFile }
-                resultsList.addAll(existing.take(150))
-
-                // Removed live-scan to use only existing indexes (Room & memory cache)
-
                 _deviceSearchResults.value = resultsList
-                _deviceSearchTruncated.value = com.example.core.search.FileSearchRanker.isTruncated(matchCount, 150)
+                _deviceSearchTruncated.value = isTruncated
             } catch (e: Exception) {
                 e.printStackTrace()
             } finally {
