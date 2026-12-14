@@ -2,11 +2,17 @@ package com.example.ui.filemanager
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
@@ -68,6 +74,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.surfaceColorAtElevation
 import androidx.compose.runtime.Composable
 import com.example.core.filemanager.FileManagerRepository
 import androidx.compose.runtime.LaunchedEffect
@@ -748,12 +755,13 @@ fun PhotoAlbumsView(
                             onScrollPositionChanged(index, offset)
                         }
                 }
+                val albumCardColor = MaterialTheme.colorScheme.surfaceColorAtElevation(2.dp)
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(columns),
-                    contentPadding = PaddingValues(horizontal = if (isMaximized) 14.dp else 8.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(horizontal = if (isMaximized) 14.dp else 12.dp, vertical = 10.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     item(key = "all_photos_shortcut") {
@@ -764,14 +772,14 @@ fun PhotoAlbumsView(
                         val allInteraction = remember { MutableInteractionSource() }
                         val allPressed by allInteraction.collectIsPressedAsState()
                         val allScale by animateFloatAsState(
-                            targetValue = if (allPressed) 0.975f else 1f,
+                            targetValue = if (allPressed) 0.972f else 1f,
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                             label = "all_photos_press"
                         )
                         Surface(
                             shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
-                            shadowElevation = 1.dp,
+                            color = albumCardColor,
+                            tonalElevation = 2.dp,
                             modifier = Modifier
                                 .graphicsLayer {
                                     scaleX = allScale
@@ -789,10 +797,9 @@ fun PhotoAlbumsView(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .aspectRatio(1f)
+                                        .aspectRatio(1.05f)
                                         .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
-                                        .background(Color(0xFF1E293B)),
-                                    contentAlignment = Alignment.Center
+                                        .background(Color(0xFF1E293B))
                                 ) {
                                     val allCoverRequest = remember(context, allCoverKey) {
                                         ImageRequest.Builder(context)
@@ -814,23 +821,39 @@ fun PhotoAlbumsView(
                                     )
                                     Box(
                                         modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(Color.Black.copy(alpha = 0.28f)),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Surface(
-                                            shape = CircleShape,
-                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
-                                            modifier = Modifier.size(40.dp)
-                                        ) {
-                                            Box(contentAlignment = Alignment.Center) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.Collections,
-                                                    contentDescription = null,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(20.dp)
+                                            .fillMaxWidth()
+                                            .height(44.dp)
+                                            .align(Alignment.BottomCenter)
+                                            .background(
+                                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.28f))
                                                 )
-                                            }
+                                            )
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier
+                                            .align(Alignment.BottomStart)
+                                            .padding(8.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Outlined.Collections,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = "ALL",
+                                                fontSize = 9.5.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = Color.White
+                                            )
                                         }
                                     }
                                 }
@@ -847,9 +870,9 @@ fun PhotoAlbumsView(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "$totalPhotos ${if (totalPhotos == 1) "photo" else "photos"}",
+                                        text = MediaGridVisualPolicy.formatAlbumPhotoCount(totalPhotos),
                                         fontSize = 11.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -871,25 +894,23 @@ fun PhotoAlbumsView(
                         val cardInteraction = remember(album.id) { MutableInteractionSource() }
                         val isPressed by cardInteraction.collectIsPressedAsState()
                         val cardScale by animateFloatAsState(
-                            targetValue = if (isPressed) 0.975f else 1f,
+                            targetValue = if (isPressed) 0.972f else 1f,
+                            animationSpec = spring(stiffness = Spring.StiffnessMediumLow),
                             label = "album_card_press"
                         )
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = if (isSelected) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
                             } else {
-                                MaterialTheme.colorScheme.surface
+                                albumCardColor
                             },
-                            border = BorderStroke(
-                                width = if (isSelected) 1.5.dp else 1.dp,
-                                color = if (isSelected) {
-                                    MaterialTheme.colorScheme.primary
-                                } else {
-                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.40f)
-                                }
-                            ),
-                            shadowElevation = if (isSelected) 2.dp else 1.dp,
+                            border = if (isSelected) {
+                                BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary)
+                            } else {
+                                null
+                            },
+                            tonalElevation = if (isSelected) 3.dp else 2.dp,
                             modifier = Modifier
                                 .graphicsLayer {
                                     scaleX = cardScale
@@ -921,7 +942,7 @@ fun PhotoAlbumsView(
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .aspectRatio(1f)
+                                        .aspectRatio(1.05f)
                                         .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
                                         .background(Color(0xFF1E293B))
                                 ) {
@@ -942,6 +963,17 @@ fun PhotoAlbumsView(
                                         contentDescription = album.name,
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(32.dp)
+                                            .align(Alignment.BottomCenter)
+                                            .background(
+                                                androidx.compose.ui.graphics.Brush.verticalGradient(
+                                                    listOf(Color.Transparent, Color.Black.copy(alpha = 0.18f))
+                                                )
+                                            )
                                     )
                                     if (isSelectionMode) {
                                         Box(
@@ -976,9 +1008,9 @@ fun PhotoAlbumsView(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "${album.count} ${if (album.count == 1) "photo" else "photos"}",
+                                        text = MediaGridVisualPolicy.formatAlbumPhotoCount(album.count),
                                         fontSize = 11.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -1565,9 +1597,9 @@ fun VideosBrowserView(
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(3),
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    contentPadding = PaddingValues(1.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                    horizontalArrangement = Arrangement.spacedBy(1.dp),
                     modifier = Modifier
                         .weight(1f)
                         .dragMultiSelectAndCrossAppDrop(
@@ -1593,17 +1625,30 @@ fun VideosBrowserView(
                             VideoThumbnailCachePolicy.cacheKey(video.contentUri, video.path, video.dateModified)
                         }
                         var thumbFailed by remember(thumbKey) { mutableStateOf(false) }
+                        var thumbLoaded by remember(thumbKey) { mutableStateOf(false) }
+                        val fadeDelayMs = remember(idx) {
+                            MediaGridVisualPolicy.computeStaggeredFadeDelayMs(idx)
+                        }
+                        val thumbAlpha by animateFloatAsState(
+                            targetValue = if (thumbLoaded) 1f else 0f,
+                            animationSpec = tween(durationMillis = 200, delayMillis = fadeDelayMs),
+                            label = "video_thumb_fade"
+                        )
+                        val tileInteraction = remember(thumbKey) { MutableInteractionSource() }
+                        val isTilePressed by tileInteraction.collectIsPressedAsState()
 
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .aspectRatio(1f)
-                                .clip(RoundedCornerShape(12.dp))
+                                .clip(RoundedCornerShape(4.dp))
                                 .background(
                                     if (!thumbFailed) Color(VideoThumbnailCachePolicy.VIDEO_PLACEHOLDER_ARGB)
                                     else MaterialTheme.colorScheme.surfaceVariant
                                 )
                                 .combinedClickable(
+                                    interactionSource = tileInteraction,
+                                    indication = LocalIndication.current,
                                     onClick = {
                                         if (isSelectionMode) onToggleSelect(file) else onOpenMedia(video)
                                     },
@@ -1633,21 +1678,25 @@ fun VideosBrowserView(
                                     model = videoRequest,
                                     contentDescription = video.name,
                                     contentScale = ContentScale.Crop,
+                                    onSuccess = { thumbLoaded = true },
                                     onError = { thumbFailed = true },
-                                    modifier = Modifier.fillMaxSize()
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer { alpha = thumbAlpha }
                                 )
                                 Box(
                                     modifier = Modifier
                                         .size(30.dp)
                                         .clip(CircleShape)
-                                        .background(Color(0x990F172A)),
+                                        .background(Color(0x990F172A))
+                                        .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Icon(
                                         imageVector = Icons.Filled.PlayArrow,
                                         contentDescription = null,
                                         tint = Color.White,
-                                        modifier = Modifier.size(18.dp)
+                                        modifier = Modifier.size(17.dp)
                                     )
                                 }
                             } else {
@@ -1656,18 +1705,41 @@ fun VideosBrowserView(
 
                             if (video.durationMs > 0L) {
                                 Surface(
-                                    shape = RoundedCornerShape(6.dp),
-                                    color = Color(0xCC1E293B),
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = Color(0xD60F172A),
                                     modifier = Modifier
                                         .align(Alignment.BottomStart)
-                                        .padding(6.dp)
+                                        .padding(4.dp)
                                 ) {
                                     Text(
                                         text = formatMediaDuration(video.durationMs),
                                         fontSize = 10.sp,
                                         fontWeight = FontWeight.SemiBold,
                                         color = Color.White,
-                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+
+                            androidx.compose.animation.AnimatedVisibility(
+                                visible = isTilePressed && !isSelectionMode,
+                                enter = fadeIn(tween(120)),
+                                exit = fadeOut(tween(160)),
+                                modifier = Modifier
+                                    .align(Alignment.TopStart)
+                                    .padding(4.dp)
+                            ) {
+                                Surface(
+                                    shape = RoundedCornerShape(4.dp),
+                                    color = Color(0xD90F172A)
+                                ) {
+                                    Text(
+                                        text = MediaGridVisualPolicy.formatVideoMicroCaption(video.size, video.extension),
+                                        fontSize = 9.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        color = Color.White,
+                                        maxLines = 1,
+                                        modifier = Modifier.padding(horizontal = 5.dp, vertical = 2.dp)
                                     )
                                 }
                             }

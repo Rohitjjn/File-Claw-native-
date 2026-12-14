@@ -1,5 +1,21 @@
 # Changelog
 
+## [Unreleased] Round 13 — Extract Dialog Reuse, Videos Grid, Repo Detox, Icon Polish & Trash Shatter Popup
+
+- Reused `FolderDestinationPickerDialog` and `ArchiveExtractionProgressDialog` for Zip preview `"Extract all"` with `"Parent folder"` quick root and cancellation support.
+- Redesigned `PhotoAlbumsView` (borderless 2-column tonal cards, clean `"All Photos"` cover) and `VideosBrowserView` grid (3-column 1dp-gutter contact sheet with duration pill & press micro-caption).
+- Reduced quick-destination circular glyphs (`28.dp` rows, `18.dp` pills), disabled multi-selection in the `System Apps` tab, and unified legacy file-type icon sites & drag shadows through `RealisticFileIcon` and `FileTypeIconPaletteRegistry`.
+- Rebuilt `PermanentDeleteBottomSheet` with a two-part upper shatter `Canvas` driven by deterministic `TrashShatterStateMachine` (`IDLE -> RISE -> SHATTER`) separated by `HorizontalDivider`.
+- Cleaned ~4.4 MB of untracked web/log/markdown clutter and consolidated documentation under `docs/`.
+- **PASS:** `./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain` (`421` tests passing, `0` failures).
+
+## [Unreleased] Round 12 — Sort Fix, Thumbnails, Albums, System Apps & Permanent Delete Modal
+
+- Enforced newest-first `DATE_DESC` sorting across all 6 File Manager category views.
+- Added persistent `256x256` keyed Coil video thumbnail caching (`VideoThumbnailCachePolicy`) and background pre-warming.
+- Added `ApkInstallTab.SYSTEM("System Apps")` (`PackageManager.getInstalledApplications`), quick-destination vector glyphs (`Download`, `Tags`, `Trash`, `Clean`), and orange-free `FileTypeIconPaletteRegistry`.
+- **PASS:** `./gradlew :app:testDebugUnitTest :app:assembleDebug` (`416` tests passing, `0` failures).
+
 ## [Unreleased] 2026-11-21 — DOCX motion, print readiness and focus chrome
 
 - Double-tap zoom now animates the WebView render node around the tap pivot on Android's frame clock, then commits the final Chromium scale once; the focal anchor continues to be corrected while the transition runs. Emulator/device profiling is still required before claiming sustained 60 fps.

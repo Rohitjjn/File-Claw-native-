@@ -770,16 +770,16 @@ private fun VerticalQuickOptionRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         when (item.testTag) {
-            "fm_pill_whatsapp" -> WhatsAppLogoGlyph(modifier = Modifier.size(36.dp))
-            "fm_pill_downloads" -> DownloadLogoGlyph(modifier = Modifier.size(36.dp))
-            "fm_pill_tags" -> TagsLogoGlyph(modifier = Modifier.size(36.dp))
-            "fm_pill_trash" -> TrashLogoGlyph(modifier = Modifier.size(36.dp))
-            "fm_row_clean", "fm_pill_clean" -> CleanLogoGlyph(modifier = Modifier.size(36.dp))
+            "fm_pill_whatsapp" -> WhatsAppLogoGlyph(modifier = Modifier.size(QuickDestinationIconSizes.ROW_ICON_DP.dp))
+            "fm_pill_downloads" -> DownloadLogoGlyph(modifier = Modifier.size(QuickDestinationIconSizes.ROW_ICON_DP.dp))
+            "fm_pill_tags" -> TagsLogoGlyph(modifier = Modifier.size(QuickDestinationIconSizes.ROW_ICON_DP.dp))
+            "fm_pill_trash" -> TrashLogoGlyph(modifier = Modifier.size(QuickDestinationIconSizes.ROW_ICON_DP.dp))
+            "fm_row_clean", "fm_pill_clean" -> CleanLogoGlyph(modifier = Modifier.size(QuickDestinationIconSizes.ROW_ICON_DP.dp))
             else -> {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
+                        .size(QuickDestinationIconSizes.ROW_ICON_DP.dp)
+                        .clip(RoundedCornerShape(8.dp))
                         .background(if (isDark) item.darkBg else item.lightBg),
                     contentAlignment = Alignment.Center
                 ) {
@@ -787,13 +787,13 @@ private fun VerticalQuickOptionRow(
                         imageVector = item.icon,
                         contentDescription = item.label,
                         tint = if (isDark) item.darkFg else item.lightFg,
-                        modifier = Modifier.size(19.dp)
+                        modifier = Modifier.size(15.dp)
                     )
                 }
             }
         }
 
-        Spacer(modifier = Modifier.width(12.dp))
+        Spacer(modifier = Modifier.width(14.dp))
 
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -862,15 +862,15 @@ private fun RoundedQuickOptionPill(
                 .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
             when (item.testTag) {
-                "fm_pill_whatsapp" -> WhatsAppLogoGlyph(modifier = Modifier.size(22.dp))
-                "fm_pill_downloads" -> DownloadLogoGlyph(modifier = Modifier.size(22.dp))
-                "fm_pill_tags" -> TagsLogoGlyph(modifier = Modifier.size(22.dp))
-                "fm_pill_trash" -> TrashLogoGlyph(modifier = Modifier.size(22.dp))
-                "fm_row_clean", "fm_pill_clean" -> CleanLogoGlyph(modifier = Modifier.size(22.dp))
+                "fm_pill_whatsapp" -> WhatsAppLogoGlyph(modifier = Modifier.size(QuickDestinationIconSizes.PILL_ICON_DP.dp))
+                "fm_pill_downloads" -> DownloadLogoGlyph(modifier = Modifier.size(QuickDestinationIconSizes.PILL_ICON_DP.dp))
+                "fm_pill_tags" -> TagsLogoGlyph(modifier = Modifier.size(QuickDestinationIconSizes.PILL_ICON_DP.dp))
+                "fm_pill_trash" -> TrashLogoGlyph(modifier = Modifier.size(QuickDestinationIconSizes.PILL_ICON_DP.dp))
+                "fm_row_clean", "fm_pill_clean" -> CleanLogoGlyph(modifier = Modifier.size(QuickDestinationIconSizes.PILL_ICON_DP.dp))
                 else -> {
                     Box(
                         modifier = Modifier
-                            .size(22.dp)
+                            .size(QuickDestinationIconSizes.PILL_ICON_DP.dp)
                             .clip(CircleShape)
                             .background(if (isDark) item.darkBg else item.lightBg),
                         contentAlignment = Alignment.Center
@@ -879,7 +879,7 @@ private fun RoundedQuickOptionPill(
                             imageVector = item.icon,
                             contentDescription = null,
                             tint = if (isDark) item.darkFg else item.lightFg,
-                            modifier = Modifier.size(13.dp)
+                            modifier = Modifier.size(11.dp)
                         )
                     }
                 }

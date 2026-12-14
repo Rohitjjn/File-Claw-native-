@@ -91,6 +91,7 @@ import com.example.services.FileManager
 import com.example.ui.component.ClaudeAppBar
 import com.example.ui.component.ClaudeCard
 import com.example.ui.component.FileIcon
+import com.example.ui.component.MediaThumbnailOrIcon
 import com.example.ui.component.formatFileSize
 import com.example.ui.component.formatElapsedTime
 import com.example.viewmodel.MainViewModel
@@ -219,11 +220,13 @@ fun AudioPlayer(
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center
     ) {
-        Icon(
-            imageVector = Icons.Default.MusicNote,
-            contentDescription = null,
-            tint = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.size(100.dp)
+        MediaThumbnailOrIcon(
+            name = fileEntity.name,
+            path = fileEntity.path,
+            extension = fileEntity.extension.ifBlank { "mp3" },
+            contentUri = fileEntity.sourceUri,
+            sizeDp = 96,
+            cornerRadius = 20.dp
         )
         Spacer(modifier = Modifier.height(24.dp))
         Text(

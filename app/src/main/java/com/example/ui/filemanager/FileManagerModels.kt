@@ -44,6 +44,8 @@ data class SystemAppEntry(
 object SystemAppsPolicy {
     const val FLAG_SYSTEM_MASK = 1 // ApplicationInfo.FLAG_SYSTEM
 
+    fun isSelectableInSystemTab(): Boolean = false
+
     fun isSystemAppFlags(flags: Int): Boolean = (flags and FLAG_SYSTEM_MASK) != 0
 
     fun buildAppInfoSettingsUriString(packageName: String): String = "package:$packageName"
@@ -66,6 +68,38 @@ object SystemAppsPolicy {
             FileSortOption.TYPE -> compareBy<SystemAppEntry> { it.packageName.lowercase() }.thenBy { it.label.lowercase() }
         }
         return entries.sortedWith(comparator)
+    }
+}
+
+object QuickDestinationIconSizes {
+    const val ROW_ICON_DP = 28
+    const val PILL_ICON_DP = 18
+}
+
+object MediaGridVisualPolicy {
+    fun formatAlbumPhotoCount(count: Int): String {
+        val safe = count.coerceAtLeast(0)
+        return "$safe ${if (safe == 1) "photo" else "photos"}"
+    }
+
+    fun formatVideoMicroCaption(sizeBytes: Long, extension: String): String {
+        val extLabel = extension.trim().removePrefix(".").uppercase().ifBlank { "VIDEO" }
+        val sizeLabel = formatCompactBytes(sizeBytes)
+        return "$extLabel · $sizeLabel"
+    }
+
+    fun computeStaggeredFadeDelayMs(index: Int): Int {
+        return (index.coerceAtLeast(0) % 9) * 18
+    }
+
+    private fun formatCompactBytes(bytes: Long): String {
+        val b = bytes.coerceAtLeast(0L)
+        return when {
+            b >= 1_073_741_824L -> String.format(java.util.Locale.US, "%.1f GB", b / 1_073_741_824.0)
+            b >= 1_048_576L -> String.format(java.util.Locale.US, "%.1f MB", b / 1_048_576.0)
+            b >= 1_024L -> String.format(java.util.Locale.US, "%.0f KB", b / 1_024.0)
+            else -> "$b B"
+        }
     }
 }
 

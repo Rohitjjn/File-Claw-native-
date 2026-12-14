@@ -231,17 +231,6 @@ class FileManagerRepository(private val context: Context) {
         metaPrefs.edit().putString(KEY_TRASH_SORT_OPTION, sort.name).apply()
     }
 
-    fun loadLastExtractAllChoice(): com.example.core.archive.ArchiveActionHelper.ExtractAllChoice {
-        val raw = metaPrefs.getString(KEY_LAST_EXTRACT_ALL_CHOICE, null)
-        return runCatching {
-            com.example.core.archive.ArchiveActionHelper.ExtractAllChoice.valueOf(raw.orEmpty())
-        }.getOrDefault(com.example.core.archive.ArchiveActionHelper.ExtractAllChoice.PARENT_FOLDER)
-    }
-
-    fun saveLastExtractAllChoice(choice: com.example.core.archive.ArchiveActionHelper.ExtractAllChoice) {
-        metaPrefs.edit().putString(KEY_LAST_EXTRACT_ALL_CHOICE, choice.name).apply()
-    }
-
     fun loadSearchFilters(): SearchFilters {
         return SearchFilters.fromJsonString(metaPrefs.getString(KEY_SEARCH_FILTERS, null))
     }
@@ -2839,7 +2828,6 @@ class FileManagerRepository(private val context: Context) {
         private const val KEY_SEARCH_FILTERS = "fm_search_filters_v1"
         private const val KEY_3D_ANIMATIONS_ENABLED = "fm_3d_animations_enabled_v1"
         private const val KEY_APK_META_CACHE = "apk_meta_cache_v1"
-        private const val KEY_LAST_EXTRACT_ALL_CHOICE = "fm_last_extract_all_choice_v1"
         private const val MAX_APK_META_CACHE_ENTRIES = 500
 
         fun categorySortPrefKey(category: FileManagerCategory): String =

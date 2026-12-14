@@ -1651,9 +1651,7 @@ fun FileManagerWorkspace(
                             },
                             onClearSelection = ::clearSelection,
                             onSelectAllMatching = {
-                                if (route.category == FileManagerCategory.APKS && activeApkTab == ApkInstallTab.SYSTEM) {
-                                    selectAllPaths(systemAppsList.map { it.selectionKey })
-                                } else {
+                                if (route.category != FileManagerCategory.APKS || activeApkTab != ApkInstallTab.SYSTEM || SystemAppsPolicy.isSelectableInSystemTab()) {
                                     scope.launch {
                                         selectAllPaths(
                                             repository.queryMatchingPathsForCategory(
@@ -2265,12 +2263,13 @@ fun FileManagerWorkspace(
             }
         }
 
-        if (activeSession.isSelectionMode && activeSession.selectedPaths.isNotEmpty() &&
+        val isSystemAppsTabActive = currentRoute is FileManagerRoute.CategoryList &&
+            currentRoute.category == FileManagerCategory.APKS &&
+            activeSession.apkTab == ApkInstallTab.SYSTEM &&
+            !SystemAppsPolicy.isSelectableInSystemTab()
+        if (!isSystemAppsTabActive && activeSession.isSelectionMode && activeSession.selectedPaths.isNotEmpty() &&
             (currentRoute !is FileManagerRoute.PrivateSafe || activeSession.isVaultUnlocked)
         ) {
-            val isSystemAppsSelection = currentRoute is FileManagerRoute.CategoryList &&
-                currentRoute.category == FileManagerCategory.APKS &&
-                activeSession.apkTab == ApkInstallTab.SYSTEM
             val selectedFiles = remember(activeSession.selectedPaths) {
                 activeSession.selectedPaths
                     .filterNot { it.startsWith(SystemAppEntry.SYSTEM_APP_SELECTION_PREFIX) }
@@ -2285,31 +2284,7 @@ fun FileManagerWorkspace(
                 selectedFiles = selectedFiles,
                 inTrash = currentRoute is FileManagerRoute.Trash,
                 inSafe = currentRoute is FileManagerRoute.PrivateSafe,
-                onShare = {
-                    if (isSystemAppsSelection) {
-                        scope.launch {
-                            val loadedApps = repository.loadSystemApps()
-                            val chosen = loadedApps.filter { activeSession.selectedPaths.contains(it.selectionKey) }
-                            val stagedApks = chosen.mapNotNull { repository.prepareSystemAppShareApk(it) }
-                            if (stagedApks.isNotEmpty()) {
-                                shareMultipleFiles(context, stagedApks)
-                            } else if (chosen.isNotEmpty()) {
-                                val text = chosen.joinToString("\n\n") { SystemAppsPolicy.buildSystemAppShareText(it) }
-                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
-                                    type = "text/plain"
-                                    putExtra(Intent.EXTRA_TEXT, text)
-                                }
-                                runCatching {
-                                    context.startActivity(Intent.createChooser(shareIntent, "Share ${chosen.size} app(s)"))
-                                }
-                            } else {
-                                shareMultipleFiles(context, selectedFiles)
-                            }
-                        }
-                    } else {
-                        shareMultipleFiles(context, selectedFiles)
-                    }
-                },
+                onShare = { shareMultipleFiles(context, selectedFiles) },
                 onTag = { tagTargetFiles = selectedFiles },
                 onCopy = {
                     val blocked = selectedFiles.firstOrNull {
@@ -2582,6 +2557,7 @@ fun FileManagerWorkspace(
         DeleteConfirmDialog(
             itemCount = targets.size,
             alreadyInTrashOrSafe = alreadyManaged,
+            previewExtensions = targets.mapNotNull { it.extension.takeIf(String::isNotBlank) }.take(3),
             onDismiss = { pendingDeleteTargets = null },
             onMoveToTrash = {
                 pendingDeleteTargets = null
@@ -2653,6 +2629,7 @@ fun FileManagerWorkspace(
         DeleteConfirmDialog(
             itemCount = targets.size,
             alreadyInTrashOrSafe = true,
+            previewExtensions = targets.mapNotNull { it.extension.takeIf(String::isNotBlank) }.take(3),
             onDismiss = { pendingVaultDeleteTargets = null },
             onMoveToTrash = {},
             onDeletePermanently = {

@@ -104,16 +104,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -138,6 +145,7 @@ import com.example.data.filemanager.StorageVolumeInfo
 import com.example.domain.filemanager.ConflictPolicy
 import com.example.domain.filemanager.FileOperationProgress
 import com.example.domain.filemanager.FileOperationType
+import com.example.ui.component.FileTypeIconPaletteRegistry
 import com.example.ui.component.MediaThumbnailOrIcon
 import com.example.ui.component.RealisticFileIcon
 import com.example.ui.component.formatFileSize
@@ -1201,10 +1209,225 @@ object PermanentDeleteDialogPolicy {
     }
 }
 
+enum class TrashShatterPhase {
+    IDLE,
+    RISE,
+    SHATTER
+}
+
+data class TrashRisingCardSpec(
+    val extension: String,
+    val tagText: String,
+    val accentHex: Long,
+    val slotIndex: Int,
+    val offsetXFrac: Float,
+    val restTiltDeg: Float,
+    val riseDelayMs: Long
+)
+
+data class ShatterFragment(
+    val id: Int,
+    val originXFrac: Float,
+    val originYFrac: Float,
+    val vxFracPerSec: Float,
+    val vyFracPerSec: Float,
+    val gravityFracPerSec2: Float,
+    val startAngleDeg: Float,
+    val spinDegPerSec: Float,
+    val sizeFraction: Float,
+    val colorHex: Long,
+    val isTriangle: Boolean
+)
+
+data class ShatterFragmentState(
+    val xFrac: Float,
+    val yFrac: Float,
+    val rotationDeg: Float,
+    val alpha: Float,
+    val scale: Float,
+    val sizeFraction: Float,
+    val colorHex: Long,
+    val isTriangle: Boolean
+)
+
+data class TrashShatterSnapshot(
+    val phase: TrashShatterPhase,
+    val normalizedProgress: Float,
+    val riseAmount: Float,
+    val cardAlpha: Float,
+    val shockwaveProgress: Float,
+    val fragmentStates: List<ShatterFragmentState>
+)
+
+object TrashShatterStateMachine {
+    const val RISE_DURATION_MS = 420L
+    const val SHATTER_DURATION_MS = 760L
+
+    fun easeOutBack(t: Float): Float {
+        val clamped = t.coerceIn(0f, 1f)
+        val c1 = 1.70158f
+        val c3 = c1 + 1f
+        val u = clamped - 1f
+        return 1f + c3 * u * u * u + c1 * u * u
+    }
+
+    fun buildRisingCards(
+        extensions: List<String>,
+        isDark: Boolean = false
+    ): List<TrashRisingCardSpec> {
+        val cleaned = extensions
+            .map { FileTypeIconPaletteRegistry.normalizeExtension(it) }
+            .filter { it.isNotEmpty() }
+            .distinct()
+        val chosen = if (cleaned.isNotEmpty()) {
+            cleaned.take(3)
+        } else {
+            PermanentDeleteDialogPolicy.cyclingExtensions.take(3)
+        }
+        val offsets = when (chosen.size) {
+            1 -> listOf(0f)
+            2 -> listOf(-0.085f, 0.085f)
+            else -> listOf(-0.145f, 0.145f, 0f)
+        }
+        val tilts = when (chosen.size) {
+            1 -> listOf(0f)
+            2 -> listOf(-6f, 6f)
+            else -> listOf(-9f, 9f, 0f)
+        }
+        return chosen.mapIndexed { idx, ext ->
+            val spec = FileTypeIconPaletteRegistry.specForExtension(ext)
+            TrashRisingCardSpec(
+                extension = ext,
+                tagText = spec.tagText,
+                accentHex = if (isDark) spec.darkAccentHex else spec.accentLightHex,
+                slotIndex = idx,
+                offsetXFrac = offsets[idx],
+                restTiltDeg = tilts[idx],
+                riseDelayMs = idx * 55L
+            )
+        }
+    }
+
+    fun buildFragments(
+        extensions: List<String>,
+        isDark: Boolean = false,
+        seed: Int = 1337,
+        count: Int = 26
+    ): List<ShatterFragment> {
+        val cards = buildRisingCards(extensions, isDark)
+        val palette = (cards.map { it.accentHex } + listOf(
+            if (isDark) FileTypeIconPaletteRegistry.CRIMSON_LIGHT else FileTypeIconPaletteRegistry.CRIMSON,
+            if (isDark) FileTypeIconPaletteRegistry.COBALT_LIGHT else FileTypeIconPaletteRegistry.COBALT,
+            if (isDark) FileTypeIconPaletteRegistry.EMERALD_LIGHT else FileTypeIconPaletteRegistry.EMERALD,
+            if (isDark) FileTypeIconPaletteRegistry.SLATE_LIGHT else FileTypeIconPaletteRegistry.SLATE
+        )).distinct()
+
+        var state = seed.toLong() and 0xFFFFFFFFL
+        fun nextUnit(): Float {
+            state = (state * 1664525L + 1013904223L) and 0xFFFFFFFFL
+            return (state.toDouble() / 0xFFFFFFFFL.toDouble()).toFloat()
+        }
+
+        return List(count.coerceAtLeast(1)) { idx ->
+            val ox = 0.37f + nextUnit() * 0.26f
+            val oy = 0.34f + nextUnit() * 0.30f
+            val dirBias = (ox - 0.5f) * 2.8f
+            val vx = dirBias + (nextUnit() - 0.5f) * 1.15f
+            val vy = -(0.28f + nextUnit() * 0.92f)
+            val gravity = 1.65f + nextUnit() * 0.95f
+            val startAngle = nextUnit() * 360f
+            val spin = (nextUnit() - 0.5f) * 860f
+            val sizeFrac = 0.042f + nextUnit() * 0.044f
+            val colorHex = palette[idx % palette.size]
+            val isTriangle = (idx % 3) != 0
+            ShatterFragment(
+                id = idx,
+                originXFrac = ox,
+                originYFrac = oy,
+                vxFracPerSec = vx,
+                vyFracPerSec = vy,
+                gravityFracPerSec2 = gravity,
+                startAngleDeg = startAngle,
+                spinDegPerSec = spin,
+                sizeFraction = sizeFrac,
+                colorHex = colorHex,
+                isTriangle = isTriangle
+            )
+        }
+    }
+
+    fun evaluate(
+        phase: TrashShatterPhase,
+        elapsedMs: Long,
+        extensions: List<String> = PermanentDeleteDialogPolicy.cyclingExtensions,
+        isDark: Boolean = false,
+        seed: Int = 1337
+    ): TrashShatterSnapshot {
+        val safeElapsed = elapsedMs.coerceAtLeast(0L)
+        return when (phase) {
+            TrashShatterPhase.IDLE -> TrashShatterSnapshot(
+                phase = TrashShatterPhase.IDLE,
+                normalizedProgress = 0f,
+                riseAmount = 0f,
+                cardAlpha = 0f,
+                shockwaveProgress = 0f,
+                fragmentStates = emptyList()
+            )
+
+            TrashShatterPhase.RISE -> {
+                val norm = (safeElapsed.toFloat() / RISE_DURATION_MS).coerceIn(0f, 1f)
+                val rise = easeOutBack(norm)
+                val alpha = (norm / 0.35f).coerceIn(0f, 1f)
+                TrashShatterSnapshot(
+                    phase = TrashShatterPhase.RISE,
+                    normalizedProgress = norm,
+                    riseAmount = rise,
+                    cardAlpha = alpha,
+                    shockwaveProgress = 0f,
+                    fragmentStates = emptyList()
+                )
+            }
+
+            TrashShatterPhase.SHATTER -> {
+                val norm = (safeElapsed.toFloat() / SHATTER_DURATION_MS).coerceIn(0f, 1f)
+                val tSec = (safeElapsed.coerceAtMost(SHATTER_DURATION_MS)).toFloat() / 1000f
+                val cardAlpha = (1f - norm / 0.14f).coerceIn(0f, 1f)
+                val shockwave = (norm / 0.55f).coerceIn(0f, 1f)
+                val fragments = buildFragments(extensions, isDark, seed).map { frag ->
+                    val x = frag.originXFrac + frag.vxFracPerSec * tSec
+                    val y = frag.originYFrac + frag.vyFracPerSec * tSec + 0.5f * frag.gravityFracPerSec2 * tSec * tSec
+                    val rot = frag.startAngleDeg + frag.spinDegPerSec * tSec
+                    val alpha = (1f - norm * norm).coerceIn(0f, 1f)
+                    val scale = (1f - 0.32f * norm).coerceIn(0.45f, 1f)
+                    ShatterFragmentState(
+                        xFrac = x,
+                        yFrac = y,
+                        rotationDeg = rot,
+                        alpha = alpha,
+                        scale = scale,
+                        sizeFraction = frag.sizeFraction,
+                        colorHex = frag.colorHex,
+                        isTriangle = frag.isTriangle
+                    )
+                }
+                TrashShatterSnapshot(
+                    phase = TrashShatterPhase.SHATTER,
+                    normalizedProgress = norm,
+                    riseAmount = 1f,
+                    cardAlpha = cardAlpha,
+                    shockwaveProgress = shockwave,
+                    fragmentStates = fragments
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun PermanentDeleteBottomSheet(
     itemCount: Int,
     isEmptyTrash: Boolean = false,
+    previewExtensions: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onConfirmDelete: () -> Unit
 ) {
@@ -1218,10 +1441,15 @@ fun PermanentDeleteBottomSheet(
     val cardAlpha = remember { Animatable(0f) }
     val cardOffsetY = remember { Animatable(initialOffsetPx) }
     val cardScale = remember { Animatable(0.92f) }
-    val iconScale = remember { Animatable(0f) }
 
-    var activeIconIndex by remember { mutableIntStateOf(0) }
+    var shatterPhase by remember { mutableStateOf(TrashShatterPhase.RISE) }
+    var phaseElapsedMs by remember { mutableLongStateOf(0L) }
+    var isConfirming by remember { mutableStateOf(false) }
     var isExiting by remember { mutableStateOf(false) }
+
+    val risingCards = remember(previewExtensions, isDark) {
+        TrashShatterStateMachine.buildRisingCards(previewExtensions, isDark)
+    }
 
     LaunchedEffect(Unit) {
         coroutineScope {
@@ -1248,22 +1476,6 @@ fun PermanentDeleteBottomSheet(
         }
     }
 
-    LaunchedEffect(Unit) {
-        while (true) {
-            iconScale.snapTo(0f)
-            iconScale.animateTo(
-                1f,
-                spring(
-                    dampingRatio = 0.56f,
-                    stiffness = Spring.StiffnessMedium
-                )
-            )
-            delay(760L)
-            iconScale.animateTo(0f, tween(120))
-            activeIconIndex = (activeIconIndex + 1) % PermanentDeleteDialogPolicy.cyclingExtensions.size
-        }
-    }
-
     fun closeWithAnimation(afterClose: () -> Unit) {
         if (isExiting) return
         isExiting = true
@@ -1278,23 +1490,75 @@ fun PermanentDeleteBottomSheet(
         }
     }
 
+    LaunchedEffect(shatterPhase) {
+        when (shatterPhase) {
+            TrashShatterPhase.IDLE -> {
+                phaseElapsedMs = 0L
+            }
+
+            TrashShatterPhase.RISE -> {
+                val maxRiseDuration = TrashShatterStateMachine.RISE_DURATION_MS +
+                    ((risingCards.lastOrNull()?.riseDelayMs) ?: 0L)
+                var startNanos = -1L
+                while (shatterPhase == TrashShatterPhase.RISE) {
+                    val elapsed = withFrameNanos { frameNanos ->
+                        if (startNanos < 0L) startNanos = frameNanos
+                        (frameNanos - startNanos) / 1_000_000L
+                    }
+                    phaseElapsedMs = elapsed.coerceAtMost(maxRiseDuration)
+                    if (elapsed >= maxRiseDuration) break
+                }
+            }
+
+            TrashShatterPhase.SHATTER -> {
+                var startNanos = -1L
+                while (shatterPhase == TrashShatterPhase.SHATTER) {
+                    val elapsed = withFrameNanos { frameNanos ->
+                        if (startNanos < 0L) startNanos = frameNanos
+                        (frameNanos - startNanos) / 1_000_000L
+                    }
+                    phaseElapsedMs = elapsed
+                    if (elapsed >= TrashShatterStateMachine.SHATTER_DURATION_MS) {
+                        closeWithAnimation(onConfirmDelete)
+                        break
+                    }
+                }
+            }
+        }
+    }
+
+    val cancelAndReset: () -> Unit = {
+        if (!isExiting && !isConfirming) {
+            shatterPhase = TrashShatterPhase.IDLE
+            closeWithAnimation(onDismiss)
+        }
+    }
+
     Dialog(
-        onDismissRequest = { closeWithAnimation(onDismiss) },
+        onDismissRequest = cancelAndReset,
         properties = DialogProperties(
             usePlatformDefaultWidth = false,
             decorFitsSystemWindows = false
         )
     ) {
-        BackHandler(enabled = !isExiting) {
-            closeWithAnimation(onDismiss)
+        BackHandler(enabled = !isExiting && !isConfirming) {
+            cancelAndReset()
         }
 
-        val bannerBg = if (isDark) Color(0xFF232C3F) else Color(0xFFECEFF4)
-        val rayColor = if (isDark) Color(0xFF2D384F) else Color(0xFFF7F9FC)
-        val cardSurfaceColor = if (isDark) Color(0xFF1A2232) else Color.White
+        val bannerBg = if (isDark) Color(0xFF1E293B) else Color(0xFFEEF2F7)
+        val gridLineColor = if (isDark) Color(0xFF334155).copy(alpha = 0.45f) else Color(0xFFCBD5E1).copy(alpha = 0.55f)
+        val cardSurfaceColor = if (isDark) Color(0xFF0F172A) else Color.White
+        val docPaperColor = if (isDark) Color(0xFF283548) else Color.White
+        val docBorderColor = if (isDark) Color(0xFF475569) else Color(0xFFCBD5E1)
         val destructiveBg = if (isDark) Color(0xFFF87171) else Color(0xFFC62828)
         val destructiveFg = if (isDark) Color(0xFF0F172A) else Color.White
-        val currentExt = PermanentDeleteDialogPolicy.cyclingExtensions[activeIconIndex]
+
+        val snapshot = TrashShatterStateMachine.evaluate(
+            phase = shatterPhase,
+            elapsedMs = phaseElapsedMs,
+            extensions = previewExtensions,
+            isDark = isDark
+        )
 
         Box(modifier = Modifier.fillMaxSize()) {
             Box(
@@ -1304,7 +1568,7 @@ fun PermanentDeleteBottomSheet(
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = { closeWithAnimation(onDismiss) }
+                        onClick = cancelAndReset
                     )
             )
 
@@ -1327,49 +1591,176 @@ fun PermanentDeleteBottomSheet(
                     .testTag("permanent_delete_sheet")
             ) {
                 Column(modifier = Modifier.fillMaxWidth()) {
+                    // PART 1: Animated Upper Canvas Zone (strictly clipped above divider)
                     Box(
-                        contentAlignment = Alignment.Center,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(116.dp)
+                            .height(132.dp)
+                            .clipToBounds()
                             .background(bannerBg)
+                            .testTag("perm_delete_shatter_zone")
                     ) {
-                        Canvas(modifier = Modifier.fillMaxSize()) {
-                            val origin = Offset(size.width / 2f, 0f)
-                            val radius = hypot(size.width, size.height) * 1.15f
-                            val wedgeCount = 14
-                            val step = PI.toFloat() / wedgeCount
-                            for (i in 0 until wedgeCount step 2) {
-                                val startAngle = i * step
-                                val endAngle = (i + 1) * step
-                                val rayPath = Path().apply {
-                                    moveTo(origin.x, origin.y)
-                                    lineTo(
-                                        origin.x + radius * cos(startAngle),
-                                        origin.y + radius * sin(startAngle)
-                                    )
-                                    lineTo(
-                                        origin.x + radius * cos(endAngle),
-                                        origin.y + radius * sin(endAngle)
-                                    )
-                                    close()
+                        Canvas(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .testTag("perm_delete_cycling_icon")
+                        ) {
+                            val w = size.width
+                            val h = size.height
+
+                            // Subtle tonal architectural grid lines
+                            val step = h / 4f
+                            for (row in 1..3) {
+                                val y = row * step
+                                drawLine(
+                                    color = gridLineColor,
+                                    start = Offset(0f, y),
+                                    end = Offset(w, y),
+                                    strokeWidth = 1f
+                                )
+                            }
+
+                            // Soft Crimson floor glow behind rising cards
+                            drawCircle(
+                                color = destructiveBg.copy(alpha = if (isDark) 0.14f else 0.08f),
+                                radius = h * 0.48f,
+                                center = Offset(w * 0.5f, h * 0.54f)
+                            )
+
+                            // Draw rising / resting tactile dog-ear file cards
+                            if (snapshot.cardAlpha > 0.01f && risingCards.isNotEmpty()) {
+                                val cardW = h * 0.42f
+                                val cardH = h * 0.54f
+                                val fold = cardW * 0.26f
+                                val cornerR = cardW * 0.14f
+
+                                risingCards.forEach { spec ->
+                                    val perCardRise = if (shatterPhase == TrashShatterPhase.RISE) {
+                                        val localElapsed = (phaseElapsedMs - spec.riseDelayMs).coerceAtLeast(0L)
+                                        val localNorm = (localElapsed.toFloat() / TrashShatterStateMachine.RISE_DURATION_MS).coerceIn(0f, 1f)
+                                        TrashShatterStateMachine.easeOutBack(localNorm)
+                                    } else {
+                                        snapshot.riseAmount
+                                    }
+                                    val perCardAlpha = if (shatterPhase == TrashShatterPhase.RISE) {
+                                        val localElapsed = (phaseElapsedMs - spec.riseDelayMs).coerceAtLeast(0L)
+                                        (localElapsed.toFloat() / (TrashShatterStateMachine.RISE_DURATION_MS * 0.35f)).coerceIn(0f, 1f)
+                                    } else {
+                                        snapshot.cardAlpha
+                                    }
+
+                                    if (perCardAlpha > 0.01f) {
+                                        val startY = h + cardH * 0.65f
+                                        val targetY = h * 0.50f
+                                        val cy = startY + (targetY - startY) * perCardRise
+                                        val cx = w * (0.5f + spec.offsetXFrac)
+                                        val cardScaleDraw = if (shatterPhase == TrashShatterPhase.SHATTER) {
+                                            1f + (1f - snapshot.cardAlpha) * 0.16f
+                                        } else {
+                                            1f
+                                        }
+
+                                        rotate(
+                                            degrees = spec.restTiltDeg * perCardRise.coerceIn(0f, 1.15f),
+                                            pivot = Offset(cx, cy)
+                                        ) {
+                                            val halfW = (cardW * cardScaleDraw) / 2f
+                                            val halfH = (cardH * cardScaleDraw) / 2f
+                                            val cLeft = cx - halfW
+                                            val cTop = cy - halfH
+                                            val cRight = cx + halfW
+                                            val cBottom = cy + halfH
+
+                                            val pagePath = Path().apply {
+                                                moveTo(cLeft + cornerR, cTop)
+                                                lineTo(cRight - fold, cTop)
+                                                lineTo(cRight, cTop + fold)
+                                                lineTo(cRight, cBottom - cornerR)
+                                                quadraticBezierTo(cRight, cBottom, cRight - cornerR, cBottom)
+                                                lineTo(cLeft + cornerR, cBottom)
+                                                quadraticBezierTo(cLeft, cBottom, cLeft, cBottom - cornerR)
+                                                lineTo(cLeft, cTop + cornerR)
+                                                quadraticBezierTo(cLeft, cTop, cLeft + cornerR, cTop)
+                                                close()
+                                            }
+                                            drawPath(
+                                                path = pagePath,
+                                                color = docPaperColor.copy(alpha = perCardAlpha)
+                                            )
+                                            drawPath(
+                                                path = pagePath,
+                                                color = docBorderColor.copy(alpha = perCardAlpha),
+                                                style = Stroke(width = 1.6f)
+                                            )
+
+                                            // Colored header pill & folded tab inside rising card
+                                            val accentColor = Color(spec.accentHex)
+                                            drawRoundRect(
+                                                color = accentColor.copy(alpha = 0.20f * perCardAlpha),
+                                                topLeft = Offset(cLeft + cardW * 0.16f, cTop + cardH * 0.24f),
+                                                size = Size(cardW * 0.56f, cardH * 0.16f),
+                                                cornerRadius = CornerRadius(4f, 4f)
+                                            )
+                                            drawRoundRect(
+                                                color = accentColor.copy(alpha = perCardAlpha),
+                                                topLeft = Offset(cLeft + cardW * 0.14f, cBottom - cardH * 0.30f),
+                                                size = Size(cardW * 0.72f, cardH * 0.18f),
+                                                cornerRadius = CornerRadius(5f, 5f)
+                                            )
+                                        }
+                                    }
                                 }
-                                drawPath(path = rayPath, color = rayColor)
+                            }
+
+                            // Crisp shockwave ring & geometric shards during SHATTER
+                            if (shatterPhase == TrashShatterPhase.SHATTER) {
+                                if (snapshot.shockwaveProgress < 1f) {
+                                    val ringRadius = h * (0.16f + snapshot.shockwaveProgress * 0.42f)
+                                    val ringAlpha = (1f - snapshot.shockwaveProgress) * 0.55f
+                                    drawCircle(
+                                        color = destructiveBg.copy(alpha = ringAlpha),
+                                        radius = ringRadius,
+                                        center = Offset(w * 0.5f, h * 0.5f),
+                                        style = Stroke(width = 3.2f * (1f - snapshot.shockwaveProgress * 0.6f))
+                                    )
+                                }
+
+                                snapshot.fragmentStates.forEach { frag ->
+                                    if (frag.alpha > 0.01f) {
+                                        val fx = frag.xFrac * w
+                                        val fy = frag.yFrac * h
+                                        val s = h * frag.sizeFraction * frag.scale
+                                        val fragColor = Color(frag.colorHex).copy(alpha = frag.alpha)
+                                        rotate(degrees = frag.rotationDeg, pivot = Offset(fx, fy)) {
+                                            if (frag.isTriangle) {
+                                                val tri = Path().apply {
+                                                    moveTo(fx, fy - s)
+                                                    lineTo(fx + s * 0.9f, fy + s * 0.75f)
+                                                    lineTo(fx - s * 0.9f, fy + s * 0.75f)
+                                                    close()
+                                                }
+                                                drawPath(path = tri, color = fragColor)
+                                            } else {
+                                                drawRoundRect(
+                                                    color = fragColor,
+                                                    topLeft = Offset(fx - s * 0.75f, fy - s * 0.55f),
+                                                    size = Size(s * 1.5f, s * 1.1f),
+                                                    cornerRadius = CornerRadius(s * 0.25f, s * 0.25f)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
-
-                        RealisticFileIcon(
-                            extension = currentExt,
-                            sizeDp = 58,
-                            modifier = Modifier
-                                .graphicsLayer {
-                                    scaleX = iconScale.value
-                                    scaleY = iconScale.value
-                                }
-                                .testTag("perm_delete_cycling_icon")
-                        )
                     }
 
+                    HorizontalDivider(
+                        thickness = 1.dp,
+                        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                    )
+
+                    // PART 2: Static Lower Confirmation Box
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -1396,14 +1787,22 @@ fun PermanentDeleteBottomSheet(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             TextButton(
-                                onClick = { closeWithAnimation(onDismiss) },
+                                onClick = cancelAndReset,
+                                enabled = !isConfirming && !isExiting,
                                 modifier = Modifier.testTag("perm_delete_cancel")
                             ) {
                                 Text("Cancel")
                             }
                             Spacer(modifier = Modifier.width(8.dp))
                             Button(
-                                onClick = { closeWithAnimation(onConfirmDelete) },
+                                onClick = {
+                                    if (!isConfirming && !isExiting) {
+                                        isConfirming = true
+                                        phaseElapsedMs = 0L
+                                        shatterPhase = TrashShatterPhase.SHATTER
+                                    }
+                                },
+                                enabled = !isConfirming && !isExiting,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = destructiveBg,
                                     contentColor = destructiveFg
@@ -1428,6 +1827,7 @@ fun PermanentDeleteBottomSheet(
 fun DeleteConfirmDialog(
     itemCount: Int,
     alreadyInTrashOrSafe: Boolean,
+    previewExtensions: List<String> = emptyList(),
     onDismiss: () -> Unit,
     onMoveToTrash: () -> Unit,
     onDeletePermanently: () -> Unit
@@ -1436,6 +1836,7 @@ fun DeleteConfirmDialog(
         PermanentDeleteBottomSheet(
             itemCount = itemCount,
             isEmptyTrash = false,
+            previewExtensions = previewExtensions,
             onDismiss = onDismiss,
             onConfirmDelete = onDeletePermanently
         )
@@ -1476,7 +1877,9 @@ fun FolderDestinationPickerDialog(
     repository: FileManagerRepository,
     onDismiss: () -> Unit,
     onSelectDestination: (File) -> Unit,
-    confirmLabelOverride: String? = null
+    confirmLabelOverride: String? = null,
+    initialDirOverride: File? = null,
+    extraQuickRoots: List<Pair<String, File>> = emptyList()
 ) {
     val root = remember { repository.rootStorageDir }
     val removableRoots = remember(repository) {
@@ -1484,21 +1887,38 @@ fun FolderDestinationPickerDialog(
             .filter { File(it.rootPath).exists() && File(it.rootPath).isDirectory }
             .map { it.label to File(it.rootPath) }
     }
-    val quickRoots = remember(root, removableRoots) {
+    val autoExtractParentRoot = remember(action, extraQuickRoots) {
+        if (action is PendingFolderAction.Extract && extraQuickRoots.isEmpty()) {
+            com.example.core.archive.ArchiveActionHelper.resolveQuickExtractParentRoot(
+                archiveFile = action.files.firstOrNull()
+            )
+        } else {
+            null
+        }
+    }
+    val quickRoots = remember(root, removableRoots, extraQuickRoots, autoExtractParentRoot) {
         (
+            (extraQuickRoots + listOfNotNull(autoExtractParentRoot)) +
             listOf(
                 "Internal Storage" to root,
                 "Downloads" to repository.resolveDownloadsDir(),
                 "Documents" to File(root, "Documents"),
                 "Pictures" to File(root, "Pictures")
-            ).filter { it.second.exists() && it.second.isDirectory } + removableRoots
-            ).distinctBy { it.second.absolutePath }
+            )
+            ).filter { it.second.exists() && it.second.isDirectory }
+            .distinctBy { it.second.absolutePath }
     }
     val volumeRoots = remember(root, removableRoots) {
         (listOf("Internal Storage" to root) + removableRoots).distinctBy { it.second.absolutePath }
     }
 
-    var currentDir by remember { mutableStateOf(root) }
+    var currentDir by remember(initialDirOverride?.absolutePath) {
+        mutableStateOf(
+            initialDirOverride?.takeIf { it.exists() && it.isDirectory }
+                ?: autoExtractParentRoot?.second?.takeIf { it.exists() && it.isDirectory }
+                ?: root
+        )
+    }
     var entries by remember { mutableStateOf<List<File>>(emptyList()) }
     var refreshTick by remember { mutableIntStateOf(0) }
     var showCreateFolder by remember { mutableStateOf(false) }
@@ -2582,20 +3002,19 @@ fun ArchiveExtractionProgressDialog(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.primary.copy(alpha = if (isDark) 0.16f else 0.10f),
-                        modifier = Modifier.size(46.dp)
-                    ) {
-                        Box(contentAlignment = Alignment.Center) {
-                            Icon(
-                                imageVector = Icons.Outlined.FolderZip,
-                                contentDescription = if (isCompress) "Compressing" else "Extracting",
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(24.dp)
-                            )
+                    val archiveExt = remember(archiveName) {
+                        val lower = archiveName.lowercase()
+                        when {
+                            lower.endsWith(".tar.gz") -> "tar.gz"
+                            lower.endsWith(".tar.xz") -> "tar.xz"
+                            lower.endsWith(".tar.bz2") -> "tar.bz2"
+                            else -> archiveName.substringAfterLast('.', "zip").ifBlank { "zip" }
                         }
                     }
+                    RealisticFileIcon(
+                        extension = archiveExt,
+                        sizeDp = 44
+                    )
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (isCompress) "Compressing..." else "Extracting archive",

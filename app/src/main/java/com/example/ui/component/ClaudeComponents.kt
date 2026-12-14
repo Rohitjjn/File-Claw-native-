@@ -21,6 +21,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -275,30 +276,20 @@ fun formatElapsedTime(timestamp: Long): String {
 
 @Composable
 fun FileExtensionBadge(extension: String, modifier: Modifier = Modifier) {
-    val ext = extension.uppercase()
-    val (badgeBg, badgeFg) = when (ext) {
-        "PDF", "PPT", "PPTX", "MP3", "WAV", "FLAC", "M4A", "OGG" ->
-            Color(0xFFC62828).copy(alpha = 0.14f) to Color(0xFFC62828)
-        "TXT", "LOG", "CFG", "INI" ->
-            Color(0xFF475569).copy(alpha = 0.14f) to Color(0xFF475569)
-        "DOC", "DOCX", "MD", "MP4", "MKV", "AVI" ->
-            Color(0xFF2563EB).copy(alpha = 0.14f) to Color(0xFF2563EB)
-        "PNG", "JPG", "JPEG", "WEBP", "GIF", "SVG", "XLS", "XLSX", "APK" ->
-            Color(0xFF2E7D5B).copy(alpha = 0.14f) to Color(0xFF2E7D5B)
-        "JSON", "XML", "HTML", "CSS", "JS", "KT", "PY", "ZIP", "RAR", "7Z", "TAR", "GZ" ->
-            Color(0xFF475569).copy(alpha = 0.14f) to Color(0xFF334155)
-        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) to MaterialTheme.colorScheme.primary
-    }
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val spec = FileTypeIconPaletteRegistry.specForExtension(extension)
+    val badgeColor = Color(if (isDark) spec.darkAccentHex else spec.accentLightHex)
+    val badgeBg = badgeColor.copy(alpha = if (isDark) 0.18f else 0.13f)
     Surface(
         shape = RoundedCornerShape(6.dp),
         color = badgeBg,
         modifier = modifier
     ) {
         Text(
-            text = ext.take(4),
+            text = spec.tagText,
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold,
-            color = badgeFg,
+            color = badgeColor,
             modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
         )
     }

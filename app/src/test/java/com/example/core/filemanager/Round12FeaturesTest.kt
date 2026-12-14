@@ -236,27 +236,29 @@ class Round12FeaturesTest {
     }
 
     @Test
-    fun `Package H - ArchiveActionHelper formats extract destination labels cleanly`() {
+    fun `Package H - ArchiveActionHelper resolves quick parent root and extract progress percent`() {
         val parentDir = tempFolder.newFolder("Downloads")
+        val archive = File(parentDir, "bundle.zip").apply { writeText("zip") }
+        val quickRoot = ArchiveActionHelper.resolveQuickExtractParentRoot(archiveFile = archive)
+        assertEquals("Parent folder" to parentDir, quickRoot)
+        assertEquals(null, ArchiveActionHelper.resolveQuickExtractParentRoot(archiveFile = null))
+
         assertEquals(
-            "In \"Downloads\"",
-            ArchiveActionHelper.resolveExtractAllDestinationLabel(
-                ArchiveActionHelper.ExtractAllChoice.PARENT_FOLDER,
-                parentDir
+            50,
+            ArchiveActionHelper.computeExtractProgressPercent(
+                processedEntries = 1,
+                totalEntries = 4,
+                bytesExtracted = 512L,
+                totalBytes = 1024L
             )
         )
         assertEquals(
-            "Extract beside the archive",
-            ArchiveActionHelper.resolveExtractAllDestinationLabel(
-                ArchiveActionHelper.ExtractAllChoice.PARENT_FOLDER,
-                null
-            )
-        )
-        assertEquals(
-            "Pick any folder with system file picker",
-            ArchiveActionHelper.resolveExtractAllDestinationLabel(
-                ArchiveActionHelper.ExtractAllChoice.SELECT_FOLDER,
-                parentDir
+            75,
+            ArchiveActionHelper.computeExtractProgressPercent(
+                processedEntries = 3,
+                totalEntries = 4,
+                bytesExtracted = 0L,
+                totalBytes = 0L
             )
         )
     }

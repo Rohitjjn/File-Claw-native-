@@ -17,6 +17,7 @@ import com.example.core.io.EditCopyStorage
 import com.example.data.RecentFileEntity
 import com.example.data.SettingEntity
 import com.example.services.FileManager
+import com.example.ui.component.RealisticFileIcon
 import com.example.ui.component.ViewerSyntaxTheme
 import com.example.ui.component.formatFileSize
 import com.example.ui.preview.docx.DocxPreviewScreen
@@ -107,11 +108,9 @@ fun PreviewContent(state: PreviewContentState, actions: PreviewContentActions, m
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier.padding(32.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.InsertDriveFile,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.secondary,
-                                        modifier = Modifier.size(64.dp)
+                                    RealisticFileIcon(
+                                        extension = routedState.file.extension.ifBlank { "docx" },
+                                        sizeDp = 64
                                     )
                                     Spacer(modifier = Modifier.height(16.dp))
                                     Text(
@@ -135,11 +134,9 @@ fun PreviewContent(state: PreviewContentState, actions: PreviewContentActions, m
                                     horizontalAlignment = Alignment.CenterHorizontally,
                                     modifier = Modifier.padding(32.dp)
                                 ) {
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Filled.InsertDriveFile,
-                                        contentDescription = null,
-                                        tint = MaterialTheme.colorScheme.error,
-                                        modifier = Modifier.size(64.dp)
+                                    RealisticFileIcon(
+                                        extension = "",
+                                        sizeDp = 64
                                     )
                                     Spacer(modifier = Modifier.height(16.dp))
                                     Text(

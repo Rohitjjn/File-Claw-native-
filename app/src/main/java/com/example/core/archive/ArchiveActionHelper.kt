@@ -33,6 +33,47 @@ object ArchiveActionHelper {
         return fallback
     }
 
+    /**
+     * Resolves an optional "Parent folder" quick root for [FolderDestinationPickerDialog] when
+     * extracting an archive from the browser or archive preview.
+     */
+    fun resolveQuickExtractParentRoot(
+        archiveFile: File?,
+        downloadsDir: File? = null,
+        appCacheDir: File? = null,
+        appFilesDir: File? = null
+    ): Pair<String, File>? {
+        val target = archiveFile ?: return null
+        val resolved = resolveArchiveExtractParentDir(
+            archiveFile = target,
+            downloadsDir = downloadsDir,
+            appCacheDir = appCacheDir,
+            appFilesDir = appFilesDir
+        )
+        return if (resolved.exists() && resolved.isDirectory) {
+            "Parent folder" to resolved
+        } else {
+            null
+        }
+    }
+
+    fun computeExtractProgressPercent(
+        processedEntries: Int,
+        totalEntries: Int,
+        bytesExtracted: Long,
+        totalBytes: Long
+    ): Int {
+        return when {
+            totalBytes > 0L -> ((bytesExtracted.toDouble() / totalBytes.toDouble()) * 100.0)
+                .toInt()
+                .coerceIn(0, 100)
+            totalEntries > 0 -> ((processedEntries.toDouble() / totalEntries.toDouble()) * 100.0)
+                .toInt()
+                .coerceIn(0, 100)
+            else -> 0
+        }
+    }
+
     fun resolveSingleEntryDestinationFile(
         entryName: String,
         destinationParentDir: File
@@ -54,16 +95,5 @@ object ArchiveActionHelper {
         val baseSafe = PathGuard.sanitizeFileName(entryName, "package.apk")
         val uniqueName = "${archiveId}_${PathGuard.cacheKey(entryPath)}_$baseSafe"
         return File(stagingDir, uniqueName)
-    }
-
-    enum class ExtractAllChoice {
-        PARENT_FOLDER,
-        SELECT_FOLDER
-    }
-
-    fun resolveExtractAllDestinationLabel(choice: ExtractAllChoice, parentDir: File?): String = when (choice) {
-        ExtractAllChoice.PARENT_FOLDER -> parentDir?.name?.takeIf { it.isNotBlank() }?.let { "In \"$it\"" }
-            ?: "Extract beside the archive"
-        ExtractAllChoice.SELECT_FOLDER -> "Pick any folder with system file picker"
     }
 }

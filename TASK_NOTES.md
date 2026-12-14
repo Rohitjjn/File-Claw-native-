@@ -169,3 +169,80 @@
   - Confirm `System Apps` tab loading, app icon rendering, `Share` APK staging, `Compress`, and `App Info` settings launch on real device.
   - Confirm `ZipPreview` `"Extract all"` destination sheet + SAF `OpenDocumentTree` extraction progress and destination persistence.
 
+---
+
+# Round 13 — Task Notes (Extract Dialog Reuse, Videos Grid, Repo Detox, Icon Polish, Trash Popup v2)
+
+## Package D — Repo Detox, Structure & Docs
+
+### D2 Architecture & Package Layout Assessment (Written Before Cleanup)
+- **Overall structure (`app/src/main/java/com/example/`):**
+  - Clean core/adapter separation in `core/` (format detection, archive safety, IO, CSV, security, text extractors, vault security, search index) and `data/` (Room v5, Paging 3, MediaStore engine, Clean scan engine, archive extractor).
+  - Monolithic coordinators deliberately **kept intact** (splitting them carries high regression/state-hoisting risk with zero user benefit):
+    - `ui/filemanager/FileManagerFolderAndMediaViews.kt` (3,760 lines)
+    - `ui/filemanager/FileManagerWorkspace.kt` (3,085 lines)
+    - `core/filemanager/FileManagerRepository.kt` (3,024 lines)
+    - `ui/filemanager/FileManagerDialogs.kt` (2,694 lines)
+    - `ui/screens/HomeScreen.kt` (2,350 lines)
+    - `viewmodel/MainViewModel.kt` (2,024 lines)
+    - `ui/filemanager/FileManagerBrowserViews.kt` (1,985 lines)
+  - Confirmed active modules not removed: `services/FileManager.kt`, `data/SmartCacheWorker.kt`, `ui/theme/Glass.kt`, `drawable-nodpi/clean_3d_*` & `safe_3d_guardian.png` (Clean hub preserved untouched per ground rules).
+  - Notable code discovery: `PhotoAlbumsView` lives in `FileManagerBrowserViews.kt` (around line 682), NOT `FileManagerFolderAndMediaViews.kt`.
+
+### D1 Deleted-File & Directory Inventory
+- **Untracked / AI Studio leftovers & build logs removed (~4.4 MB reclaimed):**
+  - `public/` (4.3 MB AI Studio leftover web assets, added to `.gitignore`)
+  - `build.log` (82 KB stale build log, added to `.gitignore`)
+  - `skills-lock.json` (7.5 KB prompt-loop lockfile)
+- **Root Markdown cleanup (reduced from 22 to 4 `.md` files: `README.md`, `AGENTS.md`, `TASK_NOTES.md`, `THIRD_PARTY_NOTICES.md`):**
+  - Moved & updated: `BUILD_GUIDE.md` -> `docs/BUILD_GUIDE.md`
+  - Deleted prompt-loop artifacts: `NEXT_LOOP_PROMPT_v3.md`, `NEXT_LOOP_PROMPT_v4.md`, `NEXT_LOOP_PROMPT_v5.md`, `NEXT_PROMPT.md`, `PATCH_NOTES.md`
+  - Deleted stale root `.md` logs/notes: `PERFORMANCE.md`, `backup-manager.md`, `changelogs.md`, `known-issues.md`, `project-blueprint.md`, `project-chart.md`, `project-mindmap.md`, `rules.md`, `security-protocol.md`, `tech-specs.md`, `testing-checklist.md`, `worklog.md`
+- **Docs consolidation (`docs/legacy/` 119 KB, `docs/prompts/` 12 KB, `docs/superpowers/` 29 KB + stale `docs/*.md` removed):**
+  - Deleted subdirectories: `docs/legacy/`, `docs/prompts/`, `docs/superpowers/`
+  - Deleted stale `docs/*.md`: `docs/AGENTS.md`, `docs/CONTRIBUTING.md`, `docs/DESIGN.md`, `docs/DEVELOPMENT_WORKFLOW.md`, `docs/DOCX_VIEWER_REBUILD.md`, `docs/FILE_FORMATS.md`, `docs/FILE_FORMAT_REHABILITATION.md`, `docs/ISSUE_REGISTER.md`, `docs/PROJECT_STATUS.md`, `docs/ROADMAP.md`, `docs/SANITY_CHECKLIST.md`, `docs/TODO.md`
+  - Maintained `docs/` set: `docs/ARCHITECTURE.md`, `docs/BUILD_GUIDE.md`, `docs/TESTING_STRATEGY.md`, `docs/SECURITY_AUDIT.md`, `docs/CHANGELOG.md`, `docs/VIBE_CODING_PLAYBOOK.md` (new).
+
+## Packages B & H — Design Identity Brief (`frontend-design`)
+- **Subject:** 3-column full-bleed `VideosBrowserView` grid and 2-column tonal `PhotoAlbumsView` album sleeve grid.
+- **Audience:** Everyday Android users scanning 50+ albums and large video libraries quickly with one hand in Light and Dark themes.
+- **One Idea:** **Archival Contact Sheet** — zero-chrome 1dp-gutter contact prints for video frames paired with borderless tonal album cards and crisp tabular counts.
+- **Palette (Orange-Free):** Light surface `#FAF9F5` / tonal elevation, Dark `#141413` / elevated slate, Cobalt `#2563EB`/`#60A5FA` selection accents, Gunmetal `#0F172A` overlay pills with `#FFFFFF` text (`>12:1` contrast).
+- **Avoided Clutter:** Removed harsh `1.dp` SaaS borders on unselected album cards and removed the giant center blue circle & full-photo dimming scrim on `"All Photos"`.
+
+## Package A — Extract-to Dialog Reuse (`ArchiveActionHelper.kt`, `FileManagerRepository.kt`, `MainViewModel.kt`, `FileManagerDialogs.kt`, `PreviewScreenSurface.kt`)
+- Removed custom `ModalBottomSheet` (`zip_extract_destination_sheet`), SAF `OpenDocumentTree` extract launcher, duplicate `zip_extract_progress_dialog`, and `lastExtractAllChoice` pref.
+- Routed Zip preview `"Extract all"` through `FolderDestinationPickerDialog` (auto `"Parent folder"` quick root via `ArchiveActionHelper.resolveQuickExtractParentRoot`) and live `ArchiveExtractionProgressDialog` with byte progress & cancellation support.
+
+## Package B & H — Videos 3-Column Contact Sheet & Photo Albums 2-Column Tonal Grid (`FileManagerModels.kt`, `FileManagerBrowserViews.kt`)
+- Redesigned `VideosBrowserView` grid branch into a 3-column full-bleed contact sheet (`1.dp` gutters, `4.dp` corners, staggered alpha fade-in, `30.dp` translucent slate play reticle, bottom-left `4.dp` duration badge, animated press micro-caption, selection overlay); kept list view unchanged.
+- Redesigned `PhotoAlbumsView` 2-column grid with `surfaceColorAtElevation(2.dp)` borderless tonal cards (`14.dp` corners, `12.dp` spacing, `1.05f` cover ratio, spring press scale, clean `"All Photos"` card without center scrim/circle).
+
+## Package C & F — Quick-Destination Icon Sizing & Non-Selectable System Apps (`FileManagerModels.kt`, `FileManagerDashboard.kt`, `FileManagerFolderAndMediaViews.kt`, `FileManagerWorkspace.kt`)
+- Added `QuickDestinationIconSizes` (`ROW_ICON_DP = 28`, `PILL_ICON_DP = 18`) and updated `VerticalQuickOptionRow` (`36dp -> 28dp`) and `RoundedQuickOptionPill` (`22dp -> 18dp`).
+- Enforced `SystemAppsPolicy.isSelectableInSystemTab() = false`, disabling multi-select, long-press selection, header Select All, batch footer, and the `"Select"` overflow item in System Apps tab; tapping a row opens App Info.
+
+## Package E — Unified Non-Orange File-Type Icons (`ClaudeComponents.kt`, `FileManagerFolderAndMediaViews.kt`, `ArchiveAndImagePreviews.kt`, `PreviewContent.kt`, `MediaAndBinaryPreviews.kt`, `FileDragSelectionAndDrop.kt`, `FileManagerDialogs.kt`)
+- Routed `FileExtensionBadge`, `MediaCategoryListView` `AUDIO`/`DOCUMENTS`/`ARCHIVES` grid tiles, `ZipPreview` summary card, `PreviewContent` fallback states, `AudioPreview`, `ArchiveExtractionProgressDialog`, and `VisualFileDragShadowBuilder` drag shadows through `RealisticFileIcon`, `MediaThumbnailOrIcon`, and the orange-free `FileTypeIconPaletteRegistry` (removing `#CC785C`/`#DA8A6E`/`#E65100`/`#5D4037` from `FileDragSelectionAndDrop.kt`). Kept the 6 Dashboard Category header icons untouched.
+
+## Package G — Two-Part Shatter Trash Delete Popup (`FileManagerDialogs.kt`, `FileManagerWorkspace.kt`)
+- Added deterministic pure-Kotlin `TrashShatterStateMachine` (`TrashShatterPhase`: `IDLE -> RISE -> SHATTER`, `420ms + 760ms` total) and rebuilt `PermanentDeleteBottomSheet` as a two-part dialog: clipped upper `Canvas` zone (3-card fanned `easeOutBack` rise + 26-shard non-orange Cobalt/Emerald/Crimson/Slate shatter + shockwave ring), `HorizontalDivider`, and lower static confirmation box with `PermanentDeleteDialogPolicy` copy and Crimson CTA.
+- Temporary cloned skills directory `.agents/r13_skills/` was deleted after running skill checks.
+
+## Verification Summary (Round 13)
+- **Skill `contrast.py` checks (`frontend-design`):**
+  - Video/Album badge `#FFFFFF` on `#0F172A`: `17.85:1` (AAA pass)
+  - Delete CTA Light `#FFFFFF` on `#C62828`: `5.62:1` (AA pass)
+  - Delete CTA Dark `#0F172A` on `#F87171`: `6.45:1` (AA pass)
+  - Registry Light accents on `#FFFFFF`: Cobalt `5.17:1`, Emerald `5.0:1`, Slate `7.58:1` (all AA pass)
+  - Registry Dark accents on `#0F172A`: Cobalt `7.02:1`, Emerald `10.25:1`, Slate `6.96:1` (all AA pass)
+- **`./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain`:** **PASSED** (`421` tests run, `0` failures, `0` errors, `0` skipped — including `5` new tests in `Round13FeaturesTest.kt` and updated `Round12FeaturesTest.kt`).
+- **`sha256sum app/src/main/assets/mascot3d/three.module.min.js`:** `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (unchanged).
+- **Hygiene & Orange-Hex Check:** `4` root `.md` files (`AGENTS.md`, `README.md`, `TASK_NOTES.md`, `THIRD_PARTY_NOTICES.md`); `public/`, `build.log`, and `.agents/r13_skills/` absent; zero orange hexes in any Round 13 modified UI file.
+
+## What Is Still Left
+- **On-device / streaming emulator visual & interactive verification** (no emulator or ADB available in container):
+  - Visually confirm `PhotoAlbumsView` borderless 2-column cards & `"All Photos"` clean cover, `VideosBrowserView` 3-column contact sheet press micro-captions & staggered fade-in, and `28dp`/`18dp` quick-destination glyphs in Light & Dark themes.
+  - Confirm `PermanentDeleteBottomSheet` two-part rise & shatter Canvas physics on `"Delete forever"` / `"Empty Trash"` confirmation and clean cancellation on Back/dismiss.
+  - Confirm `ZipPreview` `"Extract all"` launches the browser `FolderDestinationPickerDialog` with `"Parent folder"` quick root and live cancelable `ArchiveExtractionProgressDialog`.
+  - Confirm System Apps tab shows no long-press/checkbox/Select controls and tapping a row opens Android App Info.

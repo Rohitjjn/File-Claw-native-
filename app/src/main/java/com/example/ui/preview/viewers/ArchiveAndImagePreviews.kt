@@ -91,6 +91,7 @@ import com.example.services.FileManager
 import com.example.ui.component.ClaudeAppBar
 import com.example.ui.component.ClaudeCard
 import com.example.ui.component.FileIcon
+import com.example.ui.component.RealisticFileIcon
 import com.example.ui.component.formatFileSize
 import com.example.ui.component.formatElapsedTime
 import com.example.viewmodel.MainViewModel
@@ -237,20 +238,19 @@ fun ZipPreview(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Surface(
-                                shape = RoundedCornerShape(12.dp),
-                                color = accent.copy(alpha = 0.12f),
-                                modifier = Modifier.size(44.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Icon(
-                                        imageVector = Icons.Default.FolderZip,
-                                        contentDescription = null,
-                                        tint = accent,
-                                        modifier = Modifier.size(24.dp)
-                                    )
+                            val archiveExt = remember(fileEntity.name, fileEntity.extension) {
+                                val lower = fileEntity.name.lowercase()
+                                when {
+                                    lower.endsWith(".tar.gz") -> "tar.gz"
+                                    lower.endsWith(".tar.xz") -> "tar.xz"
+                                    lower.endsWith(".tar.bz2") -> "tar.bz2"
+                                    else -> fileEntity.extension.ifBlank { fileEntity.name.substringAfterLast('.', "zip") }
                                 }
                             }
+                            RealisticFileIcon(
+                                extension = archiveExt,
+                                sizeDp = 44
+                            )
                             Spacer(modifier = Modifier.width(12.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(

@@ -137,6 +137,7 @@ import com.example.data.filemanager.StorageVolumeInfo
 import com.example.domain.filemanager.FileItem
 import com.example.ui.component.FileIcon
 import com.example.ui.component.MediaThumbnailOrIcon
+import com.example.ui.component.RealisticFileIcon
 import com.example.ui.component.formatFileSize
 import com.example.ui.mascot.MascotEmotion
 import com.example.ui.mascot.MascotScene
@@ -544,10 +545,10 @@ fun MediaCategoryListView(
             onBack = onBack,
             isMaximized = isMaximized,
             onToggleMaximize = onToggleMaximize,
-            isSelectionMode = isSelectionMode,
-            selectedCount = selectedPaths.size,
+            isSelectionMode = if (isSystemAppsMode) false else isSelectionMode,
+            selectedCount = if (isSystemAppsMode) 0 else selectedPaths.size,
             onClearSelection = onClearSelection,
-            onSelectAll = onSelectAllMatching,
+            onSelectAll = if (isSystemAppsMode) null else onSelectAllMatching,
             sortOption = sortOption,
             onSortChange = onSortChange,
             isGridView = isGridView,
@@ -657,32 +658,9 @@ fun MediaCategoryListView(
                         items = systemApps,
                         key = { it.packageName }
                     ) { app ->
-                        val selectionKey = app.selectionKey
-                        val isSelected = selectedPaths.contains(selectionKey)
                         SystemAppRow(
                             entry = app,
-                            isSelected = isSelected,
-                            isSelectionMode = isSelectionMode,
-                            onClick = {
-                                if (isSelectionMode) {
-                                    onToggleSelect(File(selectionKey))
-                                } else {
-                                    onOpenSystemAppInfo(app.packageName)
-                                }
-                            },
-                            onLongClick = {
-                                if (!isSelected) {
-                                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
-                                    onEnsurePathsSelected(listOf(selectionKey))
-                                }
-                            },
-                            onSelect = {
-                                if (isSelected) {
-                                    onToggleSelect(File(selectionKey))
-                                } else {
-                                    onEnsurePathsSelected(listOf(selectionKey))
-                                }
-                            },
+                            onClick = { onOpenSystemAppInfo(app.packageName) },
                             onShare = { onShareSystemApp(app) },
                             onCompress = { onCompressSystemApp(app) },
                             onAppInfo = { onOpenSystemAppInfo(app.packageName) }
@@ -844,46 +822,15 @@ fun MediaCategoryListView(
                                                 .padding(end = 18.dp),
                                             verticalAlignment = Alignment.CenterVertically
                                         ) {
-                                            val artKey = remember(entry.contentUri, entry.path, entry.dateModified) {
-                                                "${entry.contentUri ?: entry.path}:${entry.dateModified}"
-                                            }
-                                            var artFailed by remember(artKey) { mutableStateOf(false) }
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(48.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(cobaltAccent),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Icon(
-                                                    imageVector = Icons.Outlined.MusicNote,
-                                                    contentDescription = null,
-                                                    tint = Color.White,
-                                                    modifier = Modifier.size(22.dp)
-                                                )
-                                                if (!artFailed) {
-                                                    val artRequest = remember(context, artKey) {
-                                                        ImageRequest.Builder(context)
-                                                            .data(
-                                                                AudioAlbumArtModel(
-                                                                    path = file.absolutePath,
-                                                                    contentUri = entry.contentUri,
-                                                                    lastModifiedMs = entry.dateModified
-                                                                )
-                                                            )
-                                                            .size(160)
-                                                            .crossfade(true)
-                                                            .build()
-                                                    }
-                                                    AsyncImage(
-                                                        model = artRequest,
-                                                        contentDescription = entry.name,
-                                                        contentScale = ContentScale.Crop,
-                                                        onError = { artFailed = true },
-                                                        modifier = Modifier.fillMaxSize()
-                                                    )
-                                                }
-                                            }
+                                            MediaThumbnailOrIcon(
+                                                name = entry.name,
+                                                path = file.absolutePath,
+                                                extension = entry.extension,
+                                                contentUri = entry.contentUri,
+                                                lastModifiedMs = entry.dateModified,
+                                                sizeDp = 48,
+                                                cornerRadius = 10.dp
+                                            )
                                             Spacer(modifier = Modifier.width(10.dp))
                                             Column(modifier = Modifier.weight(1f)) {
                                                 Text(
@@ -923,25 +870,14 @@ fun MediaCategoryListView(
                                     }
 
                                     FileManagerCategory.DOCUMENTS -> {
-                                        val docKind = remember(entry.extension, entry.name) {
-                                            CategoryGridVisualLogic.classifyDocumentTileKind(entry.extension, entry.name)
+                                        val docExtension = remember(entry.extension, entry.name) {
+                                            entry.extension.ifBlank { entry.name.substringAfterLast('.', "") }
                                         }
-                                        val docAccent = Color(CategoryGridVisualLogic.documentAccentHex(docKind, isDark))
                                         Column(modifier = Modifier.fillMaxWidth()) {
-                                            Box(
-                                                modifier = Modifier
-                                                    .size(44.dp)
-                                                    .clip(RoundedCornerShape(10.dp))
-                                                    .background(docAccent.copy(alpha = 0.14f)),
-                                                contentAlignment = Alignment.Center
-                                            ) {
-                                                Text(
-                                                    text = docKind.label,
-                                                    fontSize = 11.5.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = docAccent
-                                                )
-                                            }
+                                            RealisticFileIcon(
+                                                extension = docExtension,
+                                                sizeDp = 44
+                                            )
                                             Spacer(modifier = Modifier.height(8.dp))
                                             Text(
                                                 text = entry.name,
@@ -1009,8 +945,14 @@ fun MediaCategoryListView(
                                     }
 
                                     FileManagerCategory.ARCHIVES -> {
-                                        val badgeLabel = remember(entry.extension, entry.name) {
-                                            CategoryGridVisualLogic.formatArchiveGridBadge(entry.extension, entry.name)
+                                        val archiveExtension = remember(entry.extension, entry.name) {
+                                            val lower = entry.name.lowercase(Locale.US)
+                                            when {
+                                                lower.endsWith(".tar.gz") -> "tar.gz"
+                                                lower.endsWith(".tar.xz") -> "tar.xz"
+                                                lower.endsWith(".tar.bz2") -> "tar.bz2"
+                                                else -> entry.extension.ifBlank { entry.name.substringAfterLast('.', "zip") }
+                                            }
                                         }
                                         val entryCount by produceState<Int?>(
                                             initialValue = null,
@@ -1023,18 +965,10 @@ fun MediaCategoryListView(
                                             }
                                         }
                                         Column(modifier = Modifier.fillMaxWidth()) {
-                                            Surface(
-                                                shape = RoundedCornerShape(8.dp),
-                                                color = cobaltAccent.copy(alpha = 0.14f)
-                                            ) {
-                                                Text(
-                                                    text = badgeLabel,
-                                                    fontSize = 11.sp,
-                                                    fontWeight = FontWeight.Bold,
-                                                    color = cobaltAccent,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
-                                                )
-                                            }
+                                            RealisticFileIcon(
+                                                extension = archiveExtension,
+                                                sizeDp = 44
+                                            )
                                             Spacer(modifier = Modifier.height(8.dp))
                                             Text(
                                                 text = entry.name,
@@ -1220,15 +1154,10 @@ fun MediaCategoryListView(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun SystemAppRow(
     entry: SystemAppEntry,
-    isSelected: Boolean,
-    isSelectionMode: Boolean,
     onClick: () -> Unit,
-    onLongClick: () -> Unit,
-    onSelect: () -> Unit,
     onShare: () -> Unit,
     onCompress: () -> Unit,
     onAppInfo: () -> Unit
@@ -1252,19 +1181,12 @@ private fun SystemAppRow(
     }
 
     Surface(
+        onClick = onClick,
         shape = RoundedCornerShape(14.dp),
-        color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surface,
-        border = BorderStroke(
-            width = if (isSelected) 1.4.dp else 0.9.dp,
-            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.48f)
-        ),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(0.9.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.48f)),
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .combinedClickable(
-                onClick = onClick,
-                onLongClick = onLongClick
-            )
             .testTag("fm_system_app_row_${entry.packageName}")
     ) {
         Row(
@@ -1327,76 +1249,57 @@ private fun SystemAppRow(
                 )
             }
 
-            if (isSelectionMode) {
-                Icon(
-                    imageVector = Icons.Filled.CheckCircle,
-                    contentDescription = if (isSelected) "Selected" else "Select",
-                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
-                    modifier = Modifier.size(22.dp)
-                )
-            } else {
-                Box {
-                    IconButton(
-                        onClick = { menuExpanded = true },
-                        modifier = Modifier
-                            .size(40.dp)
-                            .testTag("fm_system_app_more_${entry.packageName}")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.MoreVert,
-                            contentDescription = "Options for ${entry.label}",
-                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
-                            modifier = Modifier.size(19.dp)
-                        )
-                    }
-                    ClaudeWhiteDropdownMenu(
-                        expanded = menuExpanded,
-                        onDismissRequest = { menuExpanded = false }
-                    ) {
-                        val activeCharcoal = MaterialTheme.colorScheme.onSurface
-                        DropdownMenuItem(
-                            text = { Text("Select", color = activeCharcoal, fontWeight = FontWeight.Medium) },
-                            leadingIcon = {
-                                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onSelect()
-                            }
-                        )
-                        DropdownMenuItem(
-                            text = { Text("Share", color = activeCharcoal, fontWeight = FontWeight.Medium) },
-                            leadingIcon = {
-                                Icon(Icons.Outlined.Share, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
-                            },
-                            onClick = {
-                                menuExpanded = false
-                                onShare()
-                            }
-                        )
-                        if (entry.canReadApk) {
-                            DropdownMenuItem(
-                                text = { Text("Compress", color = activeCharcoal, fontWeight = FontWeight.Medium) },
-                                leadingIcon = {
-                                    Icon(Icons.Outlined.FolderZip, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
-                                },
-                                onClick = {
-                                    menuExpanded = false
-                                    onCompress()
-                                }
-                            )
+            Box {
+                IconButton(
+                    onClick = { menuExpanded = true },
+                    modifier = Modifier
+                        .size(40.dp)
+                        .testTag("fm_system_app_more_${entry.packageName}")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.MoreVert,
+                        contentDescription = "Options for ${entry.label}",
+                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
+                ClaudeWhiteDropdownMenu(
+                    expanded = menuExpanded,
+                    onDismissRequest = { menuExpanded = false }
+                ) {
+                    val activeCharcoal = MaterialTheme.colorScheme.onSurface
+                    DropdownMenuItem(
+                        text = { Text("Share", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                        leadingIcon = {
+                            Icon(Icons.Outlined.Share, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onShare()
                         }
+                    )
+                    if (entry.canReadApk) {
                         DropdownMenuItem(
-                            text = { Text("App Info", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                            text = { Text("Compress", color = activeCharcoal, fontWeight = FontWeight.Medium) },
                             leadingIcon = {
-                                Icon(Icons.Outlined.Info, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
+                                Icon(Icons.Outlined.FolderZip, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
                             },
                             onClick = {
                                 menuExpanded = false
-                                onAppInfo()
+                                onCompress()
                             }
                         )
                     }
+                    DropdownMenuItem(
+                        text = { Text("App Info", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                        leadingIcon = {
+                            Icon(Icons.Outlined.Info, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
+                        },
+                        onClick = {
+                            menuExpanded = false
+                            onAppInfo()
+                        }
+                    )
                 }
             }
         }

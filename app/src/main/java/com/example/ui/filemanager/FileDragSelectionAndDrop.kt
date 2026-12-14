@@ -52,6 +52,7 @@ import androidx.compose.ui.draganddrop.mimeTypes
 import androidx.compose.ui.draganddrop.toAndroidDragEvent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import com.example.ui.component.FileTypeIconPaletteRegistry
 import android.graphics.drawable.BitmapDrawable
 import androidx.compose.ui.composed
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
@@ -948,32 +949,32 @@ private class VisualFileDragShadowBuilder(
     private val heightPx = cardSizePx + shadowPadPx * 2 + stackOffsetPx + badgeExtraPx
 
     private val backCardPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.parseColor("#E6DDD2")
+        color = AndroidColor.parseColor("#E2E8F0")
     }
     private val backCardStroke = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1.2f * density
-        color = AndroidColor.parseColor("#B8AA9B")
+        color = AndroidColor.parseColor("#94A3B8")
     }
     private val cardBgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.parseColor("#FFFDF9")
+        color = AndroidColor.parseColor("#F8FAFC")
     }
     private val cardStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
         strokeWidth = 1.8f * density
-        color = AndroidColor.parseColor("#CC785C")
+        color = AndroidColor.parseColor("#2563EB")
     }
     private val folderTabPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.parseColor("#CC785C")
+        color = AndroidColor.parseColor("#2563EB")
     }
     private val folderBodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.parseColor("#DA8A6E")
+        color = AndroidColor.parseColor("#60A5FA")
     }
     private val extPillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = resolveExtensionColor(spec.badgeText)
     }
     private val badgeCirclePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.parseColor("#CC785C")
+        color = AndroidColor.parseColor("#2563EB")
     }
     private val badgeStrokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
@@ -986,7 +987,7 @@ private class VisualFileDragShadowBuilder(
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
     private val fileLabelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        color = AndroidColor.parseColor("#2B2623")
+        color = AndroidColor.parseColor("#0F172A")
         textSize = 10f * density
         typeface = Typeface.create(Typeface.DEFAULT, Typeface.BOLD)
     }
@@ -1132,16 +1133,8 @@ private class VisualFileDragShadowBuilder(
         }
     }
 
-    private fun resolveExtensionColor(ext: String): Int = when (ext.uppercase()) {
-        "PDF" -> AndroidColor.parseColor("#D32F2F")
-        "DOC", "DOCX", "RTF" -> AndroidColor.parseColor("#1976D2")
-        "XLS", "XLSX", "CSV" -> AndroidColor.parseColor("#2E7D32")
-        "PPT", "PPTX" -> AndroidColor.parseColor("#E65100")
-        "ZIP", "RAR", "7Z", "TAR", "GZ" -> AndroidColor.parseColor("#5D4037")
-        "MP3", "M4A", "FLAC", "WAV", "OGG" -> AndroidColor.parseColor("#7B1FA2")
-        "APK" -> AndroidColor.parseColor("#00796B")
-        else -> AndroidColor.parseColor("#CC785C")
-    }
+    private fun resolveExtensionColor(ext: String): Int =
+        FileTypeIconPaletteRegistry.specForExtension(ext).accentLightHex.toInt()
 }
 
 @Composable
