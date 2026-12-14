@@ -5,8 +5,11 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import com.example.ui.component.ClaudeWhiteDropdownMenu
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -79,6 +82,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -92,9 +96,10 @@ import androidx.compose.ui.unit.sp
 import androidx.paging.LoadState
 import androidx.paging.compose.LazyPagingItems
 import coil.compose.AsyncImage
+import coil.request.CachePolicy
 import coil.request.ImageRequest
-import coil.request.videoFrameMillis
 import com.example.ui.component.FileIcon
+import com.example.ui.component.VideoThumbnailCachePolicy
 import com.example.ui.component.formatFileSize
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -666,6 +671,13 @@ fun FileManagerSubHeader(
     }
 }
 
+private fun resolveAlbumSelectionPath(album: PhotoAlbum): String {
+    return album.folderPath.takeIf { it.isNotBlank() }
+        ?: album.coverPath.substringBeforeLast('/', "").takeIf { it.isNotBlank() }
+        ?: album.coverPath
+}
+
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun PhotoAlbumsView(
     albums: List<PhotoAlbum>,
@@ -677,6 +689,12 @@ fun PhotoAlbumsView(
     onSortChange: ((FileSortOption) -> Unit)? = null,
     isGridView: Boolean = true,
     onToggleGrid: (() -> Unit)? = null,
+    selectedPaths: Set<String> = emptySet(),
+    isSelectionMode: Boolean = false,
+    onClearSelection: () -> Unit = {},
+    onSelectAllAlbums: () -> Unit = {},
+    onToggleAlbumSelect: (PhotoAlbum) -> Unit = {},
+    onEnsureAlbumSelected: (PhotoAlbum) -> Unit = {},
     onBack: () -> Unit,
     onRefresh: () -> Unit,
     onOpenAllPhotos: () -> Unit,
@@ -686,6 +704,7 @@ fun PhotoAlbumsView(
     onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> }
 ) {
     val context = LocalContext.current
+    val haptic = LocalHapticFeedback.current
     val sortedAlbums = remember(albums, sortOption) {
         FileManagerRepository.sortPhotoAlbums(albums, sortOption)
     }
@@ -697,6 +716,10 @@ fun PhotoAlbumsView(
             onBack = onBack,
             isMaximized = isMaximized,
             onToggleMaximize = onToggleMaximize,
+            isSelectionMode = isSelectionMode,
+            selectedCount = selectedPaths.size,
+            onClearSelection = onClearSelection,
+            onSelectAll = onSelectAllAlbums,
             sortOption = sortOption,
             onSortChange = onSortChange,
             isGridView = isGridView,
@@ -713,7 +736,7 @@ fun PhotoAlbumsView(
                 subtitle = "Grant media access or save images on your device to see them organized into albums."
             )
             isGridView -> {
-                val columns = if (isMaximized) 3 else 2
+                val columns = 2
                 val gridState = rememberLazyGridState(
                     initialFirstVisibleItemIndex = initialScrollIndex,
                     initialFirstVisibleItemScrollOffset = initialScrollOffset
@@ -728,9 +751,9 @@ fun PhotoAlbumsView(
                 LazyVerticalGrid(
                     state = gridState,
                     columns = GridCells.Fixed(columns),
-                    contentPadding = PaddingValues(if (isMaximized) 14.dp else 10.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    contentPadding = PaddingValues(horizontal = if (isMaximized) 14.dp else 8.dp, vertical = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                     modifier = Modifier.fillMaxSize()
                 ) {
                     item(key = "all_photos_shortcut") {
@@ -738,28 +761,47 @@ fun PhotoAlbumsView(
                         val allCoverKey = remember(firstCover.coverUri, firstCover.coverPath, firstCover.latestModified) {
                             "album_all:${firstCover.coverUri ?: firstCover.coverPath}:${firstCover.latestModified}"
                         }
+                        val allInteraction = remember { MutableInteractionSource() }
+                        val allPressed by allInteraction.collectIsPressedAsState()
+                        val allScale by animateFloatAsState(
+                            targetValue = if (allPressed) 0.975f else 1f,
+                            label = "all_photos_press"
+                        )
                         Surface(
-                            onClick = onOpenAllPhotos,
-                            shape = RoundedCornerShape(16.dp),
+                            shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.50f)),
-                            modifier = Modifier.testTag("fm_album_all_photos")
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
+                            shadowElevation = 1.dp,
+                            modifier = Modifier
+                                .graphicsLayer {
+                                    scaleX = allScale
+                                    scaleY = allScale
+                                }
+                                .clip(RoundedCornerShape(14.dp))
+                                .combinedClickable(
+                                    interactionSource = allInteraction,
+                                    indication = LocalIndication.current,
+                                    onClick = { if (!isSelectionMode) onOpenAllPhotos() }
+                                )
+                                .testTag("fm_album_all_photos")
                         ) {
                             Column {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .aspectRatio(1.05f)
-                                        .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)),
+                                        .aspectRatio(1f)
+                                        .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                                        .background(Color(0xFF1E293B)),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     val allCoverRequest = remember(context, allCoverKey) {
                                         ImageRequest.Builder(context)
                                             .data(firstCover.coverUri ?: File(firstCover.coverPath))
-                                            .size(256, 256)
+                                            .size(384, 384)
                                             .memoryCacheKey(allCoverKey)
                                             .diskCacheKey(allCoverKey)
+                                            .memoryCachePolicy(CachePolicy.ENABLED)
+                                            .diskCachePolicy(CachePolicy.ENABLED)
                                             .placeholder(android.graphics.drawable.ColorDrawable(0xFF1E293B.toInt()))
                                             .crossfade(120)
                                             .build()
@@ -776,12 +818,20 @@ fun PhotoAlbumsView(
                                             .background(Color.Black.copy(alpha = 0.28f)),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Outlined.Collections,
-                                            contentDescription = null,
-                                            tint = Color.White,
-                                            modifier = Modifier.size(30.dp)
-                                        )
+                                        Surface(
+                                            shape = CircleShape,
+                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.88f),
+                                            modifier = Modifier.size(40.dp)
+                                        ) {
+                                            Box(contentAlignment = Alignment.Center) {
+                                                Icon(
+                                                    imageVector = Icons.Outlined.Collections,
+                                                    contentDescription = null,
+                                                    tint = Color.White,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                                 Column(
@@ -797,9 +847,9 @@ fun PhotoAlbumsView(
                                         overflow = TextOverflow.Ellipsis
                                     )
                                     Text(
-                                        text = "$totalPhotos ${if (totalPhotos == 1) "item" else "items"}",
+                                        text = "$totalPhotos ${if (totalPhotos == 1) "photo" else "photos"}",
                                         fontSize = 11.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -813,30 +863,76 @@ fun PhotoAlbumsView(
                         key = { it.id },
                         contentType = { "photo_album" }
                     ) { album ->
+                        val selectionPath = remember(album) { resolveAlbumSelectionPath(album) }
+                        val isSelected = selectedPaths.contains(selectionPath)
                         val albumCoverKey = remember(album.id, album.coverUri, album.coverPath, album.latestModified) {
                             "album_cover:${album.id}:${album.coverUri ?: album.coverPath}:${album.latestModified}"
                         }
+                        val cardInteraction = remember(album.id) { MutableInteractionSource() }
+                        val isPressed by cardInteraction.collectIsPressedAsState()
+                        val cardScale by animateFloatAsState(
+                            targetValue = if (isPressed) 0.975f else 1f,
+                            label = "album_card_press"
+                        )
                         Surface(
-                            onClick = { onOpenAlbum(album) },
-                            shape = RoundedCornerShape(16.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                            modifier = Modifier.testTag("fm_album_${album.name}")
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.primary.copy(alpha = 0.08f)
+                            } else {
+                                MaterialTheme.colorScheme.surface
+                            },
+                            border = BorderStroke(
+                                width = if (isSelected) 1.5.dp else 1.dp,
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.outline.copy(alpha = 0.40f)
+                                }
+                            ),
+                            shadowElevation = if (isSelected) 2.dp else 1.dp,
+                            modifier = Modifier
+                                .graphicsLayer {
+                                    scaleX = cardScale
+                                    scaleY = cardScale
+                                }
+                                .clip(RoundedCornerShape(14.dp))
+                                .combinedClickable(
+                                    interactionSource = cardInteraction,
+                                    indication = LocalIndication.current,
+                                    onClick = {
+                                        if (isSelectionMode) {
+                                            onToggleAlbumSelect(album)
+                                        } else {
+                                            onOpenAlbum(album)
+                                        }
+                                    },
+                                    onLongClick = {
+                                        runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                        if (!isSelected) {
+                                            onEnsureAlbumSelected(album)
+                                        } else {
+                                            onToggleAlbumSelect(album)
+                                        }
+                                    }
+                                )
+                                .testTag("fm_album_${album.name}")
                         ) {
                             Column {
                                 Box(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .aspectRatio(1.05f)
-                                        .clip(RoundedCornerShape(topStart = 16.dp, topEnd = 16.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .aspectRatio(1f)
+                                        .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
+                                        .background(Color(0xFF1E293B))
                                 ) {
                                     val albumCoverRequest = remember(context, albumCoverKey) {
                                         ImageRequest.Builder(context)
                                             .data(album.coverUri ?: File(album.coverPath))
-                                            .size(256, 256)
+                                            .size(384, 384)
                                             .memoryCacheKey(albumCoverKey)
                                             .diskCacheKey(albumCoverKey)
+                                            .memoryCachePolicy(CachePolicy.ENABLED)
+                                            .diskCachePolicy(CachePolicy.ENABLED)
                                             .placeholder(android.graphics.drawable.ColorDrawable(0xFF1E293B.toInt()))
                                             .crossfade(120)
                                             .build()
@@ -847,6 +943,25 @@ fun PhotoAlbumsView(
                                         contentScale = ContentScale.Crop,
                                         modifier = Modifier.fillMaxSize()
                                     )
+                                    if (isSelectionMode) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxSize()
+                                                .background(
+                                                    if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+                                                    else Color.Black.copy(alpha = 0.14f)
+                                                )
+                                        )
+                                        Icon(
+                                            imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
+                                            contentDescription = if (isSelected) "Selected" else "Select ${album.name}",
+                                            tint = if (isSelected) MaterialTheme.colorScheme.primary else Color.White.copy(alpha = 0.9f),
+                                            modifier = Modifier
+                                                .align(Alignment.TopEnd)
+                                                .padding(8.dp)
+                                                .size(22.dp)
+                                        )
+                                    }
                                 }
                                 Column(
                                     modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
@@ -863,7 +978,7 @@ fun PhotoAlbumsView(
                                     Text(
                                         text = "${album.count} ${if (album.count == 1) "photo" else "photos"}",
                                         fontSize = 11.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
@@ -893,8 +1008,11 @@ fun PhotoAlbumsView(
                 ) {
                     item(key = "all_photos_shortcut_row") {
                         val firstCover = sortedAlbums.first()
+                        val allCoverKey = remember(firstCover.coverUri, firstCover.coverPath, firstCover.latestModified) {
+                            "album_all:${firstCover.coverUri ?: firstCover.coverPath}:${firstCover.latestModified}"
+                        }
                         Surface(
-                            onClick = onOpenAllPhotos,
+                            onClick = { if (!isSelectionMode) onOpenAllPhotos() },
                             shape = RoundedCornerShape(14.dp),
                             color = MaterialTheme.colorScheme.surface,
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)),
@@ -910,19 +1028,18 @@ fun PhotoAlbumsView(
                                     modifier = Modifier
                                         .size(50.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.1f)),
+                                        .background(Color(0xFF1E293B)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    val allCoverRequest = remember(
-                                        context,
-                                        firstCover.coverUri,
-                                        firstCover.coverPath,
-                                        firstCover.latestModified
-                                    ) {
+                                    val allCoverRequest = remember(context, allCoverKey) {
                                         ImageRequest.Builder(context)
                                             .data(firstCover.coverUri ?: File(firstCover.coverPath))
-                                            .size(160)
-                                            .crossfade(true)
+                                            .size(256, 256)
+                                            .memoryCacheKey(allCoverKey)
+                                            .diskCacheKey(allCoverKey)
+                                            .memoryCachePolicy(CachePolicy.ENABLED)
+                                            .diskCachePolicy(CachePolicy.ENABLED)
+                                            .crossfade(120)
                                             .build()
                                     }
                                     AsyncImage(
@@ -957,9 +1074,9 @@ fun PhotoAlbumsView(
                                     )
                                     Spacer(modifier = Modifier.height(2.dp))
                                     Text(
-                                        text = "$totalPhotos items",
+                                        text = "$totalPhotos photos",
                                         fontSize = 11.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f)
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f)
                                     )
                                 }
                                 Icon(
@@ -977,13 +1094,30 @@ fun PhotoAlbumsView(
                         key = { it.id },
                         contentType = { "photo_album_row" }
                     ) { album ->
+                        val selectionPath = remember(album) { resolveAlbumSelectionPath(album) }
+                        val isSelected = selectedPaths.contains(selectionPath)
+                        val albumCoverKey = remember(album.id, album.coverUri, album.coverPath, album.latestModified) {
+                            "album_cover:${album.id}:${album.coverUri ?: album.coverPath}:${album.latestModified}"
+                        }
                         Surface(
-                            onClick = { onOpenAlbum(album) },
                             shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                            color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surface,
+                            border = BorderStroke(
+                                if (isSelected) 1.5.dp else 1.dp,
+                                if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                            ),
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .combinedClickable(
+                                    onClick = {
+                                        if (isSelectionMode) onToggleAlbumSelect(album) else onOpenAlbum(album)
+                                    },
+                                    onLongClick = {
+                                        runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                        if (!isSelected) onEnsureAlbumSelected(album) else onToggleAlbumSelect(album)
+                                    }
+                                )
                                 .testTag("fm_album_${album.name}")
                         ) {
                             Row(
@@ -992,17 +1126,15 @@ fun PhotoAlbumsView(
                                     .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val albumCoverRequest = remember(
-                                    context,
-                                    album.id,
-                                    album.coverUri,
-                                    album.coverPath,
-                                    album.latestModified
-                                ) {
+                                val albumCoverRequest = remember(context, albumCoverKey) {
                                     ImageRequest.Builder(context)
                                         .data(album.coverUri ?: File(album.coverPath))
-                                        .size(160)
-                                        .crossfade(true)
+                                        .size(256, 256)
+                                        .memoryCacheKey(albumCoverKey)
+                                        .diskCacheKey(albumCoverKey)
+                                        .memoryCachePolicy(CachePolicy.ENABLED)
+                                        .diskCachePolicy(CachePolicy.ENABLED)
+                                        .crossfade(120)
                                         .build()
                                 }
                                 AsyncImage(
@@ -1012,7 +1144,7 @@ fun PhotoAlbumsView(
                                     modifier = Modifier
                                         .size(50.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(MaterialTheme.colorScheme.surfaceVariant)
+                                        .background(Color(0xFF1E293B))
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -1034,17 +1166,26 @@ fun PhotoAlbumsView(
                                             }
                                         },
                                         fontSize = 11.5.sp,
-                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Icon(
-                                    imageVector = Icons.Default.ChevronRight,
-                                    contentDescription = null,
-                                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
-                                    modifier = Modifier.size(20.dp)
-                                )
+                                if (isSelectionMode) {
+                                    Icon(
+                                        imageVector = if (isSelected) Icons.Filled.CheckCircle else Icons.Outlined.CheckCircle,
+                                        contentDescription = if (isSelected) "Selected" else "Select ${album.name}",
+                                        tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.35f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Default.ChevronRight,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f),
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
                             }
                         }
                     }
@@ -1395,6 +1536,13 @@ fun VideosBrowserView(
             expandableSortSection = true
         )
 
+        LaunchedEffect(videos.itemCount) {
+            if (videos.itemCount > 0) {
+                val firstPage = (0 until minOf(videos.itemCount, 24)).mapNotNull { videos.peek(it) }
+                VideoThumbnailCachePolicy.prefetchVideos(context, firstPage, maxCount = 24)
+            }
+        }
+
         when {
             isInitialLoading -> LoadingFileManagerState("Scanning videos…")
             videos.itemCount == 0 -> EmptyFileManagerState(
@@ -1442,7 +1590,7 @@ fun VideosBrowserView(
                         val file = remember(video.path) { video.toFile() }
                         val isSelected = selectedPaths.contains(video.path)
                         val thumbKey = remember(video.contentUri, video.path, video.dateModified) {
-                            "${video.contentUri ?: video.path}:${video.dateModified}"
+                            VideoThumbnailCachePolicy.cacheKey(video.contentUri, video.path, video.dateModified)
                         }
                         var thumbFailed by remember(thumbKey) { mutableStateOf(false) }
 
@@ -1451,7 +1599,10 @@ fun VideosBrowserView(
                                 .fillMaxWidth()
                                 .aspectRatio(1f)
                                 .clip(RoundedCornerShape(12.dp))
-                                .background(if (!thumbFailed) Color(0xFF1E293B) else MaterialTheme.colorScheme.surfaceVariant)
+                                .background(
+                                    if (!thumbFailed) Color(VideoThumbnailCachePolicy.VIDEO_PLACEHOLDER_ARGB)
+                                    else MaterialTheme.colorScheme.surfaceVariant
+                                )
                                 .combinedClickable(
                                     onClick = {
                                         if (isSelectionMode) onToggleSelect(file) else onOpenMedia(video)
@@ -1470,16 +1621,13 @@ fun VideosBrowserView(
                                     val data: Any = video.contentUri
                                         ?.takeIf { it.isNotBlank() }
                                         ?.let(Uri::parse) ?: file
-                                    val cacheKey = "video_thumb:$thumbKey"
-                                    ImageRequest.Builder(context)
-                                        .data(data)
-                                        .size(256, 256)
-                                        .memoryCacheKey(cacheKey)
-                                        .diskCacheKey(cacheKey)
-                                        .placeholder(android.graphics.drawable.ColorDrawable(0xFF1E293B.toInt()))
-                                        .videoFrameMillis(1_000L)
-                                        .crossfade(120)
-                                        .build()
+                                    VideoThumbnailCachePolicy.buildRequest(
+                                        context = context,
+                                        modelData = data,
+                                        contentUri = video.contentUri,
+                                        path = video.path,
+                                        lastModifiedMs = video.dateModified
+                                    )
                                 }
                                 AsyncImage(
                                     model = videoRequest,
@@ -1585,7 +1733,7 @@ fun VideosBrowserView(
                         val file = remember(video.path) { video.toFile() }
                         val isSelected = selectedPaths.contains(video.path)
                         val thumbKey = remember(video.contentUri, video.path, video.dateModified) {
-                            "${video.contentUri ?: video.path}:${video.dateModified}"
+                            VideoThumbnailCachePolicy.cacheKey(video.contentUri, video.path, video.dateModified)
                         }
                         var thumbFailed by remember(thumbKey) { mutableStateOf(false) }
 
@@ -1622,7 +1770,10 @@ fun VideosBrowserView(
                                         .width(if (isMaximized) 88.dp else 68.dp)
                                         .height(if (isMaximized) 58.dp else 48.dp)
                                         .clip(RoundedCornerShape(10.dp))
-                                        .background(if (!thumbFailed) Color(0xFF1E293B) else Color.Transparent),
+                                        .background(
+                                            if (!thumbFailed) Color(VideoThumbnailCachePolicy.VIDEO_PLACEHOLDER_ARGB)
+                                            else Color.Transparent
+                                        ),
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (!thumbFailed) {
@@ -1630,16 +1781,13 @@ fun VideosBrowserView(
                                             val data: Any = video.contentUri
                                                 ?.takeIf { it.isNotBlank() }
                                                 ?.let(Uri::parse) ?: file
-                                            val cacheKey = "video_thumb:$thumbKey"
-                                            ImageRequest.Builder(context)
-                                                .data(data)
-                                                .size(256, 256)
-                                                .memoryCacheKey(cacheKey)
-                                                .diskCacheKey(cacheKey)
-                                                .placeholder(android.graphics.drawable.ColorDrawable(0xFF1E293B.toInt()))
-                                                .videoFrameMillis(1_000L)
-                                                .crossfade(120)
-                                                .build()
+                                            VideoThumbnailCachePolicy.buildRequest(
+                                                context = context,
+                                                modelData = data,
+                                                contentUri = video.contentUri,
+                                                path = video.path,
+                                                lastModifiedMs = video.dateModified
+                                            )
                                         }
                                         AsyncImage(
                                             model = videoRequest,

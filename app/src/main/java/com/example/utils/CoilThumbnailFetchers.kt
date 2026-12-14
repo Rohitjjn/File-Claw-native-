@@ -27,7 +27,8 @@ data class AudioAlbumArtModel(
 
 data class ApkIconModel(
     val path: String,
-    val lastModifiedMs: Long = 0L
+    val lastModifiedMs: Long = 0L,
+    val packageName: String = ""
 )
 
 class AudioAlbumArtKeyer : Keyer<AudioAlbumArtModel> {
@@ -39,7 +40,7 @@ class AudioAlbumArtKeyer : Keyer<AudioAlbumArtModel> {
 
 class ApkIconKeyer : Keyer<ApkIconModel> {
     override fun key(data: ApkIconModel, options: Options): String {
-        return "apk_icon:${data.path}:${data.lastModifiedMs}"
+        return "apk_icon:${data.path}:${data.packageName}:${data.lastModifiedMs}"
     }
 }
 
@@ -134,20 +135,29 @@ class ApkIconFetcher(
 
     override suspend fun fetch(): FetchResult {
         val pm = context.packageManager
-        val pkgInfo = runCatching {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                pm.getPackageArchiveInfo(model.path, PackageManager.PackageInfoFlags.of(0L))
-            } else {
-                @Suppress("DEPRECATION")
-                pm.getPackageArchiveInfo(model.path, 0)
-            }
-        }.getOrNull() ?: throw IllegalStateException("Unable to read APK archive info")
+        val iconDrawable: Drawable = run {
+            val pkgInfo = if (model.path.isNotBlank()) {
+                runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        pm.getPackageArchiveInfo(model.path, PackageManager.PackageInfoFlags.of(0L))
+                    } else {
+                        @Suppress("DEPRECATION")
+                        pm.getPackageArchiveInfo(model.path, 0)
+                    }
+                }.getOrNull()
+            } else null
 
-        val appInfo = pkgInfo.applicationInfo ?: throw IllegalStateException("Missing ApplicationInfo")
-        appInfo.sourceDir = model.path
-        appInfo.publicSourceDir = model.path
-        val iconDrawable = runCatching { appInfo.loadIcon(pm) }.getOrNull()
-            ?: throw IllegalStateException("No APK icon available")
+            val archiveDrawable = pkgInfo?.applicationInfo?.let { appInfo ->
+                appInfo.sourceDir = model.path
+                appInfo.publicSourceDir = model.path
+                runCatching { appInfo.loadIcon(pm) }.getOrNull()
+            }
+            archiveDrawable ?: if (model.packageName.isNotBlank()) {
+                runCatching { pm.getApplicationIcon(model.packageName) }.getOrNull()
+            } else {
+                null
+            } ?: throw IllegalStateException("No APK icon available")
+        }
 
         val boundedBitmap = drawableToBoundedBitmap(iconDrawable, AudioAlbumArtFetcher.MAX_THUMB_DIM_PX)
         return DrawableResult(

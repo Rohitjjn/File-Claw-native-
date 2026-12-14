@@ -55,4 +55,15 @@ object ArchiveActionHelper {
         val uniqueName = "${archiveId}_${PathGuard.cacheKey(entryPath)}_$baseSafe"
         return File(stagingDir, uniqueName)
     }
+
+    enum class ExtractAllChoice {
+        PARENT_FOLDER,
+        SELECT_FOLDER
+    }
+
+    fun resolveExtractAllDestinationLabel(choice: ExtractAllChoice, parentDir: File?): String = when (choice) {
+        ExtractAllChoice.PARENT_FOLDER -> parentDir?.name?.takeIf { it.isNotBlank() }?.let { "In \"$it\"" }
+            ?: "Extract beside the archive"
+        ExtractAllChoice.SELECT_FOLDER -> "Pick any folder with system file picker"
+    }
 }

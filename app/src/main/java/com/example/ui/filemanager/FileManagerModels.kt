@@ -15,7 +15,58 @@ enum class FileManagerCategory(val title: String) {
 
 enum class ApkInstallTab(val label: String) {
     NOT_INSTALLED("Not Installed"),
-    INSTALLED("Installed")
+    INSTALLED("Installed"),
+    SYSTEM("System Apps")
+}
+
+data class SystemAppEntry(
+    val packageName: String,
+    val label: String,
+    val versionName: String = "",
+    val sourceApkPath: String = "",
+    val sizeBytes: Long = 0L,
+    val lastUpdateTimeMs: Long = 0L
+) {
+    val canReadApk: Boolean
+        get() = sourceApkPath.isNotBlank() && runCatching {
+            val f = File(sourceApkPath)
+            f.exists() && f.isFile && f.canRead()
+        }.getOrDefault(false)
+
+    val selectionKey: String
+        get() = sourceApkPath.ifBlank { "$SYSTEM_APP_SELECTION_PREFIX$packageName" }
+
+    companion object {
+        const val SYSTEM_APP_SELECTION_PREFIX = "system_app:"
+    }
+}
+
+object SystemAppsPolicy {
+    const val FLAG_SYSTEM_MASK = 1 // ApplicationInfo.FLAG_SYSTEM
+
+    fun isSystemAppFlags(flags: Int): Boolean = (flags and FLAG_SYSTEM_MASK) != 0
+
+    fun buildAppInfoSettingsUriString(packageName: String): String = "package:$packageName"
+
+    fun buildSystemAppShareText(entry: SystemAppEntry): String = buildString {
+        append(entry.label.ifBlank { entry.packageName })
+        if (entry.versionName.isNotBlank()) {
+            append(" v")
+            append(entry.versionName)
+        }
+        append("\nPackage: ")
+        append(entry.packageName)
+    }
+
+    fun sortSystemApps(entries: List<SystemAppEntry>, sortOption: FileSortOption): List<SystemAppEntry> {
+        val comparator = when (sortOption) {
+            FileSortOption.NAME_ASC -> compareBy<SystemAppEntry> { it.label.lowercase() }.thenBy { it.packageName.lowercase() }
+            FileSortOption.DATE_DESC -> compareByDescending<SystemAppEntry> { it.lastUpdateTimeMs }.thenBy { it.label.lowercase() }
+            FileSortOption.SIZE_DESC -> compareByDescending<SystemAppEntry> { it.sizeBytes }.thenBy { it.label.lowercase() }
+            FileSortOption.TYPE -> compareBy<SystemAppEntry> { it.packageName.lowercase() }.thenBy { it.label.lowercase() }
+        }
+        return entries.sortedWith(comparator)
+    }
 }
 
 enum class FileSortOption(val label: String) {

@@ -5,11 +5,18 @@ import android.content.Intent
 import android.net.Uri
 import android.webkit.MimeTypeMap
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.foundation.layout.Arrangement
@@ -20,6 +27,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -103,10 +111,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -127,11 +139,13 @@ import com.example.domain.filemanager.ConflictPolicy
 import com.example.domain.filemanager.FileOperationProgress
 import com.example.domain.filemanager.FileOperationType
 import com.example.ui.component.MediaThumbnailOrIcon
+import com.example.ui.component.RealisticFileIcon
 import com.example.ui.component.formatFileSize
 import com.example.ui.theme.ClaudeDarkBorder
 import com.example.ui.theme.ClaudeDarkSurface
 import com.example.ui.theme.ClaudeDarkText
 import com.example.ui.theme.ClaudeOnyx
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import java.io.File
@@ -139,7 +153,11 @@ import java.text.NumberFormat
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.hypot
 import kotlin.math.roundToInt
+import kotlin.math.sin
 
 sealed interface PendingFolderAction {
     data class Copy(val files: List<File>) : PendingFolderAction
@@ -1159,6 +1177,253 @@ fun RenameItemDialog(
     )
 }
 
+object PermanentDeleteDialogPolicy {
+    val cyclingExtensions: List<String> = listOf("jpg", "docx", "mp3", "zip")
+
+    fun formatTitle(itemCount: Int, isEmptyTrash: Boolean): String {
+        return when {
+            isEmptyTrash -> "Empty Trash?"
+            itemCount <= 1 -> "Delete 1 file permanently?"
+            else -> "Delete $itemCount files permanently?"
+        }
+    }
+
+    fun formatSubtitle(isEmptyTrash: Boolean): String {
+        return if (isEmptyTrash) {
+            "All items in Recently deleted will be removed permanently."
+        } else {
+            "This is permanent and cannot be undone."
+        }
+    }
+
+    fun confirmLabel(isEmptyTrash: Boolean): String {
+        return if (isEmptyTrash) "Empty Trash" else "Delete forever"
+    }
+}
+
+@Composable
+fun PermanentDeleteBottomSheet(
+    itemCount: Int,
+    isEmptyTrash: Boolean = false,
+    onDismiss: () -> Unit,
+    onConfirmDelete: () -> Unit
+) {
+    val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
+    val scope = rememberCoroutineScope()
+    val density = LocalDensity.current
+    val initialOffsetPx = remember(density) { with(density) { 56.dp.toPx() } }
+    val exitOffsetPx = remember(density) { with(density) { 36.dp.toPx() } }
+
+    val scrimAlpha = remember { Animatable(0f) }
+    val cardAlpha = remember { Animatable(0f) }
+    val cardOffsetY = remember { Animatable(initialOffsetPx) }
+    val cardScale = remember { Animatable(0.92f) }
+    val iconScale = remember { Animatable(0f) }
+
+    var activeIconIndex by remember { mutableIntStateOf(0) }
+    var isExiting by remember { mutableStateOf(false) }
+
+    LaunchedEffect(Unit) {
+        coroutineScope {
+            launch { scrimAlpha.animateTo(0.52f, tween(180)) }
+            launch { cardAlpha.animateTo(1f, tween(180)) }
+            launch {
+                cardOffsetY.animateTo(
+                    0f,
+                    spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+            }
+            launch {
+                cardScale.animateTo(
+                    1f,
+                    spring(
+                        dampingRatio = Spring.DampingRatioMediumBouncy,
+                        stiffness = Spring.StiffnessMediumLow
+                    )
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        while (true) {
+            iconScale.snapTo(0f)
+            iconScale.animateTo(
+                1f,
+                spring(
+                    dampingRatio = 0.56f,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+            delay(760L)
+            iconScale.animateTo(0f, tween(120))
+            activeIconIndex = (activeIconIndex + 1) % PermanentDeleteDialogPolicy.cyclingExtensions.size
+        }
+    }
+
+    fun closeWithAnimation(afterClose: () -> Unit) {
+        if (isExiting) return
+        isExiting = true
+        scope.launch {
+            coroutineScope {
+                launch { scrimAlpha.animateTo(0f, tween(150)) }
+                launch { cardAlpha.animateTo(0f, tween(150)) }
+                launch { cardOffsetY.animateTo(exitOffsetPx, tween(150)) }
+                launch { cardScale.animateTo(0.94f, tween(150)) }
+            }
+            afterClose()
+        }
+    }
+
+    Dialog(
+        onDismissRequest = { closeWithAnimation(onDismiss) },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        BackHandler(enabled = !isExiting) {
+            closeWithAnimation(onDismiss)
+        }
+
+        val bannerBg = if (isDark) Color(0xFF232C3F) else Color(0xFFECEFF4)
+        val rayColor = if (isDark) Color(0xFF2D384F) else Color(0xFFF7F9FC)
+        val cardSurfaceColor = if (isDark) Color(0xFF1A2232) else Color.White
+        val destructiveBg = if (isDark) Color(0xFFF87171) else Color(0xFFC62828)
+        val destructiveFg = if (isDark) Color(0xFF0F172A) else Color.White
+        val currentExt = PermanentDeleteDialogPolicy.cyclingExtensions[activeIconIndex]
+
+        Box(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(Color.Black.copy(alpha = scrimAlpha.value))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = { closeWithAnimation(onDismiss) }
+                    )
+            )
+
+            Surface(
+                shape = RoundedCornerShape(28.dp),
+                color = cardSurfaceColor,
+                tonalElevation = 6.dp,
+                shadowElevation = 16.dp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp)
+                    .widthIn(max = 360.dp)
+                    .fillMaxWidth()
+                    .graphicsLayer {
+                        translationY = cardOffsetY.value
+                        scaleX = cardScale.value
+                        scaleY = cardScale.value
+                        alpha = cardAlpha.value
+                    }
+                    .testTag("permanent_delete_sheet")
+            ) {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(116.dp)
+                            .background(bannerBg)
+                    ) {
+                        Canvas(modifier = Modifier.fillMaxSize()) {
+                            val origin = Offset(size.width / 2f, 0f)
+                            val radius = hypot(size.width, size.height) * 1.15f
+                            val wedgeCount = 14
+                            val step = PI.toFloat() / wedgeCount
+                            for (i in 0 until wedgeCount step 2) {
+                                val startAngle = i * step
+                                val endAngle = (i + 1) * step
+                                val rayPath = Path().apply {
+                                    moveTo(origin.x, origin.y)
+                                    lineTo(
+                                        origin.x + radius * cos(startAngle),
+                                        origin.y + radius * sin(startAngle)
+                                    )
+                                    lineTo(
+                                        origin.x + radius * cos(endAngle),
+                                        origin.y + radius * sin(endAngle)
+                                    )
+                                    close()
+                                }
+                                drawPath(path = rayPath, color = rayColor)
+                            }
+                        }
+
+                        RealisticFileIcon(
+                            extension = currentExt,
+                            sizeDp = 58,
+                            modifier = Modifier
+                                .graphicsLayer {
+                                    scaleX = iconScale.value
+                                    scaleY = iconScale.value
+                                }
+                                .testTag("perm_delete_cycling_icon")
+                        )
+                    }
+
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 24.dp, vertical = 22.dp)
+                    ) {
+                        Text(
+                            text = PermanentDeleteDialogPolicy.formatTitle(itemCount, isEmptyTrash),
+                            style = MaterialTheme.typography.headlineSmall,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = PermanentDeleteDialogPolicy.formatSubtitle(isEmptyTrash),
+                            fontSize = 14.sp,
+                            lineHeight = 20.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
+                        )
+                        Spacer(modifier = Modifier.height(24.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            TextButton(
+                                onClick = { closeWithAnimation(onDismiss) },
+                                modifier = Modifier.testTag("perm_delete_cancel")
+                            ) {
+                                Text("Cancel")
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Button(
+                                onClick = { closeWithAnimation(onConfirmDelete) },
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = destructiveBg,
+                                    contentColor = destructiveFg
+                                ),
+                                shape = RoundedCornerShape(100.dp),
+                                modifier = Modifier.testTag("perm_delete_confirm")
+                            ) {
+                                Text(
+                                    text = PermanentDeleteDialogPolicy.confirmLabel(isEmptyTrash),
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 @Composable
 fun DeleteConfirmDialog(
     itemCount: Int,
@@ -1167,38 +1432,34 @@ fun DeleteConfirmDialog(
     onMoveToTrash: () -> Unit,
     onDeletePermanently: () -> Unit
 ) {
+    if (alreadyInTrashOrSafe) {
+        PermanentDeleteBottomSheet(
+            itemCount = itemCount,
+            isEmptyTrash = false,
+            onDismiss = onDismiss,
+            onConfirmDelete = onDeletePermanently
+        )
+        return
+    }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = {
             Text(
-                if (alreadyInTrashOrSafe) "Delete permanently?" else "Delete $itemCount ${if (itemCount == 1) "item" else "items"}?",
+                "Delete $itemCount ${if (itemCount == 1) "item" else "items"}?",
                 fontWeight = FontWeight.SemiBold
             )
         },
         text = {
             val itemLabel = if (itemCount == 1) "item" else "items"
             Text(
-                if (alreadyInTrashOrSafe) {
-                    "This action cannot be undone. Selected items will be removed permanently."
-                } else {
-                    "Move $itemCount $itemLabel to Recently deleted? You can restore them later."
-                },
+                "Move $itemCount $itemLabel to Recently deleted? You can restore them later.",
                 fontSize = 14.sp,
                 color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.78f)
             )
         },
         confirmButton = {
-            if (alreadyInTrashOrSafe) {
-                Button(
-                    onClick = onDeletePermanently,
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828))
-                ) {
-                    Text("Delete forever")
-                }
-            } else {
-                Button(onClick = onMoveToTrash) {
-                    Text("Move to Trash")
-                }
+            Button(onClick = onMoveToTrash) {
+                Text("Move to Trash")
             }
         },
         dismissButton = {

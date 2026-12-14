@@ -61,6 +61,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _isIndexing = MutableStateFlow(false)
     val isIndexing: StateFlow<Boolean> = _isIndexing.asStateFlow()
 
+    data class ArchiveExtractProgressState(
+        val archiveName: String,
+        val processedEntries: Int = 0,
+        val totalEntries: Int = 0,
+        val bytesExtracted: Long = 0L,
+        val totalBytes: Long = 0L,
+        val currentEntry: String = ""
+    )
+
+    private val _archiveExtractProgress = MutableStateFlow<ArchiveExtractProgressState?>(null)
+    val archiveExtractProgress: StateFlow<ArchiveExtractProgressState?> = _archiveExtractProgress.asStateFlow()
+
     private val _pendingApkInstallFile = MutableStateFlow<File?>(null)
     val pendingApkInstallFile: StateFlow<File?> = _pendingApkInstallFile.asStateFlow()
 
@@ -1157,10 +1169,23 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     archiveFile = archiveFile,
                     destinationParent = destParent
                 )
+                _archiveExtractProgress.value = ArchiveExtractProgressState(
+                    archiveName = archiveFile.name
+                )
                 val result = com.example.data.filemanager.ArchiveExtractor.extractArchive(
                     archiveFile = archiveFile,
                     destinationFolder = destFolder,
-                    password = password.ifEmpty { null }
+                    password = password.ifEmpty { null },
+                    onByteProgress = { bytesExtracted, totalEstimatedBytes, entriesDone, totalEntries, currentEntry ->
+                        _archiveExtractProgress.value = ArchiveExtractProgressState(
+                            archiveName = archiveFile.name,
+                            processedEntries = entriesDone,
+                            totalEntries = totalEntries,
+                            bytesExtracted = bytesExtracted,
+                            totalBytes = totalEstimatedBytes,
+                            currentEntry = currentEntry
+                        )
+                    }
                 )
                 result.extractedFiles.forEach { extracted ->
                     indexFile(extracted.absolutePath)
@@ -1179,6 +1204,111 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _fileEvent.value = "Extracted ${result.entriesExtracted} file(s) to ${result.destinationFolder.name}"
             } catch (e: Exception) {
                 _fileEvent.value = e.message ?: "Archive extraction failed"
+            } finally {
+                _archiveExtractProgress.value = null
+            }
+        }
+    }
+
+    fun extractAllArchiveToTree(fileEntity: RecentFileEntity, password: String = "", treeUri: Uri) {
+        viewModelScope.launch(Dispatchers.IO) {
+            val context = getApplication<Application>()
+            val stagingDir = File(context.cacheDir, "zip_extract_stage_${System.currentTimeMillis()}")
+            try {
+                val archiveFile = File(fileEntity.path)
+                if (!archiveFile.exists()) {
+                    _fileEvent.value = "Archive not found on disk."
+                    return@launch
+                }
+                if (!com.example.data.filemanager.ArchiveExtractor.isSupportedArchive(archiveFile)) {
+                    _fileEvent.value = "Full extraction is not supported for this archive format."
+                    return@launch
+                }
+                val rootTree = androidx.documentfile.provider.DocumentFile.fromTreeUri(context, treeUri)
+                if (rootTree == null || !rootTree.canWrite()) {
+                    _fileEvent.value = "Selected folder is not writable."
+                    return@launch
+                }
+
+                _archiveExtractProgress.value = ArchiveExtractProgressState(
+                    archiveName = archiveFile.name
+                )
+                stagingDir.mkdirs()
+                val stagedSubfolder = File(
+                    stagingDir,
+                    com.example.data.filemanager.ArchiveExtractor.baseNameWithoutArchiveExtension(archiveFile.name)
+                )
+                val result = com.example.data.filemanager.ArchiveExtractor.extractArchive(
+                    archiveFile = archiveFile,
+                    destinationFolder = stagedSubfolder,
+                    password = password.ifEmpty { null },
+                    onByteProgress = { bytesExtracted, totalEstimatedBytes, entriesDone, totalEntries, currentEntry ->
+                        _archiveExtractProgress.value = ArchiveExtractProgressState(
+                            archiveName = archiveFile.name,
+                            processedEntries = entriesDone,
+                            totalEntries = totalEntries,
+                            bytesExtracted = bytesExtracted,
+                            totalBytes = totalEstimatedBytes,
+                            currentEntry = currentEntry
+                        )
+                    }
+                )
+
+                val baseFolderName = com.example.data.filemanager.ArchiveExtractor.baseNameWithoutArchiveExtension(archiveFile.name)
+                    .ifBlank { "extracted" }
+                var candidateName = baseFolderName
+                var suffix = 1
+                while (rootTree.findFile(candidateName) != null) {
+                    candidateName = "${baseFolderName}_$suffix"
+                    suffix++
+                }
+                val targetSafRoot = rootTree.createDirectory(candidateName)
+                    ?: throw java.io.IOException("Could not create destination folder in selected directory")
+
+                val totalFiles = result.extractedFiles.size.coerceAtLeast(1)
+                var copiedCount = 0
+                fun copyDirectoryToSaf(localDir: File, safParent: androidx.documentfile.provider.DocumentFile) {
+                    val children = localDir.listFiles().orEmpty()
+                    for (child in children) {
+                        if (child.isDirectory) {
+                            val subSaf = safParent.findFile(child.name) ?: safParent.createDirectory(child.name)
+                            if (subSaf != null) {
+                                copyDirectoryToSaf(child, subSaf)
+                            }
+                        } else if (child.isFile) {
+                            copiedCount++
+                            _archiveExtractProgress.value = ArchiveExtractProgressState(
+                                archiveName = archiveFile.name,
+                                processedEntries = copiedCount,
+                                totalEntries = totalFiles,
+                                bytesExtracted = copiedCount.toLong(),
+                                totalBytes = totalFiles.toLong(),
+                                currentEntry = child.name
+                            )
+                            val mime = android.webkit.MimeTypeMap.getSingleton()
+                                .getMimeTypeFromExtension(child.extension.lowercase())
+                                ?: "application/octet-stream"
+                            val targetDoc = safParent.createFile(mime, child.name)
+                                ?: throw java.io.IOException("Failed creating ${child.name}")
+                            context.contentResolver.openOutputStream(targetDoc.uri)?.use { out ->
+                                child.inputStream().use { input ->
+                                    input.copyTo(out, bufferSize = 64 * 1024)
+                                }
+                            } ?: throw java.io.IOException("Failed writing ${child.name}")
+                        }
+                    }
+                }
+                copyDirectoryToSaf(result.destinationFolder, targetSafRoot)
+
+                fileManagerSession.repository.invalidateDashboardCache()
+                fileManagerSession.mutationTick++
+                fileManagerSession.refreshTick++
+                _fileEvent.value = "Extracted ${result.entriesExtracted} file(s) to $candidateName"
+            } catch (e: Exception) {
+                _fileEvent.value = e.message ?: "Archive extraction failed"
+            } finally {
+                runCatching { stagingDir.deleteRecursively() }
+                _archiveExtractProgress.value = null
             }
         }
     }

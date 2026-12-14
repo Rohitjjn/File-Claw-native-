@@ -116,3 +116,56 @@
   - Confirm tapping an `.apk` inside `ZipPreview` stages and launches the Android package installer confirmation dialog, and `"Extract"` / `"Extract all"` write to the expected folder.
   - Confirm File Properties sheet long-press-to-copy toast/clipboard behavior and async MD5/SHA-256 digest calculation on device files.
   - Confirm Search drawer/screen responsiveness during fast typing without index rebuild flicker, and visual appearance of the `#25D366` WhatsApp quick pill.
+
+---
+
+# Round 12 — Task Notes (Sort Fix, Persistent Thumbnails, Premium Albums & Icons, System Apps, Google-Files Trash Popup)
+
+## Skill Setup & Design Checks
+- **Skills loaded:** `frontend-design` (Package D, Photo Albums UI) and `canvas-design` (Package F, unified file-type icon family) from `https://github.com/Rohitjjn/agent-skills`. Temporary cloned directories were cleaned up after verification.
+- **Design philosophy & ledger:** Written to artifacts `file_type_icons_philosophy.md` and `file_icon_ledger.json`.
+- **Skill scripts run:**
+  - `layout_ledger.py` on `file_icon_ledger.json`: **PASSED** (`4 element(s), 0 problem(s)`).
+  - `contrast.py` across all Cobalt, Emerald, Crimson, and Slate badge/paper color pairs: **PASSED** (`>= 5.0:1` AA contrast across all pairs).
+  - `check_render.py`: failed in container with `ModuleNotFoundError: No module named 'numpy'` (no `pip` available); substituted `layout_ledger.py` geometry validation + `contrast.py` pair checks + Compose visual inspection.
+
+## Package A — Recent Drawer Selection Footer Swap (`HomeScreen.kt`)
+- Swapped the Settings footer cleanly with the selection action bar using `AnimatedContent` so selection controls never overlap or jump during drawer multi-select.
+
+## Package B — Category `DATE_DESC` Sort Fix (`MediaStorePagingSource.kt`, `FileManagerRepository.kt`)
+- Enforced descending `DATE_MODIFIED` newest-first ordering across all 6 `FileManagerCategory` views before and after refresh, and made private `QueryConfig` Uri fields nullable so JVM paging unit tests execute `MediaStoreEntriesPagingSource` without Android framework static `Uri` NPEs.
+
+## Package C — Persistent Video Thumbnails (`MediaThumbnailOrIcon.kt`, `FileManagerBrowserViews.kt`, `FileManagerRepository.kt`, `FileManagerWorkspace.kt`)
+- Added `VideoThumbnailCachePolicy` with deterministic cache keys (`video_thumb:<uriOrPath>:<lastModifiedMs>`), `256x256` bounded decode, memory+disk caching, slate `#1E293B` placeholder, and background warmup (`prefetchVideos`).
+
+## Package D — Photo Albums 2-Column Card Grid (`FileManagerBrowserViews.kt`, `FileManagerWorkspace.kt`)
+- Refined `PhotoAlbumsView` 2-column card layout with framed cover ratio, clean album typography, subtle surface elevation, and selection state wiring.
+
+## Package E — Quick-Destination Vector Glyphs (`FileManagerDashboard.kt`)
+- Added `CircularQuickBrandCanvas`, `DownloadLogoGlyph` (`#2563EB`), `TagsLogoGlyph` (`#2E7D5B`), `TrashLogoGlyph` (`#C62828`), and `CleanLogoGlyph` (`#2563EB`) matching `WhatsAppLogoGlyph` (`#25D366`), wired exclusively to quick-destination pills/rows without modifying `CategoryGridVisualLogic` or Category header tiles.
+
+## Package F — Non-Orange Tactile Swiss File-Type Icon Family (`RealisticFileIcon.kt`, `ClaudeComponents.kt`)
+- Added `FileTypeIconPaletteRegistry` restricted strictly to Cobalt (`#2563EB`), Emerald (`#2E7D5B`), Crimson (`#C62828`), and Slate (`#475569`) families (zero orange/amber/brown hexes) and unified `FileExtensionBadge` styling.
+
+## Package G — System Apps Tab (`FileManagerModels.kt`, `CoilThumbnailFetchers.kt`, `FileManagerRepository.kt`, `FileManagerFolderAndMediaViews.kt`, `FileManagerWorkspace.kt`)
+- Added `ApkInstallTab.SYSTEM("System Apps")`, `SystemAppEntry`, `SystemAppsPolicy`, `ApkIconModel` package-name fallback icon loading, `PackageManager.getInstalledApplications` (`FLAG_SYSTEM`, no `QUERY_ALL_PACKAGES`), APK staging to `cacheDir/shared_apks` for `FileProvider`, and `SystemAppRow` actions (`Select`, `Share`, `Compress`, `App Info`).
+
+## Package H — Zip Preview Extract-All Destination Sheet (`ArchiveActionHelper.kt`, `FileManagerRepository.kt`, `MainViewModel.kt`, `PreviewScreenSurface.kt`)
+- Intercepted Zip `"Extract all"` to present `ModalBottomSheet` (`Extract to parent folder`, `Select folder` via SAF `OpenDocumentTree`, `Cancel`, persisting last choice), plus live `ArchiveExtractProgressState` progress dialog (`zip_extract_progress_dialog`).
+
+## Package I — Google-Files Style Permanent Delete Modal (`FileManagerDialogs.kt`, `FileManagerWorkspace.kt`)
+- Added `PermanentDeleteDialogPolicy` and animated `PermanentDeleteBottomSheet` (fading backdrop scrim, bouncy spring entrance + reverse exit, radial sunburst banner with cycling non-orange `RealisticFileIcon` emblems `"jpg"`/`"docx"`/`"mp3"`/`"zip"`, and Crimson `"Delete forever"` / `"Empty Trash"` CTA) used for both `DeleteConfirmDialog(alreadyInTrashOrSafe = true)` and `showEmptyTrashConfirm`, leaving normal move-to-trash `AlertDialog` unchanged.
+
+## Verification Summary (Round 12)
+- `./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain`: **PASSED** (`416` tests run, `0` failures, `0` errors, `0` skipped — including `6` new tests in `Round12FeaturesTest.kt`).
+- `sha256sum app/src/main/assets/mascot3d/three.module.min.js`: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (unchanged).
+- Orange hex grep across all Round 12 modified UI files: `0` matches.
+
+## What Is Still Left
+- **On-device / streaming emulator visual & interactive verification** (no emulator or ADB available in container):
+  - Confirm `PermanentDeleteBottomSheet` spring entrance/exit timing, sunburst rays, and cycling file icons visually in Light & Dark themes.
+  - Confirm `PhotoAlbumsView` 2-column cards, quick-destination circular vector icons, and dog-ear `RealisticFileIcon` rendering visually.
+  - Confirm `VideosBrowserView` disk/memory cached thumbnails remain instant after app cold restart.
+  - Confirm `System Apps` tab loading, app icon rendering, `Share` APK staging, `Compress`, and `App Info` settings launch on real device.
+  - Confirm `ZipPreview` `"Extract all"` destination sheet + SAF `OpenDocumentTree` extraction progress and destination persistence.
+

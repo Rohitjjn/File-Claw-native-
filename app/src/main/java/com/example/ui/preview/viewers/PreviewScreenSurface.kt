@@ -1,12 +1,21 @@
 package com.example.ui.preview.viewers
 
 import android.content.Context
+import android.net.Uri
+import android.os.Environment
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.*
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CreateNewFolder
+import androidx.compose.material.icons.outlined.DriveFileMove
+import androidx.compose.material.icons.outlined.FolderOpen
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.*
@@ -14,8 +23,13 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.example.core.archive.ArchiveActionHelper
 import kotlin.math.roundToInt
 import com.example.core.io.EditCopyStorage
 import com.example.data.RecentFileEntity
@@ -86,6 +100,20 @@ internal fun PreviewScreenSurface(
     previewCanvasColor: Color,
     modifier: Modifier
 ) {
+    var pendingZipExtractAll by remember { mutableStateOf<Pair<RecentFileEntity, String>?>(null) }
+    var pendingTreeExtractTarget by remember { mutableStateOf<Pair<RecentFileEntity, String>?>(null) }
+    val extractProgress by viewModel.archiveExtractProgress.collectAsState()
+    val extractFolderLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocumentTree()
+    ) { treeUri: Uri? ->
+        val target = pendingTreeExtractTarget
+        pendingTreeExtractTarget = null
+        if (treeUri != null && target != null) {
+            viewModel.fileManagerSession.repository.permissionManager.persistTreePermission(treeUri)
+            viewModel.extractAllArchiveToTree(target.first, target.second, treeUri)
+        }
+    }
+
     Scaffold(
         contentWindowInsets = WindowInsets(0, 0, 0, 0),
         topBar = {},
@@ -193,7 +221,7 @@ internal fun PreviewScreenSurface(
                     toggleZipExpanded = { path -> viewModel.toggleZipPathExpanded(path) },
                     openZipEntry = { file, node, password -> viewModel.openZipEntry(file, node, password) },
                     extractZipEntry = { file, node, password -> viewModel.extractSingleZipEntry(file, node, password) },
-                    extractAllArchive = { file, password -> viewModel.extractAllArchive(file, password) },
+                    extractAllArchive = { file, password -> pendingZipExtractAll = file to password },
                     onPdfScrollHandled = { screenState.scrollToPage = null },
                     onPdfScrubJump = { page -> screenState.scrollToPage = page - 1; screenState.pageJumpToken++ },
                     onPdfSearchSnapshot = { snapshot, searching ->
@@ -521,4 +549,228 @@ internal fun PreviewScreenSurface(
             }
         )
     )
+
+    pendingZipExtractAll?.let { (archiveEntity, archivePwd) ->
+        val repo = viewModel.fileManagerSession.repository
+        val parentDir = remember(archiveEntity.path) {
+            ArchiveActionHelper.resolveArchiveExtractParentDir(
+                archiveFile = File(archiveEntity.path),
+                downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                appCacheDir = context.cacheDir,
+                appFilesDir = context.filesDir
+            )
+        }
+        var selectedChoice by remember(archiveEntity.path) {
+            mutableStateOf(repo.loadLastExtractAllChoice())
+        }
+        val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+        ModalBottomSheet(
+            onDismissRequest = { pendingZipExtractAll = null },
+            sheetState = sheetState,
+            containerColor = MaterialTheme.colorScheme.surface,
+            modifier = Modifier.testTag("zip_extract_destination_sheet")
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp)
+                    .padding(bottom = 22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = "Extract all",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                Text(
+                    text = "Choose where to extract ${archiveEntity.name}",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.68f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+
+                val parentSelected = selectedChoice == ArchiveActionHelper.ExtractAllChoice.PARENT_FOLDER
+                Surface(
+                    onClick = { selectedChoice = ArchiveActionHelper.ExtractAllChoice.PARENT_FOLDER },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (parentSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(
+                        if (parentSelected) 1.5.dp else 1.dp,
+                        if (parentSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("zip_extract_opt_parent")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = parentSelected,
+                            onClick = { selectedChoice = ArchiveActionHelper.ExtractAllChoice.PARENT_FOLDER }
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.Outlined.FolderOpen,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Extract to parent folder",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = ArchiveActionHelper.resolveExtractAllDestinationLabel(
+                                    ArchiveActionHelper.ExtractAllChoice.PARENT_FOLDER,
+                                    parentDir
+                                ),
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.64f),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                val folderSelected = selectedChoice == ArchiveActionHelper.ExtractAllChoice.SELECT_FOLDER
+                Surface(
+                    onClick = { selectedChoice = ArchiveActionHelper.ExtractAllChoice.SELECT_FOLDER },
+                    shape = RoundedCornerShape(14.dp),
+                    color = if (folderSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                    border = BorderStroke(
+                        if (folderSelected) 1.5.dp else 1.dp,
+                        if (folderSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("zip_extract_opt_select_folder")
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        RadioButton(
+                            selected = folderSelected,
+                            onClick = { selectedChoice = ArchiveActionHelper.ExtractAllChoice.SELECT_FOLDER }
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Icon(
+                            imageVector = Icons.Outlined.CreateNewFolder,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Select folder",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = ArchiveActionHelper.resolveExtractAllDestinationLabel(
+                                    ArchiveActionHelper.ExtractAllChoice.SELECT_FOLDER,
+                                    parentDir
+                                ),
+                                fontSize = 12.sp,
+                                color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.64f)
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 4.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(
+                        onClick = { pendingZipExtractAll = null },
+                        modifier = Modifier.testTag("zip_extract_sheet_cancel")
+                    ) {
+                        Text("Cancel")
+                    }
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            repo.saveLastExtractAllChoice(selectedChoice)
+                            pendingZipExtractAll = null
+                            if (selectedChoice == ArchiveActionHelper.ExtractAllChoice.PARENT_FOLDER) {
+                                viewModel.extractAllArchive(archiveEntity, archivePwd)
+                            } else {
+                                pendingTreeExtractTarget = archiveEntity to archivePwd
+                                extractFolderLauncher.launch(null)
+                            }
+                        },
+                        modifier = Modifier.testTag("zip_extract_sheet_confirm")
+                    ) {
+                        Text("Extract")
+                    }
+                }
+            }
+        }
+    }
+
+    extractProgress?.let { progress ->
+        Dialog(onDismissRequest = {}) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 4.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("zip_extract_progress_dialog")
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = "Extracting archive…",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = progress.currentEntry.ifBlank { progress.archiveName },
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    val fraction = if (progress.totalBytes > 0L) {
+                        (progress.bytesExtracted.toFloat() / progress.totalBytes.toFloat()).coerceIn(0f, 1f)
+                    } else null
+                    if (fraction != null) {
+                        LinearProgressIndicator(
+                            progress = { fraction },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                    if (progress.totalEntries > 0) {
+                        Text(
+                            text = "${progress.processedEntries} / ${progress.totalEntries} files",
+                            fontSize = 11.5.sp,
+                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f)
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

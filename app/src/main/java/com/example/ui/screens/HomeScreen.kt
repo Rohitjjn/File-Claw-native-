@@ -5,6 +5,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -14,7 +15,10 @@ import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -1578,7 +1582,7 @@ private fun HomeSidebarDrawer(
                             LazyColumn(
                                 state = rememberLazyListState(),
                                 modifier = Modifier.fillMaxSize(),
-                                contentPadding = PaddingValues(bottom = if (isDrawerSelectionMode) 76.dp else 4.dp),
+                                contentPadding = PaddingValues(bottom = 8.dp),
                                 verticalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 items(drawerFiles, key = { it.id }, contentType = { "DrawerFile" }) { file ->
@@ -1738,37 +1742,6 @@ private fun HomeSidebarDrawer(
                             }
                         }
 
-                        if (isDrawerSelectionMode) {
-                            val selectedEntities = remember(drawerFiles, selectedSidebarIds) {
-                                drawerFiles.filter { selectedSidebarIds.contains(it.id) }
-                            }
-                            val allFav = selectedEntities.isNotEmpty() &&
-                                selectedEntities.all { favoritePaths.contains(it.path) }
-                            RecentSelectionActionBar(
-                                selectedCount = selectedEntities.size,
-                                allFavorites = allFav,
-                                canShowProperties = selectedEntities.size == 1,
-                                onToggleFavorites = {
-                                    if (allFav) {
-                                        selectedEntities.forEach { onToggleFavorite(it.path) }
-                                    } else {
-                                        selectedEntities.filterNot { favoritePaths.contains(it.path) }
-                                            .forEach { onToggleFavorite(it.path) }
-                                    }
-                                    selectedSidebarIds = emptySet()
-                                },
-                                onShowProperties = {
-                                    selectedEntities.firstOrNull()?.let { drawerPropertiesFile = it }
-                                },
-                                onRemoveSelected = {
-                                    onRemoveRecentBatch(selectedEntities)
-                                    selectedSidebarIds = emptySet()
-                                },
-                                applyNavPadding = false,
-                                modifier = Modifier.align(Alignment.BottomCenter)
-                            )
-                        }
-
                         if (!isMaximizedOverlayActive && hasActivatedFileManager) {
                             Box(
                                 modifier = Modifier
@@ -1795,42 +1768,94 @@ private fun HomeSidebarDrawer(
                     }
                 }
 
-                if (selectedDrawerTab == 0 && !isDrawerSelectionMode) {
-                    HorizontalDivider(
-                        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
-                        modifier = Modifier.padding(vertical = 10.dp)
-                    )
+                if (selectedDrawerTab == 0) {
+                    val drawerFiles = files
+                    val selectedEntities = remember(drawerFiles, selectedSidebarIds) {
+                        drawerFiles.filter { selectedSidebarIds.contains(it.id) }
+                    }
+                    val allFav = selectedEntities.isNotEmpty() &&
+                        selectedEntities.all { favoritePaths.contains(it.path) }
 
-                    // Clean Footer Row with Settings shortcut (only shown on Recent tab)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .clickable(onClick = onSettingsClick)
-                            .padding(horizontal = 8.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Outlined.Settings,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
-                                modifier = Modifier.size(18.dp)
+                    AnimatedContent(
+                        targetState = isDrawerSelectionMode,
+                        transitionSpec = {
+                            (fadeIn(tween(180)) + slideInVertically(tween(200)) { it / 4 }) togetherWith
+                                (fadeOut(tween(140)) + slideOutVertically(tween(160)) { it / 4 })
+                        },
+                        label = "drawer_footer_swap",
+                        modifier = Modifier.fillMaxWidth()
+                    ) { selecting ->
+                        if (selecting) {
+                            RecentSelectionActionBar(
+                                selectedCount = selectedEntities.size,
+                                allFavorites = allFav,
+                                canShowProperties = selectedEntities.size == 1,
+                                onToggleFavorites = {
+                                    if (allFav) {
+                                        selectedEntities.forEach { onToggleFavorite(it.path) }
+                                    } else {
+                                        selectedEntities.filterNot { favoritePaths.contains(it.path) }
+                                            .forEach { onToggleFavorite(it.path) }
+                                    }
+                                    selectedSidebarIds = emptySet()
+                                },
+                                onShowProperties = {
+                                    selectedEntities.firstOrNull()?.let { drawerPropertiesFile = it }
+                                },
+                                onRemoveSelected = {
+                                    onRemoveRecentBatch(selectedEntities)
+                                    selectedSidebarIds = emptySet()
+                                },
+                                applyNavPadding = false,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp)
+                                    .testTag("drawer_selection_action_bar")
                             )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Settings",
-                                fontSize = 13.5.sp,
-                                fontWeight = FontWeight.Medium,
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
+                        } else {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("drawer_settings_footer")
+                            ) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f),
+                                    modifier = Modifier.padding(vertical = 10.dp)
+                                )
+
+                                // Clean Footer Row with Settings shortcut (only shown on Recent tab)
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .clickable(onClick = onSettingsClick)
+                                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(
+                                            imageVector = Icons.Outlined.Settings,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.65f),
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Text(
+                                            text = "Settings",
+                                            fontSize = 13.5.sp,
+                                            fontWeight = FontWeight.Medium,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        )
+                                    }
+                                    Text(
+                                        text = "v${com.example.BuildConfig.VERSION_NAME}",
+                                        fontSize = 11.5.sp,
+                                        color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
+                                    )
+                                }
+                            }
                         }
-                        Text(
-                            text = "v${com.example.BuildConfig.VERSION_NAME}",
-                            fontSize = 11.5.sp,
-                            color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.45f)
-                        )
                     }
                 }
             }

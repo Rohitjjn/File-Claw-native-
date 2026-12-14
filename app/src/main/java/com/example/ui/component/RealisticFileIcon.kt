@@ -58,22 +58,108 @@ private enum class DocIconVisualKind {
     GENERIC
 }
 
-fun resolveFileIconFamily(extension: String): String = when (extension.lowercase().trim().removePrefix(".")) {
-    "pdf" -> "ADOBE_PDF"
-    "psd", "psb" -> "ADOBE_PSD"
-    "ai", "eps", "ps" -> "ADOBE_AI"
-    "dng" -> "RAW_DNG"
-    "doc", "docx", "docm", "dotx", "dotm", "odt", "rtf", "wps" -> "MS_WORD"
-    "xls", "xlsx", "xlsm", "xlsb", "xltx", "xltm", "ods", "csv", "tsv" -> "MS_EXCEL"
-    "ppt", "pptx", "pptm", "ppsx", "potx", "potm", "odp" -> "MS_POWERPOINT"
-    "msg", "eml", "vsd", "vsdx", "mpp" -> "MS_OFFICE_OTHER"
-    "apk", "aab", "apks", "xapk" -> "APK"
-    "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "cbz", "cbr", "jar", "tgz" -> "ARCHIVE"
-    "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "heic", "heif", "ico", "avif" -> "IMAGE"
-    "mp3", "wav", "m4a", "ogg", "flac", "aac", "opus", "wma", "amr", "mid", "midi" -> "AUDIO"
-    "mp4", "mkv", "webm", "mov", "avi", "3gp", "m4v", "flv" -> "VIDEO"
-    else -> "OTHER"
+data class FileTypePaletteSpec(
+    val family: String,
+    val accentLightHex: Long,
+    val accentDeepHex: Long,
+    val darkAccentHex: Long,
+    val tagText: String
+)
+
+/**
+ * Pure non-orange registry powering [RealisticFileIcon] across every supported extension.
+ * All accent colors belong strictly to Cobalt, Emerald, Crimson, and Slate families.
+ */
+object FileTypeIconPaletteRegistry {
+    const val COBALT = 0xFF2563EBL
+    const val COBALT_DEEP = 0xFF1D4ED8L
+    const val COBALT_LIGHT = 0xFF60A5FAL
+
+    const val EMERALD = 0xFF2E7D5BL
+    const val EMERALD_DEEP = 0xFF1E5F43L
+    const val EMERALD_LIGHT = 0xFF4ADE80L
+
+    const val CRIMSON = 0xFFC62828L
+    const val CRIMSON_DEEP = 0xFF991B1BL
+    const val CRIMSON_LIGHT = 0xFFF87171L
+
+    const val SLATE = 0xFF475569L
+    const val SLATE_DEEP = 0xFF334155L
+    const val SLATE_LIGHT = 0xFF94A3B8L
+
+    fun normalizeExtension(extension: String): String {
+        val cleaned = extension.lowercase().trim().removePrefix(".")
+        return when {
+            cleaned == "tar.gz" || cleaned == "tar.xz" || cleaned == "tar.bz2" -> cleaned
+            cleaned.endsWith(".tar.gz") -> "tar.gz"
+            cleaned.endsWith(".tar.xz") -> "tar.xz"
+            else -> cleaned.substringAfterLast('.', cleaned)
+        }
+    }
+
+    fun specForExtension(extension: String): FileTypePaletteSpec {
+        val ext = normalizeExtension(extension)
+        val badgeTag = when (ext) {
+            "tar.gz" -> "TGZ"
+            "tar.xz" -> "TXZ"
+            "tar.bz2" -> "TBZ"
+            else -> ext.uppercase().take(4).ifEmpty { "FILE" }
+        }
+        return when (ext) {
+            "pdf" -> FileTypePaletteSpec("ADOBE_PDF", CRIMSON, CRIMSON_DEEP, CRIMSON_LIGHT, "PDF")
+            "psd", "psb" -> FileTypePaletteSpec("ADOBE_PSD", COBALT, COBALT_DEEP, COBALT_LIGHT, badgeTag)
+            "ai", "eps", "ps" -> FileTypePaletteSpec("ADOBE_AI", CRIMSON, CRIMSON_DEEP, CRIMSON_LIGHT, badgeTag)
+            "dng" -> FileTypePaletteSpec("RAW_DNG", COBALT, COBALT_DEEP, COBALT_LIGHT, "DNG")
+            "doc", "docx", "docm", "dotx", "dotm", "odt", "rtf", "wps" ->
+                FileTypePaletteSpec("MS_WORD", COBALT, COBALT_DEEP, COBALT_LIGHT, badgeTag)
+            "xls", "xlsx", "xlsm", "xlsb", "xltx", "xltm", "csv", "tsv", "ods" ->
+                FileTypePaletteSpec("MS_EXCEL", EMERALD, EMERALD_DEEP, EMERALD_LIGHT, badgeTag)
+            "ppt", "pptx", "pptm", "ppsx", "potx", "potm", "odp" ->
+                FileTypePaletteSpec("MS_POWERPOINT", CRIMSON, CRIMSON_DEEP, CRIMSON_LIGHT, badgeTag)
+            "msg", "eml", "vsd", "vsdx" ->
+                FileTypePaletteSpec("MS_OFFICE_OTHER", COBALT, COBALT_DEEP, COBALT_LIGHT, badgeTag)
+            "mpp" -> FileTypePaletteSpec("MS_OFFICE_OTHER", EMERALD, EMERALD_DEEP, EMERALD_LIGHT, "MPP")
+            "md", "markdown", "mdx" ->
+                FileTypePaletteSpec("MARKDOWN", COBALT, COBALT_DEEP, COBALT_LIGHT, "MD")
+            "txt", "log", "ini", "conf", "env", "cfg", "properties" ->
+                FileTypePaletteSpec("TEXT", SLATE, SLATE_DEEP, SLATE_LIGHT, if (ext.isEmpty()) "TXT" else badgeTag)
+            "epub", "mobi", "azw3", "fb2" ->
+                FileTypePaletteSpec("BOOK", COBALT, COBALT_DEEP, COBALT_LIGHT, badgeTag)
+            "apk", "aab", "apks", "xapk" ->
+                FileTypePaletteSpec("APK", EMERALD, EMERALD_DEEP, EMERALD_LIGHT, badgeTag)
+            "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "cbz", "cbr", "jar", "tgz", "tar.gz", "tar.xz", "tar.bz2" ->
+                FileTypePaletteSpec("ARCHIVE", SLATE, SLATE_DEEP, SLATE_LIGHT, badgeTag)
+            "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "heic", "heif", "ico", "avif" ->
+                FileTypePaletteSpec("IMAGE", EMERALD, EMERALD_DEEP, EMERALD_LIGHT, badgeTag)
+            "kt", "kts", "java", "py", "js", "ts", "tsx", "jsx", "json", "xml", "html", "htm", "css",
+            "c", "cpp", "cc", "h", "hpp", "sql", "yaml", "yml", "toml", "gradle", "sh", "bash", "rs",
+            "go", "dart", "swift", "php", "rb" ->
+                FileTypePaletteSpec("CODE", SLATE, SLATE_DEEP, SLATE_LIGHT, badgeTag)
+            "mp3", "wav", "m4a", "ogg", "flac", "aac", "opus", "wma", "amr", "mid", "midi" ->
+                FileTypePaletteSpec("AUDIO", CRIMSON, CRIMSON_DEEP, CRIMSON_LIGHT, badgeTag)
+            "mp4", "mkv", "webm", "mov", "avi", "3gp", "m4v", "flv" ->
+                FileTypePaletteSpec("VIDEO", COBALT, COBALT_DEEP, COBALT_LIGHT, badgeTag)
+            "ttf", "otf", "woff", "woff2", "ttc" ->
+                FileTypePaletteSpec("FONT", EMERALD, EMERALD_DEEP, EMERALD_LIGHT, badgeTag)
+            "sqlite", "db", "sqlite3" ->
+                FileTypePaletteSpec("DATABASE", COBALT, COBALT_DEEP, COBALT_LIGHT, "DB")
+            "obj", "stl", "glb", "gltf" ->
+                FileTypePaletteSpec("MODEL3D", COBALT, COBALT_DEEP, COBALT_LIGHT, badgeTag)
+            else ->
+                FileTypePaletteSpec("OTHER", SLATE, SLATE_DEEP, SLATE_LIGHT, badgeTag)
+        }
+    }
+
+    fun allPaletteHexValues(): List<Long> = listOf(
+        COBALT, COBALT_DEEP, COBALT_LIGHT,
+        EMERALD, EMERALD_DEEP, EMERALD_LIGHT,
+        CRIMSON, CRIMSON_DEEP, CRIMSON_LIGHT,
+        SLATE, SLATE_DEEP, SLATE_LIGHT
+    )
 }
+
+fun resolveFileIconFamily(extension: String): String =
+    FileTypeIconPaletteRegistry.specForExtension(extension).family
 
 private data class DocIconPalette(
     val kind: DocIconVisualKind,
@@ -88,8 +174,8 @@ private data class DocIconPalette(
 )
 
 /**
- * Google Files-inspired dog-ear document icon rendered with crisp vector geometry,
- * Google Material category accents matching the Library tiles, and format-authentic badges.
+ * Tactile Swiss dog-ear file-type icon family rendered with unified geometry,
+ * clean per-type vector glyphs, and a strictly non-orange Cobalt / Emerald / Crimson / Slate palette.
  */
 @Composable
 fun RealisticFileIcon(
@@ -97,7 +183,7 @@ fun RealisticFileIcon(
     modifier: Modifier = Modifier,
     sizeDp: Int = 40
 ) {
-    val ext = extension.lowercase().trim()
+    val ext = remember(extension) { FileTypeIconPaletteRegistry.normalizeExtension(extension) }
     val isDarkApp = MaterialTheme.colorScheme.background == ClaudeOnyx
     val textMeasurer = rememberTextMeasurer()
 
@@ -135,7 +221,7 @@ fun RealisticFileIcon(
             )
             drawPath(
                 path = shadowPath,
-                color = if (isDarkApp) Color.Black.copy(alpha = 0.42f) else Color(0xFF1F2937).copy(alpha = 0.10f)
+                color = if (isDarkApp) Color.Black.copy(alpha = 0.44f) else Color(0xFF0F172A).copy(alpha = 0.10f)
             )
 
             // Main folded paper sheet
@@ -163,7 +249,7 @@ fun RealisticFileIcon(
 
             // Crisp top-edge highlight
             drawLine(
-                color = if (palette.darkSheet) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.9f),
+                color = if (palette.darkSheet) Color.White.copy(alpha = 0.09f) else Color.White.copy(alpha = 0.92f),
                 start = Offset(left + cornerR, top + w * 0.014f),
                 end = Offset(right - fold - w * 0.01f, top + w * 0.014f),
                 strokeWidth = (w * 0.016f).coerceAtLeast(0.6f),
@@ -179,7 +265,7 @@ fun RealisticFileIcon(
             }
             drawPath(
                 path = creaseShadow,
-                color = Color.Black.copy(alpha = if (palette.darkSheet) 0.24f else 0.06f)
+                color = Color.Black.copy(alpha = if (palette.darkSheet) 0.26f else 0.06f)
             )
 
             // Top-right folded corner
@@ -203,7 +289,7 @@ fun RealisticFileIcon(
                 style = Stroke(width = (w * 0.016f).coerceAtLeast(0.75f), join = StrokeJoin.Round)
             )
 
-            // Interior format-authentic vector glyph (MS Office, Adobe, or Google Files)
+            // Interior format-authentic vector glyph inside verified non-colliding emblem zone
             drawInteriorArtwork(
                 palette = palette,
                 left = left,
@@ -282,14 +368,15 @@ private fun DrawScope.drawInteriorArtwork(
     textMeasurer: TextMeasurer
 ) {
     val strokeW = (docWidth * 0.056f).coerceAtLeast(1.1f)
-    val badgeSize = docWidth * 0.52f
-    val badgeLeft = left + (docWidth - badgeSize) / 2f
-    val badgeTop = top + docHeight * 0.14f
+    // Geometry verified with layout_ledger.py so interior emblem clears both dog-ear fold & bottom pill
+    val badgeSize = docWidth * 0.45f
+    val badgeLeft = left + (docWidth - badgeSize) * 0.42f
+    val badgeTop = top + docHeight * 0.135f
     val badgeCorner = CornerRadius(badgeSize * 0.26f, badgeSize * 0.26f)
     val bCx = badgeLeft + badgeSize / 2f
     val bCy = badgeTop + badgeSize / 2f
 
-    fun DrawScope.drawCenteredGoogleBadge() {
+    fun DrawScope.drawCenteredAccentTile() {
         drawRoundRect(
             brush = Brush.linearGradient(listOf(palette.accent, palette.accentDeep)),
             topLeft = Offset(badgeLeft, badgeTop),
@@ -327,8 +414,8 @@ private fun DrawScope.drawInteriorArtwork(
 
     when (palette.kind) {
         DocIconVisualKind.ADOBE_PDF -> {
-            // Adobe Acrobat crimson tile with crisp white trefoil ribbon mark
-            drawCenteredGoogleBadge()
+            // Crimson Acrobat tile with crisp white trefoil ribbon mark
+            drawCenteredAccentTile()
             val r = badgeSize * 0.27f
             val pdfRibbon = Path().apply {
                 moveTo(bCx, bCy - r * 1.05f)
@@ -344,46 +431,45 @@ private fun DrawScope.drawInteriorArtwork(
         }
 
         DocIconVisualKind.ADOBE_PSD -> {
-            // Official Adobe Photoshop dark navy tile with sky-blue #31A8FF "Ps" monogram
+            // Deep Cobalt slate tile with Cobalt-light "Ps" monogram
             val tileCorner = CornerRadius(badgeSize * 0.22f, badgeSize * 0.22f)
             drawRoundRect(
-                brush = Brush.linearGradient(listOf(Color(0xFF001E36), Color(0xFF001222))),
+                brush = Brush.linearGradient(listOf(Color(0xFF0F172A), Color(0xFF1E293B))),
                 topLeft = Offset(badgeLeft, badgeTop),
                 size = Size(badgeSize, badgeSize),
                 cornerRadius = tileCorner
             )
             drawRoundRect(
-                color = Color(0xFF31A8FF).copy(alpha = 0.7f),
+                color = Color(0xFF60A5FA).copy(alpha = 0.78f),
                 topLeft = Offset(badgeLeft, badgeTop),
                 size = Size(badgeSize, badgeSize),
                 cornerRadius = tileCorner,
                 style = Stroke(width = (badgeSize * 0.06f).coerceAtLeast(0.8f))
             )
-            drawCenteredMonogram("Ps", bCx, bCy, badgeSize, textColor = Color(0xFF31A8FF), scaleFactor = 0.46f)
+            drawCenteredMonogram("Ps", bCx, bCy, badgeSize, textColor = Color(0xFF60A5FA), scaleFactor = 0.46f)
         }
 
         DocIconVisualKind.ADOBE_AI -> {
-            // Official Adobe Illustrator dark brown tile with amber #FF9A00 "Ai" monogram
+            // Dark slate tile with Crimson-light "Ai" monogram (strictly non-orange)
             val tileCorner = CornerRadius(badgeSize * 0.22f, badgeSize * 0.22f)
             drawRoundRect(
-                brush = Brush.linearGradient(listOf(Color(0xFF330000), Color(0xFF1F0000))),
+                brush = Brush.linearGradient(listOf(Color(0xFF1E293B), Color(0xFF0F172A))),
                 topLeft = Offset(badgeLeft, badgeTop),
                 size = Size(badgeSize, badgeSize),
                 cornerRadius = tileCorner
             )
             drawRoundRect(
-                color = Color(0xFFFF9A00).copy(alpha = 0.75f),
+                color = Color(0xFFF87171).copy(alpha = 0.78f),
                 topLeft = Offset(badgeLeft, badgeTop),
                 size = Size(badgeSize, badgeSize),
                 cornerRadius = tileCorner,
                 style = Stroke(width = (badgeSize * 0.06f).coerceAtLeast(0.8f))
             )
-            drawCenteredMonogram("Ai", bCx, bCy, badgeSize, textColor = Color(0xFFFF9A00), scaleFactor = 0.46f)
+            drawCenteredMonogram("Ai", bCx, bCy, badgeSize, textColor = Color(0xFFF87171), scaleFactor = 0.46f)
         }
 
         DocIconVisualKind.RAW_DNG -> {
-            // Camera RAW / Adobe DNG lens aperture ring icon
-            drawCenteredGoogleBadge()
+            drawCenteredAccentTile()
             val lensR = badgeSize * 0.28f
             drawCircle(
                 color = Color.White,
@@ -399,13 +485,13 @@ private fun DrawScope.drawInteriorArtwork(
         }
 
         DocIconVisualKind.WORD -> {
-            // Authentic Microsoft Word: layered document panel + overlapping royal-blue "W" badge
-            val panelW = docWidth * 0.48f
-            val panelH = docHeight * 0.38f
-            val panelLeft = left + docWidth * 0.34f
-            val panelTop = top + docHeight * 0.14f
+            // Cobalt layered document panel + overlapping "W" badge
+            val panelW = docWidth * 0.44f
+            val panelH = docHeight * 0.34f
+            val panelLeft = left + docWidth * 0.32f
+            val panelTop = top + docHeight * 0.145f
             drawRoundRect(
-                brush = Brush.verticalGradient(listOf(Color(0xFF41A5EE), Color(0xFF2B7CD3))),
+                brush = Brush.verticalGradient(listOf(Color(0xFF60A5FA), Color(0xFF2563EB))),
                 topLeft = Offset(panelLeft, panelTop),
                 size = Size(panelW, panelH),
                 cornerRadius = CornerRadius(panelW * 0.18f, panelW * 0.18f)
@@ -415,18 +501,18 @@ private fun DrawScope.drawInteriorArtwork(
             val stripeStroke = (panelH * 0.09f).coerceAtLeast(0.9f)
             listOf(0.28f, 0.50f, 0.72f).forEach { yF ->
                 drawLine(
-                    color = Color.White.copy(alpha = 0.88f),
+                    color = Color.White.copy(alpha = 0.90f),
                     start = Offset(stripeLeft, panelTop + panelH * yF),
                     end = Offset(stripeRight, panelTop + panelH * yF),
                     strokeWidth = stripeStroke,
                     cap = StrokeCap.Round
                 )
             }
-            val tileSize = docWidth * 0.38f
-            val tileLeft = left + docWidth * 0.16f
+            val tileSize = docWidth * 0.35f
+            val tileLeft = left + docWidth * 0.15f
             val tileTop = panelTop + (panelH - tileSize) / 2f
             drawRoundRect(
-                brush = Brush.linearGradient(listOf(Color(0xFF185ABD), Color(0xFF103F91))),
+                brush = Brush.linearGradient(listOf(palette.accent, palette.accentDeep)),
                 topLeft = Offset(tileLeft, tileTop),
                 size = Size(tileSize, tileSize),
                 cornerRadius = CornerRadius(tileSize * 0.22f, tileSize * 0.22f)
@@ -435,37 +521,37 @@ private fun DrawScope.drawInteriorArtwork(
         }
 
         DocIconVisualKind.SHEET -> {
-            // Authentic Microsoft Excel: grid sheet card + overlapping forest-green "X" badge
-            val panelW = docWidth * 0.48f
-            val panelH = docHeight * 0.38f
-            val panelLeft = left + docWidth * 0.34f
-            val panelTop = top + docHeight * 0.14f
+            // Emerald grid sheet card + overlapping "X" badge
+            val panelW = docWidth * 0.44f
+            val panelH = docHeight * 0.34f
+            val panelLeft = left + docWidth * 0.32f
+            val panelTop = top + docHeight * 0.145f
             drawRoundRect(
-                brush = Brush.verticalGradient(listOf(Color(0xFF33C481), Color(0xFF21A366))),
+                brush = Brush.verticalGradient(listOf(Color(0xFF4ADE80), Color(0xFF2E7D5B))),
                 topLeft = Offset(panelLeft, panelTop),
                 size = Size(panelW, panelH),
                 cornerRadius = CornerRadius(panelW * 0.18f, panelW * 0.18f)
             )
             val lineS = (panelH * 0.07f).coerceAtLeast(0.8f)
             drawLine(
-                color = Color.White.copy(alpha = 0.75f),
+                color = Color.White.copy(alpha = 0.80f),
                 start = Offset(panelLeft + panelW * 0.56f, panelTop + panelH * 0.14f),
                 end = Offset(panelLeft + panelW * 0.56f, panelTop + panelH * 0.86f),
                 strokeWidth = lineS
             )
             listOf(0.38f, 0.64f).forEach { yF ->
                 drawLine(
-                    color = Color.White.copy(alpha = 0.75f),
+                    color = Color.White.copy(alpha = 0.80f),
                     start = Offset(panelLeft + panelW * 0.22f, panelTop + panelH * yF),
                     end = Offset(panelLeft + panelW * 0.86f, panelTop + panelH * yF),
                     strokeWidth = lineS
                 )
             }
-            val tileSize = docWidth * 0.38f
-            val tileLeft = left + docWidth * 0.16f
+            val tileSize = docWidth * 0.35f
+            val tileLeft = left + docWidth * 0.15f
             val tileTop = panelTop + (panelH - tileSize) / 2f
             drawRoundRect(
-                brush = Brush.linearGradient(listOf(Color(0xFF107C41), Color(0xFF0B5A30))),
+                brush = Brush.linearGradient(listOf(palette.accent, palette.accentDeep)),
                 topLeft = Offset(tileLeft, tileTop),
                 size = Size(tileSize, tileSize),
                 cornerRadius = CornerRadius(tileSize * 0.22f, tileSize * 0.22f)
@@ -474,27 +560,27 @@ private fun DrawScope.drawInteriorArtwork(
         }
 
         DocIconVisualKind.SLIDE -> {
-            // Authentic Microsoft PowerPoint: circular pie chart + overlapping vermilion "P" badge
-            val circleR = docWidth * 0.23f
-            val cCenter = Offset(left + docWidth * 0.57f, top + docHeight * 0.33f)
+            // Non-orange Crimson circular pie chart + overlapping "P" badge
+            val circleR = docWidth * 0.21f
+            val cCenter = Offset(left + docWidth * 0.54f, top + docHeight * 0.31f)
             drawCircle(
-                color = Color(0xFFFF8F6B),
+                color = Color(0xFFFCA5A5),
                 radius = circleR,
                 center = cCenter
             )
             drawArc(
-                color = Color(0xFFD24726),
+                color = Color(0xFFDC2626),
                 startAngle = -90f,
                 sweepAngle = 115f,
                 useCenter = true,
                 topLeft = Offset(cCenter.x - circleR, cCenter.y - circleR),
                 size = Size(circleR * 2f, circleR * 2f)
             )
-            val tileSize = docWidth * 0.38f
-            val tileLeft = left + docWidth * 0.16f
+            val tileSize = docWidth * 0.35f
+            val tileLeft = left + docWidth * 0.15f
             val tileTop = cCenter.y - tileSize / 2f
             drawRoundRect(
-                brush = Brush.linearGradient(listOf(Color(0xFFC43E1C), Color(0xFF9E2F14))),
+                brush = Brush.linearGradient(listOf(palette.accent, palette.accentDeep)),
                 topLeft = Offset(tileLeft, tileTop),
                 size = Size(tileSize, tileSize),
                 cornerRadius = CornerRadius(tileSize * 0.22f, tileSize * 0.22f)
@@ -503,8 +589,7 @@ private fun DrawScope.drawInteriorArtwork(
         }
 
         DocIconVisualKind.OFFICE_MAIL -> {
-            // Microsoft Outlook / Visio / Project badge
-            drawCenteredGoogleBadge()
+            drawCenteredAccentTile()
             val label = when {
                 palette.tagText.startsWith("V") -> "V"
                 palette.tagText == "MPP" -> "P"
@@ -514,8 +599,7 @@ private fun DrawScope.drawInteriorArtwork(
         }
 
         DocIconVisualKind.MARKDOWN -> {
-            // Claude-accented Markdown emblem: heading bar + ruled lines + terracotta quote accent
-            drawCenteredGoogleBadge()
+            drawCenteredAccentTile()
             val barStroke = (badgeSize * 0.11f).coerceAtLeast(1.2f)
             val mLeft = bCx - badgeSize * 0.28f
             val mRight = bCx + badgeSize * 0.28f
@@ -536,12 +620,11 @@ private fun DrawScope.drawInteriorArtwork(
         }
 
         DocIconVisualKind.TEXT -> {
-            // Google Files neutral slate text document bars
-            val lineColor = if (palette.darkSheet) Color.White.copy(alpha = 0.26f) else Color(0xFFDADCE0)
+            val lineColor = if (palette.darkSheet) Color.White.copy(alpha = 0.28f) else Color(0xFFCBD5E1)
             val cLeft = left + docWidth * 0.16f
-            val cRight = left + docWidth * 0.84f
-            listOf(0.24f, 0.34f, 0.44f, 0.54f).forEachIndexed { idx, yFrac ->
-                val endX = if (idx == 3) left + docWidth * 0.58f else cRight
+            val cRight = left + docWidth * 0.72f
+            listOf(0.23f, 0.33f, 0.43f, 0.53f).forEachIndexed { idx, yFrac ->
+                val endX = if (idx == 3) left + docWidth * 0.52f else cRight
                 drawLine(
                     color = if (idx == 0) palette.accent else lineColor,
                     start = Offset(cLeft, top + docHeight * yFrac),
@@ -553,8 +636,8 @@ private fun DrawScope.drawInteriorArtwork(
         }
 
         DocIconVisualKind.ARCHIVE -> {
-            // Matches Dashboard Archives tile (#8D6E4E): 3 centered horizontal white dashes stacked vertically
-            drawCenteredGoogleBadge()
+            // Slate archive badge with zipper / stacked bar emblem
+            drawCenteredAccentTile()
             val dashW = badgeSize * 0.34f
             val dashH = (badgeSize * 0.115f).coerceAtLeast(1.4f)
             listOf(-badgeSize * 0.20f, 0f, badgeSize * 0.20f).forEach { dy ->
@@ -568,8 +651,8 @@ private fun DrawScope.drawInteriorArtwork(
         }
 
         DocIconVisualKind.APK -> {
-            // Matches Dashboard APKs tile (#2EA44F): crisp Android dome head + 2 antennae + 2 eyes
-            drawCenteredGoogleBadge()
+            // Emerald APK tile with Android head + antennae + eyes
+            drawCenteredAccentTile()
             val domeW = badgeSize * 0.62f
             val domeH = badgeSize * 0.32f
             val domeLeft = bCx - domeW / 2f
@@ -604,8 +687,8 @@ private fun DrawScope.drawInteriorArtwork(
         }
 
         DocIconVisualKind.IMAGE -> {
-            // Matches Dashboard Photos tile (#1A73E8): crisp two-peak mountain silhouette + sun dot
-            drawCenteredGoogleBadge()
+            // Emerald photo emblem: two-peak mountain silhouette + sun dot
+            drawCenteredAccentTile()
             val baseY = bCy + badgeSize * 0.22f
             val mLeft = bCx - badgeSize * 0.30f
             val mRight = bCx + badgeSize * 0.30f
@@ -626,12 +709,12 @@ private fun DrawScope.drawInteriorArtwork(
         }
 
         DocIconVisualKind.CODE -> {
-            // Google Dev crisp white angle brackets < >
+            // Non-orange Cobalt/Emerald/White code brackets </>
             val cStroke = (badgeSize * 0.105f).coerceAtLeast(1.2f)
-            val codeCx = left + docWidth * 0.48f
-            val codeCy = top + docHeight * 0.38f
-            val spanX = docWidth * 0.26f
-            val spanY = docHeight * 0.12f
+            val codeCx = left + docWidth * 0.46f
+            val codeCy = top + docHeight * 0.35f
+            val spanX = docWidth * 0.24f
+            val spanY = docHeight * 0.11f
             val leftBracket = Path().apply {
                 moveTo(codeCx - spanX * 0.35f, codeCy - spanY)
                 lineTo(codeCx - spanX, codeCy)
@@ -640,13 +723,12 @@ private fun DrawScope.drawInteriorArtwork(
             val rightBracket = Path().apply {
                 moveTo(codeCx + spanX * 0.35f, codeCy - spanY)
                 lineTo(codeCx + spanX, codeCy)
-                moveTo(codeCx + spanX * 0.35f, codeCy + spanY)
-                lineTo(codeCx + spanX, codeCy)
+                lineTo(codeCx + spanX * 0.35f, codeCy + spanY)
             }
-            drawPath(leftBracket, Color(0xFF8AB4F8), style = Stroke(width = cStroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
-            drawPath(rightBracket, Color(0xFF81C995), style = Stroke(width = cStroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(leftBracket, Color(0xFF60A5FA), style = Stroke(width = cStroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
+            drawPath(rightBracket, Color(0xFF4ADE80), style = Stroke(width = cStroke, cap = StrokeCap.Round, join = StrokeJoin.Round))
             drawLine(
-                color = Color(0xFFFDD663),
+                color = Color(0xFFF8FAFC),
                 start = Offset(codeCx + spanX * 0.14f, codeCy - spanY * 1.05f),
                 end = Offset(codeCx - spanX * 0.14f, codeCy + spanY * 1.05f),
                 strokeWidth = cStroke * 0.9f,
@@ -655,8 +737,8 @@ private fun DrawScope.drawInteriorArtwork(
         }
 
         DocIconVisualKind.AUDIO -> {
-            // Matches Dashboard Audio tile (#E86C3A): crisp single eighth music note
-            drawCenteredGoogleBadge()
+            // Crimson audio note emblem
+            drawCenteredAccentTile()
             val stemX = bCx + badgeSize * 0.03f
             val headR = badgeSize * 0.12f
             val headCy = bCy + badgeSize * 0.15f
@@ -684,8 +766,8 @@ private fun DrawScope.drawInteriorArtwork(
         }
 
         DocIconVisualKind.VIDEO -> {
-            // Matches Dashboard Videos tile (#651FFF): crisp white camcorder body + right lens cone
-            drawCenteredGoogleBadge()
+            // Cobalt video camcorder emblem
+            drawCenteredAccentTile()
             val bodyW = badgeSize * 0.40f
             val bodyH = badgeSize * 0.34f
             val bodyLeft = bCx - badgeSize * 0.29f
@@ -707,8 +789,7 @@ private fun DrawScope.drawInteriorArtwork(
         }
 
         DocIconVisualKind.FONT -> {
-            // Google Fonts Teal badge with crisp typographic "A" chevron
-            drawCenteredGoogleBadge()
+            drawCenteredAccentTile()
             val fStroke = (badgeSize * 0.10f).coerceAtLeast(1.2f)
             val r = badgeSize * 0.24f
             drawLine(Color.White, Offset(bCx, bCy - r), Offset(bCx - r * 0.85f, bCy + r), strokeWidth = fStroke, cap = StrokeCap.Round)
@@ -717,8 +798,7 @@ private fun DrawScope.drawInteriorArtwork(
         }
 
         DocIconVisualKind.DATABASE -> {
-            // Google Cloud Blue database disc stack
-            drawCenteredGoogleBadge()
+            drawCenteredAccentTile()
             val dW = badgeSize * 0.52f
             val dH = badgeSize * 0.15f
             listOf(-badgeSize * 0.17f, 0f, badgeSize * 0.17f).forEach { dy ->
@@ -732,8 +812,7 @@ private fun DrawScope.drawInteriorArtwork(
         }
 
         DocIconVisualKind.MODEL3D -> {
-            // Isometric 3D cube inside purple badge
-            drawCenteredGoogleBadge()
+            drawCenteredAccentTile()
             val cStroke = (badgeSize * 0.085f).coerceAtLeast(1.0f)
             val r = badgeSize * 0.27f
             val pts = (0 until 6).map { idx ->
@@ -752,8 +831,7 @@ private fun DrawScope.drawInteriorArtwork(
         }
 
         DocIconVisualKind.BOOK -> {
-            // Open book silhouette for EPUB/e-book files
-            drawCenteredGoogleBadge()
+            drawCenteredAccentTile()
             val bStroke = (badgeSize * 0.09f).coerceAtLeast(1.1f)
             val wHalf = badgeSize * 0.29f
             val hHalf = badgeSize * 0.20f
@@ -772,13 +850,13 @@ private fun DrawScope.drawInteriorArtwork(
         }
 
         DocIconVisualKind.GENERIC -> {
-            val lineColor = if (palette.darkSheet) Color.White.copy(alpha = 0.26f) else Color(0xFFDADCE0)
+            val lineColor = if (palette.darkSheet) Color.White.copy(alpha = 0.28f) else Color(0xFFCBD5E1)
             val cLeft = left + docWidth * 0.16f
-            val cRight = left + docWidth * 0.84f
+            val cRight = left + docWidth * 0.72f
             listOf(0.24f, 0.36f, 0.48f).forEachIndexed { idx, yFrac ->
-                val endX = if (idx == 2) left + docWidth * 0.64f else cRight
+                val endX = if (idx == 2) left + docWidth * 0.56f else cRight
                 drawLine(
-                    color = if (idx == 0) palette.accent.copy(alpha = 0.82f) else lineColor,
+                    color = if (idx == 0) palette.accent.copy(alpha = 0.85f) else lineColor,
                     start = Offset(cLeft, top + docHeight * yFrac),
                     end = Offset(endX, top + docHeight * yFrac),
                     strokeWidth = strokeW,
@@ -791,274 +869,55 @@ private fun DrawScope.drawInteriorArtwork(
 
 private fun paletteForExtension(ext: String, isDarkApp: Boolean): DocIconPalette {
     val lightPaperTop = Color(0xFFFFFFFF)
-    val lightPaperBottom = Color(0xFFF8F9FA)
-    val lightCorner = Color(0xFFE8EAED)
-    val lightBorder = Color(0xFFDADCE0)
+    val lightPaperBottom = Color(0xFFF1F5F9)
+    val lightCorner = Color(0xFFE2E8F0)
+    val lightBorder = Color(0xFFCBD5E1)
 
-    val darkPaperTop = Color(0xFF2F2D2A)
-    val darkPaperBottom = Color(0xFF252320)
-    val darkCorner = Color(0xFF3F3C37)
-    val darkBorder = Color(0xFF49453F)
+    val darkPaperTop = Color(0xFF1E293B)
+    val darkPaperBottom = Color(0xFF0F172A)
+    val darkCorner = Color(0xFF334155)
+    val darkBorder = Color(0xFF475569)
 
     val paperTop = if (isDarkApp) darkPaperTop else lightPaperTop
     val paperBottom = if (isDarkApp) darkPaperBottom else lightPaperBottom
     val corner = if (isDarkApp) darkCorner else lightCorner
     val border = if (isDarkApp) darkBorder else lightBorder
 
-    return when (ext) {
-        "pdf" -> DocIconPalette(
-            kind = DocIconVisualKind.ADOBE_PDF,
-            accent = Color(0xFFE5252A),
-            accentDeep = Color(0xFFB71C1C),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = "PDF",
-            darkSheet = isDarkApp
-        )
-        "psd", "psb" -> DocIconPalette(
-            kind = DocIconVisualKind.ADOBE_PSD,
-            accent = Color(0xFF31A8FF),
-            accentDeep = Color(0xFF0077C8),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = ext.uppercase().take(4),
-            darkSheet = isDarkApp
-        )
-        "ai", "eps", "ps" -> DocIconPalette(
-            kind = DocIconVisualKind.ADOBE_AI,
-            accent = Color(0xFFFF9A00),
-            accentDeep = Color(0xFFE07A00),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = ext.uppercase().take(4),
-            darkSheet = isDarkApp
-        )
-        "dng" -> DocIconPalette(
-            kind = DocIconVisualKind.RAW_DNG,
-            accent = Color(0xFF0288D1),
-            accentDeep = Color(0xFF01579B),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = "DNG",
-            darkSheet = isDarkApp
-        )
-        "doc", "docx", "docm", "dotx", "dotm", "odt", "rtf", "wps" -> DocIconPalette(
-            kind = DocIconVisualKind.WORD,
-            accent = Color(0xFF185ABD),
-            accentDeep = Color(0xFF103F91),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = ext.uppercase().take(4),
-            darkSheet = isDarkApp
-        )
-        "xls", "xlsx", "xlsm", "xlsb", "xltx", "xltm", "csv", "tsv", "ods" -> DocIconPalette(
-            kind = DocIconVisualKind.SHEET,
-            accent = Color(0xFF107C41),
-            accentDeep = Color(0xFF0B5A30),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = ext.uppercase().take(4),
-            darkSheet = isDarkApp
-        )
-        "ppt", "pptx", "pptm", "ppsx", "potx", "potm", "odp" -> DocIconPalette(
-            kind = DocIconVisualKind.SLIDE,
-            accent = Color(0xFFC43E1C),
-            accentDeep = Color(0xFF9E2F14),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = ext.uppercase().take(4),
-            darkSheet = isDarkApp
-        )
-        "msg", "eml" -> DocIconPalette(
-            kind = DocIconVisualKind.OFFICE_MAIL,
-            accent = Color(0xFF0078D4),
-            accentDeep = Color(0xFF005A9E),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = ext.uppercase().take(4),
-            darkSheet = isDarkApp
-        )
-        "vsd", "vsdx" -> DocIconPalette(
-            kind = DocIconVisualKind.OFFICE_MAIL,
-            accent = Color(0xFF3955A3),
-            accentDeep = Color(0xFF283D78),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = ext.uppercase().take(4),
-            darkSheet = isDarkApp
-        )
-        "mpp" -> DocIconPalette(
-            kind = DocIconVisualKind.OFFICE_MAIL,
-            accent = Color(0xFF217346),
-            accentDeep = Color(0xFF165231),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = "MPP",
-            darkSheet = isDarkApp
-        )
-        "md", "markdown", "mdx" -> DocIconPalette(
-            kind = DocIconVisualKind.MARKDOWN,
-            accent = Color(0xFFCC785C),
-            accentDeep = Color(0xFFA9583E),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = "MD",
-            darkSheet = isDarkApp
-        )
-        "txt", "log", "ini", "conf", "env", "cfg", "properties" -> DocIconPalette(
-            kind = DocIconVisualKind.TEXT,
-            accent = Color(0xFF5F6368),
-            accentDeep = Color(0xFF3C4043),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = ext.uppercase().take(4).ifEmpty { "TXT" },
-            darkSheet = isDarkApp
-        )
-        "epub", "mobi", "azw3", "fb2" -> DocIconPalette(
-            kind = DocIconVisualKind.BOOK,
-            accent = Color(0xFF3949AB),
-            accentDeep = Color(0xFF283593),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = ext.uppercase().take(4),
-            darkSheet = isDarkApp
-        )
-        "apk", "aab", "apks", "xapk" -> DocIconPalette(
-            kind = DocIconVisualKind.APK,
-            accent = Color(0xFF2EA44F),
-            accentDeep = Color(0xFF1E7E34),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = ext.uppercase().take(4),
-            darkSheet = isDarkApp
-        )
-        "zip", "rar", "7z", "tar", "gz", "bz2", "xz", "cbz", "cbr", "jar", "tgz" -> DocIconPalette(
-            kind = DocIconVisualKind.ARCHIVE,
-            accent = Color(0xFF8D6E4E),
-            accentDeep = Color(0xFF6B5239),
-            sheetTop = if (isDarkApp) Color(0xFF322D25) else Color(0xFFFAF6F0),
-            sheetBottom = if (isDarkApp) Color(0xFF28231C) else Color(0xFFF2ECE1),
-            cornerFold = if (isDarkApp) Color(0xFF443D32) else Color(0xFFE6DEC9),
-            border = if (isDarkApp) Color(0xFF52493C) else Color(0xFFD4C7B2),
-            tagText = ext.uppercase().take(4),
-            darkSheet = isDarkApp
-        )
-        "png", "jpg", "jpeg", "webp", "gif", "bmp", "svg", "heic", "heif", "ico", "avif" -> DocIconPalette(
-            kind = DocIconVisualKind.IMAGE,
-            accent = Color(0xFF1A73E8),
-            accentDeep = Color(0xFF1557B0),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = ext.uppercase().take(4),
-            darkSheet = isDarkApp
-        )
-        "kt", "kts", "java", "py", "js", "ts", "tsx", "jsx", "json", "xml", "html", "htm", "css",
-        "c", "cpp", "cc", "h", "hpp", "sql", "yaml", "yml", "toml", "gradle", "sh", "bash", "rs", "go", "dart", "swift", "php", "rb" -> DocIconPalette(
-            kind = DocIconVisualKind.CODE,
-            accent = Color(0xFF3C4043),
-            accentDeep = Color(0xFF202124),
-            sheetTop = Color(0xFF272B36),
-            sheetBottom = Color(0xFF1C2029),
-            cornerFold = Color(0xFF363C4B),
-            border = Color(0xFF3E4556),
-            tagText = ext.uppercase().take(4),
-            darkSheet = true
-        )
-        "mp3", "wav", "m4a", "ogg", "flac", "aac", "opus", "wma", "amr", "mid", "midi" -> DocIconPalette(
-            kind = DocIconVisualKind.AUDIO,
-            accent = Color(0xFFE86C3A),
-            accentDeep = Color(0xFFC85527),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = ext.uppercase().take(4),
-            darkSheet = isDarkApp
-        )
-        "mp4", "mkv", "webm", "mov", "avi", "3gp", "m4v", "flv" -> DocIconPalette(
-            kind = DocIconVisualKind.VIDEO,
-            accent = Color(0xFF651FFF),
-            accentDeep = Color(0xFF4A148C),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = ext.uppercase().take(4),
-            darkSheet = isDarkApp
-        )
-        "ttf", "otf", "woff", "woff2", "ttc" -> DocIconPalette(
-            kind = DocIconVisualKind.FONT,
-            accent = Color(0xFF00897B),
-            accentDeep = Color(0xFF00695C),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = ext.uppercase().take(4),
-            darkSheet = isDarkApp
-        )
-        "sqlite", "db", "sqlite3" -> DocIconPalette(
-            kind = DocIconVisualKind.DATABASE,
-            accent = Color(0xFF0288D1),
-            accentDeep = Color(0xFF01579B),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = "DB",
-            darkSheet = isDarkApp
-        )
-        "obj", "stl", "glb", "gltf" -> DocIconPalette(
-            kind = DocIconVisualKind.MODEL3D,
-            accent = Color(0xFF7B1FA2),
-            accentDeep = Color(0xFF4A148C),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = ext.uppercase().take(4),
-            darkSheet = isDarkApp
-        )
-        else -> DocIconPalette(
-            kind = DocIconVisualKind.GENERIC,
-            accent = Color(0xFF5F6368),
-            accentDeep = Color(0xFF3C4043),
-            sheetTop = paperTop,
-            sheetBottom = paperBottom,
-            cornerFold = corner,
-            border = border,
-            tagText = ext.uppercase().take(4).ifEmpty { "FILE" },
-            darkSheet = isDarkApp
-        )
+    val spec = FileTypeIconPaletteRegistry.specForExtension(ext)
+    val visualKind = when (spec.family) {
+        "ADOBE_PDF" -> DocIconVisualKind.ADOBE_PDF
+        "ADOBE_PSD" -> DocIconVisualKind.ADOBE_PSD
+        "ADOBE_AI" -> DocIconVisualKind.ADOBE_AI
+        "RAW_DNG" -> DocIconVisualKind.RAW_DNG
+        "MS_WORD" -> DocIconVisualKind.WORD
+        "MS_EXCEL" -> DocIconVisualKind.SHEET
+        "MS_POWERPOINT" -> DocIconVisualKind.SLIDE
+        "MS_OFFICE_OTHER" -> DocIconVisualKind.OFFICE_MAIL
+        "MARKDOWN" -> DocIconVisualKind.MARKDOWN
+        "TEXT" -> DocIconVisualKind.TEXT
+        "BOOK" -> DocIconVisualKind.BOOK
+        "APK" -> DocIconVisualKind.APK
+        "ARCHIVE" -> DocIconVisualKind.ARCHIVE
+        "IMAGE" -> DocIconVisualKind.IMAGE
+        "CODE" -> DocIconVisualKind.CODE
+        "AUDIO" -> DocIconVisualKind.AUDIO
+        "VIDEO" -> DocIconVisualKind.VIDEO
+        "FONT" -> DocIconVisualKind.FONT
+        "DATABASE" -> DocIconVisualKind.DATABASE
+        "MODEL3D" -> DocIconVisualKind.MODEL3D
+        else -> DocIconVisualKind.GENERIC
     }
+
+    val isCodeSheet = visualKind == DocIconVisualKind.CODE
+    return DocIconPalette(
+        kind = visualKind,
+        accent = Color(spec.accentLightHex),
+        accentDeep = Color(spec.accentDeepHex),
+        sheetTop = if (isCodeSheet) darkPaperTop else paperTop,
+        sheetBottom = if (isCodeSheet) darkPaperBottom else paperBottom,
+        cornerFold = if (isCodeSheet) darkCorner else corner,
+        border = if (isCodeSheet) darkBorder else border,
+        tagText = spec.tagText,
+        darkSheet = if (isCodeSheet) true else isDarkApp
+    )
 }

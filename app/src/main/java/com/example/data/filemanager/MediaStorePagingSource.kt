@@ -64,6 +64,12 @@ object MediaStoreQueryBuilder {
         return "$sortExpr LIMIT $safeLimit OFFSET $safeOffset"
     }
 
+    fun buildSqlSortClause(sortColumn: String, ascending: Boolean): String {
+        val dir = if (ascending) "ASC" else "DESC"
+        val idCol = MediaStore.MediaColumns._ID
+        return if (sortColumn == idCol) "$idCol $dir" else "$sortColumn $dir, $idCol $dir"
+    }
+
     @RequiresApi(Build.VERSION_CODES.R)
     fun buildApi30QueryArgsBundle(spec: MediaStorePageQuerySpec): Bundle {
         return Bundle().apply {
@@ -80,6 +86,10 @@ object MediaStoreQueryBuilder {
                 } else {
                     ContentResolver.QUERY_SORT_DIRECTION_DESCENDING
                 }
+            )
+            putString(
+                ContentResolver.QUERY_ARG_SQL_SORT_ORDER,
+                buildSqlSortClause(spec.sortColumn, spec.ascending)
             )
             if (!spec.selection.isNullOrBlank()) {
                 putString(ContentResolver.QUERY_ARG_SQL_SELECTION, spec.selection)
@@ -154,7 +164,8 @@ class MediaStoreEntriesPagingSource(
     private val target: MediaStorePagingTarget,
     private val sortOption: FileSortOption,
     private val postProcessPage: (List<MediaEntry>) -> List<MediaEntry> = { it },
-    private val fallbackProvider: (suspend () -> List<MediaEntry>)? = null
+    private val fallbackProvider: (suspend () -> List<MediaEntry>)? = null,
+    private val pageQueryOverride: ((MediaStorePagingTarget, MediaStorePageQuerySpec) -> PageQueryResult)? = null
 ) : PagingSource<Int, MediaEntry>() {
 
     private val seenIds: MutableSet<Long> = java.util.Collections.synchronizedSet(HashSet())
@@ -186,9 +197,9 @@ class MediaStoreEntriesPagingSource(
                     offset = offset
                 )
 
-                val rawResult = queryPage(queryConfig, spec)
+                val rawResult = pageQueryOverride?.invoke(target, spec) ?: queryPage(queryConfig, spec)
                 if (offset == 0 && rawResult.cursorRowCount == 0 && fallbackProvider != null) {
-                    val fallbackRows = sortFallback(fallbackProvider.invoke(), sortOption)
+                    val fallbackRows = sortEntries(fallbackProvider.invoke(), sortOption)
                         .filterNot { isExcludedTrashPath(it.path) }
                     val dedupedFallback = deduplicateById(fallbackRows, seenIds)
                     val processedFallback = postProcessPage(dedupedFallback)
@@ -200,7 +211,8 @@ class MediaStoreEntriesPagingSource(
                 }
 
                 val dedupedRows = deduplicateById(rawResult.entries, seenIds)
-                val processed = postProcessPage(dedupedRows)
+                val orderedRows = sortEntries(dedupedRows, sortOption)
+                val processed = postProcessPage(orderedRows)
                 val nextKey = MediaStoreQueryBuilder.computeNextOffsetKey(
                     offset = offset,
                     loadedCount = rawResult.cursorRowCount,
@@ -217,8 +229,8 @@ class MediaStoreEntriesPagingSource(
         }
 
     private data class QueryConfig(
-        val contentUri: Uri,
-        val baseItemUri: Uri,
+        val contentUri: Uri?,
+        val baseItemUri: Uri?,
         val projection: Array<String>,
         val selection: String?,
         val selectionArgs: List<String>,
@@ -241,6 +253,7 @@ class MediaStoreEntriesPagingSource(
                         MediaStore.Images.Media.DATA,
                         MediaStore.Images.Media.SIZE,
                         MediaStore.Images.Media.DATE_MODIFIED,
+                        MediaStore.Images.Media.DATE_ADDED,
                         MediaStore.Images.Media.BUCKET_DISPLAY_NAME
                     ),
                     selection = sel,
@@ -261,6 +274,7 @@ class MediaStoreEntriesPagingSource(
                         MediaStore.Images.Media.DATA,
                         MediaStore.Images.Media.SIZE,
                         MediaStore.Images.Media.DATE_MODIFIED,
+                        MediaStore.Images.Media.DATE_ADDED,
                         MediaStore.Images.Media.BUCKET_DISPLAY_NAME
                     ),
                     selection = null,
@@ -279,6 +293,7 @@ class MediaStoreEntriesPagingSource(
                         MediaStore.Video.Media.DATA,
                         MediaStore.Video.Media.SIZE,
                         MediaStore.Video.Media.DATE_MODIFIED,
+                        MediaStore.Video.Media.DATE_ADDED,
                         MediaStore.Video.Media.DURATION,
                         MediaStore.Video.Media.BUCKET_DISPLAY_NAME
                     ),
@@ -298,6 +313,7 @@ class MediaStoreEntriesPagingSource(
                         MediaStore.Audio.Media.DATA,
                         MediaStore.Audio.Media.SIZE,
                         MediaStore.Audio.Media.DATE_MODIFIED,
+                        MediaStore.Audio.Media.DATE_ADDED,
                         MediaStore.Audio.Media.DURATION,
                         MediaStore.Audio.Media.ARTIST
                     ),
@@ -319,7 +335,8 @@ class MediaStoreEntriesPagingSource(
                             MediaStore.Files.FileColumns.DISPLAY_NAME,
                             MediaStore.Files.FileColumns.DATA,
                             MediaStore.Files.FileColumns.SIZE,
-                            MediaStore.Files.FileColumns.DATE_MODIFIED
+                            MediaStore.Files.FileColumns.DATE_MODIFIED,
+                            MediaStore.Files.FileColumns.DATE_ADDED
                         ),
                         selection = sel,
                         selectionArgs = args,
@@ -342,7 +359,8 @@ class MediaStoreEntriesPagingSource(
                             MediaStore.Files.FileColumns.DISPLAY_NAME,
                             MediaStore.Files.FileColumns.DATA,
                             MediaStore.Files.FileColumns.SIZE,
-                            MediaStore.Files.FileColumns.DATE_MODIFIED
+                            MediaStore.Files.FileColumns.DATE_MODIFIED,
+                            MediaStore.Files.FileColumns.DATE_ADDED
                         ),
                         selection = sel,
                         selectionArgs = args,
@@ -365,7 +383,8 @@ class MediaStoreEntriesPagingSource(
                             MediaStore.Files.FileColumns.DISPLAY_NAME,
                             MediaStore.Files.FileColumns.DATA,
                             MediaStore.Files.FileColumns.SIZE,
-                            MediaStore.Files.FileColumns.DATE_MODIFIED
+                            MediaStore.Files.FileColumns.DATE_MODIFIED,
+                            MediaStore.Files.FileColumns.DATE_ADDED
                         ),
                         selection = sel,
                         selectionArgs = args,
@@ -379,17 +398,23 @@ class MediaStoreEntriesPagingSource(
         }
     }
 
-    private data class PageQueryResult(
+    data class PageQueryResult(
         val entries: List<MediaEntry>,
         val cursorRowCount: Int
     )
 
     private fun queryPage(config: QueryConfig, spec: MediaStorePageQuerySpec): PageQueryResult {
+        val queryUri = config.contentUri ?: return PageQueryResult(emptyList(), 0)
         val rows = ArrayList<MediaEntry>(spec.limit)
         var cursorRowCount = 0
         val cursor = if (MediaStoreQueryBuilder.shouldUseApi30QueryBundle(Build.VERSION.SDK_INT)) {
             val bundle = MediaStoreQueryBuilder.buildApi30QueryArgsBundle(spec)
-            context.contentResolver.query(config.contentUri, config.projection, bundle, null)
+            try {
+                context.contentResolver.query(queryUri, config.projection, bundle, null)
+            } catch (_: IllegalArgumentException) {
+                bundle.remove(ContentResolver.QUERY_ARG_SQL_SORT_ORDER)
+                context.contentResolver.query(queryUri, config.projection, bundle, null)
+            }
         } else {
             val sortOrder = MediaStoreQueryBuilder.buildLegacySortOrderWithLimit(
                 sortColumn = spec.sortColumn,
@@ -398,7 +423,7 @@ class MediaStoreEntriesPagingSource(
                 offset = spec.offset
             )
             context.contentResolver.query(
-                config.contentUri,
+                queryUri,
                 config.projection,
                 config.selection,
                 spec.selectionArgs.takeIf { it.isNotEmpty() }?.toTypedArray(),
@@ -412,6 +437,7 @@ class MediaStoreEntriesPagingSource(
             val dataCol = c.getColumnIndex(MediaStore.MediaColumns.DATA)
             val sizeCol = c.getColumnIndex(MediaStore.MediaColumns.SIZE)
             val dateCol = c.getColumnIndex(MediaStore.MediaColumns.DATE_MODIFIED)
+            val dateAddedCol = c.getColumnIndex(MediaStore.MediaColumns.DATE_ADDED)
             val durCol = if (config.hasDuration) c.getColumnIndex("duration") else -1
             val bucketCol = if (config.hasBucket) c.getColumnIndex("bucket_display_name") else -1
             val artistCol = if (config.hasArtist) c.getColumnIndex(MediaStore.Audio.AudioColumns.ARTIST) else -1
@@ -437,10 +463,13 @@ class MediaStoreEntriesPagingSource(
                     ""
                 }
                 val size = if (sizeCol >= 0) c.getLong(sizeCol).coerceAtLeast(0L) else 0L
-                val dateModified = if (dateCol >= 0) c.getLong(dateCol).coerceAtLeast(0L) * 1000L else 0L
+                val modSec = if (dateCol >= 0) c.getLong(dateCol).coerceAtLeast(0L) else 0L
+                val addedSec = if (dateAddedCol >= 0) c.getLong(dateAddedCol).coerceAtLeast(0L) else 0L
+                val dateModified = (if (modSec > 0L) modSec else addedSec) * 1000L
                 val durationMs = if (durCol >= 0) c.getLong(durCol).coerceAtLeast(0L) else 0L
-                val itemUri = if (id > 0L) {
-                    ContentUris.withAppendedId(config.baseItemUri, id).toString()
+                val baseItemUri = config.baseItemUri
+                val itemUri = if (id > 0L && baseItemUri != null) {
+                    ContentUris.withAppendedId(baseItemUri, id).toString()
                 } else {
                     null
                 }
@@ -463,12 +492,25 @@ class MediaStoreEntriesPagingSource(
         return PageQueryResult(entries = rows, cursorRowCount = cursorRowCount)
     }
 
-    private fun sortFallback(entries: List<MediaEntry>, sortOption: FileSortOption): List<MediaEntry> {
+    private fun sortEntries(entries: List<MediaEntry>, sortOption: FileSortOption): List<MediaEntry> {
+        if (entries.size <= 1) return entries
         return when (sortOption) {
-            FileSortOption.NAME_ASC -> entries.sortedBy { it.name.lowercase() }
-            FileSortOption.DATE_DESC -> entries.sortedByDescending { it.dateModified }
-            FileSortOption.SIZE_DESC -> entries.sortedByDescending { it.size }
-            FileSortOption.TYPE -> entries.sortedWith(compareBy({ it.extension }, { it.name.lowercase() }))
+            FileSortOption.NAME_ASC -> entries.sortedWith(
+                compareBy<MediaEntry> { it.name.lowercase() }.thenBy { it.id }
+            )
+            FileSortOption.DATE_DESC -> entries.sortedWith(
+                compareByDescending<MediaEntry> { it.dateModified }
+                    .thenByDescending { it.id }
+                    .thenBy { it.name.lowercase() }
+            )
+            FileSortOption.SIZE_DESC -> entries.sortedWith(
+                compareByDescending<MediaEntry> { it.size }
+                    .thenByDescending { it.dateModified }
+                    .thenBy { it.name.lowercase() }
+            )
+            FileSortOption.TYPE -> entries.sortedWith(
+                compareBy<MediaEntry>({ it.extension }, { it.name.lowercase() }, { it.id })
+            )
         }
     }
 

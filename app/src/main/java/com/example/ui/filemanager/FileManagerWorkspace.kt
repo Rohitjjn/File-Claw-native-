@@ -250,6 +250,14 @@ fun FileManagerWorkspace(
         activeSession.hydrateInitialStateIfNeeded()
         activeSession.cleanScanEngine.hydrateFromRoom()
         repository.operationRepository.resumeActiveArchiveJobIfNeeded()
+        if (activeSession.hasMediaPermission) {
+            val warmupVideos = repository.loadTopVideosForWarmup(limit = 16)
+            com.example.ui.component.VideoThumbnailCachePolicy.prefetchVideos(
+                context = context,
+                videos = warmupVideos,
+                maxCount = 16
+            )
+        }
     }
 
     LaunchedEffect(reopenArchiveModalRequest) {
@@ -1365,6 +1373,32 @@ fun FileManagerWorkspace(
                             activeSession.categoryGridViews[FileManagerCategory.PHOTOS] = next
                             repository.saveCategoryIsGrid(FileManagerCategory.PHOTOS, next)
                         },
+                        selectedPaths = activeSession.selectedPaths,
+                        isSelectionMode = activeSession.isSelectionMode,
+                        onClearSelection = ::clearSelection,
+                        onSelectAllAlbums = {
+                            val paths = activeSession.photoAlbums.mapNotNull { album ->
+                                album.folderPath.takeIf { it.isNotBlank() }
+                                    ?: album.coverPath.substringBeforeLast('/', "").takeIf { it.isNotBlank() }
+                            }
+                            selectAllPaths(paths)
+                        },
+                        onToggleAlbumSelect = { album ->
+                            val targetPath = album.folderPath.takeIf { it.isNotBlank() }
+                                ?: album.coverPath.substringBeforeLast('/', "").takeIf { it.isNotBlank() }
+                                ?: album.coverPath
+                            if (targetPath.isNotBlank()) {
+                                toggleSelect(File(targetPath))
+                            }
+                        },
+                        onEnsureAlbumSelected = { album ->
+                            val targetPath = album.folderPath.takeIf { it.isNotBlank() }
+                                ?: album.coverPath.substringBeforeLast('/', "").takeIf { it.isNotBlank() }
+                                ?: album.coverPath
+                            if (targetPath.isNotBlank()) {
+                                ensurePathsSelected(listOf(targetPath))
+                            }
+                        },
                         onBack = ::popRoute,
                         onRefresh = { triggerDataRefresh(invalidateDashboard = true) },
                         onOpenAllPhotos = {
@@ -1532,6 +1566,52 @@ fun FileManagerWorkspace(
                             onScrollPositionChanged = { idx, off -> scrollCache.update(routeKey, idx, off) }
                         )
                     } else {
+                        var systemAppsList by remember { mutableStateOf<List<SystemAppEntry>>(emptyList()) }
+                        var isSystemAppsLoading by remember { mutableStateOf(false) }
+                        LaunchedEffect(
+                            route.category,
+                            activeApkTab,
+                            catSort,
+                            activeSession.mutationTick,
+                            activeSession.refreshTick
+                        ) {
+                            if (route.category == FileManagerCategory.APKS && activeApkTab == ApkInstallTab.SYSTEM) {
+                                isSystemAppsLoading = true
+                                systemAppsList = repository.loadSystemApps(catSort)
+                                isSystemAppsLoading = false
+                            }
+                        }
+                        val shareSingleSystemApp: (SystemAppEntry) -> Unit = { app ->
+                            scope.launch {
+                                val cachedApk = repository.prepareSystemAppShareApk(app)
+                                if (cachedApk != null) {
+                                    shareMultipleFiles(context, listOf(cachedApk))
+                                } else {
+                                    val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                        type = "text/plain"
+                                        putExtra(Intent.EXTRA_SUBJECT, app.label)
+                                        putExtra(Intent.EXTRA_TEXT, SystemAppsPolicy.buildSystemAppShareText(app))
+                                    }
+                                    runCatching {
+                                        context.startActivity(Intent.createChooser(shareIntent, "Share ${app.label}"))
+                                    }.onFailure {
+                                        Toast.makeText(context, "Unable to share ${app.label}", Toast.LENGTH_SHORT).show()
+                                    }
+                                }
+                            }
+                        }
+                        val openAppInfoSettings: (String) -> Unit = { pkgName ->
+                            runCatching {
+                                context.startActivity(
+                                    Intent(
+                                        Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                        Uri.parse(SystemAppsPolicy.buildAppInfoSettingsUriString(pkgName))
+                                    ).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                                )
+                            }.onFailure {
+                                Toast.makeText(context, "Unable to open App Info", Toast.LENGTH_SHORT).show()
+                            }
+                        }
                         MediaCategoryListView(
                             category = route.category,
                             entries = lazyEntries,
@@ -1547,7 +1627,21 @@ fun FileManagerWorkspace(
                             docFilter = activeSession.docFilter,
                             onDocFilterChange = { activeSession.docFilter = it },
                             apkTab = activeSession.apkTab,
-                            onApkTabChange = { activeSession.apkTab = it },
+                            onApkTabChange = { nextTab ->
+                                clearSelection()
+                                activeSession.apkTab = nextTab
+                            },
+                            systemApps = systemAppsList,
+                            isSystemAppsLoading = isSystemAppsLoading,
+                            onOpenSystemAppInfo = openAppInfoSettings,
+                            onShareSystemApp = shareSingleSystemApp,
+                            onCompressSystemApp = { app ->
+                                if (app.canReadApk) {
+                                    pendingFolderAction = PendingFolderAction.Compress(listOf(File(app.sourceApkPath)))
+                                } else {
+                                    Toast.makeText(context, "System APK is protected and cannot be compressed", Toast.LENGTH_SHORT).show()
+                                }
+                            },
                             selectedPaths = activeSession.selectedPaths,
                             isSelectionMode = activeSession.isSelectionMode,
                             onBack = ::popRoute,
@@ -1557,14 +1651,18 @@ fun FileManagerWorkspace(
                             },
                             onClearSelection = ::clearSelection,
                             onSelectAllMatching = {
-                                scope.launch {
-                                    selectAllPaths(
-                                        repository.queryMatchingPathsForCategory(
-                                            category = route.category,
-                                            docFilter = activeDocFilter,
-                                            apkTab = activeApkTab
+                                if (route.category == FileManagerCategory.APKS && activeApkTab == ApkInstallTab.SYSTEM) {
+                                    selectAllPaths(systemAppsList.map { it.selectionKey })
+                                } else {
+                                    scope.launch {
+                                        selectAllPaths(
+                                            repository.queryMatchingPathsForCategory(
+                                                category = route.category,
+                                                docFilter = activeDocFilter,
+                                                apkTab = activeApkTab
+                                            )
                                         )
-                                    )
+                                    }
                                 }
                             },
                             onRefresh = {
@@ -2170,7 +2268,14 @@ fun FileManagerWorkspace(
         if (activeSession.isSelectionMode && activeSession.selectedPaths.isNotEmpty() &&
             (currentRoute !is FileManagerRoute.PrivateSafe || activeSession.isVaultUnlocked)
         ) {
-            val selectedFiles = remember(activeSession.selectedPaths) { activeSession.selectedPaths.map { File(it) } }
+            val isSystemAppsSelection = currentRoute is FileManagerRoute.CategoryList &&
+                currentRoute.category == FileManagerCategory.APKS &&
+                activeSession.apkTab == ApkInstallTab.SYSTEM
+            val selectedFiles = remember(activeSession.selectedPaths) {
+                activeSession.selectedPaths
+                    .filterNot { it.startsWith(SystemAppEntry.SYSTEM_APP_SELECTION_PREFIX) }
+                    .map { File(it) }
+            }
             val selectedVaultEntries = if (currentRoute is FileManagerRoute.PrivateSafe) {
                 activeSession.vaultEntries.filter { activeSession.selectedPaths.contains(it.vaultFile.absolutePath) }
             } else {
@@ -2180,7 +2285,31 @@ fun FileManagerWorkspace(
                 selectedFiles = selectedFiles,
                 inTrash = currentRoute is FileManagerRoute.Trash,
                 inSafe = currentRoute is FileManagerRoute.PrivateSafe,
-                onShare = { shareMultipleFiles(context, selectedFiles) },
+                onShare = {
+                    if (isSystemAppsSelection) {
+                        scope.launch {
+                            val loadedApps = repository.loadSystemApps()
+                            val chosen = loadedApps.filter { activeSession.selectedPaths.contains(it.selectionKey) }
+                            val stagedApks = chosen.mapNotNull { repository.prepareSystemAppShareApk(it) }
+                            if (stagedApks.isNotEmpty()) {
+                                shareMultipleFiles(context, stagedApks)
+                            } else if (chosen.isNotEmpty()) {
+                                val text = chosen.joinToString("\n\n") { SystemAppsPolicy.buildSystemAppShareText(it) }
+                                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                                    type = "text/plain"
+                                    putExtra(Intent.EXTRA_TEXT, text)
+                                }
+                                runCatching {
+                                    context.startActivity(Intent.createChooser(shareIntent, "Share ${chosen.size} app(s)"))
+                                }
+                            } else {
+                                shareMultipleFiles(context, selectedFiles)
+                            }
+                        }
+                    } else {
+                        shareMultipleFiles(context, selectedFiles)
+                    }
+                },
                 onTag = { tagTargetFiles = selectedFiles },
                 onCopy = {
                     val blocked = selectedFiles.firstOrNull {
@@ -2544,27 +2673,17 @@ fun FileManagerWorkspace(
     }
 
     if (showEmptyTrashConfirm) {
-        AlertDialog(
-            onDismissRequest = { showEmptyTrashConfirm = false },
-            title = { Text("Empty Trash?", fontWeight = FontWeight.SemiBold) },
-            text = { Text("All items in Recently deleted will be removed permanently.") },
-            confirmButton = {
-                Button(
-                    onClick = {
-                        showEmptyTrashConfirm = false
-                        scope.launch {
-                            val res = repository.emptyTrash()
-                            Toast.makeText(context, "Removed ${res.successfulCount} item(s)", Toast.LENGTH_SHORT).show()
-                            triggerDataRefresh(invalidateDashboard = false)
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFC62828))
-                ) {
-                    Text("Empty Trash")
+        PermanentDeleteBottomSheet(
+            itemCount = 0,
+            isEmptyTrash = true,
+            onDismiss = { showEmptyTrashConfirm = false },
+            onConfirmDelete = {
+                showEmptyTrashConfirm = false
+                scope.launch {
+                    val res = repository.emptyTrash()
+                    Toast.makeText(context, "Removed ${res.successfulCount} item(s)", Toast.LENGTH_SHORT).show()
+                    triggerDataRefresh(invalidateDashboard = false)
                 }
-            },
-            dismissButton = {
-                TextButton(onClick = { showEmptyTrashConfirm = false }) { Text("Cancel") }
             }
         )
     }

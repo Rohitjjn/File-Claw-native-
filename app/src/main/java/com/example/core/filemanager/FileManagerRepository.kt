@@ -231,6 +231,17 @@ class FileManagerRepository(private val context: Context) {
         metaPrefs.edit().putString(KEY_TRASH_SORT_OPTION, sort.name).apply()
     }
 
+    fun loadLastExtractAllChoice(): com.example.core.archive.ArchiveActionHelper.ExtractAllChoice {
+        val raw = metaPrefs.getString(KEY_LAST_EXTRACT_ALL_CHOICE, null)
+        return runCatching {
+            com.example.core.archive.ArchiveActionHelper.ExtractAllChoice.valueOf(raw.orEmpty())
+        }.getOrDefault(com.example.core.archive.ArchiveActionHelper.ExtractAllChoice.PARENT_FOLDER)
+    }
+
+    fun saveLastExtractAllChoice(choice: com.example.core.archive.ArchiveActionHelper.ExtractAllChoice) {
+        metaPrefs.edit().putString(KEY_LAST_EXTRACT_ALL_CHOICE, choice.name).apply()
+    }
+
     fun loadSearchFilters(): SearchFilters {
         return SearchFilters.fromJsonString(metaPrefs.getString(KEY_SEARCH_FILTERS, null))
     }
@@ -457,6 +468,7 @@ class FileManagerRepository(private val context: Context) {
                             when (apkTab) {
                                 ApkInstallTab.NOT_INSTALLED -> enriched.filter { it.isPackageInstalled != true }
                                 ApkInstallTab.INSTALLED -> enriched.filter { it.isPackageInstalled == true }
+                                ApkInstallTab.SYSTEM -> emptyList()
                                 null -> enriched
                             }
                         } else {
@@ -695,8 +707,8 @@ class FileManagerRepository(private val context: Context) {
             }
             scanExtensionFiles(exts).map { it.absolutePath }
         }
-        if (category != FileManagerCategory.APKS || apkTab == null) {
-            return@withContext rawPaths
+        if (category != FileManagerCategory.APKS || apkTab == null || apkTab == ApkInstallTab.SYSTEM) {
+            return@withContext if (apkTab == ApkInstallTab.SYSTEM) emptyList() else rawPaths
         }
         val installedSet = getInstalledPackageNamesCached()
         val filtered = rawPaths.filter { path ->
@@ -751,7 +763,8 @@ class FileManagerRepository(private val context: Context) {
             MediaStore.Images.Media.BUCKET_ID,
             MediaStore.Images.Media.BUCKET_DISPLAY_NAME,
             MediaStore.Images.Media.DATA,
-            MediaStore.Images.Media.DATE_MODIFIED
+            MediaStore.Images.Media.DATE_MODIFIED,
+            MediaStore.Images.Media.DATE_ADDED
         )
         runCatching {
             context.contentResolver.query(
@@ -766,6 +779,7 @@ class FileManagerRepository(private val context: Context) {
                 val bucketNameCol = c.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
                 val dataCol = c.getColumnIndex(MediaStore.Images.Media.DATA)
                 val dateCol = c.getColumnIndex(MediaStore.Images.Media.DATE_MODIFIED)
+                val dateAddedCol = c.getColumnIndex(MediaStore.Images.Media.DATE_ADDED)
                 while (c.moveToNext()) {
                     val id = if (idCol >= 0) c.getLong(idCol) else 0L
                     val path = if (dataCol >= 0) c.getString(dataCol) else null
@@ -774,11 +788,24 @@ class FileManagerRepository(private val context: Context) {
                     val rawBucketId = if (bucketIdCol >= 0) c.getString(bucketIdCol) else null
                     val key = rawBucketId?.takeIf { it.isNotBlank() }
                         ?: folderPath.ifBlank { "Photos" }
+                    val modSec = if (dateCol >= 0) c.getLong(dateCol).coerceAtLeast(0L) else 0L
+                    val addedSec = if (dateAddedCol >= 0) c.getLong(dateAddedCol).coerceAtLeast(0L) else 0L
+                    val modifiedMs = (if (modSec > 0L) modSec else addedSec) * 1000L
                     val existing = buckets[key]
                     if (existing != null) {
                         existing.count++
+                        if (modifiedMs > existing.latestModified) {
+                            val coverUri = ContentUris.withAppendedId(
+                                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                                id
+                            ).toString()
+                            buckets[key] = existing.copy(
+                                coverPath = path,
+                                coverUri = coverUri,
+                                latestModified = modifiedMs
+                            )
+                        }
                     } else {
-                        val modifiedMs = if (dateCol >= 0) c.getLong(dateCol).coerceAtLeast(0L) * 1000L else 0L
                         val albumName = (if (bucketNameCol >= 0) c.getString(bucketNameCol) else null)
                             ?.takeIf { it.isNotBlank() }
                             ?: folderPath.substringAfterLast('/', "Photos")
@@ -819,6 +846,56 @@ class FileManagerRepository(private val context: Context) {
             file.toMediaEntry(index.toLong() + 1L, "Photos")
         }
         groupPhotosIntoAlbums(fallback)
+    }
+
+    suspend fun loadTopVideosForWarmup(limit: Int = 16): List<MediaEntry> = withContext(Dispatchers.IO) {
+        val out = ArrayList<MediaEntry>(limit)
+        val projection = arrayOf(
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.DISPLAY_NAME,
+            MediaStore.Video.Media.DATA,
+            MediaStore.Video.Media.SIZE,
+            MediaStore.Video.Media.DATE_MODIFIED,
+            MediaStore.Video.Media.DATE_ADDED
+        )
+        runCatching {
+            context.contentResolver.query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                null,
+                null,
+                "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
+            )?.use { c ->
+                val idCol = c.getColumnIndex(MediaStore.Video.Media._ID)
+                val nameCol = c.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
+                val dataCol = c.getColumnIndex(MediaStore.Video.Media.DATA)
+                val sizeCol = c.getColumnIndex(MediaStore.Video.Media.SIZE)
+                val dateCol = c.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
+                val addedCol = c.getColumnIndex(MediaStore.Video.Media.DATE_ADDED)
+                while (c.moveToNext() && out.size < limit) {
+                    val id = if (idCol >= 0) c.getLong(idCol) else 0L
+                    val path = if (dataCol >= 0) c.getString(dataCol) else null
+                    if (path.isNullOrBlank() || com.example.data.filemanager.TrashVaultPolicy.isTrashPath(path)) continue
+                    val modSec = if (dateCol >= 0) c.getLong(dateCol).coerceAtLeast(0L) else 0L
+                    val addSec = if (addedCol >= 0) c.getLong(addedCol).coerceAtLeast(0L) else 0L
+                    val modMs = (if (modSec > 0L) modSec else addSec) * 1000L
+                    val uri = if (id > 0L) {
+                        ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id).toString()
+                    } else null
+                    out.add(
+                        MediaEntry(
+                            id = id,
+                            name = (if (nameCol >= 0) c.getString(nameCol) else null).orEmpty().ifBlank { path.substringAfterLast('/') },
+                            path = path,
+                            contentUri = uri,
+                            size = if (sizeCol >= 0) c.getLong(sizeCol).coerceAtLeast(0L) else 0L,
+                            dateModified = modMs
+                        )
+                    )
+                }
+            }
+        }
+        out
     }
 
     suspend fun loadPhotosInAlbum(album: PhotoAlbum): List<MediaEntry> = withContext(Dispatchers.IO) {
@@ -2318,6 +2395,80 @@ class FileManagerRepository(private val context: Context) {
         return out
     }
 
+    suspend fun loadSystemApps(
+        sortOption: FileSortOption = FileSortOption.NAME_ASC
+    ): List<com.example.ui.filemanager.SystemAppEntry> = withContext(Dispatchers.IO) {
+        val pm = context.packageManager
+        val apps = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                pm.getInstalledApplications(PackageManager.ApplicationInfoFlags.of(PackageManager.GET_META_DATA.toLong()))
+            } else {
+                @Suppress("DEPRECATION")
+                pm.getInstalledApplications(PackageManager.GET_META_DATA)
+            }
+        }.getOrDefault(emptyList())
+
+        val results = ArrayList<com.example.ui.filemanager.SystemAppEntry>(apps.size.coerceAtLeast(16))
+        for (appInfo in apps) {
+            if (!com.example.ui.filemanager.SystemAppsPolicy.isSystemAppFlags(appInfo.flags)) continue
+            val pkgName = appInfo.packageName.orEmpty()
+            if (pkgName.isBlank()) continue
+            val label = runCatching { appInfo.loadLabel(pm)?.toString() }
+                .getOrNull()
+                ?.takeIf { it.isNotBlank() }
+                ?: pkgName
+            val pkgInfo = runCatching {
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    pm.getPackageInfo(pkgName, PackageManager.PackageInfoFlags.of(0L))
+                } else {
+                    @Suppress("DEPRECATION")
+                    pm.getPackageInfo(pkgName, 0)
+                }
+            }.getOrNull()
+            val versionName = pkgInfo?.versionName.orEmpty()
+            val lastUpdateMs = pkgInfo?.lastUpdateTime?.coerceAtLeast(0L) ?: 0L
+            val sourcePath = (appInfo.publicSourceDir ?: appInfo.sourceDir).orEmpty()
+            val apkSize = if (sourcePath.isNotBlank()) {
+                runCatching {
+                    val f = File(sourcePath)
+                    if (f.exists() && f.isFile && f.canRead()) f.length().coerceAtLeast(0L) else 0L
+                }.getOrDefault(0L)
+            } else 0L
+
+            results.add(
+                com.example.ui.filemanager.SystemAppEntry(
+                    packageName = pkgName,
+                    label = label,
+                    versionName = versionName,
+                    sourceApkPath = sourcePath,
+                    sizeBytes = apkSize,
+                    lastUpdateTimeMs = lastUpdateMs
+                )
+            )
+        }
+        com.example.ui.filemanager.SystemAppsPolicy.sortSystemApps(results, sortOption)
+    }
+
+    suspend fun prepareSystemAppShareApk(entry: com.example.ui.filemanager.SystemAppEntry): File? =
+        withContext(Dispatchers.IO) {
+            if (!entry.canReadApk) return@withContext null
+            val sourceFile = File(entry.sourceApkPath)
+            runCatching {
+                val shareDir = File(context.cacheDir, "shared_apks").apply { mkdirs() }
+                val safeLabel = PathGuard.sanitizeFileName(
+                    "${entry.label.ifBlank { entry.packageName }}.apk",
+                    "${entry.packageName}.apk"
+                )
+                val targetFile = File(shareDir, safeLabel)
+                sourceFile.inputStream().use { input ->
+                    targetFile.outputStream().use { output ->
+                        input.copyTo(output, bufferSize = 64 * 1024)
+                    }
+                }
+                targetFile
+            }.getOrNull()
+        }
+
     private fun inspectSingleApk(
         path: String,
         size: Long,
@@ -2688,6 +2839,7 @@ class FileManagerRepository(private val context: Context) {
         private const val KEY_SEARCH_FILTERS = "fm_search_filters_v1"
         private const val KEY_3D_ANIMATIONS_ENABLED = "fm_3d_animations_enabled_v1"
         private const val KEY_APK_META_CACHE = "apk_meta_cache_v1"
+        private const val KEY_LAST_EXTRACT_ALL_CHOICE = "fm_last_extract_all_choice_v1"
         private const val MAX_APK_META_CACHE_ENTRIES = 500
 
         fun categorySortPrefKey(category: FileManagerCategory): String =

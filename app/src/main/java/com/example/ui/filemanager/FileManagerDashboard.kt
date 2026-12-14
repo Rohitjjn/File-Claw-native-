@@ -769,22 +769,27 @@ private fun VerticalQuickOptionRow(
             .testTag(item.testTag),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (item.testTag == "fm_pill_whatsapp") {
-            WhatsAppLogoGlyph(modifier = Modifier.size(36.dp))
-        } else {
-            Box(
-                modifier = Modifier
-                    .size(36.dp)
-                    .clip(RoundedCornerShape(10.dp))
-                    .background(if (isDark) item.darkBg else item.lightBg),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = item.icon,
-                    contentDescription = item.label,
-                    tint = if (isDark) item.darkFg else item.lightFg,
-                    modifier = Modifier.size(19.dp)
-                )
+        when (item.testTag) {
+            "fm_pill_whatsapp" -> WhatsAppLogoGlyph(modifier = Modifier.size(36.dp))
+            "fm_pill_downloads" -> DownloadLogoGlyph(modifier = Modifier.size(36.dp))
+            "fm_pill_tags" -> TagsLogoGlyph(modifier = Modifier.size(36.dp))
+            "fm_pill_trash" -> TrashLogoGlyph(modifier = Modifier.size(36.dp))
+            "fm_row_clean", "fm_pill_clean" -> CleanLogoGlyph(modifier = Modifier.size(36.dp))
+            else -> {
+                Box(
+                    modifier = Modifier
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isDark) item.darkBg else item.lightBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = item.icon,
+                        contentDescription = item.label,
+                        tint = if (isDark) item.darkFg else item.lightFg,
+                        modifier = Modifier.size(19.dp)
+                    )
+                }
             }
         }
 
@@ -856,22 +861,27 @@ private fun RoundedQuickOptionPill(
                 .fillMaxWidth()
                 .padding(horizontal = 8.dp, vertical = 6.dp)
         ) {
-            if (item.testTag == "fm_pill_whatsapp") {
-                WhatsAppLogoGlyph(modifier = Modifier.size(22.dp))
-            } else {
-                Box(
-                    modifier = Modifier
-                        .size(22.dp)
-                        .clip(CircleShape)
-                        .background(if (isDark) item.darkBg else item.lightBg),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = item.icon,
-                        contentDescription = null,
-                        tint = if (isDark) item.darkFg else item.lightFg,
-                        modifier = Modifier.size(13.dp)
-                    )
+            when (item.testTag) {
+                "fm_pill_whatsapp" -> WhatsAppLogoGlyph(modifier = Modifier.size(22.dp))
+                "fm_pill_downloads" -> DownloadLogoGlyph(modifier = Modifier.size(22.dp))
+                "fm_pill_tags" -> TagsLogoGlyph(modifier = Modifier.size(22.dp))
+                "fm_pill_trash" -> TrashLogoGlyph(modifier = Modifier.size(22.dp))
+                "fm_row_clean", "fm_pill_clean" -> CleanLogoGlyph(modifier = Modifier.size(22.dp))
+                else -> {
+                    Box(
+                        modifier = Modifier
+                            .size(22.dp)
+                            .clip(CircleShape)
+                            .background(if (isDark) item.darkBg else item.lightBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = item.icon,
+                            contentDescription = null,
+                            tint = if (isDark) item.darkFg else item.lightFg,
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
                 }
             }
             Spacer(modifier = Modifier.width(6.dp))
@@ -960,6 +970,176 @@ private fun WhatsAppLogoGlyph(modifier: Modifier = Modifier) {
             close()
         }
         drawPath(path = phonePath, color = Color.White)
+    }
+}
+
+@Composable
+private fun CircularQuickBrandCanvas(
+    backdropColor: Color,
+    modifier: Modifier = Modifier,
+    drawForeground: androidx.compose.ui.graphics.drawscope.DrawScope.(cx: Float, cy: Float, s: Float) -> Unit
+) {
+    Canvas(modifier = modifier.clip(CircleShape)) {
+        val w = size.width
+        val h = size.height
+        val s = minOf(w, h)
+        drawCircle(color = backdropColor)
+        drawForeground(w / 2f, h / 2f, s)
+    }
+}
+
+@Composable
+private fun DownloadLogoGlyph(modifier: Modifier = Modifier) {
+    CircularQuickBrandCanvas(
+        backdropColor = Color(0xFF2563EB),
+        modifier = modifier
+    ) { cx, cy, s ->
+        val strokeW = (s * 0.088f).coerceAtLeast(1.4f)
+        // Downward arrow shaft + chevron + rounded tray
+        drawLine(
+            color = Color.White,
+            start = Offset(cx, cy - s * 0.23f),
+            end = Offset(cx, cy + s * 0.08f),
+            strokeWidth = strokeW,
+            cap = StrokeCap.Round
+        )
+        val chevron = Path().apply {
+            moveTo(cx - s * 0.14f, cy - s * 0.04f)
+            lineTo(cx, cy + s * 0.10f)
+            lineTo(cx + s * 0.14f, cy - s * 0.04f)
+        }
+        drawPath(
+            path = chevron,
+            color = Color.White,
+            style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        val tray = Path().apply {
+            moveTo(cx - s * 0.21f, cy + s * 0.11f)
+            lineTo(cx - s * 0.21f, cy + s * 0.20f)
+            quadraticBezierTo(cx - s * 0.21f, cy + s * 0.23f, cx - s * 0.16f, cy + s * 0.23f)
+            lineTo(cx + s * 0.16f, cy + s * 0.23f)
+            quadraticBezierTo(cx + s * 0.21f, cy + s * 0.23f, cx + s * 0.21f, cy + s * 0.20f)
+            lineTo(cx + s * 0.21f, cy + s * 0.11f)
+        }
+        drawPath(
+            path = tray,
+            color = Color.White,
+            style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+@Composable
+private fun TagsLogoGlyph(modifier: Modifier = Modifier) {
+    CircularQuickBrandCanvas(
+        backdropColor = Color(0xFF2E7D5B),
+        modifier = modifier
+    ) { cx, cy, s ->
+        val strokeW = (s * 0.082f).coerceAtLeast(1.3f)
+        val tagPath = Path().apply {
+            moveTo(cx - s * 0.20f, cy - s * 0.18f)
+            lineTo(cx - s * 0.01f, cy - s * 0.18f)
+            lineTo(cx + s * 0.22f, cy + s * 0.05f)
+            lineTo(cx + s * 0.05f, cy + s * 0.22f)
+            lineTo(cx - s * 0.18f, cy - s * 0.01f)
+            close()
+        }
+        drawPath(
+            path = tagPath,
+            color = Color.White,
+            style = Stroke(width = strokeW, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawCircle(
+            color = Color.White,
+            radius = (s * 0.052f).coerceAtLeast(1.2f),
+            center = Offset(cx - s * 0.095f, cy - s * 0.085f)
+        )
+    }
+}
+
+@Composable
+private fun TrashLogoGlyph(modifier: Modifier = Modifier) {
+    CircularQuickBrandCanvas(
+        backdropColor = Color(0xFFC62828),
+        modifier = modifier
+    ) { cx, cy, s ->
+        val strokeW = (s * 0.082f).coerceAtLeast(1.3f)
+        // Top handle + lid bar
+        val handle = Path().apply {
+            moveTo(cx - s * 0.08f, cy - s * 0.16f)
+            lineTo(cx - s * 0.06f, cy - s * 0.23f)
+            lineTo(cx + s * 0.06f, cy - s * 0.23f)
+            lineTo(cx + s * 0.08f, cy - s * 0.16f)
+        }
+        drawPath(
+            path = handle,
+            color = Color.White,
+            style = Stroke(width = strokeW * 0.9f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawLine(
+            color = Color.White,
+            start = Offset(cx - s * 0.21f, cy - s * 0.15f),
+            end = Offset(cx + s * 0.21f, cy - s * 0.15f),
+            strokeWidth = strokeW,
+            cap = StrokeCap.Round
+        )
+        val bucket = Path().apply {
+            moveTo(cx - s * 0.15f, cy - s * 0.10f)
+            lineTo(cx - s * 0.12f, cy + s * 0.22f)
+            lineTo(cx + s * 0.12f, cy + s * 0.22f)
+            lineTo(cx + s * 0.15f, cy - s * 0.10f)
+        }
+        drawPath(
+            path = bucket,
+            color = Color.White,
+            style = Stroke(width = strokeW * 0.92f, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+        drawLine(
+            color = Color.White,
+            start = Offset(cx - s * 0.045f, cy - s * 0.03f),
+            end = Offset(cx - s * 0.035f, cy + s * 0.14f),
+            strokeWidth = strokeW * 0.78f,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = Color.White,
+            start = Offset(cx + s * 0.045f, cy - s * 0.03f),
+            end = Offset(cx + s * 0.035f, cy + s * 0.14f),
+            strokeWidth = strokeW * 0.78f,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+@Composable
+private fun CleanLogoGlyph(modifier: Modifier = Modifier) {
+    CircularQuickBrandCanvas(
+        backdropColor = Color(0xFF2563EB),
+        modifier = modifier
+    ) { cx, cy, s ->
+        // 4-point primary star sparkle + small secondary sparkle
+        val star = Path().apply {
+            val r = s * 0.24f
+            val sx = cx - s * 0.03f
+            val sy = cy + s * 0.02f
+            moveTo(sx, sy - r)
+            quadraticBezierTo(sx, sy, sx + r, sy)
+            quadraticBezierTo(sx, sy, sx, sy + r)
+            quadraticBezierTo(sx, sy, sx - r, sy)
+            quadraticBezierTo(sx, sy, sx, sy - r)
+            close()
+            // subtle secondary spark top-right
+            val m = s * 0.10f
+            val mx = cx + s * 0.18f
+            val my = cy - s * 0.17f
+            moveTo(mx, my - m)
+            quadraticBezierTo(mx, my, mx + m, my)
+            quadraticBezierTo(mx, my, mx, my + m)
+            quadraticBezierTo(mx, my, mx - m, my)
+            quadraticBezierTo(mx, my, mx, my - m)
+            close()
+        }
+        drawPath(path = star, color = Color.White)
     }
 }
 

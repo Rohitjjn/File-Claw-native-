@@ -142,6 +142,7 @@ import com.example.ui.mascot.MascotEmotion
 import com.example.ui.mascot.MascotScene
 import com.example.ui.mascot.MascotView
 import com.example.ui.theme.ClaudeOnyx
+import com.example.utils.ApkIconModel
 import com.example.utils.AudioAlbumArtModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.collectLatest
@@ -487,6 +488,11 @@ fun MediaCategoryListView(
     onDocFilterChange: (String) -> Unit = {},
     apkTab: ApkInstallTab = ApkInstallTab.NOT_INSTALLED,
     onApkTabChange: (ApkInstallTab) -> Unit = {},
+    systemApps: List<SystemAppEntry> = emptyList(),
+    isSystemAppsLoading: Boolean = false,
+    onOpenSystemAppInfo: (String) -> Unit = {},
+    onShareSystemApp: (SystemAppEntry) -> Unit = {},
+    onCompressSystemApp: (SystemAppEntry) -> Unit = {},
     selectedPaths: Set<String>,
     isSelectionMode: Boolean,
     onBack: () -> Unit,
@@ -506,8 +512,14 @@ fun MediaCategoryListView(
 ) {
     val haptic = LocalHapticFeedback.current
     val docFilters = listOf("All", "PDF", "Word", "Sheets", "Slides", "Text")
-    val isInitialLoading = entries.loadState.refresh is LoadState.Loading && entries.itemCount == 0
+    val isSystemAppsMode = category == FileManagerCategory.APKS && apkTab == ApkInstallTab.SYSTEM
+    val isInitialLoading = if (isSystemAppsMode) {
+        isSystemAppsLoading && systemApps.isEmpty()
+    } else {
+        entries.loadState.refresh is LoadState.Loading && entries.itemCount == 0
+    }
     val resolvedCount = when {
+        isSystemAppsMode -> systemApps.size
         entries.loadState.append.endOfPaginationReached -> entries.itemCount
         totalCount > 0 && (category != FileManagerCategory.DOCUMENTS || docFilter == "All") && category != FileManagerCategory.APKS -> totalCount
         else -> entries.itemCount
@@ -524,7 +536,11 @@ fun MediaCategoryListView(
     Column(modifier = Modifier.fillMaxSize()) {
         FileManagerSubHeader(
             title = category.title,
-            subtitle = "$resolvedCount ${if (resolvedCount == 1) "file" else "files"}",
+            subtitle = if (isSystemAppsMode) {
+                "$resolvedCount ${if (resolvedCount == 1) "app" else "apps"}"
+            } else {
+                "$resolvedCount ${if (resolvedCount == 1) "file" else "files"}"
+            },
             onBack = onBack,
             isMaximized = isMaximized,
             onToggleMaximize = onToggleMaximize,
@@ -535,7 +551,7 @@ fun MediaCategoryListView(
             sortOption = sortOption,
             onSortChange = onSortChange,
             isGridView = isGridView,
-            onToggleGrid = onToggleGrid,
+            onToggleGrid = if (isSystemAppsMode) null else onToggleGrid,
             onRefresh = onRefresh,
             expandableSortSection = true
         )
@@ -557,7 +573,8 @@ fun MediaCategoryListView(
                 ) {
                     val tabItems = listOf(
                         ApkInstallTab.NOT_INSTALLED to "fm_apk_tab_not_installed",
-                        ApkInstallTab.INSTALLED to "fm_apk_tab_installed"
+                        ApkInstallTab.INSTALLED to "fm_apk_tab_installed",
+                        ApkInstallTab.SYSTEM to "fm_apk_tab_system"
                     )
                     tabItems.forEach { (tab, tag) ->
                         val selected = apkTab == tab
@@ -570,10 +587,13 @@ fun MediaCategoryListView(
                                 .height(34.dp)
                                 .testTag(tag)
                         ) {
-                            Box(contentAlignment = Alignment.Center) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 4.dp)
+                            ) {
                                 Text(
                                     text = tab.label,
-                                    fontSize = 12.sp,
+                                    fontSize = 11.5.sp,
                                     fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
                                     color = if (selected) Color.White else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.72f),
                                     maxLines = 1,
@@ -615,7 +635,61 @@ fun MediaCategoryListView(
         }
 
         when {
-            isInitialLoading -> LoadingFileManagerState("Scanning ${category.title.lowercase()}…")
+            isInitialLoading -> LoadingFileManagerState(
+                if (isSystemAppsMode) "Loading system apps…" else "Scanning ${category.title.lowercase()}…"
+            )
+            isSystemAppsMode && systemApps.isEmpty() -> EmptyFileManagerState(
+                icon = emptyIcon,
+                title = "No system apps visible",
+                subtitle = "Pre-installed system applications reported by Android will appear here."
+            )
+            isSystemAppsMode -> {
+                val sysListState = rememberLazyListState()
+                LazyColumn(
+                    state = sysListState,
+                    contentPadding = PaddingValues(vertical = 8.dp, horizontal = if (isMaximized) 14.dp else 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .testTag("fm_system_apps_list")
+                ) {
+                    items(
+                        items = systemApps,
+                        key = { it.packageName }
+                    ) { app ->
+                        val selectionKey = app.selectionKey
+                        val isSelected = selectedPaths.contains(selectionKey)
+                        SystemAppRow(
+                            entry = app,
+                            isSelected = isSelected,
+                            isSelectionMode = isSelectionMode,
+                            onClick = {
+                                if (isSelectionMode) {
+                                    onToggleSelect(File(selectionKey))
+                                } else {
+                                    onOpenSystemAppInfo(app.packageName)
+                                }
+                            },
+                            onLongClick = {
+                                if (!isSelected) {
+                                    runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
+                                    onEnsurePathsSelected(listOf(selectionKey))
+                                }
+                            },
+                            onSelect = {
+                                if (isSelected) {
+                                    onToggleSelect(File(selectionKey))
+                                } else {
+                                    onEnsurePathsSelected(listOf(selectionKey))
+                                }
+                            },
+                            onShare = { onShareSystemApp(app) },
+                            onCompress = { onCompressSystemApp(app) },
+                            onAppInfo = { onOpenSystemAppInfo(app.packageName) }
+                        )
+                    }
+                }
+            }
             entries.itemCount == 0 -> EmptyFileManagerState(
                 icon = emptyIcon,
                 title = if (category == FileManagerCategory.APKS) {
@@ -1137,6 +1211,189 @@ fun MediaCategoryListView(
                                     runCatching { haptic.performHapticFeedback(HapticFeedbackType.LongPress) }
                                     onEnsurePathsSelected(listOf(file.absolutePath))
                                 }
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun SystemAppRow(
+    entry: SystemAppEntry,
+    isSelected: Boolean,
+    isSelectionMode: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onSelect: () -> Unit,
+    onShare: () -> Unit,
+    onCompress: () -> Unit,
+    onAppInfo: () -> Unit
+) {
+    val context = LocalContext.current
+    var menuExpanded by remember(entry.packageName) { mutableStateOf(false) }
+    var iconFailed by remember(entry.packageName, entry.lastUpdateTimeMs) { mutableStateOf(false) }
+
+    val subtitle = remember(entry) {
+        buildString {
+            append(entry.packageName)
+            if (entry.versionName.isNotBlank()) {
+                append(" · v")
+                append(entry.versionName)
+            }
+            if (entry.sizeBytes > 0L) {
+                append(" · ")
+                append(formatFileSize(entry.sizeBytes))
+            }
+        }
+    }
+
+    Surface(
+        shape = RoundedCornerShape(14.dp),
+        color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surface,
+        border = BorderStroke(
+            width = if (isSelected) 1.4.dp else 0.9.dp,
+            color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline.copy(alpha = 0.48f)
+        ),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick
+            )
+            .testTag("fm_system_app_row_${entry.packageName}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 60.dp)
+                .padding(horizontal = 12.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(10.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                if (iconFailed) {
+                    FileIcon(extension = "apk", size = 40)
+                } else {
+                    val req = remember(context, entry.sourceApkPath, entry.packageName, entry.lastUpdateTimeMs) {
+                        ImageRequest.Builder(context)
+                            .data(
+                                ApkIconModel(
+                                    path = entry.sourceApkPath,
+                                    lastModifiedMs = entry.lastUpdateTimeMs,
+                                    packageName = entry.packageName
+                                )
+                            )
+                            .size(160)
+                            .crossfade(true)
+                            .build()
+                    }
+                    AsyncImage(
+                        model = req,
+                        contentDescription = entry.label,
+                        contentScale = ContentScale.Fit,
+                        onError = { iconFailed = true },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.width(12.dp))
+
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = entry.label,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = subtitle,
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.62f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            if (isSelectionMode) {
+                Icon(
+                    imageVector = Icons.Filled.CheckCircle,
+                    contentDescription = if (isSelected) "Selected" else "Select",
+                    tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface.copy(alpha = 0.25f),
+                    modifier = Modifier.size(22.dp)
+                )
+            } else {
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier
+                            .size(40.dp)
+                            .testTag("fm_system_app_more_${entry.packageName}")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.MoreVert,
+                            contentDescription = "Options for ${entry.label}",
+                            tint = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f),
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                    ClaudeWhiteDropdownMenu(
+                        expanded = menuExpanded,
+                        onDismissRequest = { menuExpanded = false }
+                    ) {
+                        val activeCharcoal = MaterialTheme.colorScheme.onSurface
+                        DropdownMenuItem(
+                            text = { Text("Select", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                            leadingIcon = {
+                                Icon(Icons.Filled.CheckCircle, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onSelect()
+                            }
+                        )
+                        DropdownMenuItem(
+                            text = { Text("Share", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Share, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onShare()
+                            }
+                        )
+                        if (entry.canReadApk) {
+                            DropdownMenuItem(
+                                text = { Text("Compress", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                                leadingIcon = {
+                                    Icon(Icons.Outlined.FolderZip, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onCompress()
+                                }
+                            )
+                        }
+                        DropdownMenuItem(
+                            text = { Text("App Info", color = activeCharcoal, fontWeight = FontWeight.Medium) },
+                            leadingIcon = {
+                                Icon(Icons.Outlined.Info, contentDescription = null, tint = activeCharcoal, modifier = Modifier.size(20.dp))
+                            },
+                            onClick = {
+                                menuExpanded = false
+                                onAppInfo()
                             }
                         )
                     }

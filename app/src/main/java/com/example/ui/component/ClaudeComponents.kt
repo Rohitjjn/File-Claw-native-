@@ -277,13 +277,17 @@ fun formatElapsedTime(timestamp: Long): String {
 fun FileExtensionBadge(extension: String, modifier: Modifier = Modifier) {
     val ext = extension.uppercase()
     val (badgeBg, badgeFg) = when (ext) {
-        "PDF" -> Color(0xFFE53935).copy(alpha = 0.15f) to Color(0xFFD32F2F)
-        "TXT", "LOG", "MD" -> Color(0xFFFF9800).copy(alpha = 0.15f) to Color(0xFFE65100)
-        "PNG", "JPG", "JPEG", "WEBP", "GIF", "SVG" -> Color(0xFF2196F3).copy(alpha = 0.15f) to Color(0xFF1976D2)
-        "JSON", "XML", "HTML", "JS", "KT", "PY" -> Color(0xFF9C27B0).copy(alpha = 0.15f) to Color(0xFF7B1FA2)
-        "ZIP", "RAR", "7Z", "TAR", "GZ" -> Color(0xFF795548).copy(alpha = 0.15f) to Color(0xFF5D4037)
-        "DOCX", "PPTX", "XLSX" -> Color(0xFF009688).copy(alpha = 0.15f) to Color(0xFF00796B)
-        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.15f) to MaterialTheme.colorScheme.primary
+        "PDF", "PPT", "PPTX", "MP3", "WAV", "FLAC", "M4A", "OGG" ->
+            Color(0xFFC62828).copy(alpha = 0.14f) to Color(0xFFC62828)
+        "TXT", "LOG", "CFG", "INI" ->
+            Color(0xFF475569).copy(alpha = 0.14f) to Color(0xFF475569)
+        "DOC", "DOCX", "MD", "MP4", "MKV", "AVI" ->
+            Color(0xFF2563EB).copy(alpha = 0.14f) to Color(0xFF2563EB)
+        "PNG", "JPG", "JPEG", "WEBP", "GIF", "SVG", "XLS", "XLSX", "APK" ->
+            Color(0xFF2E7D5B).copy(alpha = 0.14f) to Color(0xFF2E7D5B)
+        "JSON", "XML", "HTML", "CSS", "JS", "KT", "PY", "ZIP", "RAR", "7Z", "TAR", "GZ" ->
+            Color(0xFF475569).copy(alpha = 0.14f) to Color(0xFF334155)
+        else -> MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) to MaterialTheme.colorScheme.primary
     }
     Surface(
         shape = RoundedCornerShape(6.dp),
