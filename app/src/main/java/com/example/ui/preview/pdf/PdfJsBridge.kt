@@ -25,6 +25,7 @@ internal class PdfJsBridge(
     private val onSingleTap: () -> Unit,
     private val onDoubleTap: () -> Unit = {},
     private val onScrollProgress: (Float, Int, Int) -> Unit = { _, _, _ -> },
+    private val onPageRenderFailed: (Int, String) -> Unit = { _, _ -> },
     private val getPdfByteLength: () -> Long = { 0L }
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -99,6 +100,11 @@ internal class PdfJsBridge(
     fun onPdfError(message: String) = postIfCurrent {
         onError(message.ifBlank { "This PDF could not be opened." })
         Toast.makeText(appContext, "Could not open PDF", Toast.LENGTH_SHORT).show()
+    }
+
+    @JavascriptInterface
+    fun onPdfPageRenderFailed(page: Int, reason: String) = postIfCurrent {
+        onPageRenderFailed(page, reason.ifBlank { "Page render failed" })
     }
 
     @JavascriptInterface

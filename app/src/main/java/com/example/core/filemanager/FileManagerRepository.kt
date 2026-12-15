@@ -122,6 +122,7 @@ class FileManagerRepository(private val context: Context) {
     private val folderIndexLock = Any()
     @Volatile private var folderIndexEpoch: Int = 0
     @Volatile private var cachedFolderIndex: Pair<Int, List<FileSearchEngine.IndexedFolder>>? = null
+    private val categoryFirstSeenIndex = com.example.data.filemanager.CategoryArrivalFirstSeenIndex()
 
     val rootStorageDir: File
         get() = Environment.getExternalStorageDirectory()
@@ -184,6 +185,14 @@ class FileManagerRepository(private val context: Context) {
 
     fun saveCategorySortOption(category: FileManagerCategory, sort: FileSortOption) {
         metaPrefs.edit().putString(categorySortPrefKey(category), sort.name).apply()
+    }
+
+    fun loadCategoryArrivalOrder(category: FileManagerCategory): Boolean {
+        return metaPrefs.getBoolean(categoryArrivalPrefKey(category), true)
+    }
+
+    fun saveCategoryArrivalOrder(category: FileManagerCategory, enabled: Boolean) {
+        metaPrefs.edit().putBoolean(categoryArrivalPrefKey(category), enabled).apply()
     }
 
     fun loadCategoryIsGrid(category: FileManagerCategory): Boolean {
@@ -388,7 +397,8 @@ class FileManagerRepository(private val context: Context) {
 
     fun pagedAlbumPhotosFlow(
         album: PhotoAlbum,
-        sortOption: FileSortOption = FileSortOption.DATE_DESC
+        sortOption: FileSortOption = FileSortOption.DATE_DESC,
+        useArrivalOrdering: Boolean = true
     ): Flow<PagingData<MediaEntry>> {
         return Pager(
             config = PagingConfig(
@@ -402,6 +412,7 @@ class FileManagerRepository(private val context: Context) {
                     context = context,
                     target = MediaStorePagingTarget.Album(album),
                     sortOption = sortOption,
+                    useArrivalOrdering = useArrivalOrdering,
                     fallbackProvider = {
                         if (album.id == "__ALL_PHOTOS__") {
                             scanExtensionFiles(IMAGE_EXTENSIONS).mapIndexed { index, file ->
@@ -428,12 +439,22 @@ class FileManagerRepository(private val context: Context) {
         category: FileManagerCategory,
         sortOption: FileSortOption,
         docFilter: String = "All",
-        apkTab: ApkInstallTab? = null
+        apkTab: ApkInstallTab? = null,
+        useArrivalOrdering: Boolean = true
     ): Flow<PagingData<MediaEntry>> {
         val target = MediaStorePagingTarget.Category(
             category = category,
             docFilter = if (category == FileManagerCategory.DOCUMENTS) docFilter else "All"
         )
+        val trackFirstSeen = category == FileManagerCategory.DOCUMENTS ||
+            category == FileManagerCategory.APKS ||
+            category == FileManagerCategory.ARCHIVES
+        val firstSeenCategoryKey = if (trackFirstSeen) {
+            hydrateFirstSeenIndexIfNeeded(category)
+            category.name
+        } else {
+            null
+        }
         return Pager(
             config = PagingConfig(
                 pageSize = MediaStoreQueryBuilder.DEFAULT_PAGE_SIZE,
@@ -451,6 +472,19 @@ class FileManagerRepository(private val context: Context) {
                     context = context,
                     target = target,
                     sortOption = sortOption,
+                    useArrivalOrdering = useArrivalOrdering,
+                    firstSeenTimestampProvider = firstSeenCategoryKey?.let { key ->
+                        { entries ->
+                            val wasBaseline = categoryFirstSeenIndex.isBaselineRecorded(key)
+                            val prevSize = categoryFirstSeenIndex.snapshotCategory(key).size
+                            val resolved = categoryFirstSeenIndex.recordAndResolve(key, entries)
+                            val updatedSnapshot = categoryFirstSeenIndex.snapshotCategory(key)
+                            if (!wasBaseline || updatedSnapshot.size != prevSize) {
+                                persistFirstSeenCategory(category, updatedSnapshot)
+                            }
+                            resolved
+                        }
+                    },
                     postProcessPage = { page ->
                         if (category == FileManagerCategory.APKS) {
                             val enriched = enrichApkEntries(page, installedSet)
@@ -480,6 +514,42 @@ class FileManagerRepository(private val context: Context) {
                 )
             }
         ).flow
+    }
+
+    private fun hydrateFirstSeenIndexIfNeeded(category: FileManagerCategory) {
+        val key = category.name
+        if (categoryFirstSeenIndex.isBaselineRecorded(key)) return
+        val raw = metaPrefs.getString(categoryFirstSeenPrefKey(category), null) ?: return
+        val parsed = TrashVaultPolicy.parseJsonObject(raw) ?: return
+        val restored = LinkedHashMap<String, Long>(parsed.size)
+        parsed.forEach { (path, value) ->
+            val ts = when (value) {
+                is Number -> value.toLong()
+                is String -> value.toLongOrNull() ?: 0L
+                else -> 0L
+            }
+            if (ts > 0L) restored[path] = ts
+        }
+        val baselineDone = metaPrefs.getBoolean(categoryFirstSeenBaselinePrefKey(category), false)
+        categoryFirstSeenIndex.restoreSnapshot(key, restored, baselineDone)
+    }
+
+    private fun persistFirstSeenCategory(category: FileManagerCategory, snapshot: Map<String, Long>) {
+        val sb = StringBuilder(snapshot.size * 64 + 4)
+        sb.append('{')
+        var first = true
+        snapshot.entries.toList().takeLast(2000).forEach { (path, ts) ->
+            if (!first) sb.append(',')
+            first = false
+            TrashVaultPolicy.appendJsonString(sb, path)
+            sb.append(':')
+            sb.append(ts)
+        }
+        sb.append('}')
+        metaPrefs.edit()
+            .putString(categoryFirstSeenPrefKey(category), sb.toString())
+            .putBoolean(categoryFirstSeenBaselinePrefKey(category), true)
+            .apply()
     }
 
     fun pagedRecentDeviceFilesFlow(
@@ -761,7 +831,7 @@ class FileManagerRepository(private val context: Context) {
                 projection,
                 null,
                 null,
-                "${MediaStore.Images.Media.DATE_MODIFIED} DESC"
+                "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media.DATE_MODIFIED} DESC"
             )?.use { c ->
                 val idCol = c.getColumnIndex(MediaStore.Images.Media._ID)
                 val bucketIdCol = c.getColumnIndex(MediaStore.Images.Media.BUCKET_ID)
@@ -779,7 +849,7 @@ class FileManagerRepository(private val context: Context) {
                         ?: folderPath.ifBlank { "Photos" }
                     val modSec = if (dateCol >= 0) c.getLong(dateCol).coerceAtLeast(0L) else 0L
                     val addedSec = if (dateAddedCol >= 0) c.getLong(dateAddedCol).coerceAtLeast(0L) else 0L
-                    val modifiedMs = (if (modSec > 0L) modSec else addedSec) * 1000L
+                    val modifiedMs = maxOf(modSec, addedSec) * 1000L
                     val existing = buckets[key]
                     if (existing != null) {
                         existing.count++
@@ -853,7 +923,7 @@ class FileManagerRepository(private val context: Context) {
                 projection,
                 null,
                 null,
-                "${MediaStore.Video.Media.DATE_MODIFIED} DESC"
+                "${MediaStore.Video.Media.DATE_ADDED} DESC, ${MediaStore.Video.Media.DATE_MODIFIED} DESC"
             )?.use { c ->
                 val idCol = c.getColumnIndex(MediaStore.Video.Media._ID)
                 val nameCol = c.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
@@ -867,7 +937,7 @@ class FileManagerRepository(private val context: Context) {
                     if (path.isNullOrBlank() || com.example.data.filemanager.TrashVaultPolicy.isTrashPath(path)) continue
                     val modSec = if (dateCol >= 0) c.getLong(dateCol).coerceAtLeast(0L) else 0L
                     val addSec = if (addedCol >= 0) c.getLong(addedCol).coerceAtLeast(0L) else 0L
-                    val modMs = (if (modSec > 0L) modSec else addSec) * 1000L
+                    val modMs = maxOf(modSec, addSec) * 1000L
                     val uri = if (id > 0L) {
                         ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id).toString()
                     } else null
@@ -2832,6 +2902,15 @@ class FileManagerRepository(private val context: Context) {
 
         fun categorySortPrefKey(category: FileManagerCategory): String =
             "fm_category_sort_${category.name}"
+
+        fun categoryArrivalPrefKey(category: FileManagerCategory): String =
+            "fm_category_arrival_${category.name}"
+
+        fun categoryFirstSeenPrefKey(category: FileManagerCategory): String =
+            "fm_category_first_seen_${category.name}"
+
+        fun categoryFirstSeenBaselinePrefKey(category: FileManagerCategory): String =
+            "fm_category_first_seen_baseline_${category.name}"
 
         fun categoryGridPrefKey(category: FileManagerCategory): String =
             "fm_category_grid_${category.name}"

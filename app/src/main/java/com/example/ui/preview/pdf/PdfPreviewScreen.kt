@@ -199,6 +199,7 @@ fun PdfPreviewScreen(
                         onWebViewChanged = { webViewRef = it },
                         onJavascriptReady = {},
                         onDocumentLoaded = { pageCount ->
+                            com.example.core.format.PdfPrintAuthPolicy.markUnlocked(File(fileEntity.path))
                             isPdfReady = true
                             requirePassword = false
                             passwordError = false
@@ -235,6 +236,13 @@ fun PdfPreviewScreen(
                             } else {
                                 pdfErrorMessage = "The PDF renderer stopped unexpectedly."
                                 isPdfReady = false
+                            }
+                        },
+                        onPageRenderFailed = { _, _ ->
+                            if (!requirePassword) {
+                                webViewRef = null
+                                isPdfReady = false
+                                useNativeFallback = true
                             }
                         },
                         onResetFlagsForReload = {

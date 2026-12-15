@@ -36,3 +36,124 @@ object PdfZoomPolicy {
         return if (pivot.isFinite()) pivot else tapViewCoord
     }
 }
+
+/**
+ * Pure-Kotlin state machine synchronizing PDF WebView readiness, viewport scale,
+ * and document-swap resets so the very first double-tap always resolves a valid
+ * zoom transition without colliding with pinch-to-zoom.
+ */
+class PdfDoubleTapStateMachine(
+    initialDocumentKey: String = ""
+) {
+    data class Snapshot(
+        val documentKey: String,
+        val isPageFinished: Boolean,
+        val isDocumentLoaded: Boolean,
+        val currentScale: Float,
+        val isAnimating: Boolean
+    ) {
+        val isReadyForDoubleTap: Boolean
+            get() = isPageFinished || isDocumentLoaded
+    }
+
+    data class ZoomPlan(
+        val startScale: Float,
+        val targetScale: Float
+    ) {
+        val isZoomIn: Boolean get() = targetScale > startScale
+        val ratio: Float get() = targetScale / startScale
+    }
+
+    private var documentKey: String = initialDocumentKey
+    private var isPageFinished: Boolean = false
+    private var isDocumentLoaded: Boolean = false
+    private var currentScale: Float = PdfZoomPolicy.DEFAULT_ZOOM
+    private var isAnimating: Boolean = false
+
+    fun snapshot(): Snapshot = Snapshot(
+        documentKey = documentKey,
+        isPageFinished = isPageFinished,
+        isDocumentLoaded = isDocumentLoaded,
+        currentScale = currentScale,
+        isAnimating = isAnimating
+    )
+
+    fun reset(newDocumentKey: String) {
+        documentKey = newDocumentKey
+        isPageFinished = false
+        isDocumentLoaded = false
+        currentScale = PdfZoomPolicy.DEFAULT_ZOOM
+        isAnimating = false
+    }
+
+    fun onPageFinished(initialScale: Float = PdfZoomPolicy.DEFAULT_ZOOM) {
+        isPageFinished = true
+        val normalized = normalizeScale(initialScale)
+        if (normalized != null) {
+            currentScale = normalized
+        }
+    }
+
+    fun onDocumentLoaded() {
+        isDocumentLoaded = true
+    }
+
+    fun onScaleUpdated(scale: Float) {
+        val normalized = normalizeScale(scale) ?: return
+        currentScale = normalized
+    }
+
+    /**
+     * Resolves the best current viewport scale from JS `visualViewport.scale` or native
+     * `WebView.scale / density`, falling back to the tracked [currentScale].
+     */
+    fun resolveGestureScale(
+        jsViewportScale: Float?,
+        nativeWebViewScale: Float?,
+        displayDensity: Float
+    ): Float {
+        normalizeScale(jsViewportScale)?.let {
+            currentScale = it
+            return it
+        }
+        val safeDensity = if (displayDensity.isFinite() && displayDensity > 0f) displayDensity else 1f
+        val derivedNative = if (nativeWebViewScale != null && nativeWebViewScale.isFinite() && nativeWebViewScale > 0f) {
+            nativeWebViewScale / safeDensity
+        } else {
+            null
+        }
+        normalizeScale(derivedNative)?.let {
+            currentScale = it
+            return it
+        }
+        return currentScale
+    }
+
+    fun planDoubleTap(
+        jsViewportScale: Float?,
+        nativeWebViewScale: Float?,
+        displayDensity: Float
+    ): ZoomPlan? {
+        if (!isPageFinished && !isDocumentLoaded) return null
+        val start = resolveGestureScale(jsViewportScale, nativeWebViewScale, displayDensity)
+        val target = PdfZoomPolicy.doubleTapTarget(start).coerceAtMost(PdfZoomPolicy.MAX_ZOOM)
+        if (!target.isFinite() || target <= 0f || abs(target - start) < 0.01f) return null
+        isAnimating = true
+        return ZoomPlan(startScale = start, targetScale = target)
+    }
+
+    fun completeDoubleTap(committedScale: Float) {
+        isAnimating = false
+        normalizeScale(committedScale)?.let { currentScale = it }
+    }
+
+    fun cancelDoubleTap() {
+        isAnimating = false
+    }
+
+    private fun normalizeScale(raw: Float?): Float? {
+        if (raw == null || !raw.isFinite() || raw <= 0f) return null
+        return PdfZoomPolicy.coerce(raw)
+    }
+}
+

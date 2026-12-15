@@ -169,6 +169,9 @@ class FileManagerWorkspaceSession(appContext: Context) {
     val categorySortOptions = mutableStateMapOf<FileManagerCategory, FileSortOption>().apply {
         FileManagerCategory.entries.forEach { put(it, FileSortOption.DATE_DESC) }
     }
+    val categoryArrivalOrders = mutableStateMapOf<FileManagerCategory, Boolean>().apply {
+        FileManagerCategory.entries.forEach { put(it, true) }
+    }
     val categoryGridViews = mutableStateMapOf<FileManagerCategory, Boolean>().apply {
         FileManagerCategory.entries.forEach { put(it, FileManagerRepository.defaultCategoryIsGrid(it)) }
     }
@@ -213,6 +216,7 @@ class FileManagerWorkspaceSession(appContext: Context) {
         val sort: FileSortOption,
         val folderGrid: Boolean,
         val categorySorts: Map<FileManagerCategory, FileSortOption>,
+        val categoryArrivals: Map<FileManagerCategory, Boolean>,
         val categoryGrids: Map<FileManagerCategory, Boolean>,
         val tagsSort: FileSortOption,
         val safeSort: FileSortOption,
@@ -238,6 +242,7 @@ class FileManagerWorkspaceSession(appContext: Context) {
                 sort = repository.loadSortOption(),
                 folderGrid = repository.loadFolderIsGrid(),
                 categorySorts = FileManagerCategory.entries.associateWith { repository.loadCategorySortOption(it) },
+                categoryArrivals = FileManagerCategory.entries.associateWith { repository.loadCategoryArrivalOrder(it) },
                 categoryGrids = FileManagerCategory.entries.associateWith { repository.loadCategoryIsGrid(it) },
                 tagsSort = repository.loadTagsSortOption(),
                 safeSort = repository.loadSafeSortOption(),
@@ -265,6 +270,7 @@ class FileManagerWorkspaceSession(appContext: Context) {
         sortOption = snap.sort
         folderGridView = snap.folderGrid
         snap.categorySorts.forEach { (cat, opt) -> categorySortOptions[cat] = opt }
+        snap.categoryArrivals.forEach { (cat, enabled) -> categoryArrivalOrders[cat] = enabled }
         snap.categoryGrids.forEach { (cat, grid) -> categoryGridViews[cat] = grid }
         tagsSortOption = snap.tagsSort
         safeSortOption = snap.safeSort

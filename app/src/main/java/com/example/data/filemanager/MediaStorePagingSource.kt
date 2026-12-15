@@ -146,6 +146,116 @@ object MediaStoreQueryBuilder {
     }
 }
 
+/**
+ * Pure-Kotlin arrival-aware ordering helper for File Manager categories.
+ * Keeps [FileSortOption.DATE_DESC] ("Date modified") compatible with existing APIs while
+ * ensuring downloaded/extracted/received files with stale mtime sort by newest arrival.
+ */
+object CategoryArrivalSortPolicy {
+    fun effectiveArrivalTimestampMs(
+        dateModifiedMs: Long,
+        dateAddedMs: Long,
+        firstSeenMs: Long = 0L
+    ): Long = maxOf(
+        dateModifiedMs.coerceAtLeast(0L),
+        dateAddedMs.coerceAtLeast(0L),
+        firstSeenMs.coerceAtLeast(0L)
+    )
+
+    fun resolveCategorySqlSort(
+        sortOption: FileSortOption,
+        useArrivalOrdering: Boolean
+    ): Pair<String, Boolean> {
+        return if (sortOption == FileSortOption.DATE_DESC && useArrivalOrdering) {
+            MediaStore.MediaColumns.DATE_ADDED to false
+        } else {
+            MediaStoreQueryBuilder.resolveSortColumnAndDirection(sortOption)
+        }
+    }
+
+    fun buildArrivalSortOrderWithLimit(limit: Int, offset: Int): String {
+        val safeLimit = limit.coerceAtLeast(1)
+        val safeOffset = offset.coerceAtLeast(0)
+        return "${MediaStore.MediaColumns.DATE_ADDED} DESC, " +
+            "${MediaStore.MediaColumns.DATE_MODIFIED} DESC, " +
+            "${MediaStore.MediaColumns._ID} DESC LIMIT $safeLimit OFFSET $safeOffset"
+    }
+
+    fun buildArrivalSqlSortClause(): String {
+        return "${MediaStore.MediaColumns.DATE_ADDED} DESC, " +
+            "${MediaStore.MediaColumns.DATE_MODIFIED} DESC, " +
+            "${MediaStore.MediaColumns._ID} DESC"
+    }
+}
+
+/**
+ * Pure-Kotlin session/persisted tracker of when files were first observed per category.
+ * On the very first baseline pass, pre-existing files are recorded using max(mtime, dateAdded)
+ * so existing chronology is preserved; on subsequent passes, any newly discovered path gets
+ * `max(nowMs, dateModified, dateAdded)` so copied/extracted files with old mtime sort first.
+ */
+class CategoryArrivalFirstSeenIndex(
+    private val maxEntries: Int = 2000
+) {
+    private val lock = Any()
+    private val baselineRecordedCategories = HashSet<String>()
+    private val firstSeenByCategory = HashMap<String, LinkedHashMap<String, Long>>()
+
+    fun isBaselineRecorded(categoryKey: String): Boolean = synchronized(lock) {
+        categoryKey in baselineRecordedCategories
+    }
+
+    fun recordAndResolve(
+        categoryKey: String,
+        entries: List<MediaEntry>,
+        nowMs: Long = System.currentTimeMillis()
+    ): Map<String, Long> = synchronized(lock) {
+        if (entries.isEmpty()) {
+            baselineRecordedCategories.add(categoryKey)
+            return emptyMap()
+        }
+        val map = firstSeenByCategory.getOrPut(categoryKey) {
+            object : LinkedHashMap<String, Long>(64, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean {
+                    return size > maxEntries
+                }
+            }
+        }
+        val isBaseline = !baselineRecordedCategories.contains(categoryKey)
+        val result = HashMap<String, Long>(entries.size)
+        for (entry in entries) {
+            val existing = map[entry.path]
+            val resolved = if (existing != null) {
+                existing
+            } else {
+                val baseTs = maxOf(entry.dateModified.coerceAtLeast(0L), entry.dateAdded.coerceAtLeast(0L))
+                val ts = if (isBaseline) baseTs else maxOf(nowMs, baseTs)
+                map[entry.path] = ts
+                ts
+            }
+            result[entry.path] = resolved
+        }
+        baselineRecordedCategories.add(categoryKey)
+        result
+    }
+
+    fun restoreSnapshot(categoryKey: String, entries: Map<String, Long>, baselineDone: Boolean) = synchronized(lock) {
+        if (baselineDone) baselineRecordedCategories.add(categoryKey)
+        val map = firstSeenByCategory.getOrPut(categoryKey) {
+            object : LinkedHashMap<String, Long>(64, 0.75f, true) {
+                override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, Long>?): Boolean {
+                    return size > maxEntries
+                }
+            }
+        }
+        entries.forEach { (path, ts) -> map[path] = ts }
+    }
+
+    fun snapshotCategory(categoryKey: String): Map<String, Long> = synchronized(lock) {
+        firstSeenByCategory[categoryKey]?.toMap() ?: emptyMap()
+    }
+}
+
 sealed interface MediaStorePagingTarget {
     data class Album(val album: PhotoAlbum) : MediaStorePagingTarget
     data class Category(
@@ -163,6 +273,8 @@ class MediaStoreEntriesPagingSource(
     private val context: Context,
     private val target: MediaStorePagingTarget,
     private val sortOption: FileSortOption,
+    private val useArrivalOrdering: Boolean = true,
+    private val firstSeenTimestampProvider: ((List<MediaEntry>) -> Map<String, Long>)? = null,
     private val postProcessPage: (List<MediaEntry>) -> List<MediaEntry> = { it },
     private val fallbackProvider: (suspend () -> List<MediaEntry>)? = null,
     private val pageQueryOverride: ((MediaStorePagingTarget, MediaStorePageQuerySpec) -> PageQueryResult)? = null
@@ -185,7 +297,10 @@ class MediaStoreEntriesPagingSource(
                     seenIds.clear()
                 }
                 val limit = params.loadSize.coerceIn(30, MediaStoreQueryBuilder.DEFAULT_PAGE_SIZE)
-                val (sortCol, ascending) = MediaStoreQueryBuilder.resolveSortColumnAndDirection(sortOption)
+                val (sortCol, ascending) = CategoryArrivalSortPolicy.resolveCategorySqlSort(
+                    sortOption = sortOption,
+                    useArrivalOrdering = useArrivalOrdering
+                )
                 val queryConfig = resolveQueryConfig(target)
 
                 val spec = MediaStorePageQuerySpec(
@@ -199,8 +314,14 @@ class MediaStoreEntriesPagingSource(
 
                 val rawResult = pageQueryOverride?.invoke(target, spec) ?: queryPage(queryConfig, spec)
                 if (offset == 0 && rawResult.cursorRowCount == 0 && fallbackProvider != null) {
-                    val fallbackRows = sortEntries(fallbackProvider.invoke(), sortOption)
+                    val rawFallback = fallbackProvider.invoke()
                         .filterNot { isExcludedTrashPath(it.path) }
+                    val firstSeenMap = if (sortOption == FileSortOption.DATE_DESC && useArrivalOrdering) {
+                        firstSeenTimestampProvider?.invoke(rawFallback).orEmpty()
+                    } else {
+                        emptyMap()
+                    }
+                    val fallbackRows = sortEntries(rawFallback, sortOption, firstSeenMap)
                     val dedupedFallback = deduplicateById(fallbackRows, seenIds)
                     val processedFallback = postProcessPage(dedupedFallback)
                     return@withContext LoadResult.Page(
@@ -211,7 +332,12 @@ class MediaStoreEntriesPagingSource(
                 }
 
                 val dedupedRows = deduplicateById(rawResult.entries, seenIds)
-                val orderedRows = sortEntries(dedupedRows, sortOption)
+                val firstSeenMap = if (sortOption == FileSortOption.DATE_DESC && useArrivalOrdering) {
+                    firstSeenTimestampProvider?.invoke(dedupedRows).orEmpty()
+                } else {
+                    emptyMap()
+                }
+                val orderedRows = sortEntries(dedupedRows, sortOption, firstSeenMap)
                 val processed = postProcessPage(orderedRows)
                 val nextKey = MediaStoreQueryBuilder.computeNextOffsetKey(
                     offset = offset,
@@ -407,8 +533,24 @@ class MediaStoreEntriesPagingSource(
         val queryUri = config.contentUri ?: return PageQueryResult(emptyList(), 0)
         val rows = ArrayList<MediaEntry>(spec.limit)
         var cursorRowCount = 0
+        val isArrivalOrder = spec.sortColumn == MediaStore.MediaColumns.DATE_ADDED && !spec.ascending
         val cursor = if (MediaStoreQueryBuilder.shouldUseApi30QueryBundle(Build.VERSION.SDK_INT)) {
-            val bundle = MediaStoreQueryBuilder.buildApi30QueryArgsBundle(spec)
+            val bundle = MediaStoreQueryBuilder.buildApi30QueryArgsBundle(spec).apply {
+                if (isArrivalOrder) {
+                    putStringArray(
+                        ContentResolver.QUERY_ARG_SORT_COLUMNS,
+                        arrayOf(
+                            MediaStore.MediaColumns.DATE_ADDED,
+                            MediaStore.MediaColumns.DATE_MODIFIED,
+                            MediaStore.MediaColumns._ID
+                        )
+                    )
+                    putString(
+                        ContentResolver.QUERY_ARG_SQL_SORT_ORDER,
+                        CategoryArrivalSortPolicy.buildArrivalSqlSortClause()
+                    )
+                }
+            }
             try {
                 context.contentResolver.query(queryUri, config.projection, bundle, null)
             } catch (_: IllegalArgumentException) {
@@ -416,12 +558,19 @@ class MediaStoreEntriesPagingSource(
                 context.contentResolver.query(queryUri, config.projection, bundle, null)
             }
         } else {
-            val sortOrder = MediaStoreQueryBuilder.buildLegacySortOrderWithLimit(
-                sortColumn = spec.sortColumn,
-                ascending = spec.ascending,
-                limit = spec.limit,
-                offset = spec.offset
-            )
+            val sortOrder = if (isArrivalOrder) {
+                CategoryArrivalSortPolicy.buildArrivalSortOrderWithLimit(
+                    limit = spec.limit,
+                    offset = spec.offset
+                )
+            } else {
+                MediaStoreQueryBuilder.buildLegacySortOrderWithLimit(
+                    sortColumn = spec.sortColumn,
+                    ascending = spec.ascending,
+                    limit = spec.limit,
+                    offset = spec.offset
+                )
+            }
             context.contentResolver.query(
                 queryUri,
                 config.projection,
@@ -466,6 +615,7 @@ class MediaStoreEntriesPagingSource(
                 val modSec = if (dateCol >= 0) c.getLong(dateCol).coerceAtLeast(0L) else 0L
                 val addedSec = if (dateAddedCol >= 0) c.getLong(dateAddedCol).coerceAtLeast(0L) else 0L
                 val dateModified = (if (modSec > 0L) modSec else addedSec) * 1000L
+                val dateAdded = addedSec * 1000L
                 val durationMs = if (durCol >= 0) c.getLong(durCol).coerceAtLeast(0L) else 0L
                 val baseItemUri = config.baseItemUri
                 val itemUri = if (id > 0L && baseItemUri != null) {
@@ -484,7 +634,8 @@ class MediaStoreEntriesPagingSource(
                         durationMs = durationMs,
                         albumName = albumName,
                         folderPath = folderPath,
-                        artist = artist
+                        artist = artist,
+                        dateAdded = dateAdded
                     )
                 )
             }
@@ -492,17 +643,35 @@ class MediaStoreEntriesPagingSource(
         return PageQueryResult(entries = rows, cursorRowCount = cursorRowCount)
     }
 
-    private fun sortEntries(entries: List<MediaEntry>, sortOption: FileSortOption): List<MediaEntry> {
+    private fun sortEntries(
+        entries: List<MediaEntry>,
+        sortOption: FileSortOption,
+        firstSeenMap: Map<String, Long> = emptyMap()
+    ): List<MediaEntry> {
         if (entries.size <= 1) return entries
         return when (sortOption) {
             FileSortOption.NAME_ASC -> entries.sortedWith(
                 compareBy<MediaEntry> { it.name.lowercase() }.thenBy { it.id }
             )
-            FileSortOption.DATE_DESC -> entries.sortedWith(
-                compareByDescending<MediaEntry> { it.dateModified }
-                    .thenByDescending { it.id }
-                    .thenBy { it.name.lowercase() }
-            )
+            FileSortOption.DATE_DESC -> if (useArrivalOrdering) {
+                entries.sortedWith(
+                    compareByDescending<MediaEntry> {
+                        CategoryArrivalSortPolicy.effectiveArrivalTimestampMs(
+                            dateModifiedMs = it.dateModified,
+                            dateAddedMs = it.dateAdded,
+                            firstSeenMs = firstSeenMap[it.path] ?: 0L
+                        )
+                    }
+                        .thenByDescending { it.id }
+                        .thenBy { it.name.lowercase() }
+                )
+            } else {
+                entries.sortedWith(
+                    compareByDescending<MediaEntry> { it.dateModified }
+                        .thenByDescending { it.id }
+                        .thenBy { it.name.lowercase() }
+                )
+            }
             FileSortOption.SIZE_DESC -> entries.sortedWith(
                 compareByDescending<MediaEntry> { it.size }
                     .thenByDescending { it.dateModified }

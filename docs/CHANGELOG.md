@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased] Round 14 — Category Arrival Sort, PDF Double-Tap Init, Scanned-PDF Rescue & Password-Gated Print
+
+- Added `CategoryArrivalSortPolicy`, persisted `CategoryArrivalFirstSeenIndex`, `ON_RESUME` cache/mutation invalidation, `"Newest added"` vs strict `"Date modified (mtime)"` toggle (`fm_sort_arrival_toggle`), and debug `"FM_SORT"` diagnostics so newly arrived files rank first across all 6 File Manager categories.
+- Added `PdfDoubleTapStateMachine`, `PdfWebViewClient.onPageFinished` viewport sync, `PdfGestureController` document-swap resets, and guarded initial `zoomBy` recovery so the first PDF double-tap always zooms cleanly without affecting pinch-to-zoom.
+- Rescued scanned high-MP PDFs (`maxImageSize: -1`, `4M–6M` WebView canvas pixel cap, 1× half-scale retry + `onPdfPageRenderFailed` auto-fallback to `NativePdfFallbackView` with a `32 MP / 32 MB` `PdfFallbackBitmapPolicy` cap).
+- Added `PdfPrintAuthPolicy` and local PDF.js `verifyOnly=1` password verification (`PdfPrintPasswordVerifier`) gating both PDF Print entry points (`PreviewTrayAction.PRINT` and `PreviewOverflowMenu`).
+- **PASS:** `./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain` (`425` tests passing, `0` failures).
+
 ## [Unreleased] Round 13 — Extract Dialog Reuse, Videos Grid, Repo Detox, Icon Polish & Trash Shatter Popup
 
 - Reused `FolderDestinationPickerDialog` and `ArchiveExtractionProgressDialog` for Zip preview `"Extract all"` with `"Parent folder"` quick root and cancellation support.

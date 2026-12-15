@@ -47,10 +47,15 @@ import com.example.ui.preview.viewers.PreviewContentActions
 import com.example.ui.preview.chrome.PreviewTrayAction
 import com.example.ui.preview.chrome.PreviewTrayKind
 import com.example.ui.preview.chrome.PreviewTrayState
+import com.example.core.format.PdfPrintAuthPolicy
+import com.example.core.format.PdfPrintDecision
+import com.example.ui.preview.pdf.verifyPdfPasswordWithPdfJs
 import com.example.utils.FilePrintHelper
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -90,6 +95,28 @@ internal fun PreviewScreenSurface(
 ) {
     var pendingZipExtractAll by remember { mutableStateOf<Pair<RecentFileEntity, String>?>(null) }
     var runExtractInBackground by remember { mutableStateOf(false) }
+    var pendingPrintAuthPdf by remember(activeFile?.path) { mutableStateOf<RecentFileEntity?>(null) }
+    var printPasswordInput by remember(activeFile?.path) { mutableStateOf("") }
+    var printPasswordError by remember(activeFile?.path) { mutableStateOf<String?>(null) }
+    var isVerifyingPrintPassword by remember(activeFile?.path) { mutableStateOf(false) }
+
+    val launchPdfPrint: (RecentFileEntity) -> Unit = { entity ->
+        printScope.launch {
+            val pdfFile = File(entity.path)
+            val decision = withContext(Dispatchers.IO) {
+                PdfPrintAuthPolicy.resolvePrintDecision(pdfFile)
+            }
+            if (decision == PdfPrintDecision.ALLOW_DIRECT) {
+                FilePrintHelper.printPdf(context, pdfFile, entity.name)
+            } else {
+                printPasswordInput = ""
+                printPasswordError = null
+                isVerifyingPrintPassword = false
+                pendingPrintAuthPdf = entity
+            }
+        }
+    }
+
     val extractProgress by viewModel.archiveExtractProgress.collectAsState()
     LaunchedEffect(extractProgress == null) {
         if (extractProgress == null) {
@@ -283,7 +310,7 @@ internal fun PreviewScreenSurface(
                             PreviewTrayAction.FIND -> toggleInViewerSearch()
                             PreviewTrayAction.PRINT -> when {
                                 isPptx -> activeFile?.let { FilePrintHelper.printPresentation(context, File(it.path), it.name) }
-                                trayKind == PreviewTrayKind.PDF -> activeFile?.let { FilePrintHelper.printPdf(context, File(it.path), it.name) }
+                                trayKind == PreviewTrayKind.PDF -> activeFile?.let(launchPdfPrint)
                                 trayKind == PreviewTrayKind.DOCX -> docxViewerState.print()
                                 trayKind == PreviewTrayKind.IMAGE -> activeFile?.let { FilePrintHelper.printImage(context, File(it.path), it.name) }
                                 else -> activeFile?.let { entity ->
@@ -416,7 +443,7 @@ internal fun PreviewScreenSurface(
                             activeFile?.let { entity ->
                                 val ext = entity.extension.lowercase()
                                 when {
-                                    ext == "pdf" -> FilePrintHelper.printPdf(context, File(entity.path), entity.name)
+                                    ext == "pdf" -> launchPdfPrint(entity)
                                     fileState is MainViewModel.FileContentState.DocxSuccess || fileState is MainViewModel.FileContentState.DocxPreviewLimitExceeded || ext in setOf("docx", "docm", "dotx", "dotm", "doc") -> docxViewerState.print()
                                     fileState is MainViewModel.FileContentState.PptxSuccess || com.example.core.format.PptxPreviewPolicy.isPresentationExtension(ext) -> FilePrintHelper.printPresentation(context, File(entity.path), entity.name)
                                     ext in setOf("png", "jpg", "jpeg", "webp", "gif") -> FilePrintHelper.printImage(context, File(entity.path), entity.name)
@@ -573,6 +600,90 @@ internal fun PreviewScreenSurface(
             onCancel = {
                 runExtractInBackground = false
                 viewModel.cancelArchiveExtraction()
+            }
+        )
+    }
+
+    pendingPrintAuthPdf?.let { lockedPdf ->
+        AlertDialog(
+            onDismissRequest = {
+                if (!isVerifyingPrintPassword) {
+                    pendingPrintAuthPdf = null
+                }
+            },
+            modifier = Modifier.testTag("pdf_print_password_dialog"),
+            title = { Text("Password Required to Print") },
+            text = {
+                Column {
+                    Text(
+                        text = "Enter the password for ${lockedPdf.name} before printing.",
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = printPasswordInput,
+                        onValueChange = {
+                            printPasswordInput = it
+                            printPasswordError = null
+                        },
+                        enabled = !isVerifyingPrintPassword,
+                        singleLine = true,
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        isError = printPasswordError != null,
+                        label = { Text("Password") },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pdf_print_password_input")
+                    )
+                    if (printPasswordError != null) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = printPasswordError.orEmpty(),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.testTag("pdf_print_password_error")
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                Button(
+                    enabled = !isVerifyingPrintPassword && printPasswordInput.isNotEmpty(),
+                    onClick = {
+                        val targetFile = File(lockedPdf.path)
+                        isVerifyingPrintPassword = true
+                        printPasswordError = null
+                        verifyPdfPasswordWithPdfJs(context, targetFile, printPasswordInput) { ok, message ->
+                            isVerifyingPrintPassword = false
+                            if (ok) {
+                                PdfPrintAuthPolicy.markUnlocked(targetFile)
+                                pendingPrintAuthPdf = null
+                                FilePrintHelper.printPdf(context, targetFile, lockedPdf.name)
+                            } else {
+                                printPasswordError = message ?: "Incorrect password"
+                            }
+                        }
+                    },
+                    modifier = Modifier.testTag("pdf_print_password_submit")
+                ) {
+                    if (isVerifyingPrintPassword) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(16.dp),
+                            strokeWidth = 2.dp
+                        )
+                    } else {
+                        Text("Print")
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    enabled = !isVerifyingPrintPassword,
+                    onClick = { pendingPrintAuthPdf = null },
+                    modifier = Modifier.testTag("pdf_print_password_cancel")
+                ) {
+                    Text("Cancel")
+                }
             }
         )
     }

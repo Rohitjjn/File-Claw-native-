@@ -61,3 +61,36 @@ object PdfRenderBudgetPolicy {
     /** Clamps any externally supplied budget into the safe range. */
     fun coerceBudget(pixels: Long): Long = pixels.coerceIn(MIN_BUDGET_PIXELS, MAX_BUDGET_PIXELS)
 }
+
+/**
+ * Memory-safe bitmap sizing guard for [com.example.ui.preview.pdf.NativePdfFallbackView].
+ * Ensures every allocated ARGB_8888 fallback page bitmap stays strictly within 32 MP and 32 MB.
+ */
+object PdfFallbackBitmapPolicy {
+    const val MAX_PIXELS: Long = 32_000_000L
+    const val MAX_BYTES: Long = 32_000_000L
+    const val ARGB_8888_BYTES_PER_PIXEL: Long = 4L
+
+    fun computeSafeDimensions(
+        orientedWidth: Int,
+        orientedHeight: Int,
+        maxRenderWidthPx: Int
+    ): Pair<Int, Int> {
+        val safeOrientedW = orientedWidth.coerceAtLeast(1)
+        val safeOrientedH = orientedHeight.coerceAtLeast(1)
+        val safeMaxRenderW = maxRenderWidthPx.coerceAtLeast(64)
+        val scale = kotlin.math.min(2.0f, safeMaxRenderW.toFloat() / safeOrientedW.toFloat())
+        var bmpW = (safeOrientedW * scale).toDouble().let { kotlin.math.round(it).toInt() }.coerceIn(64, 1600)
+        var bmpH = (safeOrientedH * scale).toDouble().let { kotlin.math.round(it).toInt() }.coerceIn(64, 2200)
+
+        val maxAllowedPixels = kotlin.math.min(MAX_PIXELS, MAX_BYTES / ARGB_8888_BYTES_PER_PIXEL)
+        val currentPixels = bmpW.toLong() * bmpH.toLong()
+        if (currentPixels > maxAllowedPixels && currentPixels > 0L) {
+            val downscale = kotlin.math.sqrt(maxAllowedPixels.toDouble() / currentPixels.toDouble())
+            bmpW = (bmpW * downscale).toInt().coerceAtLeast(64)
+            bmpH = (bmpH * downscale).toInt().coerceAtLeast(64)
+        }
+        return bmpW to bmpH
+    }
+}
+

@@ -49,7 +49,9 @@ internal class PdfWebViewClient(
     private val assetLoader: WebViewAssetLoader,
     private val zoomSettleHandler: Handler,
     private val isActive: () -> Boolean,
-    private val onRendererGone: () -> Unit
+    private val onRendererGone: () -> Unit,
+    private val onPageFinished: (WebView) -> Unit = {},
+    private val onScaleUpdated: (Float) -> Unit = {}
 ) : WebViewClientCompat() {
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
@@ -59,11 +61,23 @@ internal class PdfWebViewClient(
     override fun shouldOverrideUrlLoading(view: WebView, url: String): Boolean =
         !isBundledPdfReaderUri(Uri.parse(url))
 
+    override fun onPageFinished(view: WebView, url: String?) {
+        super.onPageFinished(view, url)
+        if (!isActive()) return
+        view.evaluateJavascript(
+            "if (window.syncPdfZoomAnchorSpace) syncPdfZoomAnchorSpace();",
+            null
+        )
+        onPageFinished(view)
+    }
+
     override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) {
         // During the pinch the WebView only magnifies the rasterized bitmap; once the gesture
         // settles we re-render the visible pages at the new resolution for a crisp zoom.
         super.onScaleChanged(view, oldScale, newScale)
-        if (!isActive() || abs(newScale - oldScale) < 0.01f) return
+        if (!isActive()) return
+        onScaleUpdated(newScale)
+        if (abs(newScale - oldScale) < 0.01f) return
         zoomSettleHandler.removeCallbacksAndMessages(null)
         zoomSettleHandler.postDelayed({
             if (isActive()) {

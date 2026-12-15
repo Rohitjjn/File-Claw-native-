@@ -246,3 +246,49 @@
   - Confirm `PermanentDeleteBottomSheet` two-part rise & shatter Canvas physics on `"Delete forever"` / `"Empty Trash"` confirmation and clean cancellation on Back/dismiss.
   - Confirm `ZipPreview` `"Extract all"` launches the browser `FolderDestinationPickerDialog` with `"Parent folder"` quick root and live cancelable `ArchiveExtractionProgressDialog`.
   - Confirm System Apps tab shows no long-press/checkbox/Select controls and tapping a row opens Android App Info.
+
+---
+
+# Round 14 — Task Notes (Sort Truth-Off, PDF Gesture Init, Scanned-PDF Rescue, Password-Gated Print)
+
+## Package A — Category Sort Newest-First (Truth-Off Fix)
+- **Root causes found (despite passing Round 12 paging comparator tests):**
+  1. **Android `DATE_MODIFIED` vs arrival semantics:** `MediaStore.MediaColumns.DATE_MODIFIED` preserves archive/source timestamps rather than when a downloaded/copied/extracted file actually arrived on the device, whereas `DATE_ADDED` (plus a persisted per-category first-seen arrival index for `DOCUMENTS`/`APKS`/`ARCHIVES` whose MediaStore scans can lag or retain stale timestamps) reflects arrival order cleanly.
+  2. **Background/external-app resume staleness:** `FileManagerWorkspace.kt` previously only bumped `refreshTick` on non-first `ON_RESUME` without checking `pausedWhileActive`, invalidating dashboard caches, or bumping `mutationTick`/`forceDashboardRefreshTick`, and `pagingKey` did not include arrival-sort mode.
+  3. **Album/video warmup mismatch:** `loadPhotoAlbums()` and `loadTopVideosForWarmup()` sorted only by `DATE_MODIFIED DESC`.
+- **Changes made:**
+  - `app/src/main/java/com/example/data/filemanager/MediaStorePagingSource.kt`: Added `CategoryArrivalSortPolicy` (`effectiveArrivalTimestampMs`, `resolveCategorySqlSort`, `buildArrivalSortOrderWithLimit`, `buildArrivalSqlSortClause`) and `CategoryArrivalFirstSeenIndex` (baseline pass records `max(mtime, dateAdded)` so old chronology is preserved; subsequent new paths receive `max(nowMs, mtime, dateAdded)`). Kept `MediaStoreQueryBuilder.resolveSortColumnAndDirection(FileSortOption.DATE_DESC)` returning `DATE_MODIFIED to false` untouched for backward compatibility. Updated `MediaStoreEntriesPagingSource` with `useArrivalOrdering: Boolean = true`, `DATE_ADDED DESC, DATE_MODIFIED DESC, _id DESC` SQL ordering, and populated `MediaEntry.dateAdded`.
+  - `app/src/main/java/com/example/core/filemanager/FileManagerRepository.kt`, `FileManagerSession.kt`, `FileManagerBrowserViews.kt`, `FileManagerFolderAndMediaViews.kt`, `FileManagerWorkspace.kt`: Added `loadCategoryArrivalOrder` / `saveCategoryArrivalOrder` (default `true`, `"Newest added"` vs strict `"Date modified (mtime)"` toggle via `fm_sort_arrival_toggle`), persisted `firstSeenIndex` snapshots, lifecycle resume cache/mutation refresh, `testTag`s (`fm_sort_active_label`, `fm_sort_option_*`, `fm_sort_arrival_toggle`), and `BuildConfig.DEBUG` `"FM_SORT"` logcat tracing.
+
+## Package B — PDF First Double-Tap Fix
+- **Root causes found:** `PdfWebViewClient` had no `onPageFinished` sync, `installPdfGestureListeners` lacked a reset hook across document swaps, and `animatePdfDoubleTapZoom` dropped gestures silently if JS `visualViewport` metrics returned null/unsettled or if Chromium ignored the initial `zoomBy(...)`.
+- **Changes made:**
+  - `app/src/main/java/com/example/core/format/PdfZoomPolicy.kt`: Added pure-Kotlin `PdfDoubleTapStateMachine` (`onPageFinished`, `onDocumentLoaded`, `onScaleUpdated`, `resolveGestureScale`, `planDoubleTap`, `completeDoubleTap`, `reset`).
+  - `app/src/main/java/com/example/ui/preview/pdf/PdfWebViewClient.kt`, `PdfWebViewGestures.kt`, `PdfWebViewHost.kt`: Added `onPageFinished` anchor-space sync + readiness callback, `PdfGestureController` / `resetPdfDoubleTapState`, fallback scale resolution when transient JS metrics are missing, and a single guarded `zoomBy` retry if `visualViewport.scale` stalls on zoom-in, leaving multi-touch pinch zoom untouched.
+
+## Package C — Scanned-PDF Rescue (`CET 1st shift Paper.pdf` Watermark-Only Bug)
+- **Root causes found:**
+  1. `app/src/main/assets/pdfjs/search.html` configured `maxImageSize: 16 * 1024 * 1024` (16.77 MP). Scanned 300-DPI pages such as `4960 x 7015` (**34.8 MP**) exceeded that worker threshold, causing PDF.js to skip decoding the page scan XObject and draw only the vector `"Office Copy"` watermark while keeping `Tr=3` OCR text invisible.
+  2. Failed PDF.js page renders stayed on a local card overlay without notifying Android to engage `NativePdfFallbackView`, and `NativePdfFallbackView` lacked an explicit `32 MP / 32 MB` bitmap cap + per-page retry UI.
+- **Changes made:**
+  - `app/src/main/assets/pdfjs/search.html`: Set `maxImageSize: -1`, bounded JS canvas backing pixel budget (`pagePixelBudget = 6.0e6`, `[4.0e6, 6.0e6]`), added 1× half-scale retry (`retriedHalfScale`) before failing, and bridged persistent render errors to `Android.onPdfPageRenderFailed(...)` while preserving `cmaps/`, `standard_fonts/`, and invisible `Tr=3` OCR text.
+  - `app/src/main/java/com/example/ui/preview/pdf/{PdfJsBridge.kt, PdfWebViewHost.kt, PdfPreviewScreen.kt}`: Wired `onPageRenderFailed` to switch automatically to `NativePdfFallbackView`.
+  - `app/src/main/java/com/example/core/format/PdfRenderBudgetPolicy.kt` & `NativePdfFallbackView.kt`: Added `PdfFallbackBitmapPolicy.computeSafeDimensions` enforcing `<= 32 MP` and `<= 32 MB` ARGB_8888 allocations and added per-page retry UI on fallback render error.
+
+## Package D — Password-Gated PDF Print
+- **Changes made:**
+  - `app/src/main/java/com/example/core/format/PdfPrintAuthPolicy.kt`: Added trailer/XRef `/Encrypt` detection and per-file-snapshot session unlock cache (`canonicalPath|length|lastModified`).
+  - `app/src/main/java/com/example/ui/preview/pdf/PdfPrintPasswordVerifier.kt` & `search.html`: Added headless local `verifyOnly=1` PDF.js password verifier (`verifyPdfPassword`).
+  - `app/src/main/java/com/example/ui/preview/pdf/PdfPreviewScreen.kt` & `app/src/main/java/com/example/ui/preview/viewers/PreviewScreenSurface.kt`: Marked PDFs unlocked when opened cleanly (`onDocumentLoaded`), gated both `PreviewTrayAction.PRINT` and `PreviewOverflowMenu` `printOrExport` through `launchPdfPrint` + password dialog (`pdf_print_password_dialog`) blocking `FilePrintHelper.printPdf(...)` on wrong password, skipping dialogs for unencrypted or already-unlocked encrypted PDFs.
+
+## Verification Summary (Round 14)
+- `./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain`: **PASSED** (`425` tests run across `74` suites, `0` failures, `0` errors, `0` skipped — including `Round14FeaturesTest`).
+- `sha256sum app/src/main/assets/mascot3d/three.module.min.js`: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (unchanged).
+- Hygiene: `4` root `.md` files (`AGENTS.md`, `README.md`, `TASK_NOTES.md`, `THIRD_PARTY_NOTICES.md`); zero test `.pdf` files added under `app/`.
+
+## What Is Still Left (Requires On-Device / Streaming Emulator Verification)
+- **Package A (MediaStore arrival sort):** Verify newly extracted/downloaded/received files appear at the top across all 6 categories (`PHOTOS`, `VIDEOS`, `AUDIO`, `DOCUMENTS`, `APKS`, `ARCHIVES`), verify `FM_SORT` debug logcat output, and confirm `"Date modified (mtime)"` toggle switches back to strict `mtime` order.
+- **Package B (First double-tap):** Open a fresh PDF (and swap between multiple PDFs) to verify the very first double-tap zooms to 4x smoothly and a second double-tap returns to 1x while pinch-to-zoom remains unaffected.
+- **Package C (Scanned PDF rescue):** Open `CET 1st shift Paper.pdf` on device to confirm full scanned page images render cleanly (or fall back automatically to `NativePdfFallbackView` cleanly within memory budget) rather than showing only the `"Office Copy"` watermark.
+- **Package D (Password-gated Print):** Verify on encrypted locked PDFs (prompt + wrong password rejection + valid password -> `PrintManager` handoff), encrypted already-unlocked PDFs (no re-prompt), and unencrypted PDFs (direct print without dialog).
+

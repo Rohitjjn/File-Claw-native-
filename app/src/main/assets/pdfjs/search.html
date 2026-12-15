@@ -152,15 +152,16 @@
     // budget is derived from it so aggregate canvas memory stays bounded. A fixed
     // per-page number ignored that 3-5 pages are resident at once inside the
     // IntersectionObserver prefetch window — the main reason heavy PDFs struggled.
-    let pagePixelBudget = 8.0e6;
+    let pagePixelBudget = 6.0e6;
     const maxRenderRatio = 8;
     const residentPageWindow = 3;
     const bytesPerPixel = 4;
     const minPagePixelBudget = 4.0e6;
-    const maxPagePixelBudget = 24.0e6;
+    const maxPagePixelBudget = 6.0e6;
     const maxCanvasDimensionPx = 8192;
     const minRenderRatio = 0.05;
     let renderScaleHint = 1;
+    const isVerifyOnlyMode = new URLSearchParams(window.location.search).get('verifyOnly') === '1';
     pdfjsLib.GlobalWorkerOptions.workerSrc = assetBase + 'pdf.worker.min.mjs';
 
     let pdfDocument = null;
@@ -476,6 +477,7 @@
       }
       record.failureOverlay = null;
       record.renderFailed = false;
+      record.retriedHalfScale = false;
     }
 
     function yieldToUiFrame() {
@@ -544,7 +546,10 @@
         if (!record.viewport || record.rendered || record.renderTask || record.renderFailed) return;
         if (!record.visible && !record.forceRenderOnce) return;
         enforceResidentWindow();
-        const pixelRatio = renderPixelRatio(record);
+        const baseRatio = renderPixelRatio(record);
+        const pixelRatio = record.retriedHalfScale
+          ? Math.max(minRenderRatio, baseRatio * 0.5)
+          : baseRatio;
         if (record.canvas.width > 0 &&
             record.canvas.width >= Math.floor(record.viewport.width * pixelRatio) - 1) {
           record.rendered = true;
@@ -592,7 +597,7 @@
           enforceResidentWindow();
           if (!record.visible) {
             releaseRecord(record);
-          } else if (!record.followupDone && renderPixelRatio(record) > pixelRatio + 0.08) {
+          } else if (!record.followupDone && !record.retriedHalfScale && renderPixelRatio(record) > pixelRatio + 0.08) {
             record.followupDone = true;
             record.rendered = false;
             enqueueRender(record, false);
@@ -600,8 +605,21 @@
         } catch (error) {
           if (error && error.name !== 'RenderingCancelledException') {
             console.warn('PDF page render failed', error);
+            if (!record.retriedHalfScale) {
+              record.retriedHalfScale = true;
+              record.rendered = false;
+              target.width = 0;
+              target.height = 0;
+              enqueueRender(record, true);
+              return;
+            }
             record.renderFailed = true;
             showPageFailure(record);
+            bridgeCall(
+              'onPdfPageRenderFailed',
+              record.pageNumber,
+              String(error && (error.message || error) || 'Page render failed')
+            );
           }
           target.width = 0;
           target.height = 0;
@@ -856,6 +874,7 @@
           forceRenderOnce: false,
           followupDone: false,
           renderFailed: false,
+          retriedHalfScale: false,
           failureOverlay: null,
           visible: false,
           lastRenderedAt: 0,
@@ -983,7 +1002,7 @@
         standardFontDataUrl: assetBase + 'standard_fonts/',
         isEvalSupported: false,
         useWorkerFetch: true,
-        maxImageSize: 16 * 1024 * 1024
+        maxImageSize: -1
       };
 
       if (useRangeTransport) {
@@ -1021,6 +1040,67 @@
         throw error;
       });
       return loadingPromise;
+    }
+
+    async function verifyPdfPassword(rawPassword) {
+      const candidate = String(rawPassword == null ? '' : rawPassword);
+      const pdfByteLength = (window.Android && typeof window.Android.getPdfByteLength === 'function')
+        ? (Number(window.Android.getPdfByteLength()) || 0)
+        : 0;
+      const useRangeTransport = pdfByteLength > 262144 && typeof pdfjsLib.PDFDataRangeTransport === 'function';
+      let verifyTask = null;
+      let verifyRangeTransport = null;
+      let finished = false;
+      function finish(ok, message) {
+        if (finished) return;
+        finished = true;
+        if (verifyRangeTransport) { try { verifyRangeTransport.abort(); } catch (_) {} verifyRangeTransport = null; }
+        if (verifyTask) { try { verifyTask.destroy(); } catch (_) {} verifyTask = null; }
+        bridgeCall('onPdfPasswordVerifyResult', Boolean(ok), String(message || ''));
+      }
+      const options = {
+        cMapUrl: assetBase + 'cmaps/',
+        cMapPacked: true,
+        standardFontDataUrl: assetBase + 'standard_fonts/',
+        isEvalSupported: false,
+        useWorkerFetch: true,
+        maxImageSize: -1
+      };
+      if (useRangeTransport) {
+        verifyRangeTransport = createPdfRangeTransport(pdfByteLength, function (err) {
+          finish(false, err && (err.message || err) || 'Unable to read PDF');
+        });
+        options.range = verifyRangeTransport;
+        options.length = pdfByteLength;
+        options.rangeChunkSize = pdfByteLength > 1024 * 1024 ? 262144 : 65536;
+        options.disableRange = false;
+        options.disableStream = true;
+        options.disableAutoFetch = true;
+      } else {
+        options.url = pdfUrl;
+        options.disableRange = true;
+        options.disableStream = false;
+        options.disableAutoFetch = false;
+      }
+      try {
+        verifyTask = pdfjsLib.getDocument(options);
+        verifyTask.onPassword = function (updatePassword, reason) {
+          if (Number(reason) === 2) {
+            finish(false, 'Incorrect password');
+            return;
+          }
+          if (!candidate) {
+            finish(false, 'Password required');
+            return;
+          }
+          updatePassword(candidate);
+        };
+        const docProxy = await verifyTask.promise;
+        try { docProxy.destroy(); } catch (_) {}
+        finish(true, '');
+      } catch (err) {
+        finish(false, err && (err.message || err) || 'Incorrect password');
+      }
     }
 
     function clearHighlights() {
@@ -1341,6 +1421,7 @@
     window.setPdfQualityBudget = setPdfQualityBudget;
     window.retryPdfPage = retryPage;
     window.submitPdfPassword = submitPdfPassword;
+    window.verifyPdfPassword = verifyPdfPassword;
     window.disposePdfReader = disposePdfReader;
     window.clearPdfSearch = function () {
       latestRequestId++;
@@ -1348,8 +1429,10 @@
       publishCurrentResults(latestRequestId, '', 0, false, false);
     };
     window.AndroidPdfSearchReady = function () {
-      bridgeCall('onPdfSearchReady', 'ready');
-      loadPdf().catch(function () {});
+      bridgeCall('onPdfSearchReady', isVerifyOnlyMode ? 'verifyOnly' : 'ready');
+      if (!isVerifyOnlyMode) {
+        loadPdf().catch(function () {});
+      }
     };
     window.AndroidPdfSearchReady();
   </script>

@@ -10,7 +10,9 @@ import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.provider.Settings
+import android.util.Log
 import android.widget.Toast
+import com.example.BuildConfig
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -454,6 +456,7 @@ fun FileManagerWorkspace(
 
     // Re-check permissions, sync debounced ContentObserver, and refresh counts with lifecycle
     DisposableEffect(lifecycleOwner, isWorkspaceVisible) {
+        var pausedWhileActive = false
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_RESUME -> {
@@ -470,12 +473,20 @@ fun FileManagerWorkspace(
                             activeSession.refreshTick++
                         }
                     }
+                    if (pausedWhileActive) {
+                        pausedWhileActive = false
+                        repository.invalidateDashboardCache()
+                        activeSession.mutationTick++
+                        activeSession.forceDashboardRefreshTick++
+                    }
                     activeSession.refreshTick++
                 }
                 Lifecycle.Event.ON_PAUSE -> {
+                    pausedWhileActive = true
                     repository.categoryEngine.stopObserving()
                 }
                 Lifecycle.Event.ON_STOP -> {
+                    pausedWhileActive = true
                     repository.categoryEngine.stopObserving()
                     if (activeSession.isVaultUnlocked) {
                         activeSession.isVaultUnlocked = false
@@ -1427,12 +1438,17 @@ fun FileManagerWorkspace(
 
                 is FileManagerRoute.AlbumPhotos -> {
                     val photosSort = activeSession.categorySortOptions[FileManagerCategory.PHOTOS] ?: FileSortOption.DATE_DESC
+                    val photosArrival = activeSession.categoryArrivalOrders[FileManagerCategory.PHOTOS] ?: true
                     val photosGrid = activeSession.categoryGridViews[FileManagerCategory.PHOTOS] ?: true
-                    val pagingKey = "${routeKey}|$photosSort"
+                    val pagingKey = "${routeKey}|$photosSort|$photosArrival"
                     val albumFlow = remember(pagingKey) {
                         pagingFlowCache.getOrPut(pagingKey) {
                             pagingLastMutationTick[pagingKey] = activeSession.mutationTick
-                            repository.pagedAlbumPhotosFlow(route.album, photosSort)
+                            repository.pagedAlbumPhotosFlow(
+                                album = route.album,
+                                sortOption = photosSort,
+                                useArrivalOrdering = photosArrival
+                            )
                         }
                     }
                     val lazyPhotos = albumFlow.collectAsLazyPagingItems()
@@ -1441,6 +1457,16 @@ fun FileManagerWorkspace(
                         if (activeSession.mutationTick > lastSeen) {
                             pagingLastMutationTick[pagingKey] = activeSession.mutationTick
                             lazyPhotos.refresh()
+                        }
+                    }
+                    if (BuildConfig.DEBUG) {
+                        LaunchedEffect(pagingKey, lazyPhotos.itemCount, lazyPhotos.loadState.refresh) {
+                            if (lazyPhotos.itemCount > 0) {
+                                val top3 = (0 until minOf(3, lazyPhotos.itemCount)).mapNotNull { idx ->
+                                    lazyPhotos.peek(idx)?.let { "${it.name}(mod=${it.dateModified},add=${it.dateAdded})" }
+                                }
+                                Log.d("FM_SORT", "Album=${route.album.name} sort=$photosSort arrival=$photosArrival top3=$top3")
+                            }
                         }
                     }
                     AlbumPhotosGridView(
@@ -1453,6 +1479,12 @@ fun FileManagerWorkspace(
                         onSortChange = { next ->
                             activeSession.categorySortOptions[FileManagerCategory.PHOTOS] = next
                             repository.saveCategorySortOption(FileManagerCategory.PHOTOS, next)
+                        },
+                        useArrivalOrder = photosArrival,
+                        onToggleArrivalOrder = {
+                            val next = !photosArrival
+                            activeSession.categoryArrivalOrders[FileManagerCategory.PHOTOS] = next
+                            repository.saveCategoryArrivalOrder(FileManagerCategory.PHOTOS, next)
                         },
                         isGridView = photosGrid,
                         onToggleGrid = {
@@ -1489,9 +1521,10 @@ fun FileManagerWorkspace(
                     val activeDocFilter = if (route.category == FileManagerCategory.DOCUMENTS) activeSession.docFilter else "All"
                     val activeApkTab = if (route.category == FileManagerCategory.APKS) activeSession.apkTab else null
                     val catSort = activeSession.categorySortOptions[route.category] ?: FileSortOption.DATE_DESC
+                    val catArrival = activeSession.categoryArrivalOrders[route.category] ?: true
                     val catGrid = activeSession.categoryGridViews[route.category]
                         ?: FileManagerRepository.defaultCategoryIsGrid(route.category)
-                    val pagingKey = "${routeKey}|$catSort|$activeDocFilter|${activeApkTab?.name.orEmpty()}"
+                    val pagingKey = "${routeKey}|$catSort|$catArrival|$activeDocFilter|${activeApkTab?.name.orEmpty()}"
                     val categoryFlow = remember(pagingKey) {
                         pagingFlowCache.getOrPut(pagingKey) {
                             pagingLastMutationTick[pagingKey] = activeSession.mutationTick
@@ -1499,7 +1532,8 @@ fun FileManagerWorkspace(
                                 category = route.category,
                                 sortOption = catSort,
                                 docFilter = activeDocFilter,
-                                apkTab = activeApkTab
+                                apkTab = activeApkTab,
+                                useArrivalOrdering = catArrival
                             )
                         }
                     }
@@ -1509,6 +1543,16 @@ fun FileManagerWorkspace(
                         if (activeSession.mutationTick > lastSeen) {
                             pagingLastMutationTick[pagingKey] = activeSession.mutationTick
                             lazyEntries.refresh()
+                        }
+                    }
+                    if (BuildConfig.DEBUG) {
+                        LaunchedEffect(pagingKey, lazyEntries.itemCount, lazyEntries.loadState.refresh) {
+                            if (lazyEntries.itemCount > 0) {
+                                val top3 = (0 until minOf(3, lazyEntries.itemCount)).mapNotNull { idx ->
+                                    lazyEntries.peek(idx)?.let { "${it.name}(mod=${it.dateModified},add=${it.dateAdded})" }
+                                }
+                                Log.d("FM_SORT", "Category=${route.category.name} sort=$catSort arrival=$catArrival top3=$top3")
+                            }
                         }
                     }
                     val expectedTotal = when (route.category) {
@@ -1525,6 +1569,12 @@ fun FileManagerWorkspace(
                             totalCount = expectedTotal,
                             isMaximized = isMaximized,
                             sortOption = catSort,
+                            useArrivalOrder = catArrival,
+                            onToggleArrivalOrder = {
+                                val next = !catArrival
+                                activeSession.categoryArrivalOrders[route.category] = next
+                                repository.saveCategoryArrivalOrder(route.category, next)
+                            },
                             isGridView = catGrid,
                             onToggleGrid = {
                                 val next = !catGrid
@@ -1618,6 +1668,12 @@ fun FileManagerWorkspace(
                             totalCount = expectedTotal,
                             isMaximized = isMaximized,
                             sortOption = catSort,
+                            useArrivalOrder = catArrival,
+                            onToggleArrivalOrder = {
+                                val next = !catArrival
+                                activeSession.categoryArrivalOrders[route.category] = next
+                                repository.saveCategoryArrivalOrder(route.category, next)
+                            },
                             isGridView = catGrid,
                             onToggleGrid = {
                                 val next = !catGrid

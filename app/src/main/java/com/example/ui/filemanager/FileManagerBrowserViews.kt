@@ -165,6 +165,8 @@ fun FileManagerSubHeader(
     onEnterSelectionMode: (() -> Unit)? = null,
     sortOption: FileSortOption? = null,
     onSortChange: ((FileSortOption) -> Unit)? = null,
+    useArrivalOrder: Boolean? = null,
+    onToggleArrivalOrder: (() -> Unit)? = null,
     trashSortOption: TrashSortOption? = null,
     onTrashSortChange: ((TrashSortOption) -> Unit)? = null,
     isGridView: Boolean? = null,
@@ -491,6 +493,13 @@ fun FileManagerSubHeader(
                                         targetValue = if (sortExpanded) 180f else 0f,
                                         label = "sort_chevron_rotation"
                                     )
+                                    val activeSortLabel = when {
+                                        sortOption == FileSortOption.DATE_DESC && useArrivalOrder == true ->
+                                            "Newest added"
+                                        sortOption == FileSortOption.DATE_DESC && useArrivalOrder == false ->
+                                            "Date modified (mtime)"
+                                        else -> sortOption.label
+                                    }
                                     DropdownMenuItem(
                                         text = {
                                             Column {
@@ -500,9 +509,10 @@ fun FileManagerSubHeader(
                                                     color = activeCharcoal
                                                 )
                                                 Text(
-                                                    text = sortOption.label,
+                                                    text = activeSortLabel,
                                                     fontSize = 11.sp,
-                                                    color = MaterialTheme.colorScheme.primary
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    modifier = Modifier.testTag("fm_sort_active_label")
                                                 )
                                             }
                                         },
@@ -555,7 +565,49 @@ fun FileManagerSubHeader(
                                                         sortExpanded = false
                                                         headerMenuExpanded = false
                                                         onSortChange(option)
-                                                    }
+                                                    },
+                                                    modifier = Modifier.testTag("fm_sort_option_${option.name}")
+                                                )
+                                            }
+                                            if (sortOption == FileSortOption.DATE_DESC &&
+                                                useArrivalOrder != null &&
+                                                onToggleArrivalOrder != null
+                                            ) {
+                                                HorizontalDivider(
+                                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
+                                                )
+                                                DropdownMenuItem(
+                                                    text = {
+                                                        Text(
+                                                            text = if (useArrivalOrder) {
+                                                                "Prefer newly added first"
+                                                            } else {
+                                                                "Prefer newly added first (off)"
+                                                            },
+                                                            fontSize = 12.sp,
+                                                            fontWeight = FontWeight.Medium,
+                                                            color = if (useArrivalOrder) MaterialTheme.colorScheme.primary else activeCharcoal
+                                                        )
+                                                    },
+                                                    leadingIcon = {
+                                                        if (useArrivalOrder) {
+                                                            Icon(
+                                                                imageVector = Icons.Default.Check,
+                                                                contentDescription = null,
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(18.dp)
+                                                            )
+                                                        } else {
+                                                            Spacer(modifier = Modifier.size(18.dp))
+                                                        }
+                                                    },
+                                                    onClick = {
+                                                        sortExpanded = false
+                                                        headerMenuExpanded = false
+                                                        onToggleArrivalOrder()
+                                                    },
+                                                    modifier = Modifier.testTag("fm_sort_arrival_toggle")
                                                 )
                                             }
                                         }
@@ -1237,6 +1289,8 @@ fun AlbumPhotosGridView(
     onToggleMaximize: (() -> Unit)? = null,
     sortOption: FileSortOption = FileSortOption.DATE_DESC,
     onSortChange: ((FileSortOption) -> Unit)? = null,
+    useArrivalOrder: Boolean? = null,
+    onToggleArrivalOrder: (() -> Unit)? = null,
     isGridView: Boolean = true,
     onToggleGrid: (() -> Unit)? = null,
     selectedPaths: Set<String>,
@@ -1276,6 +1330,8 @@ fun AlbumPhotosGridView(
             onSelectAll = onSelectAllMatching,
             sortOption = sortOption,
             onSortChange = onSortChange,
+            useArrivalOrder = useArrivalOrder,
+            onToggleArrivalOrder = onToggleArrivalOrder,
             isGridView = isGridView,
             onToggleGrid = onToggleGrid,
             onRefresh = onRefresh,
@@ -1521,6 +1577,8 @@ fun VideosBrowserView(
     isMaximized: Boolean,
     onToggleMaximize: (() -> Unit)? = null,
     sortOption: FileSortOption,
+    useArrivalOrder: Boolean? = null,
+    onToggleArrivalOrder: (() -> Unit)? = null,
     isGridView: Boolean = false,
     onToggleGrid: (() -> Unit)? = null,
     selectedPaths: Set<String>,
@@ -1562,6 +1620,8 @@ fun VideosBrowserView(
             onSelectAll = onSelectAllMatching,
             sortOption = sortOption,
             onSortChange = onSortChange,
+            useArrivalOrder = useArrivalOrder,
+            onToggleArrivalOrder = onToggleArrivalOrder,
             isGridView = isGridView,
             onToggleGrid = onToggleGrid,
             onRefresh = onRefresh,

@@ -47,6 +47,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.mutableIntStateOf
+import com.example.core.format.PdfFallbackBitmapPolicy
 import com.example.core.format.PdfRotationPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -56,7 +61,6 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.max
-import kotlin.math.min
 import kotlin.math.roundToInt
 
 private val FallbackCanvasColor = Color(0xFFF0F0F0)
@@ -211,11 +215,13 @@ internal fun NativePdfFallbackView(
                 items(pageCount, key = { it }) { pageIndex ->
                     val baseRatio = pageRatios.getOrElse(pageIndex) { 0.77f }
                     val displayRatio = if (normalizedRotation % 180 == 90) 1f / baseRatio else baseRatio
-                    val cacheKey = "${pageIndex}_r${normalizedRotation}_w$maxRenderWidthPx"
+                    var retryAttempt by remember(pageIndex) { mutableIntStateOf(0) }
+                    val cacheKey = "${pageIndex}_r${normalizedRotation}_w${maxRenderWidthPx}_a$retryAttempt"
                     var bitmap by remember(cacheKey) { mutableStateOf(bitmapCache.get(cacheKey)) }
+                    var pageFailed by remember(cacheKey) { mutableStateOf(false) }
 
                     LaunchedEffect(cacheKey, renderer) {
-                        if (bitmap != null) return@LaunchedEffect
+                        if (bitmap != null || pageFailed) return@LaunchedEffect
                         val activeRenderer = renderer ?: return@LaunchedEffect
                         val rendered = withContext(Dispatchers.IO) {
                             mutex.withLock {
@@ -225,9 +231,11 @@ internal fun NativePdfFallbackView(
                                         val isQuarter = normalizedRotation % 180 == 90
                                         val orientedW = if (isQuarter) page.height else page.width
                                         val orientedH = if (isQuarter) page.width else page.height
-                                        val scale = min(2.0f, maxRenderWidthPx.toFloat() / max(1, orientedW).toFloat())
-                                        val bmpW = (orientedW * scale).roundToInt().coerceIn(64, 1600)
-                                        val bmpH = (orientedH * scale).roundToInt().coerceIn(64, 2200)
+                                        val (bmpW, bmpH) = PdfFallbackBitmapPolicy.computeSafeDimensions(
+                                            orientedWidth = orientedW,
+                                            orientedHeight = orientedH,
+                                            maxRenderWidthPx = maxRenderWidthPx
+                                        )
                                         val bmp = Bitmap.createBitmap(bmpW, bmpH, Bitmap.Config.ARGB_8888)
                                         Canvas(bmp).drawColor(AndroidColor.WHITE)
 
@@ -248,6 +256,9 @@ internal fun NativePdfFallbackView(
                         }
                         if (rendered != null) {
                             bitmap = rendered
+                            pageFailed = false
+                        } else {
+                            pageFailed = true
                         }
                     }
 
@@ -268,6 +279,16 @@ internal fun NativePdfFallbackView(
                                     contentScale = ContentScale.Fit,
                                     modifier = Modifier.fillMaxSize()
                                 )
+                            } else if (pageFailed) {
+                                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                                    Text(
+                                        text = "Page ${pageIndex + 1} could not be rendered",
+                                        color = Color(0xFF475569)
+                                    )
+                                    TextButton(onClick = { retryAttempt++ }) {
+                                        Text("Retry")
+                                    }
+                                }
                             } else {
                                 CircularProgressIndicator(
                                     color = Color.Black,

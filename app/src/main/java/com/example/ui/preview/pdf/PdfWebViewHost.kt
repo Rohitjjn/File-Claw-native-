@@ -27,8 +27,10 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewAssetLoader
+import com.example.core.format.PdfDoubleTapStateMachine
 import com.example.core.format.PdfRenderBudgetPolicy
 import com.example.core.format.PdfRotationPolicy
+import com.example.core.format.PdfZoomPolicy
 import com.example.ui.preview.viewers.PdfSearchSnapshot
 import java.io.File
 import java.io.FileInputStream
@@ -61,6 +63,7 @@ internal fun PdfWebViewHost(
     onSingleTap: () -> Unit,
     onScrollProgress: (Float, Int, Int) -> Unit = { _, _, _ -> },
     onRendererGone: () -> Unit,
+    onPageRenderFailed: (Int, String) -> Unit = { _, _ -> },
     onResetFlagsForReload: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -107,10 +110,16 @@ internal fun PdfWebViewHost(
     var webViewRef by remember(filePath, reloadKey) { mutableStateOf<WebView?>(null) }
     var isJavascriptReady by remember(filePath, reloadKey) { mutableStateOf(false) }
     var isPdfReady by remember(filePath, reloadKey) { mutableStateOf(false) }
+    val doubleTapStateMachine = remember(filePath, reloadKey) { PdfDoubleTapStateMachine(filePath) }
+    var gestureController by remember(filePath, reloadKey) { mutableStateOf<PdfGestureController?>(null) }
 
     val zoomSettleHandler = remember(filePath, reloadKey) { Handler(Looper.getMainLooper()) }
     DisposableEffect(filePath, reloadKey) {
-        onDispose { zoomSettleHandler.removeCallbacksAndMessages(null) }
+        onDispose {
+            zoomSettleHandler.removeCallbacksAndMessages(null)
+            gestureController?.reset()
+            doubleTapStateMachine.reset(filePath)
+        }
     }
 
     val latestSearchSnapshot = rememberUpdatedState(onSearchSnapshot)
@@ -125,6 +134,7 @@ internal fun PdfWebViewHost(
     val latestResetFlags = rememberUpdatedState(onResetFlagsForReload)
     val latestWebViewChanged = rememberUpdatedState(onWebViewChanged)
     val latestScrollProgress = rememberUpdatedState(onScrollProgress)
+    val latestPageRenderFailed = rememberUpdatedState(onPageRenderFailed)
 
     LaunchedEffect(webViewRef, isJavascriptReady, isPdfReady, searchQuery) {
         val webView = webViewRef ?: return@LaunchedEffect
@@ -208,7 +218,7 @@ internal fun PdfWebViewHost(
                         loadWithOverviewMode = false
                         cacheMode = WebSettings.LOAD_NO_CACHE
                     }
-                    installPdfGestureListeners(
+                    gestureController = installPdfGestureListeners(
                         isActive = alive::get,
                         onSingleTapConfirmed = { event ->
                             dispatchPdfSingleTapIfNotInteractive(
@@ -220,7 +230,8 @@ internal fun PdfWebViewHost(
                         onDoubleTap = { event ->
                             animatePdfDoubleTapZoom(
                                 event = event,
-                                isActive = alive::get
+                                isActive = alive::get,
+                                stateMachine = doubleTapStateMachine
                             )
                         }
                     )
@@ -233,6 +244,7 @@ internal fun PdfWebViewHost(
                                 latestJavascriptReady.value()
                             },
                             onDocumentLoaded = { pageCount ->
+                                doubleTapStateMachine.onDocumentLoaded()
                                 isPdfReady = true
                                 latestDocumentLoaded.value(pageCount)
                             },
@@ -258,6 +270,9 @@ internal fun PdfWebViewHost(
                             onScrollProgress = { progress, page, pageCount ->
                                 latestScrollProgress.value(progress, page, pageCount)
                             },
+                            onPageRenderFailed = { page, reason ->
+                                latestPageRenderFailed.value(page, reason)
+                            },
                             getPdfByteLength = {
                                 if (pdfFile.isFile) pdfFile.length() else 0L
                             }
@@ -272,7 +287,21 @@ internal fun PdfWebViewHost(
                         onRendererGone = {
                             isPdfReady = false
                             isJavascriptReady = false
+                            doubleTapStateMachine.reset(filePath)
                             latestRendererGone.value()
+                        },
+                        onPageFinished = { view ->
+                            val density = view.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+                            @Suppress("DEPRECATION")
+                            val cssScale = (view.scale / density).takeIf { it.isFinite() && it > 0f }
+                                ?: PdfZoomPolicy.DEFAULT_ZOOM
+                            doubleTapStateMachine.onPageFinished(cssScale)
+                        },
+                        onScaleUpdated = { newScale ->
+                            val density = resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
+                            if (newScale.isFinite() && newScale > 0f) {
+                                doubleTapStateMachine.onScaleUpdated(newScale / density)
+                            }
                         }
                     )
                     webChromeClient = object : WebChromeClient() {
@@ -295,6 +324,8 @@ internal fun PdfWebViewHost(
                     webView.tag = filePath
                     isJavascriptReady = false
                     isPdfReady = false
+                    gestureController?.reset()
+                    doubleTapStateMachine.reset(filePath)
                     latestResetFlags.value()
                     webView.loadUrl(PDF_READER_ENTRY_URL)
                 }
@@ -302,6 +333,9 @@ internal fun PdfWebViewHost(
             onRelease = { webView ->
                 alive.set(false)
                 zoomSettleHandler.removeCallbacksAndMessages(null)
+                gestureController?.reset()
+                gestureController = null
+                doubleTapStateMachine.reset(filePath)
                 webViewRef = null
                 latestWebViewChanged.value(null)
                 webView.evaluateJavascript("if (window.disposePdfReader) disposePdfReader();", null)
