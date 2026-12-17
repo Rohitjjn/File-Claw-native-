@@ -76,9 +76,10 @@ class Round12FeaturesTest {
                 sortOption = FileSortOption.DATE_DESC,
                 pageQueryOverride = { _, spec ->
                     assertFalse("DATE_DESC must request descending order for $category", spec.ascending)
+                    val sqlSorted = unsortedSeed.sortedByDescending { it.dateModified }
                     MediaStoreEntriesPagingSource.PageQueryResult(
-                        entries = unsortedSeed,
-                        cursorRowCount = unsortedSeed.size
+                        entries = sqlSorted,
+                        cursorRowCount = sqlSorted.size
                     )
                 }
             )
@@ -108,9 +109,10 @@ class Round12FeaturesTest {
                 sortOption = FileSortOption.DATE_DESC,
                 pageQueryOverride = { _, spec ->
                     assertFalse("DATE_DESC must remain descending after refresh for $category", spec.ascending)
+                    val sqlSorted = updatedSeed.sortedByDescending { it.dateModified }
                     MediaStoreEntriesPagingSource.PageQueryResult(
-                        entries = updatedSeed,
-                        cursorRowCount = updatedSeed.size
+                        entries = sqlSorted,
+                        cursorRowCount = sqlSorted.size
                     )
                 }
             )

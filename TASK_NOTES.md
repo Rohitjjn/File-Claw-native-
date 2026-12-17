@@ -292,3 +292,85 @@
 - **Package C (Scanned PDF rescue):** Open `CET 1st shift Paper.pdf` on device to confirm full scanned page images render cleanly (or fall back automatically to `NativePdfFallbackView` cleanly within memory budget) rather than showing only the `"Office Copy"` watermark.
 - **Package D (Password-gated Print):** Verify on encrypted locked PDFs (prompt + wrong password rejection + valid password -> `PrintManager` handoff), encrypted already-unlocked PDFs (no re-prompt), and unencrypted PDFs (direct print without dialog).
 
+---
+
+# Round 15 — Task Notes
+
+## Package E — Pre-Build Design Brief (`frontend-design` + `canvas-design`)
+
+### Subject, Audience & One Idea
+- **Subject:** Offline PowerPoint & Presentation Preview Deck (`PptxNativeDeckViewer`) and Fullscreen Stage Presenter (`PresentationSlideshowOverlay`).
+- **Audience:** Students, analysts, and field professionals opening `.pptx` / `.ppt` / `.odp` slide decks on Android phones and tablets offline who want real slide geometry (embedded photos, positioned text frames, slide backgrounds) rather than stripped plain-text lists or diagnostic warning banners.
+- **One Idea — "Atelier Stage & Drafting Folio":** Treat every slide card as a crisp `16:9` (or native slide aspect) drafted folio with zero chrome noise—rendering actual EMU-positioned images and text boxes cleanly in the scroll deck, and dimming the room to an obsidian theater stage (`#0B0F17`) with auto-hiding `3s` floating Cobalt HUD controls, directional third-tap navigation, and focal double-tap zoom when presenting.
+
+### Token & Layout System (Orange-Free)
+- **Color Tokens:**
+  - Stage Obsidian: `#0B0F17` (Slideshow fullscreen ground)
+  - Paper Slide Canvas: `#FFFFFF` (Default slide page; Dark shell card `#181C24`)
+  - Folio Ink: `#0F172A` (Primary slide title/body ink on light canvas; `#F8FAFC` on dark/HUD)
+  - Slate Muted: `#475569` (Light metadata/speaker notes) / `#94A3B8` (Dark metadata)
+  - Frosted HUD Pill: `#1E293B` (Floating top/bottom controls in Present mode)
+  - Cobalt Primary Accent: `#2563EB` (Light CTAs, active dots) / `#60A5FA` (Dark CTAs, active stage indicators)
+  - Crimson Alert / Retry: `#C62828` (Light) / `#F87171` (Dark)
+- **Type Roles:** High-contrast Serif display titles (`FontFamily.Serif`, `18–22sp` semi-bold/bold proportional to slide scale) paired with clean Sans body bullets (`12–15sp`, `1.4x` line-height) and tabular numerals for slide counters (`"1 / 12"`).
+- **Layout Concept & Alignment:**
+  - Deck Card (`PptxNativeDeckViewer`): Full-bleed `16:9` (or native deck aspect) canvas inside a `16.dp` folio frame, left-aligned `"SLIDE N"` label + right-aligned tonal `"Present"` trigger (`>= 48dp` interactive height), and optional collapsed speaker-notes footer. Zero `NoticeBanner` clutter; `.ppt`/`.odp` show a single subtle one-line `"Text view"` chip when applicable.
+  ```
+  +------------------------------------------+
+  | SLIDE 3                      [> Present] |
+  +------------------------------------------+
+  | [Positioned <p:pic> + <p:sp> 16:9 Stage] |
+  |                                          |
+  +------------------------------------------+
+  | Notes: Speaker reminders...              |
+  +------------------------------------------+
+  ```
+  - Fullscreen Present Stage (`PresentationSlideshowOverlay`):
+  ```
+  [ Slide 3 · Title ]              [ X Exit ]
+  +------------------------------------------+
+  | < Tap Left |  Center: HUD  | Tap Right > |
+  |   16:9 Aspect-Fitted Slide + 2.2x Zoom   |
+  +------------------------------------------+
+        [  <   * o o o o   3 / 12   >  ]
+  ```
+- **Uniqueness Self-Check & Pass-2 Revision:** First draft used uniform rounded SaaS cards with an inline top warning banner and fixed text bullets. Revised by: (1) eliminating `NoticeBanner` and `optimizationReason` from all UI composables completely, (2) replacing text-only bullets with aspect-accurate EMU-positioned `<p:pic>` + `<p:sp>` canvases backed by a `24 MB` distance-aware LRU cache, and (3) upgrading Present mode with landscape/rotation state persistence, 3-second idle HUD fade, left/center/right tap zones, progress dots + `"X / Y"` counter, and 2.2x focal zoom.
+
+### Measured Skill Verification (`frontend-design` / `canvas-design`)
+- `contrast.py` checks: `#0F172A/#FFFFFF = 17.85:1` (AAA), `#475569/#FFFFFF = 7.58:1` (AAA), `#2563EB/#FFFFFF = 5.17:1` (AA), `#F8FAFC/#0B0F17 = 18.33:1` (AAA), `#94A3B8/#0B0F17 = 7.48:1` (AAA), `#60A5FA/#0B0F17 = 7.54:1` (AAA), `#F8FAFC/#1E293B = 13.98:1` (AAA), `#FFFFFF/#2563EB = 5.17:1` (AA), `#FFFFFF/#C62828 = 5.62:1` (AA), `#F8FAFC/#181C24 = 16.31:1` (AAA), `#60A5FA/#181C24 = 6.71:1` (AA).
+- `layout_ledger.py` checks: `slide_card_ledger` (`4 elements, 0 problems`), `slideshow_ledger` (`5 elements, 0 problems`).
+
+## Package A — Strict "Date modified" Category & Drill-Down Sort
+- **Root causes diagnosed & fixed:**
+  - `FileManagerRepository.kt` initialized per-category arrival pref under `fm_category_arrival_v1_*` defaulting to `true` (`useArrivalOrdering = true`), which caused `DATE_ADDED DESC` to override strict `DATE_MODIFIED DESC` even when the UI displayed `"Date modified"`; migrated to `fm_category_arrival_v2_*` defaulting to `false`, and disabled per-page client re-sorting in `MediaStoreEntriesPagingSource`.
+  - Folder drill-down from a category dropped `inheritedCategory` on folder serialization/breadcrumbs (`FolderBrowserSortPolicy` + `inheritedCategory` persisted in `FileManagerRouteStackSerializer` & `resolveBreadcrumbPopStack`).
+  - Added strict `DATE_MODIFIED DESC, DATE_ADDED DESC, _id DESC` SQL ordering via `CategoryArrivalSortPolicy.buildStrictDateModifiedSqlSortClause()`.
+
+## Package B — Scanned PDF Preview Performance
+- **Changes made (`PdfRenderBudgetPolicy.kt`, `search.html`, `PdfPreviewScreen.kt`):**
+  - Enforced bounded two-pass progressive canvas rendering in `search.html` (`fastPassPixelBudget = 1.25e6`, `scannedPagePixelBudget = 3.5e6`, `maxConcurrentRenders = 2`, `window.trimPdfMemory`, `pdfWorker.destroy()`), while routing giant unencrypted median `> 12 MP` scanned pages to `NATIVE_FALLBACK` (`PdfRenderRoutePolicy`).
+
+## Package C — Password-Protected PDF Print via Flatten-Before-Print
+- **Changes made (`PdfPrintFlattenPolicy.kt`, `PdfPrintFlattener.kt`, `search.html`, `FilePrintHelper.kt`, `PdfPreviewScreen.kt`):**
+  - Added local flatten-before-print pipeline (`window.openPdfForFlatten`, `window.renderFlattenPage`, `window.disposeFlattenPrint`), `250 DPI` / `8.5 MP` / `4096px` caps (`PdfPrintFlattenPolicy`), session password cache (`PdfPrintAuthPolicy`), and automatic cache cleanup after `PrintManager` completion or cancellation.
+
+## Package D — First Double-Tap Zoom: Exact Focal Point (PDF, DOCX, Text)
+- **Root causes & fixes (`PdfZoomPolicy.kt`, `PdfWebViewGestures.kt`, `DocxZoomPolicy.kt`, `DocxWebViewGestures.kt`, `TextWebViewGestures.kt`, `DocumentPreviewSupport.kt`, `TextDocumentPreviews.kt`, `search.html`, `viewer.js`):**
+  - Pre-initialized zoom anchor spaces (`initPdfZoomAnchorSpace`, `initZoomAnchorSpace`, `initTextZoomAnchorSpace`) eagerly in `onPageFinished` / `DOMContentLoaded` and tracked readiness in `PdfDoubleTapStateMachine`, `DocxDoubleTapStateMachine`, and `TextDoubleTapStateMachine` alongside a `40%` stale-metric guard and single-call focal zoom scripts (`applyPdfFocalZoom`, `applyFocalZoom`, `applyTextFocalZoom`), eliminating lazy `classList.contains('zoom-anchor-space')` checks in `*Gestures.kt`.
+
+## Package E — PPTX Preview Rebuild (Images, Clean Screen, Atelier Stage Slideshow)
+- **Files changed/added:**
+  - `app/src/main/java/com/example/core/format/PptxPreviewPolicy.kt`: Added `24 MB` (`12 MB` low-RAM) bitmap cache budget, `computeBitmapInSampleSize` (`<= 1.5x` target), and distance-aware `SlideBitmapLruCache`.
+  - `app/src/main/java/com/example/core/format/PresentationSlideExtractor.kt`: Added `<p:sldSz>` aspect parsing, `<p:sldIdLst>` slide ordering, `slideN.xml.rels` media resolution (ignoring `TargetMode="External"`), `<p:bg>` colors/images, `<p:pic>` EMU geometry + `<a:srcRect>` crop, `<p:grpSp>` transform accumulation, `<p:sp>` text box styling, `peekSlideCount`, and `readBoundedMediaEntry`. Stopped setting `deck.note` on normal OOXML decks; flagged `isTextOnlyFormat = true` on `.ppt`/`.odp`.
+  - `app/src/main/java/com/example/ui/preview/pptx/{PptxSlideMediaLoader.kt, PptxSlideCanvas.kt, PptxViewerState.kt, PptxNativeDeckViewer.kt, PptxSlideshowOverlay.kt, PptxPreviewScreen.kt}`: Built bounded `BitmapFactory` two-pass decoding (`±1` active window), EMU slide canvas + typographic `.ppt`/`.odp` fallback, removed `NoticeBanner` and all `optimizationReason` UI usage, added slide-count-aware shimmer skeleton + Retry card, `rememberSaveable` orientation persistence, and rebuilt fullscreen Present mode (`3s` idle HUD fade, directional thirds + center tap zones, `2.2x` focal double-tap zoom + pan, progress dots + `"X / Y"` counter).
+
+## Verification Summary (Round 15)
+- `./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain`: **PASSED** (`75` suites, `433` tests, `0` failures, `0` errors, `0` skipped — up from Round 14's `425`).
+- Static guards: `0` occurrences of `optimizationReason` in `app/src/main/java/com/example/ui/`; `0` occurrences of `classList.contains('zoom-anchor-space')` in `*Gestures.kt`; `0` orange hexes across Package E files; `three.module.min.js` `SHA-256` unchanged (`3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6`).
+
+## What Is Still Left (Requires Physical Device / Streaming Emulator Verification)
+- **Package A:** Confirm newly downloaded/copied files and drilled-down folders sort strictly by `Date modified` (and `"Recently added"` switches to arrival order) against live Android MediaStore, capturing `FM_SORT` logcat output before/after.
+- **Package B:** Open high-res scanned PDFs (e.g., `CET 1st shift Paper.pdf`) on device to verify progressive `1.25 MP -> 3.5 MP` clarity, smooth scroll, and memory stability.
+- **Package C:** Print an encrypted password-protected PDF on device via Android PrintManager / Save as PDF to verify flattened high-DPI output and post-print cache cleanup.
+- **Package D:** Double-tap a freshly opened PDF, DOCX, and Markdown/TXT file at off-center words (corner/edge) and across document swaps to confirm zero scroll jump on the very first double-tap.
+- **Package E:** Open `.pptx` decks containing photos, shapes, and backgrounds + `.ppt`/`.odp` decks; enter fullscreen Present mode and rotate portrait <-> landscape to confirm aspect fit, `3s` HUD auto-hide, directional taps, and `2.2x` focal zoom.

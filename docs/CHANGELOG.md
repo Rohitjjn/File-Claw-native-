@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased] Round 15 — Strict Sort, Scanned PDF Speed, Encrypted Print Flattening, First Double-Tap Focal Fix & PPTX Visual Rebuild
+
+- **Category & Drill-Down Sort (`Date modified`):** Migrated default arrival-sort preference (`fm_category_arrival_v2_*`) to strict `DATE_MODIFIED DESC, DATE_ADDED DESC, _id DESC` SQL ordering, disabled client per-page re-sorting in `MediaStoreEntriesPagingSource`, and propagated `inheritedCategory` across drilled-down folder navigation and breadcrumbs (`FolderBrowserSortPolicy`).
+- **Scanned PDF Performance:** Added progressive two-pass rendering (`1.25 MP -> 3.5 MP`, max 2 concurrent pages) and `window.trimPdfMemory` in `search.html` alongside `PdfRenderRoutePolicy` (`> 12 MP` unencrypted fallback).
+- **Encrypted PDF Printing:** Added `PdfPrintFlattenPolicy`, `PdfPrintFlattener`, and local PDF.js off-screen raster flattening (`250 DPI`, `8.5 MP` / `4096 px` cap) so password-protected PDFs print cleanly via `PrintManager` with automatic temp cache cleanup.
+- **First Double-Tap Focal Zoom (PDF, DOCX, Text):** Eagerly initialized `zoom-anchor-space` containers and state machines (`PdfDoubleTapStateMachine`, `DocxDoubleTapStateMachine`, `TextDoubleTapStateMachine`) with `40%` stale-metric guards and single-call focal zoom scripts across all three WebView viewers.
+- **PPTX Visual Deck & Atelier Stage Presenter:** Added OOXML slide geometry, `<p:bg>`, cropped `<p:pic>`, grouped `<p:grpSp>`, and styled `<p:sp>` extraction (`PresentationSlideExtractor`), `24 MB` distance-aware bitmap caching (`PptxSlideMediaLoader`), visual `PptxSlideCanvas` deck cards without `NoticeBanner` / `optimizationReason` noise, slide-count shimmer skeleton, orientation-persistent `PptxViewerState`, and fullscreen `PresentationSlideshowOverlay` with `3s` idle HUD fade, directional tap zones, and `2.2x` focal zoom.
+- **PASS:** `./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain` (`75` suites, `433` tests passing, `0` failures).
+
 ## [Unreleased] Round 14 — Category Arrival Sort, PDF Double-Tap Init, Scanned-PDF Rescue & Password-Gated Print
 
 - Added `CategoryArrivalSortPolicy`, persisted `CategoryArrivalFirstSeenIndex`, `ON_RESUME` cache/mutation invalidation, `"Newest added"` vs strict `"Date modified (mtime)"` toggle (`fm_sort_arrival_toggle`), and debug `"FM_SORT"` diagnostics so newly arrived files rank first across all 6 File Manager categories.

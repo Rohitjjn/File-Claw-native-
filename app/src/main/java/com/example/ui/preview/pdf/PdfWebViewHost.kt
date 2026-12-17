@@ -1,7 +1,9 @@
 package com.example.ui.preview.pdf
 
 import android.app.ActivityManager
+import android.content.ComponentCallbacks2
 import android.content.Context
+import android.content.res.Configuration
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
@@ -28,6 +30,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewAssetLoader
 import com.example.core.format.PdfDoubleTapStateMachine
+import com.example.core.format.PdfPagePixelSize
 import com.example.core.format.PdfRenderBudgetPolicy
 import com.example.core.format.PdfRotationPolicy
 import com.example.core.format.PdfZoomPolicy
@@ -64,6 +67,7 @@ internal fun PdfWebViewHost(
     onScrollProgress: (Float, Int, Int) -> Unit = { _, _, _ -> },
     onRendererGone: () -> Unit,
     onPageRenderFailed: (Int, String) -> Unit = { _, _ -> },
+    onRouteSample: (List<PdfPagePixelSize>) -> Unit = {},
     onResetFlagsForReload: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -135,6 +139,34 @@ internal fun PdfWebViewHost(
     val latestWebViewChanged = rememberUpdatedState(onWebViewChanged)
     val latestScrollProgress = rememberUpdatedState(onScrollProgress)
     val latestPageRenderFailed = rememberUpdatedState(onPageRenderFailed)
+    val latestRouteSample = rememberUpdatedState(onRouteSample)
+
+    DisposableEffect(context, filePath, reloadKey) {
+        val appContext = context.applicationContext
+        val trimCallbacks = object : ComponentCallbacks2 {
+            override fun onTrimMemory(level: Int) {
+                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_LOW) {
+                    zoomSettleHandler.post {
+                        webViewRef?.evaluateJavascript(
+                            "if (window.trimPdfMemory) trimPdfMemory($level);",
+                            null
+                        )
+                    }
+                }
+            }
+
+            override fun onConfigurationChanged(newConfig: Configuration) = Unit
+
+            @Deprecated("Deprecated in Java")
+            override fun onLowMemory() {
+                onTrimMemory(ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL)
+            }
+        }
+        appContext.registerComponentCallbacks(trimCallbacks)
+        onDispose {
+            runCatching { appContext.unregisterComponentCallbacks(trimCallbacks) }
+        }
+    }
 
     LaunchedEffect(webViewRef, isJavascriptReady, isPdfReady, searchQuery) {
         val webView = webViewRef ?: return@LaunchedEffect
@@ -245,6 +277,7 @@ internal fun PdfWebViewHost(
                             },
                             onDocumentLoaded = { pageCount ->
                                 doubleTapStateMachine.onDocumentLoaded()
+                                doubleTapStateMachine.onAnchorSpaceInitialized()
                                 isPdfReady = true
                                 latestDocumentLoaded.value(pageCount)
                             },
@@ -273,6 +306,9 @@ internal fun PdfWebViewHost(
                             onPageRenderFailed = { page, reason ->
                                 latestPageRenderFailed.value(page, reason)
                             },
+                            onRouteSample = { samples ->
+                                latestRouteSample.value(samples)
+                            },
                             getPdfByteLength = {
                                 if (pdfFile.isFile) pdfFile.length() else 0L
                             }
@@ -296,6 +332,7 @@ internal fun PdfWebViewHost(
                             val cssScale = (view.scale / density).takeIf { it.isFinite() && it > 0f }
                                 ?: PdfZoomPolicy.DEFAULT_ZOOM
                             doubleTapStateMachine.onPageFinished(cssScale)
+                            doubleTapStateMachine.onAnchorSpaceInitialized(cssScale)
                         },
                         onScaleUpdated = { newScale ->
                             val density = resources.displayMetrics.density.takeIf { it > 0f } ?: 1f

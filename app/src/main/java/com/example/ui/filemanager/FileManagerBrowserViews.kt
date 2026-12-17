@@ -495,9 +495,9 @@ fun FileManagerSubHeader(
                                     )
                                     val activeSortLabel = when {
                                         sortOption == FileSortOption.DATE_DESC && useArrivalOrder == true ->
-                                            "Newest added"
+                                            "Recently added"
                                         sortOption == FileSortOption.DATE_DESC && useArrivalOrder == false ->
-                                            "Date modified (mtime)"
+                                            "Date modified"
                                         else -> sortOption.label
                                     }
                                     DropdownMenuItem(
@@ -581,9 +581,9 @@ fun FileManagerSubHeader(
                                                     text = {
                                                         Text(
                                                             text = if (useArrivalOrder) {
-                                                                "Prefer newly added first"
+                                                                "Recently added"
                                                             } else {
-                                                                "Prefer newly added first (off)"
+                                                                "Recently added (off)"
                                                             },
                                                             fontSize = 12.sp,
                                                             fontWeight = FontWeight.Medium,

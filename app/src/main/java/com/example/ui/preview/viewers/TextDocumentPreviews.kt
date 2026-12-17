@@ -129,6 +129,7 @@ import com.example.ui.component.ViewerAppearancePrefs
 import com.example.core.format.DocxZoomPolicy
 import com.example.core.format.PdfRenderBudgetPolicy
 import com.example.core.format.PinchGestureGate
+import com.example.core.format.TextDoubleTapStateMachine
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -255,15 +256,59 @@ fun MarkdownPreview(
                         --code-text: $codeBlockText;
                         --code-buttons: $codeBlockButtons;
                     }
+                    * { box-sizing: border-box; }
+                    html, body {
+                        width: 100%;
+                        height: 100%;
+                        margin: 0;
+                        overflow: hidden;
+                        background-color: var(--bg-color);
+                    }
                     body {
                         font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
                         background-color: var(--bg-color);
                         color: var(--text-body);
                         font-size: $fontSize;
                         line-height: 1.55;
-                        padding: 16px;
                         margin: 0;
                         word-wrap: break-word;
+                    }
+                    #text-scroller {
+                        position: absolute;
+                        inset: 0;
+                        overflow: auto;
+                        overscroll-behavior: contain;
+                        -webkit-overflow-scrolling: touch;
+                        background-color: var(--bg-color);
+                    }
+                    #text-stage {
+                        position: relative;
+                        display: flex;
+                        justify-content: center;
+                        align-items: flex-start;
+                        width: 100%;
+                        min-height: 100%;
+                    }
+                    #document-content {
+                        flex: 0 0 100%;
+                        width: 100%;
+                        max-width: 100%;
+                        padding: 16px;
+                    }
+                    #text-scroller.zoom-anchor-space #text-stage {
+                        width: 200%;
+                        justify-content: flex-start;
+                        padding-top: 50vh;
+                        padding-bottom: 50vh;
+                    }
+                    #text-scroller.zoom-anchor-space #text-stage::before {
+                        content: "";
+                        flex: 0 0 25%;
+                    }
+                    #text-scroller.zoom-anchor-space #document-content {
+                        flex: 0 0 50%;
+                        width: 50%;
+                        max-width: none;
                     }
                     h1, h2, h3, h4, h5, h6 {
                         color: var(--text-primary);
@@ -398,12 +443,20 @@ fun MarkdownPreview(
                     .search-highlight { background: rgba(204, 120, 92, 0.32); color: inherit; border-radius: 2px; }
                     .search-highlight-active { background: #cc785c; color: #ffffff; outline: 2px solid rgba(232, 165, 90, 0.9); }
                     .line-anchor-flash { background: rgba(204, 120, 92, 0.32); color: inherit; border-radius: 2px; outline: 2px solid #cc785c; transition: background 0.4s ease; }
-                    @media print { .code-header, .copy-btn { display: none !important; } .code-block-container { break-inside: avoid; } }
+                    @media print {
+                        html, body { height: auto !important; overflow: visible !important; }
+                        #text-scroller { position: static !important; overflow: visible !important; }
+                        #text-stage { width: 100% !important; padding: 0 !important; display: block !important; }
+                        #text-stage::before { display: none !important; }
+                        #document-content { flex: none !important; width: 100% !important; max-width: 100% !important; }
+                        .code-header, .copy-btn { display: none !important; }
+                        .code-block-container { break-inside: avoid; }
+                    }
                 </style>
                 $DocumentPreviewScript
             </head>
             <body>
-                <main id="document-content">$rawHtml</main>
+                <div id="text-scroller"><div id="text-stage"><main id="document-content">$rawHtml</main></div></div>
             </body>
             </html>
             """.trimIndent()
@@ -506,6 +559,7 @@ private fun SearchableDocumentWebView(
     var currentVirtualPage by remember(html) { mutableIntStateOf(1) }
     var totalVirtualPages by remember(html) { mutableIntStateOf(1) }
     var issuedSearch by remember { mutableStateOf(InViewerSearchCommandPolicy.Issued()) }
+    val doubleTapStateMachine = remember { TextDoubleTapStateMachine("text") }
 
     val scrubHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     val pendingScrubFraction = remember { floatArrayOf(-1f) }
@@ -597,7 +651,8 @@ private fun SearchableDocumentWebView(
                         onDoubleTap = { event ->
                             animateTextDoubleTapZoom(
                                 event = event,
-                                isActive = { isPageReady && !isLoading }
+                                isActive = { isPageReady && !isLoading },
+                                stateMachine = doubleTapStateMachine
                             )
                         }
                     )
@@ -607,10 +662,17 @@ private fun SearchableDocumentWebView(
                             view?.post {
                                 isPageReady = true
                                 isLoading = false
+                                doubleTapStateMachine.onPageFinished()
                                 view.evaluateJavascript(
-                                    "if(window.reportDocumentScrollProgress) reportDocumentScrollProgress();",
-                                    null
-                                )
+                                    "(function(){var m=window.initTextZoomAnchorSpace?window.initTextZoomAnchorSpace():{initialized:false};if(window.reportDocumentScrollProgress)reportDocumentScrollProgress();return JSON.stringify(m);})()"
+                                ) { json ->
+                                    val initialized = runCatching {
+                                        org.json.JSONObject(json ?: "{}").optBoolean("initialized", false)
+                                    }.getOrDefault(false)
+                                    if (initialized) {
+                                        doubleTapStateMachine.onAnchorSpaceInitialized()
+                                    }
+                                }
                             }
                         }
 
@@ -629,6 +691,7 @@ private fun SearchableDocumentWebView(
                     webView.tag = html
                     isPageReady = false
                     isLoading = true
+                    doubleTapStateMachine.reset(html.hashCode().toString())
                     webView.setBackgroundColor(backgroundColor)
                     webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
                 }
@@ -637,6 +700,7 @@ private fun SearchableDocumentWebView(
             // renderer process) until finalizer GC. Destroy it deterministically when the
             // node leaves composition (file switch / screen exit).
             onRelease = { webView ->
+                doubleTapStateMachine.reset("")
                 webView.setOnTouchListener(null)
                 webView.stopLoading()
                 webView.tag = null

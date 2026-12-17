@@ -176,15 +176,25 @@ object CategoryArrivalSortPolicy {
     fun buildArrivalSortOrderWithLimit(limit: Int, offset: Int): String {
         val safeLimit = limit.coerceAtLeast(1)
         val safeOffset = offset.coerceAtLeast(0)
-        return "${MediaStore.MediaColumns.DATE_ADDED} DESC, " +
-            "${MediaStore.MediaColumns.DATE_MODIFIED} DESC, " +
-            "${MediaStore.MediaColumns._ID} DESC LIMIT $safeLimit OFFSET $safeOffset"
+        return "${buildArrivalSqlSortClause()} LIMIT $safeLimit OFFSET $safeOffset"
     }
 
     fun buildArrivalSqlSortClause(): String {
         return "${MediaStore.MediaColumns.DATE_ADDED} DESC, " +
             "${MediaStore.MediaColumns.DATE_MODIFIED} DESC, " +
             "${MediaStore.MediaColumns._ID} DESC"
+    }
+
+    fun buildStrictDateModifiedSqlSortClause(): String {
+        return "${MediaStore.MediaColumns.DATE_MODIFIED} DESC, " +
+            "${MediaStore.MediaColumns.DATE_ADDED} DESC, " +
+            "${MediaStore.MediaColumns._ID} DESC"
+    }
+
+    fun buildStrictDateModifiedSortOrderWithLimit(limit: Int, offset: Int): String {
+        val safeLimit = limit.coerceAtLeast(1)
+        val safeOffset = offset.coerceAtLeast(0)
+        return "${buildStrictDateModifiedSqlSortClause()} LIMIT $safeLimit OFFSET $safeOffset"
     }
 }
 
@@ -273,7 +283,7 @@ class MediaStoreEntriesPagingSource(
     private val context: Context,
     private val target: MediaStorePagingTarget,
     private val sortOption: FileSortOption,
-    private val useArrivalOrdering: Boolean = true,
+    private val useArrivalOrdering: Boolean = false,
     private val firstSeenTimestampProvider: ((List<MediaEntry>) -> Map<String, Long>)? = null,
     private val postProcessPage: (List<MediaEntry>) -> List<MediaEntry> = { it },
     private val fallbackProvider: (suspend () -> List<MediaEntry>)? = null,
@@ -332,13 +342,9 @@ class MediaStoreEntriesPagingSource(
                 }
 
                 val dedupedRows = deduplicateById(rawResult.entries, seenIds)
-                val firstSeenMap = if (sortOption == FileSortOption.DATE_DESC && useArrivalOrdering) {
-                    firstSeenTimestampProvider?.invoke(dedupedRows).orEmpty()
-                } else {
-                    emptyMap()
-                }
-                val orderedRows = sortEntries(dedupedRows, sortOption, firstSeenMap)
-                val processed = postProcessPage(orderedRows)
+                // MediaStore already orders across the full dataset via SQL LIMIT/OFFSET;
+                // never re-sort individual pages in memory or cross-page inversions occur.
+                val processed = postProcessPage(dedupedRows)
                 val nextKey = MediaStoreQueryBuilder.computeNextOffsetKey(
                     offset = offset,
                     loadedCount = rawResult.cursorRowCount,
@@ -534,21 +540,38 @@ class MediaStoreEntriesPagingSource(
         val rows = ArrayList<MediaEntry>(spec.limit)
         var cursorRowCount = 0
         val isArrivalOrder = spec.sortColumn == MediaStore.MediaColumns.DATE_ADDED && !spec.ascending
+        val isStrictDateModified = spec.sortColumn == MediaStore.MediaColumns.DATE_MODIFIED && !spec.ascending
         val cursor = if (MediaStoreQueryBuilder.shouldUseApi30QueryBundle(Build.VERSION.SDK_INT)) {
             val bundle = MediaStoreQueryBuilder.buildApi30QueryArgsBundle(spec).apply {
-                if (isArrivalOrder) {
-                    putStringArray(
-                        ContentResolver.QUERY_ARG_SORT_COLUMNS,
-                        arrayOf(
-                            MediaStore.MediaColumns.DATE_ADDED,
-                            MediaStore.MediaColumns.DATE_MODIFIED,
-                            MediaStore.MediaColumns._ID
+                when {
+                    isArrivalOrder -> {
+                        putStringArray(
+                            ContentResolver.QUERY_ARG_SORT_COLUMNS,
+                            arrayOf(
+                                MediaStore.MediaColumns.DATE_ADDED,
+                                MediaStore.MediaColumns.DATE_MODIFIED,
+                                MediaStore.MediaColumns._ID
+                            )
                         )
-                    )
-                    putString(
-                        ContentResolver.QUERY_ARG_SQL_SORT_ORDER,
-                        CategoryArrivalSortPolicy.buildArrivalSqlSortClause()
-                    )
+                        putString(
+                            ContentResolver.QUERY_ARG_SQL_SORT_ORDER,
+                            CategoryArrivalSortPolicy.buildArrivalSqlSortClause()
+                        )
+                    }
+                    isStrictDateModified -> {
+                        putStringArray(
+                            ContentResolver.QUERY_ARG_SORT_COLUMNS,
+                            arrayOf(
+                                MediaStore.MediaColumns.DATE_MODIFIED,
+                                MediaStore.MediaColumns.DATE_ADDED,
+                                MediaStore.MediaColumns._ID
+                            )
+                        )
+                        putString(
+                            ContentResolver.QUERY_ARG_SQL_SORT_ORDER,
+                            CategoryArrivalSortPolicy.buildStrictDateModifiedSqlSortClause()
+                        )
+                    }
                 }
             }
             try {
@@ -558,13 +581,16 @@ class MediaStoreEntriesPagingSource(
                 context.contentResolver.query(queryUri, config.projection, bundle, null)
             }
         } else {
-            val sortOrder = if (isArrivalOrder) {
-                CategoryArrivalSortPolicy.buildArrivalSortOrderWithLimit(
+            val sortOrder = when {
+                isArrivalOrder -> CategoryArrivalSortPolicy.buildArrivalSortOrderWithLimit(
                     limit = spec.limit,
                     offset = spec.offset
                 )
-            } else {
-                MediaStoreQueryBuilder.buildLegacySortOrderWithLimit(
+                isStrictDateModified -> CategoryArrivalSortPolicy.buildStrictDateModifiedSortOrderWithLimit(
+                    limit = spec.limit,
+                    offset = spec.offset
+                )
+                else -> MediaStoreQueryBuilder.buildLegacySortOrderWithLimit(
                     sortColumn = spec.sortColumn,
                     ascending = spec.ascending,
                     limit = spec.limit,
@@ -662,14 +688,14 @@ class MediaStoreEntriesPagingSource(
                             firstSeenMs = firstSeenMap[it.path] ?: 0L
                         )
                     }
+                        .thenByDescending { it.dateModified }
                         .thenByDescending { it.id }
-                        .thenBy { it.name.lowercase() }
                 )
             } else {
                 entries.sortedWith(
                     compareByDescending<MediaEntry> { it.dateModified }
+                        .thenByDescending { it.dateAdded }
                         .thenByDescending { it.id }
-                        .thenBy { it.name.lowercase() }
                 )
             }
             FileSortOption.SIZE_DESC -> entries.sortedWith(

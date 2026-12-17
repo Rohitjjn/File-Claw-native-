@@ -188,7 +188,7 @@ class FileManagerRepository(private val context: Context) {
     }
 
     fun loadCategoryArrivalOrder(category: FileManagerCategory): Boolean {
-        return metaPrefs.getBoolean(categoryArrivalPrefKey(category), true)
+        return metaPrefs.getBoolean(categoryArrivalPrefKey(category), false)
     }
 
     fun saveCategoryArrivalOrder(category: FileManagerCategory, enabled: Boolean) {
@@ -398,7 +398,7 @@ class FileManagerRepository(private val context: Context) {
     fun pagedAlbumPhotosFlow(
         album: PhotoAlbum,
         sortOption: FileSortOption = FileSortOption.DATE_DESC,
-        useArrivalOrdering: Boolean = true
+        useArrivalOrdering: Boolean = false
     ): Flow<PagingData<MediaEntry>> {
         return Pager(
             config = PagingConfig(
@@ -440,7 +440,7 @@ class FileManagerRepository(private val context: Context) {
         sortOption: FileSortOption,
         docFilter: String = "All",
         apkTab: ApkInstallTab? = null,
-        useArrivalOrdering: Boolean = true
+        useArrivalOrdering: Boolean = false
     ): Flow<PagingData<MediaEntry>> {
         val target = MediaStorePagingTarget.Category(
             category = category,
@@ -2904,7 +2904,7 @@ class FileManagerRepository(private val context: Context) {
             "fm_category_sort_${category.name}"
 
         fun categoryArrivalPrefKey(category: FileManagerCategory): String =
-            "fm_category_arrival_${category.name}"
+            "fm_category_arrival_v2_${category.name}"
 
         fun categoryFirstSeenPrefKey(category: FileManagerCategory): String =
             "fm_category_first_seen_${category.name}"

@@ -170,7 +170,7 @@ class FileManagerWorkspaceSession(appContext: Context) {
         FileManagerCategory.entries.forEach { put(it, FileSortOption.DATE_DESC) }
     }
     val categoryArrivalOrders = mutableStateMapOf<FileManagerCategory, Boolean>().apply {
-        FileManagerCategory.entries.forEach { put(it, true) }
+        FileManagerCategory.entries.forEach { put(it, false) }
     }
     val categoryGridViews = mutableStateMapOf<FileManagerCategory, Boolean>().apply {
         FileManagerCategory.entries.forEach { put(it, FileManagerRepository.defaultCategoryIsGrid(it)) }

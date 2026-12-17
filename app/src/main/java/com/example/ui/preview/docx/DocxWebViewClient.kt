@@ -53,6 +53,10 @@ internal class DocxWebViewClient(
     }
 
     override fun onPageFinished(view: WebView?, url: String?) {
+        view?.evaluateJavascript(
+            "if (window.DocxViewer && DocxViewer.initZoomAnchorSpace) DocxViewer.initZoomAnchorSpace();",
+            null
+        )
         view?.let(onPageFinished)
     }
 

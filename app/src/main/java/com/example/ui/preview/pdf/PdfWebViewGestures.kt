@@ -250,7 +250,7 @@ internal fun WebView.animatePdfDoubleTapZoom(
     }
 
     fun metricsScript(): String =
-        "(function(){var s=document.getElementById('pdf-scroller'),d=document.getElementById('pdf-document'),v=window.visualViewport,scale=v&&v.scale>0?v.scale:1,r=d&&d.getBoundingClientRect(),sr=s&&s.getBoundingClientRect();if(s&&d&&v&&r&&sr){return JSON.stringify({scale:scale,anchorX:$tapX/($density*scale)+v.offsetLeft-(r.left-sr.left),anchorY:$tapY/($density*scale)+v.offsetTop-(r.top-sr.top)});}var pageLeft=v?v.pageLeft:(window.scrollX||0),pageTop=v?v.pageTop:(window.scrollY||0);return JSON.stringify({scale:scale,anchorX:pageLeft+$tapX/($density*scale),anchorY:pageTop+$tapY/($density*scale)});})()"
+        "(function(){if(!window.__pdfInitialZoomMetrics&&window.initPdfZoomAnchorSpace){window.initPdfZoomAnchorSpace();}var s=document.getElementById('pdf-scroller'),d=document.getElementById('pdf-document'),v=window.visualViewport,scale=v&&v.scale>0?v.scale:1,r=d&&d.getBoundingClientRect(),sr=s&&s.getBoundingClientRect();if(s&&d&&v&&r&&sr){return JSON.stringify({initialized:true,scale:scale,anchorX:$tapX/($density*scale)+v.offsetLeft-(r.left-sr.left),anchorY:$tapY/($density*scale)+v.offsetTop-(r.top-sr.top)});}var pageLeft=v?v.pageLeft:(window.scrollX||0),pageTop=v?v.pageTop:(window.scrollY||0);return JSON.stringify({initialized:true,scale:scale,anchorX:pageLeft+$tapX/($density*scale),anchorY:pageTop+$tapY/($density*scale)});})()"
 
     fun launchScaleAnimator(
         startDesiredScale: Float,
@@ -354,7 +354,7 @@ internal fun WebView.animatePdfDoubleTapZoom(
                     var retriedZoomBy = false
 
                     evaluateJavascript(
-                        "(function(){window.__pdfZoomSettling=true;var s=document.getElementById('pdf-scroller'),d=document.getElementById('pdf-document'),v=window.visualViewport;if(!v){window.__pdfZoomSettling=false;return;}if(s&&d){if(!s.classList.contains('zoom-anchor-space')){var b=d.getBoundingClientRect();s.classList.add('zoom-anchor-space');void s.offsetWidth;var a=d.getBoundingClientRect();s.scrollLeft=Math.max(0,s.scrollLeft+(a.left-b.left));s.scrollTop=Math.max(0,s.scrollTop+(a.top-b.top));}var stable=0,tries=0;function settle(){var r=d.getBoundingClientRect(),sr=s.getBoundingClientRect(),scale=v.scale>0?v.scale:1,x=$tapX/($density*scale)+v.offsetLeft-(r.left-sr.left),y=$tapY/($density*scale)+v.offsetTop-(r.top-sr.top),dx=$anchorX-x,dy=$anchorY-y;if(Math.abs(scale-$target)>Math.max(0.05,$target*0.03)){stable=0;}else if(Math.abs(dx)>0.5||Math.abs(dy)>0.5){s.scrollLeft+=dx;s.scrollTop+=dy;stable=0;}else{stable++;}if(stable<3&&tries++<40){requestAnimationFrame(settle);return;}window.__pdfZoomSettling=false;}requestAnimationFrame(settle);}else{var stable2=0,tries2=0;function settleWin(){var scale=v.scale>0?v.scale:1,curX=v.pageLeft+$tapX/($density*scale),curY=v.pageTop+$tapY/($density*scale),dx=$anchorX-curX,dy=$anchorY-curY;if(Math.abs(scale-$target)>Math.max(0.05,$target*0.03)){stable2=0;}else if(Math.abs(dx)>0.5||Math.abs(dy)>0.5){window.scrollBy({left:dx,top:dy,behavior:'instant'});stable2=0;}else{stable2++;}if(stable2<3&&tries2++<40){requestAnimationFrame(settleWin);return;}window.__pdfZoomSettling=false;}requestAnimationFrame(settleWin);}})()",
+                        "(function(){window.__pdfZoomSettling=true;if(window.applyPdfFocalZoom){window.applyPdfFocalZoom($anchorX,$anchorY,$tapX,$tapY,$density,$target);}else{window.__pdfZoomSettling=false;}})()",
                         null
                     )
 
@@ -416,7 +416,7 @@ internal fun WebView.animatePdfDoubleTapZoom(
                         return
                     }
                     evaluateJavascript(
-                        "(function(){var v=window.visualViewport,scale=v&&v.scale>0?v.scale:1;if(Math.abs(scale-$target)>Math.max(0.05,$target*0.05)&&$attempt<16){return JSON.stringify({ready:false});}var s=document.getElementById('pdf-scroller'),d=document.getElementById('pdf-document');if(!s||!d||!v){var desiredTop=Math.max(0,$anchorY-$tapY/($density*scale));window.scrollTo({left:0,top:desiredTop,behavior:'instant'});var pL=v?v.pageLeft:(window.scrollX||0),pT=v?v.pageTop:(window.scrollY||0);return JSON.stringify({ready:true,sx1:($anchorX-pL)*($density*scale),sy1:($anchorY-pT)*($density*scale)});}if(s.classList.contains('zoom-anchor-space')){var b=d.getBoundingClientRect();s.classList.remove('zoom-anchor-space');void s.offsetWidth;var a=d.getBoundingClientRect();s.scrollLeft=0;s.scrollTop=Math.max(0,s.scrollTop+(a.top-b.top));}else{s.scrollLeft=0;}var r=d.getBoundingClientRect(),sr=s.getBoundingClientRect(),curY=$tapY/($density*scale)+v.offsetTop-(r.top-sr.top);s.scrollTop=Math.max(0,s.scrollTop+($anchorY-curY));var r1=d.getBoundingClientRect(),sr1=s.getBoundingClientRect();return JSON.stringify({ready:true,sx1:((r1.left-sr1.left)+$anchorX-v.offsetLeft)*($density*scale),sy1:((r1.top-sr1.top)+$anchorY-v.offsetTop)*($density*scale)});})()"
+                        "(function(){return window.preparePdfZoomOut?JSON.stringify(window.preparePdfZoomOut($anchorX,$anchorY,$tapX,$tapY,$density,$target)):JSON.stringify({ready:true,sx1:$tapX,sy1:$tapY});})()"
                     ) { json ->
                         if (!isSessionValid()) {
                             clearOverlay?.invoke()
@@ -467,6 +467,9 @@ internal fun WebView.animatePdfDoubleTapZoom(
     evaluateJavascript(metricsScript()) { result ->
         if (isSessionValid()) {
             val metrics = parseMetrics(result) ?: fallbackMetrics()
+            if (metrics.optBoolean("initialized", false)) {
+                stateMachine?.onAnchorSpaceInitialized()
+            }
             startZoom(metrics)
         }
     }

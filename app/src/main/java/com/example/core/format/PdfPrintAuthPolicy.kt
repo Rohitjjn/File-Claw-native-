@@ -22,6 +22,7 @@ object PdfPrintAuthPolicy {
 
     private val encryptTokenRegex = Regex("""/Encrypt(?:\s+\d+\s+\d+\s+R|\s*<<)""")
     private val unlockedSessionKeys = LinkedHashSet<String>()
+    private val unlockedSessionPasswords = HashMap<String, String>()
 
     fun sessionKey(file: File): String {
         val canonical = runCatching { file.canonicalPath }.getOrElse { file.absolutePath }
@@ -29,20 +30,30 @@ object PdfPrintAuthPolicy {
     }
 
     @Synchronized
-    fun markUnlocked(file: File) {
+    fun markUnlocked(file: File, password: String? = null) {
         if (!file.exists()) return
         val key = sessionKey(file)
         unlockedSessionKeys.remove(key)
         unlockedSessionKeys.add(key)
+        if (password != null) {
+            unlockedSessionPasswords[key] = password
+        }
         while (unlockedSessionKeys.size > MAX_SESSION_ENTRIES) {
             val iterator = unlockedSessionKeys.iterator()
             if (iterator.hasNext()) {
-                iterator.next()
+                val evicted = iterator.next()
                 iterator.remove()
+                unlockedSessionPasswords.remove(evicted)
             } else {
                 break
             }
         }
+    }
+
+    @Synchronized
+    fun getSessionPassword(file: File): String? {
+        if (!file.exists()) return null
+        return unlockedSessionPasswords[sessionKey(file)]
     }
 
     @Synchronized
@@ -54,6 +65,7 @@ object PdfPrintAuthPolicy {
     @Synchronized
     fun clearSession() {
         unlockedSessionKeys.clear()
+        unlockedSessionPasswords.clear()
     }
 
     fun resolvePrintDecision(file: File): PdfPrintDecision {

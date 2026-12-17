@@ -65,7 +65,7 @@ internal class PdfWebViewClient(
         super.onPageFinished(view, url)
         if (!isActive()) return
         view.evaluateJavascript(
-            "if (window.syncPdfZoomAnchorSpace) syncPdfZoomAnchorSpace();",
+            "if (window.initPdfZoomAnchorSpace) initPdfZoomAnchorSpace(); else if (window.syncPdfZoomAnchorSpace) syncPdfZoomAnchorSpace();",
             null
         )
         onPageFinished(view)

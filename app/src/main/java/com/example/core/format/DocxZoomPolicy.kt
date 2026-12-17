@@ -33,3 +33,105 @@ object DocxZoomPolicy {
     /** Default display zoom percent. */
     fun defaultPercent(): Int = 100
 }
+
+class DocxDoubleTapStateMachine(
+    initialDocumentKey: String = ""
+) {
+    data class Snapshot(
+        val documentKey: String,
+        val isPageFinished: Boolean,
+        val isDocumentLoaded: Boolean,
+        val initialized: Boolean,
+        val currentRelativeZoom: Float,
+        val isAnimating: Boolean
+    ) {
+        val isReadyForDoubleTap: Boolean
+            get() = isPageFinished || isDocumentLoaded
+    }
+
+    data class ZoomPlan(
+        val startRelativeZoom: Float,
+        val targetRelativeZoom: Float,
+        val mode: DoubleTapActionMode
+    ) {
+        val action: String get() = mode.actionLabel
+        val isZoomIn: Boolean get() = targetRelativeZoom > startRelativeZoom
+    }
+
+    private var documentKey: String = initialDocumentKey
+    private var isPageFinished: Boolean = false
+    private var isDocumentLoaded: Boolean = false
+    private var initialized: Boolean = false
+    private var currentRelativeZoom: Float = DocxZoomPolicy.DEFAULT_ZOOM
+    private var isAnimating: Boolean = false
+
+    fun snapshot(): Snapshot = Snapshot(
+        documentKey = documentKey,
+        isPageFinished = isPageFinished,
+        isDocumentLoaded = isDocumentLoaded,
+        initialized = initialized,
+        currentRelativeZoom = currentRelativeZoom,
+        isAnimating = isAnimating
+    )
+
+    fun reset(newDocumentKey: String) {
+        documentKey = newDocumentKey
+        isPageFinished = false
+        isDocumentLoaded = false
+        initialized = false
+        currentRelativeZoom = DocxZoomPolicy.DEFAULT_ZOOM
+        isAnimating = false
+    }
+
+    fun onPageFinished() {
+        isPageFinished = true
+    }
+
+    fun onDocumentLoaded(initialRelativeZoom: Float = DocxZoomPolicy.DEFAULT_ZOOM) {
+        isDocumentLoaded = true
+        if (initialRelativeZoom.isFinite() && initialRelativeZoom > 0f) {
+            currentRelativeZoom = DocxZoomPolicy.coerce(initialRelativeZoom)
+        }
+    }
+
+    fun onAnchorSpaceInitialized() {
+        initialized = true
+    }
+
+    fun onScaleUpdated(relativeZoom: Float) {
+        if (relativeZoom.isFinite() && relativeZoom > 0f) {
+            currentRelativeZoom = DocxZoomPolicy.coerce(relativeZoom)
+        }
+    }
+
+    fun planDoubleTap(currentRelativeZoomInput: Float?): ZoomPlan? {
+        if (!isPageFinished && !isDocumentLoaded) return null
+        val mode = if (initialized) {
+            DoubleTapActionMode.FOCAL_ZOOM
+        } else {
+            DoubleTapActionMode.INITIALIZE_THEN_ZOOM
+        }
+        val start = currentRelativeZoomInput
+            ?.takeIf { it.isFinite() && it > 0f }
+            ?.let(DocxZoomPolicy::coerce)
+            ?.also { currentRelativeZoom = it }
+            ?: currentRelativeZoom
+        val target = DocxZoomPolicy.doubleTapTarget(start).coerceAtMost(DocxZoomPolicy.MAX_ZOOM)
+        if (!target.isFinite() || target <= 0f || kotlin.math.abs(target - start) < 0.01f) return null
+        isAnimating = true
+        return ZoomPlan(startRelativeZoom = start, targetRelativeZoom = target, mode = mode)
+    }
+
+    fun completeDoubleTap(committedRelativeZoom: Float, markInitialized: Boolean = true) {
+        isAnimating = false
+        if (markInitialized) initialized = true
+        if (committedRelativeZoom.isFinite() && committedRelativeZoom > 0f) {
+            currentRelativeZoom = DocxZoomPolicy.coerce(committedRelativeZoom)
+        }
+    }
+
+    fun cancelDoubleTap() {
+        isAnimating = false
+    }
+}
+

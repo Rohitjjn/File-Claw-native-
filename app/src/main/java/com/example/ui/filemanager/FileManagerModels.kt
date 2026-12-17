@@ -440,7 +440,11 @@ sealed interface FileManagerRoute {
     data object PhotoAlbums : FileManagerRoute
     data class AlbumPhotos(val album: PhotoAlbum) : FileManagerRoute
     data class CategoryList(val category: FileManagerCategory) : FileManagerRoute
-    data class FolderBrowser(val path: String, val title: String) : FileManagerRoute
+    data class FolderBrowser(
+        val path: String,
+        val title: String,
+        val inheritedCategory: FileManagerCategory? = null
+    ) : FileManagerRoute
     data class Tags(val selectedTagId: String? = null) : FileManagerRoute
     data object PrivateSafe : FileManagerRoute
     data object Trash : FileManagerRoute
@@ -492,6 +496,9 @@ object FileManagerRouteStackSerializer {
                     appendField(sb, "type", "folder_browser", first = true)
                     appendField(sb, "path", route.path)
                     appendField(sb, "title", route.title)
+                    if (route.inheritedCategory != null) {
+                        appendField(sb, "inheritedCategory", route.inheritedCategory.name)
+                    }
                 }
                 is FileManagerRoute.Tags -> {
                     appendField(sb, "type", "tags", first = true)
@@ -541,7 +548,18 @@ object FileManagerRouteStackSerializer {
                         }.getOrNull()
                         "folder_browser" -> {
                             val p = map["path"].orEmpty()
-                            if (p.isNotBlank()) FileManagerRoute.FolderBrowser(p, map["title"]?.ifBlank { "Folder" } ?: "Folder") else null
+                            val inherited = map["inheritedCategory"]?.takeIf { it.isNotBlank() }?.let { rawCat ->
+                                runCatching { FileManagerCategory.valueOf(rawCat) }.getOrNull()
+                            }
+                            if (p.isNotBlank()) {
+                                FileManagerRoute.FolderBrowser(
+                                    path = p,
+                                    title = map["title"]?.ifBlank { "Folder" } ?: "Folder",
+                                    inheritedCategory = inherited
+                                )
+                            } else {
+                                null
+                            }
                         }
                         "tags" -> FileManagerRoute.Tags(map["selectedTagId"]?.takeIf { it.isNotBlank() })
                         "private_safe" -> FileManagerRoute.PrivateSafe
@@ -696,9 +714,11 @@ fun resolveBreadcrumbPopStack(
         return currentStack.take(existingIndex + 1)
     }
 
+    val inheritedCategory = (currentStack.lastOrNull() as? FileManagerRoute.FolderBrowser)?.inheritedCategory
     val targetRoute = FileManagerRoute.FolderBrowser(
         path = targetPath,
-        title = targetTitle.ifBlank { File(targetPath).name.ifBlank { "Internal Storage" } }
+        title = targetTitle.ifBlank { File(targetPath).name.ifBlank { "Internal Storage" } },
+        inheritedCategory = inheritedCategory
     )
 
     val lastFolderStartIndex = currentStack.indexOfLast { it !is FileManagerRoute.FolderBrowser } + 1
@@ -715,6 +735,29 @@ fun resolveBreadcrumbPopStack(
         return prefix + targetRoute
     }
     return currentStack + targetRoute
+}
+
+object FolderBrowserSortPolicy {
+    fun resolveInheritedCategoryForSubfolder(currentRoute: FileManagerRoute?): FileManagerCategory? =
+        when (currentRoute) {
+            is FileManagerRoute.CategoryList -> currentRoute.category
+            is FileManagerRoute.AlbumPhotos -> FileManagerCategory.PHOTOS
+            is FileManagerRoute.PhotoAlbums -> FileManagerCategory.PHOTOS
+            is FileManagerRoute.FolderBrowser -> currentRoute.inheritedCategory
+            else -> null
+        }
+
+    fun resolveEffectiveSort(
+        inheritedCategory: FileManagerCategory?,
+        folderSortOption: FileSortOption,
+        categorySortOptions: Map<FileManagerCategory, FileSortOption>
+    ): FileSortOption {
+        return if (inheritedCategory != null) {
+            categorySortOptions[inheritedCategory] ?: FileSortOption.DATE_DESC
+        } else {
+            folderSortOption
+        }
+    }
 }
 
 /**

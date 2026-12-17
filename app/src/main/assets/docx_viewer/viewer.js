@@ -24,6 +24,10 @@
     let fitResizeObserver = null;
     let fitReflowTimer = 0;
     let zoomAnchorFrame = 0;
+    let zoomAnchorInitialized = false;
+    let zoomBaseScrollLeft = 0;
+    let zoomPadTop = 0;
+    let zoomPadBottom = 0;
 
     function send(method, payload) {
         try {
@@ -92,10 +96,74 @@
         return nearest + 1;
     }
 
+    function contentScrollBounds() {
+        if (!els.scroller) return { minTop: 0, maxTop: 0 };
+        const minTop = zoomAnchorInitialized ? zoomPadTop : 0;
+        const maxRaw = Math.max(0, els.scroller.scrollHeight - els.scroller.clientHeight);
+        const maxTop = zoomAnchorInitialized ? Math.max(minTop, maxRaw - zoomPadBottom) : maxRaw;
+        return { minTop, maxTop };
+    }
+
+    function clampUnzoomedScrollerBounds() {
+        if (!els.scroller || !zoomAnchorInitialized || window.__docxDoubleTapZoomActive || printMode) return;
+        const v = window.visualViewport;
+        const baseFit = window.__docxNativeFitScale || fitScale || 1;
+        const scale = v && v.scale > 0 ? v.scale : 1;
+        if (scale > baseFit * 1.05) return;
+        if (Math.abs(els.scroller.scrollLeft - zoomBaseScrollLeft) > 0.5) {
+            els.scroller.scrollLeft = zoomBaseScrollLeft;
+        }
+        const bounds = contentScrollBounds();
+        if (els.scroller.scrollTop < bounds.minTop) {
+            els.scroller.scrollTop = bounds.minTop;
+        } else if (els.scroller.scrollTop > bounds.maxTop) {
+            els.scroller.scrollTop = bounds.maxTop;
+        }
+    }
+
+    function refreshZoomAnchorMetrics() {
+        if (!els.scroller || !els.document) return { initialized: false };
+        const stageStyle = els.stage ? getComputedStyle(els.stage) : null;
+        zoomPadTop = stageStyle ? (parseFloat(stageStyle.paddingTop) || 0) : 0;
+        zoomPadBottom = stageStyle ? (parseFloat(stageStyle.paddingBottom) || 0) : 0;
+        const docRect = els.document.getBoundingClientRect();
+        const scrollerRect = els.scroller.getBoundingClientRect();
+        zoomBaseScrollLeft = Math.max(0, els.scroller.scrollLeft + (docRect.left - scrollerRect.left));
+        const v = window.visualViewport;
+        const scale = v && v.scale > 0 ? v.scale : 1;
+        window.__docxInitialZoomMetrics = {
+            initialized: true,
+            scale,
+            baseScrollLeft: zoomBaseScrollLeft,
+            padTop: zoomPadTop,
+            padBottom: zoomPadBottom,
+            scrollTop: els.scroller.scrollTop
+        };
+        return window.__docxInitialZoomMetrics;
+    }
+
+    function initZoomAnchorSpace() {
+        if (printMode || !els.scroller || !els.document) return { initialized: false };
+        if (!zoomAnchorInitialized || !els.scroller.classList.contains('zoom-anchor-space')) {
+            const b = els.document.getBoundingClientRect();
+            els.scroller.classList.add('zoom-anchor-space');
+            void els.scroller.offsetWidth;
+            const a = els.document.getBoundingClientRect();
+            els.scroller.scrollLeft = Math.max(0, els.scroller.scrollLeft + (a.left - b.left));
+            els.scroller.scrollTop = Math.max(0, els.scroller.scrollTop + (a.top - b.top));
+            zoomAnchorInitialized = true;
+        }
+        const metrics = refreshZoomAnchorMetrics();
+        clampUnzoomedScrollerBounds();
+        return metrics;
+    }
+
     function reportScrollProgress() {
         if (!els.scroller || !readySent) return;
-        const maxScroll = Math.max(0, els.scroller.scrollHeight - els.scroller.clientHeight);
-        const progress = maxScroll > 0 ? Math.min(1, Math.max(0, els.scroller.scrollTop / maxScroll)) : 0;
+        clampUnzoomedScrollerBounds();
+        const bounds = contentScrollBounds();
+        const span = Math.max(0, bounds.maxTop - bounds.minTop);
+        const progress = span > 0 ? Math.min(1, Math.max(0, (els.scroller.scrollTop - bounds.minTop) / span)) : 0;
         const totalPages = pageCount();
         const page = reportPage();
         send('onScrollProgress', { progress, page, pages: totalPages });
@@ -105,6 +173,7 @@
         if (id !== renderId || readySent) return;
         const metrics = visibleLayoutMetrics();
         if (!window.DocxRenderReadiness.hasVisibleLayout(metrics) || !visibleContent()) return;
+        if (!printMode) initZoomAnchorSpace();
         readySent = true;
         rememberFitScrollProgress();
         status('');
@@ -202,13 +271,15 @@
 
     function rememberFitScrollProgress() {
         if (!readySent || !els.scroller || Math.abs(fitViewportWidth() - lastFitViewportWidth) >= 1) return;
-        const range = Math.max(0, els.scroller.scrollHeight - els.scroller.clientHeight);
-        lastKnownScrollRatio = range > 0 ? els.scroller.scrollTop / range : 0;
+        const bounds = contentScrollBounds();
+        const range = Math.max(0, bounds.maxTop - bounds.minTop);
+        lastKnownScrollRatio = range > 0 ? Math.min(1, Math.max(0, (els.scroller.scrollTop - bounds.minTop) / range)) : 0;
     }
 
     let scrollReportScheduled = false;
     function configureScrollReporting() {
         els.scroller.addEventListener('scroll', () => {
+            clampUnzoomedScrollerBounds();
             rememberFitScrollProgress();
             if (scrollReportScheduled) return;
             scrollReportScheduled = true;
@@ -278,13 +349,16 @@
             const appliedScale = applyFitToWidth(viewportWidth);
             if (!appliedScale) return;
             lastFitViewportWidth = viewportWidth;
-            els.scroller.scrollLeft = 0;
+            if (zoomAnchorInitialized) refreshZoomAnchorMetrics();
+            els.scroller.scrollLeft = zoomAnchorInitialized ? zoomBaseScrollLeft : 0;
             requestAnimationFrame(() => {
                 alignFittedPageToGutter();
                 requestAnimationFrame(() => {
                     if (!els.scroller || !els.scroller.isConnected) return;
-                    const newRange = Math.max(0, els.scroller.scrollHeight - els.scroller.clientHeight);
-                    els.scroller.scrollTop = scrollRatio * newRange;
+                    if (zoomAnchorInitialized) refreshZoomAnchorMetrics();
+                    const bounds = contentScrollBounds();
+                    const newRange = Math.max(0, bounds.maxTop - bounds.minTop);
+                    els.scroller.scrollTop = bounds.minTop + scrollRatio * newRange;
                     lastKnownScrollRatio = scrollRatio;
                     window.__docxFitReflowCount = (window.__docxFitReflowCount || 0) + 1;
                     window.__docxLastFitReflow = { viewportWidth, fitScale: appliedScale, scrollRatio };
@@ -357,6 +431,7 @@
         fitReflowTimer = 0;
         stopZoomAnchorCorrection();
         if (els.scroller) {
+            zoomAnchorInitialized = false;
             els.scroller.classList.remove('zoom-anchor-space');
             els.scroller.scrollLeft = 0;
             els.scroller.scrollTop = 0;
@@ -434,6 +509,16 @@
         pageNaturalWidth = 0;
         lastFitViewportWidth = 0;
         lastKnownScrollRatio = 0;
+        zoomAnchorInitialized = false;
+        zoomBaseScrollLeft = 0;
+        zoomPadTop = 0;
+        zoomPadBottom = 0;
+        window.__docxInitialZoomMetrics = null;
+        if (els.scroller) {
+            els.scroller.classList.remove('zoom-anchor-space');
+            els.scroller.scrollLeft = 0;
+            els.scroller.scrollTop = 0;
+        }
         els.document.replaceChildren();
         clearHighlights();
         loadPromise = loadDocument(fileUrl, generation);
@@ -554,23 +639,130 @@
         scrollToFraction(fraction) {
             if (!els.scroller || !readySent) return;
             const clamped = Math.min(1, Math.max(0, Number(fraction) || 0));
-            const maxScroll = Math.max(0, els.scroller.scrollHeight - els.scroller.clientHeight);
-            els.scroller.scrollTo({ top: clamped * maxScroll, behavior: 'instant' });
+            const bounds = contentScrollBounds();
+            const span = Math.max(0, bounds.maxTop - bounds.minTop);
+            els.scroller.scrollTo({ top: bounds.minTop + clamped * span, behavior: 'instant' });
             rememberFitScrollProgress();
             reportScrollProgress();
+        },
+        initZoomAnchorSpace() {
+            return initZoomAnchorSpace();
         },
         syncZoomAnchorSpace() {
             const v = window.visualViewport;
             const baseFit = window.__docxNativeFitScale || fitScale || 1;
             if (window.__docxDoubleTapZoomActive || !els.scroller || !els.document || !v) return;
-            if (els.scroller.classList.contains('zoom-anchor-space') && v.scale <= baseFit * 1.05) {
-                const b = els.document.getBoundingClientRect();
-                els.scroller.classList.remove('zoom-anchor-space');
-                void els.scroller.offsetWidth;
-                const a = els.document.getBoundingClientRect();
-                els.scroller.scrollLeft = 0;
-                els.scroller.scrollTop = Math.max(0, els.scroller.scrollTop + (a.top - b.top));
+            if (!zoomAnchorInitialized && !printMode) {
+                initZoomAnchorSpace();
+                return;
             }
+            if (v.scale <= baseFit * 1.05) {
+                clampUnzoomedScrollerBounds();
+            }
+        },
+        applyFocalZoom(anchorX, anchorY, tapX, tapY, density, target) {
+            window.__docxDoubleTapZoomActive = true;
+            const s = els.scroller;
+            const d = els.document;
+            const v = window.visualViewport;
+            if (!s || !d || !v) {
+                window.__docxDoubleTapZoomActive = false;
+                return;
+            }
+            if (!zoomAnchorInitialized) {
+                initZoomAnchorSpace();
+            }
+            let stable = 0;
+            let tries = 0;
+            let correctedOnce = false;
+            let staleRereadOnce = false;
+            window.__docxZoomCorrectionFrames = 0;
+            function readFocalDelta() {
+                const r = d.getBoundingClientRect();
+                const sr = s.getBoundingClientRect();
+                const scale = v.scale > 0 ? v.scale : 1;
+                const x = tapX / (density * scale) + v.offsetLeft - (r.left - sr.left);
+                const y = tapY / (density * scale) + v.offsetTop - (r.top - sr.top);
+                return { scale, x, y, dx: anchorX - x, dy: anchorY - y };
+            }
+            function applyClampedScroll(dx, dy) {
+                const maxLeft = Math.max(0, s.scrollWidth - s.clientWidth);
+                const maxTop = Math.max(0, s.scrollHeight - s.clientHeight);
+                s.scrollLeft = Math.max(0, Math.min(maxLeft, s.scrollLeft + dx));
+                s.scrollTop = Math.max(0, Math.min(maxTop, s.scrollTop + dy));
+            }
+            function settle() {
+                const m = readFocalDelta();
+                window.__docxAnchorCorrection = {
+                    x: m.x, y: m.y, dx: m.dx, dy: m.dy,
+                    scrollLeft: s.scrollLeft, scrollTop: s.scrollTop,
+                    maxScrollTop: s.scrollHeight - s.clientHeight, scale: m.scale
+                };
+                window.__docxZoomCorrectionFrames = (window.__docxZoomCorrectionFrames || 0) + 1;
+                if (Math.abs(m.scale - target) > Math.max(0.05, target * 0.03)) {
+                    stable = 0;
+                    if (tries++ < 24) {
+                        requestAnimationFrame(settle);
+                    } else {
+                        window.__docxDoubleTapZoomActive = false;
+                    }
+                    return;
+                }
+                const viewportH = Math.max(1, s.clientHeight || window.innerHeight || 1);
+                if (!correctedOnce) {
+                    if (!staleRereadOnce && Math.abs(m.dy) > viewportH * 0.40) {
+                        staleRereadOnce = true;
+                        void s.offsetHeight;
+                        requestAnimationFrame(settle);
+                        return;
+                    }
+                    applyClampedScroll(m.dx, m.dy);
+                    correctedOnce = true;
+                    stable = 0;
+                    if (tries++ < 24) {
+                        requestAnimationFrame(settle);
+                        return;
+                    }
+                }
+                if (Math.abs(m.dx) <= 1.0 && Math.abs(m.dy) <= 1.0) {
+                    stable++;
+                } else if (tries < 24) {
+                    applyClampedScroll(m.dx, m.dy);
+                    stable = 0;
+                }
+                if (stable < 3 && tries++ < 24) {
+                    requestAnimationFrame(settle);
+                    return;
+                }
+                window.__docxDoubleTapZoomActive = false;
+            }
+            requestAnimationFrame(settle);
+        },
+        prepareZoomOut(anchorX, anchorY, tapX, tapY, density, target) {
+            const v = window.visualViewport;
+            const scale = v && v.scale > 0 ? v.scale : 1;
+            if (Math.abs(scale - target) > Math.max(0.05, target * 0.05)) {
+                return { ready: false };
+            }
+            const s = els.scroller;
+            const d = els.document;
+            if (!s || !d || !v) {
+                return { ready: true, sx1: tapX, sy1: tapY };
+            }
+            if (!zoomAnchorInitialized) initZoomAnchorSpace();
+            const bounds = contentScrollBounds();
+            s.scrollLeft = zoomBaseScrollLeft;
+            const r = d.getBoundingClientRect();
+            const sr = s.getBoundingClientRect();
+            const curY = tapY / (density * scale) + v.offsetTop - (r.top - sr.top);
+            s.scrollTop = Math.max(bounds.minTop, Math.min(bounds.maxTop, s.scrollTop + (anchorY - curY)));
+            const r1 = d.getBoundingClientRect();
+            const sr1 = s.getBoundingClientRect();
+            return {
+                ready: true,
+                sx1: ((r1.left - sr1.left) + anchorX - v.offsetLeft) * (density * scale),
+                sy1: ((r1.top - sr1.top) + anchorY - v.offsetTop) * (density * scale)
+            };
         },
         clearSearch() { clearHighlights(); send('onSearchResults', { total: 0, current: 0, truncated: false }); },
         recalculateFitToWidth() { return recalculateFitToWidth(); },

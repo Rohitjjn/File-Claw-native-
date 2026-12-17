@@ -46,15 +46,24 @@ object FilePrintHelper {
     fun printPdf(
         context: Context,
         pdfFile: File,
-        jobName: String = "FileClaw_Document"
+        jobName: String = "FileClaw_Document",
+        onPrintJobFinished: (() -> Unit)? = null
     ) {
         val uiContext: Context = context.findActivity() ?: context
+        val notifiedDone = java.util.concurrent.atomic.AtomicBoolean(false)
+        fun notifyFinished() {
+            if (notifiedDone.compareAndSet(false, true)) {
+                runCatching { onPrintJobFinished?.invoke() }
+            }
+        }
         val printManager = uiContext.getSystemService(Context.PRINT_SERVICE) as? PrintManager
         if (printManager == null) {
+            notifyFinished()
             android.widget.Toast.makeText(uiContext, "Print service is not available on this device", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
         if (!pdfFile.exists() || pdfFile.length() == 0L) {
+            notifyFinished()
             android.widget.Toast.makeText(uiContext, "Cannot print: PDF file is empty or missing", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
@@ -69,15 +78,20 @@ object FilePrintHelper {
                         callback: LayoutResultCallback?,
                         extras: Bundle?
                     ) {
-                        if (cancellationSignal?.isCanceled == true) {
-                            callback?.onLayoutCancelled()
-                            return
+                        runCatching {
+                            if (cancellationSignal?.isCanceled == true) {
+                                callback?.onLayoutCancelled()
+                                return
+                            }
+                            val info = PrintDocumentInfo.Builder(jobName)
+                                .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
+                                .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
+                                .build()
+                            callback?.onLayoutFinished(info, true)
+                        }.onFailure { err ->
+                            runCatching { callback?.onLayoutFailed(err.message ?: "Print layout error") }
+                            notifyFinished()
                         }
-                        val info = PrintDocumentInfo.Builder(jobName)
-                            .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT)
-                            .setPageCount(PrintDocumentInfo.PAGE_COUNT_UNKNOWN)
-                            .build()
-                        callback?.onLayoutFinished(info, true)
                     }
 
                     override fun onWrite(
@@ -86,8 +100,12 @@ object FilePrintHelper {
                         cancellationSignal: CancellationSignal?,
                         callback: WriteResultCallback?
                     ) {
+                        if (cancellationSignal?.isCanceled == true) {
+                            runCatching { callback?.onWriteCancelled() }
+                            return
+                        }
                         if (destination == null) {
-                            callback?.onWriteFailed("Print destination is null")
+                            runCatching { callback?.onWriteFailed("Print destination is null") }
                             return
                         }
                         try {
@@ -98,8 +116,13 @@ object FilePrintHelper {
                             }
                             callback?.onWriteFinished(arrayOf(PageRange.ALL_PAGES))
                         } catch (e: Exception) {
-                            callback?.onWriteFailed(e.message ?: "Print write error")
+                            runCatching { callback?.onWriteFailed(e.message ?: "Print write error") }
                         }
+                    }
+
+                    override fun onFinish() {
+                        runCatching { super.onFinish() }
+                        notifyFinished()
                     }
                 }
 
@@ -112,6 +135,7 @@ object FilePrintHelper {
                         .build()
                 )
             } catch (e: Exception) {
+                notifyFinished()
                 android.widget.Toast.makeText(uiContext, "Print failed: ${e.message}", android.widget.Toast.LENGTH_SHORT).show()
             }
         }

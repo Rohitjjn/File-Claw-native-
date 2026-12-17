@@ -18,11 +18,11 @@ import android.view.ViewGroup
 import android.view.Window
 import android.view.animation.PathInterpolator
 import android.webkit.WebView
+import com.example.core.format.TextDoubleTapStateMachine
 import com.example.core.format.TextZoomPolicy
 import java.util.WeakHashMap
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
-import kotlin.math.roundToInt
 import org.json.JSONObject
 import org.json.JSONTokener
 
@@ -184,7 +184,8 @@ private fun captureTextWindowPixelCopyOverlay(
  */
 internal fun WebView.animateTextDoubleTapZoom(
     event: MotionEvent,
-    isActive: () -> Boolean = { true }
+    isActive: () -> Boolean = { true },
+    stateMachine: TextDoubleTapStateMachine? = null
 ) {
     val webView = this
     val sessionCounter = activeTextZoomSessions.getOrPut(webView) { AtomicInteger(0) }
@@ -202,6 +203,14 @@ internal fun WebView.animateTextDoubleTapZoom(
     fun parseMetrics(result: String?): JSONObject? = runCatching {
         JSONObject(JSONTokener(result).nextValue().toString())
     }.getOrNull()
+
+    fun clearSettlingFlag() {
+        stateMachine?.cancelDoubleTap()
+        evaluateJavascript("window.__textZoomSettling=false;", null)
+    }
+
+    fun metricsScript(): String =
+        "(function(){if(!window.__textInitialZoomMetrics&&window.initTextZoomAnchorSpace){window.initTextZoomAnchorSpace();}var s=document.getElementById('text-scroller'),d=document.getElementById('document-content'),v=window.visualViewport,scale=v&&v.scale>0?v.scale:1;if(s&&d&&v){var r=d.getBoundingClientRect(),sr=s.getBoundingClientRect();return JSON.stringify({initialized:true,scale:scale,anchorX:$tapX/($density*scale)+v.offsetLeft-(r.left-sr.left),anchorY:$tapY/($density*scale)+v.offsetTop-(r.top-sr.top),scrollTop:s.scrollTop});}var pL=v?v.pageLeft:(window.scrollX||0),pT=v?v.pageTop:(window.scrollY||0);return JSON.stringify({initialized:true,scale:scale,anchorX:pL+$tapX/($density*scale),anchorY:pT+$tapY/($density*scale),scrollTop:pT});})()"
 
     fun launchScaleAnimator(
         startDesiredScale: Float,
@@ -249,6 +258,7 @@ internal fun WebView.animateTextDoubleTapZoom(
                     scaleY = 1f
                     pivotX = width / 2f
                     pivotY = height / 2f
+                    clearSettlingFlag()
                 }
             })
         }
@@ -261,8 +271,13 @@ internal fun WebView.animateTextDoubleTapZoom(
         val current = metrics.optDouble("scale", 1.0).toFloat()
             .takeIf { it.isFinite() && it > 0f }
             ?: TextZoomPolicy.DEFAULT_ZOOM
-        val target = TextZoomPolicy.doubleTapTarget(current).coerceAtMost(TextZoomPolicy.MAX_ZOOM)
-        if (!target.isFinite() || target <= 0f || abs(target - current) < 0.01f) return
+        val plan = stateMachine?.planDoubleTap(current)
+        val target = (plan?.targetScale ?: TextZoomPolicy.doubleTapTarget(current))
+            .coerceAtMost(TextZoomPolicy.MAX_ZOOM)
+        if (!target.isFinite() || target <= 0f || abs(target - current) < 0.01f) {
+            stateMachine?.cancelDoubleTap()
+            return
+        }
 
         val anchorX = metrics.optDouble("anchorX", 0.0)
         val anchorY = metrics.optDouble("anchorY", 0.0)
@@ -280,6 +295,7 @@ internal fun WebView.animateTextDoubleTapZoom(
                 captureTextWindowPixelCopyOverlay(webView, ::isSessionValid) { clearOverlay ->
                     if (!isSessionValid()) {
                         clearOverlay?.invoke()
+                        clearSettlingFlag()
                         return@captureTextWindowPixelCopyOverlay
                     }
                     scaleX = 1f
@@ -288,50 +304,45 @@ internal fun WebView.animateTextDoubleTapZoom(
                     pivotY = height / 2f
                     zoomBy(target / current)
 
+                    evaluateJavascript(
+                        "(function(){if(window.applyTextFocalZoom){window.applyTextFocalZoom($anchorX,$anchorY,$tapX,$tapY,$density,$target);}else{window.__textZoomSettling=false;}})()",
+                        null
+                    )
+
                     var visualRequestId = 0L
-                    fun settleFocalPoint(attempt: Int) {
+                    fun awaitSettle(attempt: Int) {
                         if (!isSessionValid()) {
                             clearOverlay?.invoke()
+                            stateMachine?.cancelDoubleTap()
                             return
                         }
-                        evaluateJavascript(
-                            "(function(){var v=window.visualViewport,scale=v&&v.scale>0?v.scale:1,pL=v?v.pageLeft:(window.scrollX||0),pT=v?v.pageTop:(window.scrollY||0),curX=pL+$tapX/($density*scale),curY=pT+$tapY/($density*scale);return JSON.stringify({scale:scale,dx:$anchorX-curX,dy:$anchorY-curY});})()"
-                        ) { json ->
+                        evaluateJavascript("(function(){return !!window.__textZoomSettling;})()") { activeFlag ->
                             if (!isSessionValid()) {
                                 clearOverlay?.invoke()
-                                return@evaluateJavascript
-                            }
-                            val m = parseMetrics(json)
-                            val scaleNow = m?.optDouble("scale", 1.0)?.toFloat() ?: 1f
-                            val dx = m?.optDouble("dx", 0.0) ?: 0.0
-                            val dy = m?.optDouble("dy", 0.0) ?: 0.0
-                            val scaleMatched = abs(scaleNow - target) <= maxOf(0.08f, target * 0.05f)
-                            if (!scaleMatched && attempt < 20) {
-                                textOverlayHandler.postDelayed({ settleFocalPoint(attempt + 1) }, 16L)
-                                return@evaluateJavascript
-                            }
-                            val dxPx = (dx * density * scaleNow).roundToInt()
-                            val dyPx = (dy * density * scaleNow).roundToInt()
-                            if ((abs(dxPx) > 2 || abs(dyPx) > 2) && attempt < 24) {
-                                scrollBy(dxPx, dyPx)
-                                textOverlayHandler.postDelayed({ settleFocalPoint(attempt + 1) }, 16L)
-                                return@evaluateJavascript
-                            }
-                            evaluateJavascript("if(window.reportDocumentScrollProgress) reportDocumentScrollProgress();", null)
-                            postVisualStateCallback(++visualRequestId, object : WebView.VisualStateCallback() {
-                                override fun onComplete(requestId: Long) {
-                                    clearOverlay?.invoke()
+                                stateMachine?.cancelDoubleTap()
+                            } else if (activeFlag == "false" || attempt >= 30) {
+                                stateMachine?.completeDoubleTap(target)
+                                if (clearOverlay != null) {
+                                    postVisualStateCallback(++visualRequestId, object : WebView.VisualStateCallback() {
+                                        override fun onComplete(requestId: Long) {
+                                            clearOverlay()
+                                        }
+                                    })
                                 }
-                            })
+                            } else {
+                                textOverlayHandler.postDelayed({ awaitSettle(attempt + 1) }, 16L)
+                            }
                         }
                     }
-                    textOverlayHandler.postDelayed({ settleFocalPoint(0) }, 16L)
+                    textOverlayHandler.postDelayed({ awaitSettle(0) }, 16L)
                 }
             }
         } else {
+            evaluateJavascript("window.__textZoomSettling=true;", null)
             captureTextWindowPixelCopyOverlay(webView, ::isSessionValid) { clearOverlay ->
                 if (!isSessionValid()) {
                     clearOverlay?.invoke()
+                    clearSettlingFlag()
                     return@captureTextWindowPixelCopyOverlay
                 }
                 scaleX = 1f
@@ -344,13 +355,15 @@ internal fun WebView.animateTextDoubleTapZoom(
                 fun awaitZoomOutSettled(attempt: Int) {
                     if (!isSessionValid()) {
                         clearOverlay?.invoke()
+                        clearSettlingFlag()
                         return
                     }
                     evaluateJavascript(
-                        "(function(){var v=window.visualViewport,scale=v&&v.scale>0?v.scale:1;if(Math.abs(scale-$target)>Math.max(0.08,$target*0.05)&&$attempt<16){return JSON.stringify({ready:false});}var desiredTop=Math.max(0,$anchorY-$tapY/($density*scale));window.scrollTo({left:0,top:desiredTop,behavior:'instant'});var pL=v?v.pageLeft:(window.scrollX||0),pT=v?v.pageTop:(window.scrollY||0);return JSON.stringify({ready:true,sx1:($anchorX-pL)*($density*scale),sy1:($anchorY-pT)*($density*scale)});})()"
+                        "(function(){return window.prepareTextZoomOut?JSON.stringify(window.prepareTextZoomOut($anchorX,$anchorY,$tapX,$tapY,$density,$target)):JSON.stringify({ready:true,sx1:$tapX,sy1:$tapY});})()"
                     ) { json ->
                         if (!isSessionValid()) {
                             clearOverlay?.invoke()
+                            clearSettlingFlag()
                             return@evaluateJavascript
                         }
                         val parsed = parseMetrics(json)
@@ -364,11 +377,11 @@ internal fun WebView.animateTextDoubleTapZoom(
                         val outPivotX = TextZoomPolicy.zoomOutPivot(sx1, tapX.toFloat(), ratio)
                         val outPivotY = TextZoomPolicy.zoomOutPivot(sy1, tapY.toFloat(), ratio)
 
-                        evaluateJavascript("if(window.reportDocumentScrollProgress) reportDocumentScrollProgress();", null)
                         postVisualStateCallback(++visualRequestId, object : WebView.VisualStateCallback() {
                             override fun onComplete(requestId: Long) {
                                 if (!isSessionValid()) {
                                     clearOverlay?.invoke()
+                                    clearSettlingFlag()
                                     return
                                 }
                                 launchScaleAnimator(
@@ -382,6 +395,8 @@ internal fun WebView.animateTextDoubleTapZoom(
                                     scaleY = 1f
                                     pivotX = width / 2f
                                     pivotY = height / 2f
+                                    stateMachine?.completeDoubleTap(target)
+                                    clearSettlingFlag()
                                 }
                                 clearOverlay?.invoke()
                             }
@@ -393,11 +408,14 @@ internal fun WebView.animateTextDoubleTapZoom(
         }
     }
 
-    evaluateJavascript(
-        "(function(){var v=window.visualViewport,scale=v&&v.scale>0?v.scale:1,pL=v?v.pageLeft:(window.scrollX||0),pT=v?v.pageTop:(window.scrollY||0);return JSON.stringify({scale:scale,anchorX:pL+$tapX/($density*scale),anchorY:pT+$tapY/($density*scale)});})()"
-    ) { result ->
+    evaluateJavascript(metricsScript()) { result ->
         if (isSessionValid()) {
-            parseMetrics(result)?.let(::startZoom)
+            parseMetrics(result)?.let { metrics ->
+                if (metrics.optBoolean("initialized", false)) {
+                    stateMachine?.onAnchorSpaceInitialized()
+                }
+                startZoom(metrics)
+            }
         }
     }
 }

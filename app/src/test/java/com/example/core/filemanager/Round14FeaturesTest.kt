@@ -104,17 +104,19 @@ class Round14FeaturesTest {
         val dummyContext = ContextWrapper(null)
         val seed = listOf(olderDoc, oldDoc, extractedStaleMtime)
 
-        val arrivalPaging = MediaStoreEntriesPagingSource(
+        // Filesystem fallback still uses CategoryArrivalFirstSeenIndex when MediaStore returns 0 rows
+        val arrivalFallbackPaging = MediaStoreEntriesPagingSource(
             context = dummyContext,
             target = MediaStorePagingTarget.Category(FileManagerCategory.DOCUMENTS),
             sortOption = FileSortOption.DATE_DESC,
             useArrivalOrdering = true,
             firstSeenTimestampProvider = { list -> restored.recordAndResolve("DOCUMENTS", list, nowMs = 100_000L) },
+            fallbackProvider = { seed },
             pageQueryOverride = { _, _ ->
-                MediaStoreEntriesPagingSource.PageQueryResult(entries = seed, cursorRowCount = seed.size)
+                MediaStoreEntriesPagingSource.PageQueryResult(entries = emptyList(), cursorRowCount = 0)
             }
         )
-        val arrivalPage = arrivalPaging.load(
+        val arrivalPage = arrivalFallbackPaging.load(
             PagingSource.LoadParams.Refresh(key = null, loadSize = 120, placeholdersEnabled = false)
         ) as PagingSource.LoadResult.Page
         assertEquals(
@@ -128,8 +130,14 @@ class Round14FeaturesTest {
             sortOption = FileSortOption.DATE_DESC,
             useArrivalOrdering = false,
             firstSeenTimestampProvider = null,
-            pageQueryOverride = { _, _ ->
-                MediaStoreEntriesPagingSource.PageQueryResult(entries = seed, cursorRowCount = seed.size)
+            pageQueryOverride = { _, spec ->
+                val sqlSorted = seed.sortedWith(
+                    compareByDescending<MediaEntry> { it.dateModified }
+                        .thenByDescending { it.dateAdded }
+                        .thenByDescending { it.id }
+                )
+                assertEquals(MediaStore.MediaColumns.DATE_MODIFIED, spec.sortColumn)
+                MediaStoreEntriesPagingSource.PageQueryResult(entries = sqlSorted, cursorRowCount = sqlSorted.size)
             }
         )
         val strictPage = strictMtimePaging.load(

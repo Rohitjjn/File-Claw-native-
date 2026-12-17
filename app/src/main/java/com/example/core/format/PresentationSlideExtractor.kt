@@ -3,17 +3,24 @@ package com.example.core.format
 import org.xml.sax.Attributes
 import org.xml.sax.SAXException
 import org.xml.sax.helpers.DefaultHandler
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.InputStream
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.Charset
+import java.util.zip.ZipEntry
 import java.util.zip.ZipFile
 import javax.xml.parsers.SAXParserFactory
 
 /**
  * Pure Kotlin bounded presentation parser supporting:
- * - OOXML presentations (.pptx, .pptm, .ppsx, .potx, .potm) via zip XML pull parsing
+ * - OOXML presentations (.pptx, .pptm, .ppsx, .potx, .potm):
+ *   - slide dimensions (`<p:sldSz>`) & canonical slide ordering
+ *   - slide background fills & background images (`<p:bg>`)
+ *   - `slideN.xml.rels` relationship resolution (`r:embed` -> `ppt/media/...`)
+ *   - `<p:pic>` EMU geometry + `<a:srcRect>` crop
+ *   - `<p:sp>` positioned text boxes (`<a:xfrm>`, font size/bold/fill hints)
  * - OpenDocument presentations (.odp, .otp) via bounded XML pull parsing
  * - Legacy PowerPoint binary (.ppt) via [Ole2CompoundFile] "PowerPoint Document" record walking
  *
@@ -21,22 +28,131 @@ import javax.xml.parsers.SAXParserFactory
  */
 object PresentationSlideExtractor {
 
+    data class NormalizedRect(
+        val left: Float,
+        val top: Float,
+        val width: Float,
+        val height: Float
+    )
+
+    data class ImageCropRect(
+        val left: Float = 0f,
+        val top: Float = 0f,
+        val right: Float = 0f,
+        val bottom: Float = 0f
+    )
+
+    data class SlideImageElement(
+        val mediaEntryPath: String,
+        val bounds: NormalizedRect,
+        val crop: ImageCropRect = ImageCropRect(),
+        val description: String = ""
+    )
+
+    data class SlideTextBox(
+        val bounds: NormalizedRect,
+        val paragraphs: List<String>,
+        val isTitle: Boolean = false,
+        val fontSizeSpHint: Float? = null,
+        val isBoldHint: Boolean = false,
+        val fillHex: String? = null,
+        val textColorHex: String? = null,
+        val alignCenter: Boolean = false
+    )
+
     data class ExtractedSlide(
         val slideNumber: Int,
         val title: String,
         val bodyParagraphs: List<String>,
-        val speakerNotes: String = ""
+        val speakerNotes: String = "",
+        val slideWidthEmu: Long = PptxPreviewPolicy.DEFAULT_SLIDE_WIDTH_EMU,
+        val slideHeightEmu: Long = PptxPreviewPolicy.DEFAULT_SLIDE_HEIGHT_EMU,
+        val backgroundHex: String? = null,
+        val backgroundImageEntry: String? = null,
+        val imageElements: List<SlideImageElement> = emptyList(),
+        val textBoxes: List<SlideTextBox> = emptyList()
     )
 
     data class PresentationDeck(
         val slides: List<ExtractedSlide>,
         val formatLabel: String,
         val truncated: Boolean = false,
-        val note: String? = null
+        val note: String? = null,
+        val sourceFilePath: String? = null,
+        val slideWidthEmu: Long = PptxPreviewPolicy.DEFAULT_SLIDE_WIDTH_EMU,
+        val slideHeightEmu: Long = PptxPreviewPolicy.DEFAULT_SLIDE_HEIGHT_EMU,
+        val totalSlideCountInArchive: Int = slides.size,
+        val isTextOnlyFormat: Boolean = false
     )
 
     private val SLIDE_XML_REGEX = Regex("""^ppt/slides/slide(\d+)\.xml$""", RegexOption.IGNORE_CASE)
     private val NOTES_XML_REGEX = Regex("""^ppt/notesSlides/notesSlide(\d+)\.xml$""", RegexOption.IGNORE_CASE)
+    private val HEX_COLOR_REGEX = Regex("""^[0-9a-fA-F]{6}$""")
+
+    /** Fast zip entry scan to estimate slide count for shimmer skeleton rendering. */
+    fun peekSlideCount(file: File): Int? {
+        if (!file.exists() || !file.isFile) return null
+        val ext = file.extension.lowercase()
+        if (ext !in PptxPreviewPolicy.OOXML_PRESENTATION_EXTENSIONS) return null
+        return runCatching {
+            ZipFile(file).use { zip ->
+                var count = 0
+                var scanned = 0
+                val entries = zip.entries()
+                while (entries.hasMoreElements() && scanned++ < 4096) {
+                    val entry = entries.nextElement()
+                    if (!entry.isDirectory && SLIDE_XML_REGEX.matches(entry.name.replace('\\', '/'))) {
+                        count++
+                    }
+                }
+                count.takeIf { it > 0 }
+            }
+        }.getOrNull()
+    }
+
+    /** Reads bounded raw bytes of a media entry inside an OOXML `.pptx` zip archive. */
+    fun readBoundedMediaEntry(
+        file: File,
+        entryPath: String,
+        maxBytes: Int = PptxPreviewPolicy.MAX_MEDIA_ENTRY_BYTES
+    ): ByteArray? {
+        if (!file.exists() || !file.isFile || entryPath.isBlank()) return null
+        return runCatching {
+            ZipFile(file).use { zip ->
+                val normalized = normalizeZipPath(entryPath)
+                val entry = zip.getEntry(normalized)
+                    ?: findZipEntryCaseInsensitive(zip, normalized)
+                    ?: return null
+                if (entry.isDirectory || entry.size > maxBytes.toLong()) return null
+                zip.getInputStream(entry).use { raw ->
+                    val bounded = BoundedInputStream(raw, maxBytes)
+                    val out = ByteArrayOutputStream(entry.size.coerceIn(1024L, 262_144L).toInt())
+                    val buf = ByteArray(8192)
+                    var total = 0
+                    while (true) {
+                        val n = bounded.read(buf)
+                        if (n <= 0) break
+                        total += n
+                        if (total > maxBytes) return null
+                        out.write(buf, 0, n)
+                    }
+                    out.toByteArray()
+                }
+            }
+        }.getOrNull()
+    }
+
+    private fun findZipEntryCaseInsensitive(zip: ZipFile, normalizedPath: String): ZipEntry? {
+        val entries = zip.entries()
+        var scanned = 0
+        while (entries.hasMoreElements() && scanned++ < 4096) {
+            val e = entries.nextElement()
+            if (!e.isDirectory && normalizeZipPath(e.name).equals(normalizedPath, ignoreCase = true)) {
+                return e
+            }
+        }
+        return null
+    }
 
     fun extract(
         file: File,
@@ -44,58 +160,146 @@ object PresentationSlideExtractor {
         maxTotalBytes: Int = 20 * 1024 * 1024
     ): PresentationDeck {
         if (!file.exists() || !file.isFile) {
-            return PresentationDeck(emptyList(), "Presentation", note = "File not found.")
+            return PresentationDeck(
+                slides = emptyList(),
+                formatLabel = "Presentation",
+                note = "File not found.",
+                sourceFilePath = file.absolutePath
+            )
         }
         val ext = file.extension.lowercase()
         return when {
             ext in PptxPreviewPolicy.OOXML_PRESENTATION_EXTENSIONS -> extractOoxml(file, maxSlides, maxTotalBytes)
             ext in PptxPreviewPolicy.ODF_PRESENTATION_EXTENSIONS -> extractOdp(file, maxSlides, maxTotalBytes)
-            ext in PptxPreviewPolicy.LEGACY_PRESENTATION_EXTENSIONS -> extractLegacyPpt(file, maxSlides)
-            else -> PresentationDeck(emptyList(), ext.uppercase().ifEmpty { "Presentation" }, note = "Unsupported presentation format.")
+            ext in PptxPreviewPolicy.LEGACY_PRESENTATION_EXTENSIONS -> extractLegacyPpt(file, maxSlides).copy(
+                sourceFilePath = file.absolutePath,
+                isTextOnlyFormat = true
+            )
+            else -> PresentationDeck(
+                slides = emptyList(),
+                formatLabel = ext.uppercase().ifEmpty { "Presentation" },
+                note = "Unsupported presentation format.",
+                sourceFilePath = file.absolutePath
+            )
         }
+    }
+
+    internal fun normalizeZipPath(raw: String): String {
+        val parts = raw.replace('\\', '/').trimStart('/').split('/')
+        val out = ArrayDeque<String>()
+        for (part in parts) {
+            when {
+                part.isEmpty() || part == "." -> Unit
+                part == ".." -> if (out.isNotEmpty()) out.removeLast()
+                else -> out.addLast(part)
+            }
+        }
+        return out.joinToString("/")
+    }
+
+    internal fun resolveRelationshipTarget(baseXmlPath: String, rawTarget: String): String {
+        val cleaned = rawTarget.replace('\\', '/').trim()
+        if (cleaned.startsWith("/")) return normalizeZipPath(cleaned)
+        val baseDir = baseXmlPath.replace('\\', '/').substringBeforeLast('/', "")
+        val combined = if (baseDir.isEmpty()) cleaned else "$baseDir/$cleaned"
+        return normalizeZipPath(combined)
     }
 
     private fun extractOoxml(file: File, maxSlides: Int, maxTotalBytes: Int): PresentationDeck {
         return runCatching {
             ZipFile(file).use { zip ->
-                val slideEntries = mutableListOf<Pair<Int, java.util.zip.ZipEntry>>()
-                val notesMap = HashMap<Int, java.util.zip.ZipEntry>()
+                val entryMap = HashMap<String, ZipEntry>()
+                val slideNumberedEntries = mutableListOf<Pair<Int, String>>()
+                val notesMap = HashMap<Int, ZipEntry>()
                 val entries = zip.entries()
                 var scannedEntries = 0
                 while (entries.hasMoreElements() && scannedEntries++ < 4096) {
                     val entry = entries.nextElement()
                     if (entry.isDirectory) continue
-                    val norm = entry.name.replace('\\', '/')
+                    val norm = normalizeZipPath(entry.name)
+                    entryMap[norm.lowercase()] = entry
                     SLIDE_XML_REGEX.matchEntire(norm)?.let { m ->
                         val num = m.groupValues[1].toIntOrNull() ?: return@let
-                        slideEntries.add(num to entry)
+                        slideNumberedEntries.add(num to norm)
                     }
                     NOTES_XML_REGEX.matchEntire(norm)?.let { m ->
                         val num = m.groupValues[1].toIntOrNull() ?: return@let
                         notesMap[num] = entry
                     }
                 }
-                slideEntries.sortBy { it.first }
-                val truncated = slideEntries.size > maxSlides
-                val limited = slideEntries.take(maxSlides)
+                slideNumberedEntries.sortBy { it.first }
+
+                val presEntry = entryMap["ppt/presentation.xml"]
+                val presRels = entryMap["ppt/_rels/presentation.xml.rels"]?.let { relEntry ->
+                    zip.getInputStream(relEntry).use { parseRelationships(BoundedInputStream(it, 256 * 1024), "ppt/presentation.xml") }
+                }.orEmpty()
+                val presMeta = presEntry?.let { entry ->
+                    zip.getInputStream(entry).use { parsePresentationXml(BoundedInputStream(it, 512 * 1024)) }
+                }
+
+                val slideWidthEmu = presMeta?.slideWidthEmu?.takeIf { it > 0L }
+                    ?: PptxPreviewPolicy.DEFAULT_SLIDE_WIDTH_EMU
+                val slideHeightEmu = presMeta?.slideHeightEmu?.takeIf { it > 0L }
+                    ?: PptxPreviewPolicy.DEFAULT_SLIDE_HEIGHT_EMU
+
+                val orderedSlidePaths: List<Pair<Int?, String>> = run {
+                    val fromPres = presMeta?.slideRelIds
+                        ?.mapNotNull { relId -> presRels[relId] }
+                        ?.filter { path -> entryMap.containsKey(path.lowercase()) }
+                        .orEmpty()
+                    if (fromPres.isNotEmpty()) {
+                        fromPres.map { path ->
+                            val fallbackNum = SLIDE_XML_REGEX.matchEntire(path)?.groupValues?.get(1)?.toIntOrNull()
+                            fallbackNum to path
+                        }
+                    } else {
+                        slideNumberedEntries.map { (num, path) -> num to path }
+                    }
+                }
+
+                val totalInArchive = orderedSlidePaths.size
+                val truncated = totalInArchive > maxSlides
+                val limited = orderedSlidePaths.take(maxSlides)
                 val outSlides = ArrayList<ExtractedSlide>(limited.size)
                 var remainingBytes = maxTotalBytes
 
                 for ((index, pair) in limited.withIndex()) {
-                    val (slideNum, entry) = pair
+                    val (slideFileNum, slidePath) = pair
+                    val entry = entryMap[slidePath.lowercase()] ?: continue
                     if (remainingBytes <= 0) {
                         return PresentationDeck(
                             slides = outSlides,
                             formatLabel = file.extension.uppercase(),
                             truncated = true,
-                            note = "Stopped early to protect device memory after ${outSlides.size} slides."
+                            note = null,
+                            sourceFilePath = file.absolutePath,
+                            slideWidthEmu = slideWidthEmu,
+                            slideHeightEmu = slideHeightEmu,
+                            totalSlideCountInArchive = totalInArchive
                         )
                     }
-                    val paragraphs = zip.getInputStream(entry).use { stream ->
-                        parseDrawingMlParagraphs(BoundedInputStream(stream, minOf(remainingBytes, 2 * 1024 * 1024)))
+
+                    val relsPath = buildRelsPathFor(slidePath).lowercase()
+                    val slideRels = entryMap[relsPath]?.let { rEntry ->
+                        zip.getInputStream(rEntry).use { rStream ->
+                            parseRelationships(BoundedInputStream(rStream, 256 * 1024), slidePath)
+                        }
+                    }.orEmpty()
+
+                    val parsedSlide = zip.getInputStream(entry).use { stream ->
+                        parseOoxmlSlideXml(
+                            input = BoundedInputStream(stream, minOf(remainingBytes, 2 * 1024 * 1024)),
+                            slideRels = slideRels,
+                            validEntryPaths = entryMap.keys,
+                            slideWidthEmu = slideWidthEmu,
+                            slideHeightEmu = slideHeightEmu
+                        )
                     }
                     remainingBytes -= (entry.size.coerceIn(0L, 2_000_000L)).toInt()
-                    val notes = notesMap[slideNum]?.let { nEntry ->
+
+                    val notesRelEntry = parsedSlide.notesTargetPath?.lowercase()?.let { entryMap[it] }
+                        ?: slideFileNum?.let { notesMap[it] }
+                    val notes = notesRelEntry?.let { nEntry ->
                         if (remainingBytes > 8_192) {
                             zip.getInputStream(nEntry).use { nStream ->
                                 parseDrawingMlParagraphs(BoundedInputStream(nStream, 512 * 1024))
@@ -105,14 +309,36 @@ object PresentationSlideExtractor {
                         } else ""
                     }.orEmpty()
 
-                    val title = paragraphs.firstOrNull()?.take(120) ?: "Slide ${index + 1}"
-                    val body = if (paragraphs.size > 1) paragraphs.drop(1) else emptyList()
+                    val paragraphs = parsedSlide.allParagraphs
+                    val title = parsedSlide.titleParagraph?.take(120)
+                        ?: paragraphs.firstOrNull()?.take(120)
+                        ?: "Slide ${index + 1}"
+                    val body = if (parsedSlide.titleParagraph != null) {
+                        var dropped = false
+                        paragraphs.filter { p ->
+                            if (!dropped && p == parsedSlide.titleParagraph) {
+                                dropped = true
+                                false
+                            } else true
+                        }
+                    } else if (paragraphs.size > 1) {
+                        paragraphs.drop(1)
+                    } else {
+                        emptyList()
+                    }
+
                     outSlides.add(
                         ExtractedSlide(
                             slideNumber = index + 1,
                             title = title,
                             bodyParagraphs = body,
-                            speakerNotes = notes
+                            speakerNotes = notes,
+                            slideWidthEmu = slideWidthEmu,
+                            slideHeightEmu = slideHeightEmu,
+                            backgroundHex = parsedSlide.backgroundHex,
+                            backgroundImageEntry = parsedSlide.backgroundImageEntry,
+                            imageElements = parsedSlide.images,
+                            textBoxes = parsedSlide.textBoxes
                         )
                     )
                 }
@@ -121,16 +347,446 @@ object PresentationSlideExtractor {
                     slides = outSlides,
                     formatLabel = file.extension.uppercase(),
                     truncated = truncated,
-                    note = if (truncated) "Showing the first $maxSlides of ${slideEntries.size} slides to protect device memory." else null
+                    note = if (outSlides.isEmpty()) "No slides could be read from this presentation." else null,
+                    sourceFilePath = file.absolutePath,
+                    slideWidthEmu = slideWidthEmu,
+                    slideHeightEmu = slideHeightEmu,
+                    totalSlideCountInArchive = totalInArchive
                 )
             }
         }.getOrElse { err ->
             PresentationDeck(
                 slides = emptyList(),
                 formatLabel = file.extension.uppercase(),
-                note = err.message ?: "Could not parse presentation archive."
+                note = err.message ?: "Could not parse presentation archive.",
+                sourceFilePath = file.absolutePath
             )
         }
+    }
+
+    private fun buildRelsPathFor(xmlPath: String): String {
+        val norm = normalizeZipPath(xmlPath)
+        val dir = norm.substringBeforeLast('/', "")
+        val name = norm.substringAfterLast('/')
+        return if (dir.isEmpty()) "_rels/$name.rels" else "$dir/_rels/$name.rels"
+    }
+
+    private data class PresentationMetadata(
+        val slideWidthEmu: Long,
+        val slideHeightEmu: Long,
+        val slideRelIds: List<String>
+    )
+
+    private fun parsePresentationXml(input: InputStream): PresentationMetadata {
+        var widthEmu = PptxPreviewPolicy.DEFAULT_SLIDE_WIDTH_EMU
+        var heightEmu = PptxPreviewPolicy.DEFAULT_SLIDE_HEIGHT_EMU
+        val relIds = mutableListOf<String>()
+
+        val handler = object : DefaultHandler() {
+            override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes?) {
+                val local = qName.substringAfterLast(':')
+                when (local) {
+                    "sldSz" -> {
+                        val cx = attributes?.getValue("cx")?.toLongOrNull()
+                        val cy = attributes?.getValue("cy")?.toLongOrNull()
+                        if (cx != null && cx > 0L) widthEmu = cx
+                        if (cy != null && cy > 0L) heightEmu = cy
+                    }
+                    "sldId" -> {
+                        val rId = attributes?.getValue("r:id")
+                            ?: attributes?.getValue("id")
+                        if (!rId.isNullOrBlank()) relIds.add(rId)
+                    }
+                }
+            }
+        }
+        runCatching { createSafeSaxParser().parse(input, handler) }
+        return PresentationMetadata(widthEmu, heightEmu, relIds)
+    }
+
+    internal data class RelationshipEntry(val id: String, val target: String, val isNotes: Boolean)
+
+    private fun parseRelationships(input: InputStream, ownerXmlPath: String): Map<String, String> {
+        val map = LinkedHashMap<String, String>()
+        val handler = object : DefaultHandler() {
+            override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes?) {
+                if (qName.substringAfterLast(':') != "Relationship") return
+                val mode = attributes?.getValue("TargetMode")
+                if (mode.equals("External", ignoreCase = true)) return
+                val id = attributes?.getValue("Id")?.trim().orEmpty()
+                val target = attributes?.getValue("Target")?.trim().orEmpty()
+                if (id.isNotEmpty() && target.isNotEmpty()) {
+                    map[id] = resolveRelationshipTarget(ownerXmlPath, target)
+                }
+            }
+        }
+        runCatching { createSafeSaxParser().parse(input, handler) }
+        return map
+    }
+
+    private data class EmuTransform(
+        var offX: Long = 0L,
+        var offY: Long = 0L,
+        var extCx: Long = 0L,
+        var extCy: Long = 0L,
+        var chOffX: Long = 0L,
+        var chOffY: Long = 0L,
+        var chExtCx: Long = 0L,
+        var chExtCy: Long = 0L,
+        var hasOff: Boolean = false,
+        var hasExt: Boolean = false
+    ) {
+        fun resolveInSlide(groupStack: List<EmuTransform>): EmuBox {
+            var x = offX.toDouble()
+            var y = offY.toDouble()
+            var cx = extCx.toDouble()
+            var cy = extCy.toDouble()
+            for (idx in groupStack.lastIndex downTo 0) {
+                val g = groupStack[idx]
+                if (g.hasExt && g.extCx > 0L && g.extCy > 0L) {
+                    val scaleX = if (g.chExtCx > 0L) g.extCx.toDouble() / g.chExtCx.toDouble() else 1.0
+                    val scaleY = if (g.chExtCy > 0L) g.extCy.toDouble() / g.chExtCy.toDouble() else 1.0
+                    x = g.offX + (x - g.chOffX) * scaleX
+                    y = g.offY + (y - g.chOffY) * scaleY
+                    cx *= scaleX
+                    cy *= scaleY
+                }
+            }
+            return EmuBox(x, y, cx, cy)
+        }
+    }
+
+    private data class EmuBox(val x: Double, val y: Double, val cx: Double, val cy: Double) {
+        fun toNormalizedRect(slideW: Long, slideH: Long): NormalizedRect? {
+            if (cx <= 0.0 || cy <= 0.0 || slideW <= 0L || slideH <= 0L) return null
+            val rawLeft = (x / slideW.toDouble()).toFloat()
+            val rawTop = (y / slideH.toDouble()).toFloat()
+            val rawRight = ((x + cx) / slideW.toDouble()).toFloat()
+            val rawBottom = ((y + cy) / slideH.toDouble()).toFloat()
+            val left = rawLeft.coerceIn(0f, 1f)
+            val top = rawTop.coerceIn(0f, 1f)
+            val right = rawRight.coerceIn(0f, 1f)
+            val bottom = rawBottom.coerceIn(0f, 1f)
+            val width = (right - left).coerceIn(0f, 1f)
+            val height = (bottom - top).coerceIn(0f, 1f)
+            if (width <= 0.002f || height <= 0.002f) return null
+            return NormalizedRect(left = left, top = top, width = width, height = height)
+        }
+    }
+
+    private data class ParsedOoxmlSlide(
+        val allParagraphs: List<String>,
+        val titleParagraph: String?,
+        val backgroundHex: String?,
+        val backgroundImageEntry: String?,
+        val images: List<SlideImageElement>,
+        val textBoxes: List<SlideTextBox>,
+        val notesTargetPath: String?
+    )
+
+    private fun normalizeHexOrNull(raw: String?): String? {
+        val clean = raw?.trim()?.removePrefix("#").orEmpty()
+        return if (HEX_COLOR_REGEX.matches(clean)) "#${clean.uppercase()}" else null
+    }
+
+    private fun parseOoxmlSlideXml(
+        input: InputStream,
+        slideRels: Map<String, String>,
+        validEntryPaths: Set<String>,
+        slideWidthEmu: Long,
+        slideHeightEmu: Long
+    ): ParsedOoxmlSlide {
+        val allParagraphs = mutableListOf<String>()
+        var titleParagraph: String? = null
+        var backgroundHex: String? = null
+        var backgroundImageEntry: String? = null
+        val images = mutableListOf<SlideImageElement>()
+        val textBoxes = mutableListOf<SlideTextBox>()
+        val notesTargetPath = slideRels.values.firstOrNull { it.contains("notesSlides/", ignoreCase = true) }
+
+        val groupStack = mutableListOf<EmuTransform>()
+
+        var inBg = false
+        var inBgPr = false
+        var inGradFill = false
+
+        var inPic = false
+        var picDesc = ""
+        var picEmbedId: String? = null
+        var picCrop = ImageCropRect()
+        var picXfrm: EmuTransform? = null
+        var picInBlipFill = false
+        var picInSpPr = false
+
+        var inSp = false
+        var spPlaceholderType = ""
+        var spXfrm: EmuTransform? = null
+        var spInSpPr = false
+        var spFillHex: String? = null
+        var spInTxBody = false
+        var spParagraphs = mutableListOf<String>()
+        var spMaxFontPt: Float? = null
+        var spAnyBold = false
+        var spTextColorHex: String? = null
+        var spAlignCenter = false
+
+        var inTextRun = false
+        val currentParagraph = StringBuilder()
+
+        var inGrpSpPr = false
+        var currentGroupXfrm: EmuTransform? = null
+
+        val handler = object : DefaultHandler() {
+            override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes?) {
+                val local = qName.substringAfterLast(':')
+                when (local) {
+                    "bg" -> if (!inSp && !inPic) inBg = true
+                    "bgPr" -> if (inBg) inBgPr = true
+                    "gradFill" -> if (inBgPr) inGradFill = true
+                    "grpSp" -> if (!inPic) groupStack.add(EmuTransform())
+                    "grpSpPr" -> if (groupStack.isNotEmpty() && !inSp && !inPic) inGrpSpPr = true
+                    "pic" -> {
+                        inPic = true
+                        picDesc = ""
+                        picEmbedId = null
+                        picCrop = ImageCropRect()
+                        picXfrm = null
+                        picInBlipFill = false
+                        picInSpPr = false
+                    }
+                    "sp" -> {
+                        inSp = true
+                        spPlaceholderType = ""
+                        spXfrm = null
+                        spInSpPr = false
+                        spFillHex = null
+                        spInTxBody = false
+                        spParagraphs = mutableListOf()
+                        spMaxFontPt = null
+                        spAnyBold = false
+                        spTextColorHex = null
+                        spAlignCenter = false
+                    }
+                    "cNvPr" -> {
+                        if (inPic) {
+                            val d = attributes?.getValue("descr")?.trim().orEmpty()
+                            val n = attributes?.getValue("name")?.trim().orEmpty()
+                            if (picDesc.isEmpty()) picDesc = d.ifEmpty { n }
+                        }
+                    }
+                    "ph" -> {
+                        if (inSp) {
+                            spPlaceholderType = attributes?.getValue("type")?.trim().orEmpty()
+                        }
+                    }
+                    "blipFill" -> if (inPic) picInBlipFill = true
+                    "blip" -> {
+                        val embed = attributes?.getValue("r:embed")?.trim()
+                            ?: attributes?.getValue("embed")?.trim()
+                        if (!embed.isNullOrBlank()) {
+                            if (inPic && picInBlipFill && picEmbedId == null) {
+                                picEmbedId = embed
+                            } else if (inBgPr && backgroundImageEntry == null) {
+                                val resolved = slideRels[embed]
+                                if (resolved != null && validEntryPaths.contains(resolved.lowercase())) {
+                                    backgroundImageEntry = resolved
+                                }
+                            }
+                        }
+                    }
+                    "srcRect" -> {
+                        if (inPic && picInBlipFill) {
+                            val l = (attributes?.getValue("l")?.toFloatOrNull() ?: 0f) / 100_000f
+                            val t = (attributes?.getValue("t")?.toFloatOrNull() ?: 0f) / 100_000f
+                            val r = (attributes?.getValue("r")?.toFloatOrNull() ?: 0f) / 100_000f
+                            val b = (attributes?.getValue("b")?.toFloatOrNull() ?: 0f) / 100_000f
+                            picCrop = ImageCropRect(
+                                left = l.coerceIn(0f, 0.45f),
+                                top = t.coerceIn(0f, 0.45f),
+                                right = r.coerceIn(0f, 0.45f),
+                                bottom = b.coerceIn(0f, 0.45f)
+                            )
+                        }
+                    }
+                    "spPr" -> {
+                        if (inPic) picInSpPr = true
+                        else if (inSp) spInSpPr = true
+                    }
+                    "xfrm" -> {
+                        when {
+                            inPic && picInSpPr -> picXfrm = EmuTransform()
+                            inSp && spInSpPr -> spXfrm = EmuTransform()
+                            inGrpSpPr && groupStack.isNotEmpty() -> currentGroupXfrm = groupStack.last()
+                        }
+                    }
+                    "off" -> {
+                        val x = attributes?.getValue("x")?.toLongOrNull() ?: 0L
+                        val y = attributes?.getValue("y")?.toLongOrNull() ?: 0L
+                        val target = when {
+                            inPic && picInSpPr -> picXfrm
+                            inSp && spInSpPr -> spXfrm
+                            inGrpSpPr -> currentGroupXfrm
+                            else -> null
+                        }
+                        target?.apply {
+                            offX = x
+                            offY = y
+                            hasOff = true
+                        }
+                    }
+                    "ext" -> {
+                        val cx = attributes?.getValue("cx")?.toLongOrNull() ?: 0L
+                        val cy = attributes?.getValue("cy")?.toLongOrNull() ?: 0L
+                        val target = when {
+                            inPic && picInSpPr -> picXfrm
+                            inSp && spInSpPr -> spXfrm
+                            inGrpSpPr -> currentGroupXfrm
+                            else -> null
+                        }
+                        target?.apply {
+                            extCx = cx
+                            extCy = cy
+                            hasExt = true
+                        }
+                    }
+                    "chOff" -> {
+                        if (inGrpSpPr && currentGroupXfrm != null) {
+                            currentGroupXfrm?.chOffX = attributes?.getValue("x")?.toLongOrNull() ?: 0L
+                            currentGroupXfrm?.chOffY = attributes?.getValue("y")?.toLongOrNull() ?: 0L
+                        }
+                    }
+                    "chExt" -> {
+                        if (inGrpSpPr && currentGroupXfrm != null) {
+                            currentGroupXfrm?.chExtCx = attributes?.getValue("cx")?.toLongOrNull() ?: 0L
+                            currentGroupXfrm?.chExtCy = attributes?.getValue("cy")?.toLongOrNull() ?: 0L
+                        }
+                    }
+                    "srgbClr" -> {
+                        val hex = normalizeHexOrNull(attributes?.getValue("val"))
+                        if (hex != null) {
+                            when {
+                                inBgPr && backgroundHex == null -> backgroundHex = hex
+                                inGradFill && backgroundHex == null -> backgroundHex = hex
+                                inSp && spInSpPr && spFillHex == null -> spFillHex = hex
+                                inSp && spInTxBody && spTextColorHex == null -> spTextColorHex = hex
+                            }
+                        }
+                    }
+                    "txBody" -> if (inSp) spInTxBody = true
+                    "p" -> currentParagraph.clear()
+                    "pPr" -> if (inSp && spInTxBody) {
+                        if (attributes?.getValue("algn").equals("ctr", ignoreCase = true)) {
+                            spAlignCenter = true
+                        }
+                    }
+                    "rPr" -> if (inSp && spInTxBody) {
+                        val sz = attributes?.getValue("sz")?.toFloatOrNull()?.div(100f)
+                        if (sz != null && sz > 4f) {
+                            spMaxFontPt = maxOf(spMaxFontPt ?: 0f, sz)
+                        }
+                        if (attributes?.getValue("b") == "1" || attributes?.getValue("b") == "true") {
+                            spAnyBold = true
+                        }
+                    }
+                    "t" -> inTextRun = true
+                    "br" -> if (currentParagraph.isNotEmpty()) currentParagraph.append('\n')
+                }
+            }
+
+            override fun characters(ch: CharArray, start: Int, length: Int) {
+                if (inTextRun && length > 0) {
+                    currentParagraph.append(ch, start, length)
+                }
+            }
+
+            override fun endElement(uri: String?, localName: String?, qName: String) {
+                val local = qName.substringAfterLast(':')
+                when (local) {
+                    "t" -> inTextRun = false
+                    "p" -> {
+                        val clean = currentParagraph.toString().trim()
+                        if (clean.isNotEmpty()) {
+                            allParagraphs.add(clean)
+                            if (inSp && spInTxBody) {
+                                spParagraphs.add(clean)
+                            }
+                        }
+                        currentParagraph.clear()
+                    }
+                    "txBody" -> spInTxBody = false
+                    "spPr" -> {
+                        picInSpPr = false
+                        spInSpPr = false
+                    }
+                    "blipFill" -> picInBlipFill = false
+                    "gradFill" -> inGradFill = false
+                    "bgPr" -> inBgPr = false
+                    "bg" -> inBg = false
+                    "grpSpPr" -> {
+                        inGrpSpPr = false
+                        currentGroupXfrm = null
+                    }
+                    "grpSp" -> if (groupStack.isNotEmpty()) groupStack.removeAt(groupStack.lastIndex)
+                    "pic" -> {
+                        val embed = picEmbedId
+                        val xfrm = picXfrm
+                        if (embed != null && xfrm != null && xfrm.hasExt) {
+                            val resolved = slideRels[embed]
+                            if (resolved != null && validEntryPaths.contains(resolved.lowercase())) {
+                                val box = xfrm.resolveInSlide(groupStack)
+                                box.toNormalizedRect(slideWidthEmu, slideHeightEmu)?.let { rect ->
+                                    images.add(
+                                        SlideImageElement(
+                                            mediaEntryPath = resolved,
+                                            bounds = rect,
+                                            crop = picCrop,
+                                            description = picDesc
+                                        )
+                                    )
+                                }
+                            }
+                        }
+                        inPic = false
+                    }
+                    "sp" -> {
+                        val isTitleShape = spPlaceholderType.equals("title", ignoreCase = true) ||
+                            spPlaceholderType.equals("ctrTitle", ignoreCase = true)
+                        if (isTitleShape && titleParagraph == null && spParagraphs.isNotEmpty()) {
+                            titleParagraph = spParagraphs.first()
+                        }
+                        val xfrm = spXfrm
+                        if (xfrm != null && xfrm.hasExt && spParagraphs.isNotEmpty()) {
+                            val box = xfrm.resolveInSlide(groupStack)
+                            box.toNormalizedRect(slideWidthEmu, slideHeightEmu)?.let { rect ->
+                                textBoxes.add(
+                                    SlideTextBox(
+                                        bounds = rect,
+                                        paragraphs = spParagraphs.toList(),
+                                        isTitle = isTitleShape || ((spMaxFontPt ?: 0f) >= 24f && textBoxes.none { it.isTitle }),
+                                        fontSizeSpHint = spMaxFontPt,
+                                        isBoldHint = spAnyBold || isTitleShape,
+                                        fillHex = spFillHex,
+                                        textColorHex = spTextColorHex,
+                                        alignCenter = spAlignCenter || spPlaceholderType.equals("ctrTitle", ignoreCase = true)
+                                    )
+                                )
+                            }
+                        }
+                        inSp = false
+                    }
+                }
+            }
+        }
+        createSafeSaxParser().parse(input, handler)
+        return ParsedOoxmlSlide(
+            allParagraphs = allParagraphs,
+            titleParagraph = titleParagraph,
+            backgroundHex = backgroundHex,
+            backgroundImageEntry = backgroundImageEntry,
+            images = images,
+            textBoxes = textBoxes,
+            notesTargetPath = notesTargetPath
+        )
     }
 
     private fun createSafeSaxParser(): javax.xml.parsers.SAXParser {
@@ -188,7 +844,13 @@ object PresentationSlideExtractor {
         return runCatching {
             ZipFile(file).use { zip ->
                 val contentEntry = zip.getEntry("content.xml")
-                    ?: return PresentationDeck(emptyList(), "ODP", note = "Missing content.xml in presentation.")
+                    ?: return PresentationDeck(
+                        slides = emptyList(),
+                        formatLabel = "ODP",
+                        note = "Missing content.xml in presentation.",
+                        sourceFilePath = file.absolutePath,
+                        isTextOnlyFormat = true
+                    )
                 zip.getInputStream(contentEntry).use { raw ->
                     val bounded = BoundedInputStream(raw, minOf(maxTotalBytes, 12 * 1024 * 1024))
                     val slides = mutableListOf<ExtractedSlide>()
@@ -281,12 +943,20 @@ object PresentationSlideExtractor {
                     PresentationDeck(
                         slides = slides,
                         formatLabel = file.extension.uppercase(),
-                        truncated = truncated || slides.size >= maxSlides
+                        truncated = truncated || slides.size >= maxSlides,
+                        sourceFilePath = file.absolutePath,
+                        isTextOnlyFormat = true
                     )
                 }
             }
         }.getOrElse { err ->
-            PresentationDeck(emptyList(), "ODP", note = err.message ?: "Could not parse ODP presentation.")
+            PresentationDeck(
+                slides = emptyList(),
+                formatLabel = "ODP",
+                note = err.message ?: "Could not parse ODP presentation.",
+                sourceFilePath = file.absolutePath,
+                isTextOnlyFormat = true
+            )
         }
     }
 
@@ -295,7 +965,8 @@ object PresentationSlideExtractor {
             return PresentationDeck(
                 slides = emptyList(),
                 formatLabel = "PPT",
-                note = "File is not a valid legacy PowerPoint OLE2 document."
+                note = "File is not a valid legacy PowerPoint OLE2 document.",
+                isTextOnlyFormat = true
             )
         }
         return runCatching {
@@ -304,7 +975,8 @@ object PresentationSlideExtractor {
                     ?: return PresentationDeck(
                         slides = emptyList(),
                         formatLabel = "PPT",
-                        note = "PowerPoint Document stream missing in this .ppt file."
+                        note = "PowerPoint Document stream missing in this .ppt file.",
+                        isTextOnlyFormat = true
                     )
                 parsePowerPointDocumentStream(streamBytes, maxSlides)
             }
@@ -312,7 +984,8 @@ object PresentationSlideExtractor {
             PresentationDeck(
                 slides = emptyList(),
                 formatLabel = "PPT",
-                note = err.message ?: "Unable to read legacy PowerPoint binary stream."
+                note = err.message ?: "Unable to read legacy PowerPoint binary stream.",
+                isTextOnlyFormat = true
             )
         }
     }
@@ -325,7 +998,7 @@ object PresentationSlideExtractor {
      */
     internal fun parsePowerPointDocumentStream(stream: ByteArray, maxSlides: Int = PptxPreviewPolicy.HARD_SLIDE_LIMIT): PresentationDeck {
         if (stream.size < 8) {
-            return PresentationDeck(emptyList(), "PPT", note = "PowerPoint stream is empty.")
+            return PresentationDeck(emptyList(), "PPT", note = "PowerPoint stream is empty.", isTextOnlyFormat = true)
         }
         val bb = ByteBuffer.wrap(stream).order(ByteOrder.LITTLE_ENDIAN)
         val slideBuckets = mutableListOf<MutableList<String>>()
@@ -443,7 +1116,8 @@ object PresentationSlideExtractor {
             slides = builtSlides,
             formatLabel = "PPT",
             truncated = truncated,
-            note = if (builtSlides.isEmpty()) "No readable text slides found in this .ppt file." else null
+            note = if (builtSlides.isEmpty()) "No readable text slides found in this .ppt file." else null,
+            isTextOnlyFormat = true
         )
     }
 

@@ -49,6 +49,10 @@ import com.example.ui.preview.chrome.PreviewTrayKind
 import com.example.ui.preview.chrome.PreviewTrayState
 import com.example.core.format.PdfPrintAuthPolicy
 import com.example.core.format.PdfPrintDecision
+import com.example.core.format.PdfPrintFlattenPolicy
+import com.example.core.format.PdfPrintPath
+import com.example.ui.preview.pdf.FlattenPrintHandle
+import com.example.ui.preview.pdf.flattenEncryptedPdfForPrint
 import com.example.ui.preview.pdf.verifyPdfPasswordWithPdfJs
 import com.example.utils.FilePrintHelper
 import java.io.File
@@ -99,20 +103,132 @@ internal fun PreviewScreenSurface(
     var printPasswordInput by remember(activeFile?.path) { mutableStateOf("") }
     var printPasswordError by remember(activeFile?.path) { mutableStateOf<String?>(null) }
     var isVerifyingPrintPassword by remember(activeFile?.path) { mutableStateOf(false) }
+    var activeFlattenHandle by remember(activeFile?.path) { mutableStateOf<FlattenPrintHandle?>(null) }
+    var activeFlattenedPrintFile by remember(activeFile?.path) { mutableStateOf<File?>(null) }
+    var isPreparingPrint by remember(activeFile?.path) { mutableStateOf(false) }
+    var flattenProgress by remember(activeFile?.path) { mutableStateOf<Pair<Int, Int>?>(null) }
+
+    DisposableEffect(activeFile?.path) {
+        onDispose {
+            activeFlattenHandle?.cancel()
+            activeFlattenHandle = null
+            PdfPrintFlattenPolicy.cleanupTempPrintFile(activeFlattenedPrintFile)
+            activeFlattenedPrintFile = null
+            PdfPrintFlattenPolicy.cleanupPrintCacheDir(context.cacheDir)
+        }
+    }
+
+    fun startFlattenAndPrint(entity: RecentFileEntity, password: String?) {
+        if (isPreparingPrint) return
+        val sourcePdf = File(entity.path)
+        PdfPrintFlattenPolicy.cleanupTempPrintFile(activeFlattenedPrintFile)
+        activeFlattenedPrintFile = null
+        isPreparingPrint = true
+        flattenProgress = 0 to 0
+
+        runCatching {
+            activeFlattenHandle = flattenEncryptedPdfForPrint(
+                context = context,
+                pdfFile = sourcePdf,
+                jobName = entity.name,
+                password = password,
+                onProgress = { cur, total ->
+                    flattenProgress = cur to total
+                },
+                onSuccess = { flattenedFile ->
+                    activeFlattenHandle = null
+                    isPreparingPrint = false
+                    flattenProgress = null
+                    activeFlattenedPrintFile = flattenedFile
+                    runCatching {
+                        FilePrintHelper.printPdf(
+                            context = context,
+                            pdfFile = flattenedFile,
+                            jobName = entity.name,
+                            onPrintJobFinished = {
+                                PdfPrintFlattenPolicy.cleanupTempPrintFile(flattenedFile)
+                                if (activeFlattenedPrintFile == flattenedFile) {
+                                    activeFlattenedPrintFile = null
+                                }
+                            }
+                        )
+                    }.onFailure { err ->
+                        android.util.Log.w("PreviewScreenSurface", "Print launch failed after flatten", err)
+                        PdfPrintFlattenPolicy.cleanupTempPrintFile(flattenedFile)
+                        if (activeFlattenedPrintFile == flattenedFile) {
+                            activeFlattenedPrintFile = null
+                        }
+                        android.widget.Toast.makeText(
+                            context,
+                            PdfPrintFlattenPolicy.PRINT_ERROR_TOAST,
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                },
+                onError = { reason ->
+                    activeFlattenHandle = null
+                    isPreparingPrint = false
+                    flattenProgress = null
+                    android.util.Log.w("PreviewScreenSurface", "Flatten print error for ${entity.name}: $reason")
+                    if (password == null && reason.contains("password", ignoreCase = true)) {
+                        printPasswordInput = ""
+                        printPasswordError = null
+                        isVerifyingPrintPassword = false
+                        pendingPrintAuthPdf = entity
+                    } else {
+                        android.widget.Toast.makeText(
+                            context,
+                            PdfPrintFlattenPolicy.PRINT_ERROR_TOAST,
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                }
+            )
+        }.onFailure { err ->
+            activeFlattenHandle = null
+            isPreparingPrint = false
+            flattenProgress = null
+            android.util.Log.w("PreviewScreenSurface", "Unable to start PDF print flatten", err)
+            android.widget.Toast.makeText(
+                context,
+                PdfPrintFlattenPolicy.PRINT_ERROR_TOAST,
+                android.widget.Toast.LENGTH_SHORT
+            ).show()
+        }
+    }
 
     val launchPdfPrint: (RecentFileEntity) -> Unit = { entity ->
-        printScope.launch {
-            val pdfFile = File(entity.path)
-            val decision = withContext(Dispatchers.IO) {
-                PdfPrintAuthPolicy.resolvePrintDecision(pdfFile)
-            }
-            if (decision == PdfPrintDecision.ALLOW_DIRECT) {
-                FilePrintHelper.printPdf(context, pdfFile, entity.name)
-            } else {
-                printPasswordInput = ""
-                printPasswordError = null
-                isVerifyingPrintPassword = false
-                pendingPrintAuthPdf = entity
+        if (!isPreparingPrint && pendingPrintAuthPdf == null) {
+            printScope.launch {
+                runCatching {
+                    val pdfFile = File(entity.path)
+                    val (isEncrypted, decision) = withContext(Dispatchers.IO) {
+                        val encrypted = PdfPrintAuthPolicy.isPdfEncrypted(pdfFile)
+                        val authDecision = PdfPrintAuthPolicy.resolvePrintDecision(pdfFile)
+                        encrypted to authDecision
+                    }
+                    when {
+                        PdfPrintFlattenPolicy.decidePrintPath(isEncrypted) == PdfPrintPath.DIRECT -> {
+                            FilePrintHelper.printPdf(context, pdfFile, entity.name)
+                        }
+                        decision == PdfPrintDecision.ALLOW_DIRECT -> {
+                            startFlattenAndPrint(entity, PdfPrintAuthPolicy.getSessionPassword(pdfFile))
+                        }
+                        else -> {
+                            printPasswordInput = ""
+                            printPasswordError = null
+                            isVerifyingPrintPassword = false
+                            pendingPrintAuthPdf = entity
+                        }
+                    }
+                }.onFailure { err ->
+                    android.util.Log.w("PreviewScreenSurface", "launchPdfPrint failed", err)
+                    android.widget.Toast.makeText(
+                        context,
+                        PdfPrintFlattenPolicy.PRINT_ERROR_TOAST,
+                        android.widget.Toast.LENGTH_SHORT
+                    ).show()
+                }
             }
         }
     }
@@ -651,14 +767,15 @@ internal fun PreviewScreenSurface(
                     enabled = !isVerifyingPrintPassword && printPasswordInput.isNotEmpty(),
                     onClick = {
                         val targetFile = File(lockedPdf.path)
+                        val candidatePassword = printPasswordInput
                         isVerifyingPrintPassword = true
                         printPasswordError = null
-                        verifyPdfPasswordWithPdfJs(context, targetFile, printPasswordInput) { ok, message ->
+                        verifyPdfPasswordWithPdfJs(context, targetFile, candidatePassword) { ok, message ->
                             isVerifyingPrintPassword = false
                             if (ok) {
-                                PdfPrintAuthPolicy.markUnlocked(targetFile)
+                                PdfPrintAuthPolicy.markUnlocked(targetFile, candidatePassword)
                                 pendingPrintAuthPdf = null
-                                FilePrintHelper.printPdf(context, targetFile, lockedPdf.name)
+                                startFlattenAndPrint(lockedPdf, candidatePassword)
                             } else {
                                 printPasswordError = message ?: "Incorrect password"
                             }
@@ -681,6 +798,53 @@ internal fun PreviewScreenSurface(
                     enabled = !isVerifyingPrintPassword,
                     onClick = { pendingPrintAuthPdf = null },
                     modifier = Modifier.testTag("pdf_print_password_cancel")
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (isPreparingPrint) {
+        val (currentPage, totalPages) = flattenProgress ?: (0 to 0)
+        val cancelFlatten: () -> Unit = {
+            activeFlattenHandle?.cancel()
+            activeFlattenHandle = null
+            isPreparingPrint = false
+            flattenProgress = null
+            PdfPrintFlattenPolicy.cleanupTempPrintFile(activeFlattenedPrintFile)
+            activeFlattenedPrintFile = null
+        }
+        AlertDialog(
+            onDismissRequest = cancelFlatten,
+            modifier = Modifier.testTag("pdf_flatten_progress"),
+            title = { Text("Preparing secure print") },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = if (totalPages > 0 && currentPage > 0) {
+                            "Preparing secure print — page $currentPage of $totalPages"
+                        } else {
+                            "Preparing secure print…"
+                        },
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    if (totalPages > 0 && currentPage > 0) {
+                        LinearProgressIndicator(
+                            progress = { (currentPage.toFloat() / totalPages.toFloat()).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    onClick = cancelFlatten,
+                    modifier = Modifier.testTag("pdf_flatten_progress_cancel")
                 ) {
                     Text("Cancel")
                 }

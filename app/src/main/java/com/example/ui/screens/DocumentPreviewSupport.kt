@@ -222,12 +222,232 @@ internal val DocumentPreviewScript = """
         return false;
       }
 
+      // ---- Pre-initialized zoom anchor space & focal zoom -------------------------
+      var textZoomAnchorInitialized = false;
+      var textZoomBaseScrollLeft = 0;
+      var textZoomPadTop = 0;
+      var textZoomPadBottom = 0;
+
+      function getTextScroller() {
+        return document.getElementById('text-scroller');
+      }
+
+      function contentTextScrollBounds(scroller) {
+        if (!scroller) return { minTop: 0, maxTop: 0 };
+        var minTop = textZoomAnchorInitialized ? textZoomPadTop : 0;
+        var maxRaw = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        var maxTop = textZoomAnchorInitialized ? Math.max(minTop, maxRaw - textZoomPadBottom) : maxRaw;
+        return { minTop: minTop, maxTop: maxTop };
+      }
+
+      function clampUnzoomedTextScrollerBounds(scroller) {
+        var s = scroller || getTextScroller();
+        if (!s || !textZoomAnchorInitialized || window.__textZoomSettling) return;
+        var v = window.visualViewport;
+        var scale = (v && v.scale > 0) ? v.scale : 1;
+        if (scale > 1.05) return;
+        if (Math.abs(s.scrollLeft - textZoomBaseScrollLeft) > 0.5) {
+          s.scrollLeft = textZoomBaseScrollLeft;
+        }
+        var bounds = contentTextScrollBounds(s);
+        if (s.scrollTop < bounds.minTop) {
+          s.scrollTop = bounds.minTop;
+        } else if (s.scrollTop > bounds.maxTop) {
+          s.scrollTop = bounds.maxTop;
+        }
+      }
+
+      function refreshTextZoomAnchorMetrics(scroller, doc) {
+        var s = scroller || getTextScroller();
+        var d = doc || document.getElementById('document-content');
+        var stage = document.getElementById('text-stage');
+        var stageStyle = stage ? getComputedStyle(stage) : null;
+        textZoomPadTop = stageStyle ? (parseFloat(stageStyle.paddingTop) || 0) : 0;
+        textZoomPadBottom = stageStyle ? (parseFloat(stageStyle.paddingBottom) || 0) : 0;
+        if (s && d) {
+          var docRect = d.getBoundingClientRect();
+          var scrollerRect = s.getBoundingClientRect();
+          textZoomBaseScrollLeft = Math.max(0, s.scrollLeft + (docRect.left - scrollerRect.left));
+        } else if (s) {
+          textZoomBaseScrollLeft = Math.max(0, (s.clientWidth || 0) * 0.5);
+        }
+        var v = window.visualViewport;
+        var scale = (v && v.scale > 0) ? v.scale : 1;
+        window.__textInitialZoomMetrics = {
+          initialized: true,
+          scale: scale,
+          baseScrollLeft: textZoomBaseScrollLeft,
+          padTop: textZoomPadTop,
+          padBottom: textZoomPadBottom,
+          scrollTop: s ? s.scrollTop : (window.scrollY || 0)
+        };
+        return window.__textInitialZoomMetrics;
+      }
+
+      function initTextZoomAnchorSpace() {
+        var scroller = getTextScroller();
+        var doc = document.getElementById('document-content');
+        if (!scroller || !doc) return { initialized: false };
+        if (!textZoomAnchorInitialized || !scroller.classList.contains('zoom-anchor-space')) {
+          var before = doc.getBoundingClientRect();
+          scroller.classList.add('zoom-anchor-space');
+          void scroller.offsetWidth;
+          var after = doc.getBoundingClientRect();
+          scroller.scrollLeft = Math.max(0, scroller.scrollLeft + (after.left - before.left));
+          scroller.scrollTop = Math.max(0, scroller.scrollTop + (after.top - before.top));
+          textZoomAnchorInitialized = true;
+        }
+        var metrics = refreshTextZoomAnchorMetrics(scroller, doc);
+        clampUnzoomedTextScrollerBounds(scroller);
+        return metrics;
+      }
+
+      function applyTextFocalZoom(anchorX, anchorY, tapX, tapY, density, targetScale) {
+        window.__textZoomSettling = true;
+        var scroller = getTextScroller();
+        var doc = document.getElementById('document-content');
+        var v = window.visualViewport;
+        if (!v) {
+          window.__textZoomSettling = false;
+          return;
+        }
+        if (!scroller || !doc) {
+          var stableWin = 0;
+          var triesWin = 0;
+          var correctedWin = false;
+          function settleWin() {
+            var scale = v.scale > 0 ? v.scale : 1;
+            if (Math.abs(scale - targetScale) > Math.max(0.05, targetScale * 0.03) && triesWin < 20) {
+              triesWin++;
+              requestAnimationFrame(settleWin);
+              return;
+            }
+            if (!correctedWin) {
+              correctedWin = true;
+              var curX = v.pageLeft + tapX / (density * scale);
+              var curY = v.pageTop + tapY / (density * scale);
+              window.scrollBy({ left: anchorX - curX, top: anchorY - curY, behavior: 'instant' });
+            } else {
+              stableWin++;
+            }
+            if (stableWin < 3 && triesWin++ < 24) {
+              requestAnimationFrame(settleWin);
+              return;
+            }
+            window.__textZoomSettling = false;
+          }
+          requestAnimationFrame(settleWin);
+          return;
+        }
+        if (!textZoomAnchorInitialized) {
+          initTextZoomAnchorSpace();
+        }
+        var stable = 0;
+        var tries = 0;
+        var correctedOnce = false;
+        var staleRereadOnce = false;
+        function readFocalDelta() {
+          var r = doc.getBoundingClientRect();
+          var sr = scroller.getBoundingClientRect();
+          var scale = v.scale > 0 ? v.scale : 1;
+          var x = tapX / (density * scale) + v.offsetLeft - (r.left - sr.left);
+          var y = tapY / (density * scale) + v.offsetTop - (r.top - sr.top);
+          return { scale: scale, dx: anchorX - x, dy: anchorY - y };
+        }
+        function applyClampedScroll(dx, dy) {
+          var maxLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
+          var maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+          scroller.scrollLeft = Math.max(0, Math.min(maxLeft, scroller.scrollLeft + dx));
+          scroller.scrollTop = Math.max(0, Math.min(maxTop, scroller.scrollTop + dy));
+        }
+        function settle() {
+          var m = readFocalDelta();
+          if (Math.abs(m.scale - targetScale) > Math.max(0.05, targetScale * 0.03)) {
+            stable = 0;
+            if (tries++ < 24) {
+              requestAnimationFrame(settle);
+            } else {
+              window.__textZoomSettling = false;
+            }
+            return;
+          }
+          var viewportH = Math.max(1, scroller.clientHeight || window.innerHeight || 1);
+          if (!correctedOnce) {
+            if (!staleRereadOnce && Math.abs(m.dy) > viewportH * 0.40) {
+              staleRereadOnce = true;
+              void scroller.offsetHeight;
+              requestAnimationFrame(settle);
+              return;
+            }
+            applyClampedScroll(m.dx, m.dy);
+            correctedOnce = true;
+            stable = 0;
+            if (tries++ < 24) {
+              requestAnimationFrame(settle);
+              return;
+            }
+          }
+          if (Math.abs(m.dx) <= 1.0 && Math.abs(m.dy) <= 1.0) {
+            stable++;
+          } else if (tries < 24) {
+            applyClampedScroll(m.dx, m.dy);
+            stable = 0;
+          }
+          if (stable < 3 && tries++ < 24) {
+            requestAnimationFrame(settle);
+            return;
+          }
+          window.__textZoomSettling = false;
+          reportDocumentScrollProgress();
+        }
+        requestAnimationFrame(settle);
+      }
+
+      function prepareTextZoomOut(anchorX, anchorY, tapX, tapY, density, targetScale) {
+        var v = window.visualViewport;
+        var scale = (v && v.scale > 0) ? v.scale : 1;
+        if (Math.abs(scale - targetScale) > Math.max(0.05, targetScale * 0.05)) {
+          return { ready: false };
+        }
+        var scroller = getTextScroller();
+        var doc = document.getElementById('document-content');
+        if (!scroller || !doc || !v) {
+          var desiredTop = Math.max(0, anchorY - tapY / (density * scale));
+          window.scrollTo({ left: 0, top: desiredTop, behavior: 'instant' });
+          var pL = v ? v.pageLeft : (window.scrollX || 0);
+          var pT = v ? v.pageTop : (window.scrollY || 0);
+          return { ready: true, sx1: (anchorX - pL) * (density * scale), sy1: (anchorY - pT) * (density * scale) };
+        }
+        if (!textZoomAnchorInitialized) {
+          initTextZoomAnchorSpace();
+        }
+        var bounds = contentTextScrollBounds(scroller);
+        scroller.scrollLeft = textZoomBaseScrollLeft;
+        var r = doc.getBoundingClientRect();
+        var sr = scroller.getBoundingClientRect();
+        var curY = tapY / (density * scale) + v.offsetTop - (r.top - sr.top);
+        scroller.scrollTop = Math.max(bounds.minTop, Math.min(bounds.maxTop, scroller.scrollTop + (anchorY - curY)));
+        var r1 = doc.getBoundingClientRect();
+        var sr1 = scroller.getBoundingClientRect();
+        reportDocumentScrollProgress();
+        return {
+          ready: true,
+          sx1: ((r1.left - sr1.left) + anchorX - v.offsetLeft) * (density * scale),
+          sy1: ((r1.top - sr1.top) + anchorY - v.offsetTop) * (density * scale)
+        };
+      }
+
       // ---- Browser-style viewer zoom (25% - 500%) ----------------------------------
       function setViewerZoom(percent) {
         var p = parseInt(percent, 10);
         if (isNaN(p)) p = 100;
         p = Math.max(25, Math.min(500, p));
         document.body.style.zoom = (p / 100);
+        if (textZoomAnchorInitialized) {
+          refreshTextZoomAnchorMetrics();
+          clampUnzoomedTextScrollerBounds();
+        }
+        reportDocumentScrollProgress();
         return p;
       }
 
@@ -236,18 +456,32 @@ internal val DocumentPreviewScript = """
       var pendingScrollReportTimer = null;
 
       function getScrollMetrics() {
+        var scroller = getTextScroller();
+        if (scroller) {
+          var bounds = contentTextScrollBounds(scroller);
+          var viewH = Math.max(1, scroller.clientHeight || window.innerHeight || 1);
+          var docEl = document.getElementById('document-content');
+          var docH = Math.max(docEl ? docEl.scrollHeight : 0, bounds.maxTop - bounds.minTop + viewH);
+          var maxScroll = Math.max(0, bounds.maxTop - bounds.minTop);
+          var fraction = maxScroll > 0
+            ? Math.max(0, Math.min(1, (scroller.scrollTop - bounds.minTop) / maxScroll))
+            : 0;
+          var totalPages = Math.max(1, Math.ceil(docH / viewH));
+          var currentPage = Math.max(1, Math.min(totalPages, Math.floor(fraction * (totalPages - 1) + 1.0001)));
+          return { fraction: fraction, currentPage: currentPage, totalPages: totalPages, maxScroll: maxScroll, minTop: bounds.minTop };
+        }
         var se = document.scrollingElement || document.documentElement || document.body;
         var scrollTop = Math.max(window.scrollY || 0, se ? se.scrollTop : 0);
-        var docH = Math.max(
+        var docH2 = Math.max(
           se ? se.scrollHeight : 0,
           document.body ? document.body.scrollHeight : 0
         );
-        var viewH = Math.max(1, window.innerHeight || (se ? se.clientHeight : 1) || 1);
-        var maxScroll = Math.max(0, docH - viewH);
-        var fraction = maxScroll > 0 ? Math.max(0, Math.min(1, scrollTop / maxScroll)) : 0;
-        var totalPages = Math.max(1, Math.ceil(docH / viewH));
-        var currentPage = Math.max(1, Math.min(totalPages, Math.floor(fraction * (totalPages - 1) + 1.0001)));
-        return { fraction: fraction, currentPage: currentPage, totalPages: totalPages, maxScroll: maxScroll };
+        var viewH2 = Math.max(1, window.innerHeight || (se ? se.clientHeight : 1) || 1);
+        var maxScroll2 = Math.max(0, docH2 - viewH2);
+        var fraction2 = maxScroll2 > 0 ? Math.max(0, Math.min(1, scrollTop / maxScroll2)) : 0;
+        var totalPages2 = Math.max(1, Math.ceil(docH2 / viewH2));
+        var currentPage2 = Math.max(1, Math.min(totalPages2, Math.floor(fraction2 * (totalPages2 - 1) + 1.0001)));
+        return { fraction: fraction2, currentPage: currentPage2, totalPages: totalPages2, maxScroll: maxScroll2, minTop: 0 };
       }
 
       function reportDocumentScrollProgress() {
@@ -274,7 +508,10 @@ internal val DocumentPreviewScript = """
       function scrollToDocumentFraction(fraction) {
         var f = Math.max(0, Math.min(1, Number(fraction) || 0));
         var m = getScrollMetrics();
-        if (m.maxScroll > 0) {
+        var scroller = getTextScroller();
+        if (scroller) {
+          scroller.scrollTop = (m.minTop || 0) + (m.maxScroll * f);
+        } else if (m.maxScroll > 0) {
           window.scrollTo({ left: window.scrollX || 0, top: m.maxScroll * f, behavior: 'instant' });
         }
         reportDocumentScrollProgress();
@@ -331,10 +568,29 @@ internal val DocumentPreviewScript = """
 
       document.addEventListener('DOMContentLoaded', function () {
         decorateCodeBlocks();
+        initTextZoomAnchorSpace();
+        var scroller = getTextScroller();
+        if (scroller) {
+          scroller.addEventListener('scroll', function () {
+            clampUnzoomedTextScrollerBounds(scroller);
+            scheduleScrollReport();
+          }, { passive: true });
+        }
         reportDocumentScrollProgress();
       });
       window.addEventListener('scroll', scheduleScrollReport, { passive: true });
-      window.addEventListener('resize', scheduleScrollReport, { passive: true });
+      window.addEventListener('resize', function () {
+        if (textZoomAnchorInitialized) {
+          refreshTextZoomAnchorMetrics();
+          clampUnzoomedTextScrollerBounds();
+        }
+        scheduleScrollReport();
+      }, { passive: true });
+      if (window.visualViewport) {
+        window.visualViewport.addEventListener('resize', function () {
+          clampUnzoomedTextScrollerBounds();
+        }, { passive: true });
+      }
     </script>
 """.trimIndent()
 
@@ -376,9 +632,14 @@ internal fun buildPlainTextPreviewHtml(
           <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=0.25, maximum-scale=5, user-scalable=yes">
           <style>
             * { box-sizing: border-box; }
-            html, body { min-height: 100%; margin: 0; background: $background; color: $foreground; }
-            body { padding: 16px; font: ${fontSizePx}px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
-            #document-content { width: 100%; }
+            html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: $background; color: $foreground; }
+            body { font: ${fontSizePx}px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
+            #text-scroller { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; background: $background; }
+            #text-stage { position: relative; display: flex; justify-content: center; align-items: flex-start; width: 100%; min-height: 100%; }
+            #document-content { flex: 0 0 100%; width: 100%; max-width: 100%; padding: 16px; }
+            #text-scroller.zoom-anchor-space #text-stage { width: 200%; justify-content: flex-start; padding-top: 50vh; padding-bottom: 50vh; }
+            #text-scroller.zoom-anchor-space #text-stage::before { content: ""; flex: 0 0 25%; }
+            #text-scroller.zoom-anchor-space #document-content { flex: 0 0 50%; width: 50%; max-width: none; }
             pre { margin: 0; padding: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
             .plain-text { margin-bottom: 12px; }
             .code-block-container { margin: 0 0 16px; border: 1px solid $border; border-radius: 12px; overflow: hidden; background: $codeBackground; }
@@ -390,11 +651,19 @@ internal fun buildPlainTextPreviewHtml(
             .search-highlight { background: rgba(204, 120, 92, 0.32); color: inherit; border-radius: 2px; }
             .search-highlight-active { background: #cc785c; color: #ffffff; outline: 2px solid rgba(232, 165, 90, 0.9); }
             .line-anchor-flash { background: rgba(204, 120, 92, 0.32); color: inherit; border-radius: 2px; outline: 2px solid #cc785c; transition: background 0.4s ease; }
-            @media print { .code-header, .copy-btn { display: none !important; } .code-block-container { break-inside: avoid; } }
+            @media print {
+              html, body { height: auto !important; overflow: visible !important; }
+              #text-scroller { position: static !important; overflow: visible !important; }
+              #text-stage { width: 100% !important; padding: 0 !important; display: block !important; }
+              #text-stage::before { display: none !important; }
+              #document-content { flex: none !important; width: 100% !important; max-width: 100% !important; }
+              .code-header, .copy-btn { display: none !important; }
+              .code-block-container { break-inside: avoid; }
+            }
           </style>
           $DocumentPreviewScript
         </head>
-        <body><main id="document-content">$body</main></body>
+        <body><div id="text-scroller"><div id="text-stage"><main id="document-content">$body</main></div></div></body>
         </html>
     """.trimIndent()
 }

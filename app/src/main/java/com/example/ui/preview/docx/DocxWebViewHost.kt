@@ -16,6 +16,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewAssetLoader
+import com.example.core.format.DocxDoubleTapStateMachine
 import java.io.File
 import java.io.FileInputStream
 
@@ -51,6 +52,7 @@ internal fun DocxWebViewHost(
     var lastJumpToken by remember(generation) { mutableIntStateOf(-1) }
     var lastThemeKey by remember(generation) { mutableStateOf<String?>(null) }
     val alive = remember(generation) { java.util.concurrent.atomic.AtomicBoolean(true) }
+    val doubleTapStateMachine = remember(generation) { DocxDoubleTapStateMachine("${file.absolutePath}#$generation") }
     AndroidView(
         modifier = modifier.fillMaxSize().clipToBounds(),
         factory = { context ->
@@ -101,7 +103,12 @@ internal fun DocxWebViewHost(
                         dispatchSingleTapIfNotLink(event, onTap, isActive = alive::get)
                     },
                     onDoubleTap = { event ->
-                        animateDocxDoubleTapZoom(event, alive::get)
+                        animateDocxDoubleTapZoom(
+                            event = event,
+                            isActive = alive::get,
+                            stateMachine = doubleTapStateMachine,
+                            onScaleUpdate = onZoom
+                        )
                     }
                 )
                 var visualStateRequestId = 0L
@@ -118,10 +125,12 @@ internal fun DocxWebViewHost(
                                         if (alive.get() && id == generation) {
                                             nativeFitScale = renderedFitScale.coerceAtLeast(0.01f)
                                             web.evaluateJavascript(
-                                                "(function(){if(!window.__docxNativeFitScale)window.__docxNativeFitScale=$nativeFitScale;})()",
+                                                "(function(){if(!window.__docxNativeFitScale)window.__docxNativeFitScale=$nativeFitScale;if(window.DocxViewer&&DocxViewer.initZoomAnchorSpace)DocxViewer.initZoomAnchorSpace();})()",
                                                 null
                                             )
                                             viewerReady = true
+                                            doubleTapStateMachine.onDocumentLoaded(com.example.core.format.DocxZoomPolicy.DEFAULT_ZOOM)
+                                            doubleTapStateMachine.onAnchorSpaceInitialized()
                                             onZoom(com.example.core.format.DocxZoomPolicy.DEFAULT_ZOOM)
                                             onVisualRender(id, pages, height, width, visiblePages)
                                         }
@@ -147,6 +156,7 @@ internal fun DocxWebViewHost(
                     },
                     onPageFinished = { page ->
                         if (alive.get() && page === web) {
+                            doubleTapStateMachine.onPageFinished()
                             lastThemeKey = "$dark|$paper|$pagePaper|$ink|$edge"
                             page.evaluateJavascript(
                                 "DocxViewer.setTheme($dark,${org.json.JSONObject.quote(paper)},${org.json.JSONObject.quote(pagePaper)},${org.json.JSONObject.quote(ink)},${org.json.JSONObject.quote(edge)});", null
@@ -155,9 +165,11 @@ internal fun DocxWebViewHost(
                     },
                     onScaleChanged = { scale ->
                         if (alive.get()) {
-                            onZoom(com.example.core.format.DocxZoomPolicy.fromWebViewScale(
+                            val relZoom = com.example.core.format.DocxZoomPolicy.fromWebViewScale(
                                 scale, web.resources.displayMetrics.density, nativeFitScale
-                            ))
+                            )
+                            doubleTapStateMachine.onScaleUpdated(relZoom)
+                            onZoom(relZoom)
                         }
                     }
                 )
@@ -202,6 +214,7 @@ internal fun DocxWebViewHost(
         },
         onRelease = { web ->
             alive.set(false)
+            doubleTapStateMachine.reset(file.absolutePath)
             onCreated(null)
             web.stopLoading()
             web.clearHistory()

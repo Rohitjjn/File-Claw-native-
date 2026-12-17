@@ -37,10 +37,15 @@ object PdfZoomPolicy {
     }
 }
 
+enum class DoubleTapActionMode(val actionLabel: String) {
+    INITIALIZE_THEN_ZOOM("initialize-then-zoom"),
+    FOCAL_ZOOM("focal-zoom")
+}
+
 /**
- * Pure-Kotlin state machine synchronizing PDF WebView readiness, viewport scale,
- * and document-swap resets so the very first double-tap always resolves a valid
- * zoom transition without colliding with pinch-to-zoom.
+ * Pure-Kotlin state machine synchronizing PDF WebView readiness, anchor-space initialization,
+ * viewport scale, and document-swap resets so the very first double-tap always resolves a valid
+ * focal zoom transition without layout-reflow jumps or pinch collisions.
  */
 class PdfDoubleTapStateMachine(
     initialDocumentKey: String = ""
@@ -49,6 +54,7 @@ class PdfDoubleTapStateMachine(
         val documentKey: String,
         val isPageFinished: Boolean,
         val isDocumentLoaded: Boolean,
+        val initialized: Boolean,
         val currentScale: Float,
         val isAnimating: Boolean
     ) {
@@ -58,8 +64,10 @@ class PdfDoubleTapStateMachine(
 
     data class ZoomPlan(
         val startScale: Float,
-        val targetScale: Float
+        val targetScale: Float,
+        val mode: DoubleTapActionMode = DoubleTapActionMode.FOCAL_ZOOM
     ) {
+        val action: String get() = mode.actionLabel
         val isZoomIn: Boolean get() = targetScale > startScale
         val ratio: Float get() = targetScale / startScale
     }
@@ -67,6 +75,7 @@ class PdfDoubleTapStateMachine(
     private var documentKey: String = initialDocumentKey
     private var isPageFinished: Boolean = false
     private var isDocumentLoaded: Boolean = false
+    private var initialized: Boolean = false
     private var currentScale: Float = PdfZoomPolicy.DEFAULT_ZOOM
     private var isAnimating: Boolean = false
 
@@ -74,6 +83,7 @@ class PdfDoubleTapStateMachine(
         documentKey = documentKey,
         isPageFinished = isPageFinished,
         isDocumentLoaded = isDocumentLoaded,
+        initialized = initialized,
         currentScale = currentScale,
         isAnimating = isAnimating
     )
@@ -82,6 +92,7 @@ class PdfDoubleTapStateMachine(
         documentKey = newDocumentKey
         isPageFinished = false
         isDocumentLoaded = false
+        initialized = false
         currentScale = PdfZoomPolicy.DEFAULT_ZOOM
         isAnimating = false
     }
@@ -96,6 +107,11 @@ class PdfDoubleTapStateMachine(
 
     fun onDocumentLoaded() {
         isDocumentLoaded = true
+    }
+
+    fun onAnchorSpaceInitialized(initialScale: Float? = null) {
+        initialized = true
+        normalizeScale(initialScale)?.let { currentScale = it }
     }
 
     fun onScaleUpdated(scale: Float) {
@@ -135,15 +151,21 @@ class PdfDoubleTapStateMachine(
         displayDensity: Float
     ): ZoomPlan? {
         if (!isPageFinished && !isDocumentLoaded) return null
+        val mode = if (initialized) {
+            DoubleTapActionMode.FOCAL_ZOOM
+        } else {
+            DoubleTapActionMode.INITIALIZE_THEN_ZOOM
+        }
         val start = resolveGestureScale(jsViewportScale, nativeWebViewScale, displayDensity)
         val target = PdfZoomPolicy.doubleTapTarget(start).coerceAtMost(PdfZoomPolicy.MAX_ZOOM)
         if (!target.isFinite() || target <= 0f || abs(target - start) < 0.01f) return null
         isAnimating = true
-        return ZoomPlan(startScale = start, targetScale = target)
+        return ZoomPlan(startScale = start, targetScale = target, mode = mode)
     }
 
-    fun completeDoubleTap(committedScale: Float) {
+    fun completeDoubleTap(committedScale: Float, markInitialized: Boolean = true) {
         isAnimating = false
+        if (markInitialized) initialized = true
         normalizeScale(committedScale)?.let { currentScale = it }
     }
 
@@ -155,5 +177,17 @@ class PdfDoubleTapStateMachine(
         if (raw == null || !raw.isFinite() || raw <= 0f) return null
         return PdfZoomPolicy.coerce(raw)
     }
+
+    companion object {
+        const val STALE_METRIC_VIEWPORT_RATIO = 0.40
+
+        fun isStaleMetricDelta(deltaPx: Double, viewportHeightCss: Double): Boolean {
+            if (!deltaPx.isFinite() || !viewportHeightCss.isFinite() || viewportHeightCss <= 0.0) {
+                return false
+            }
+            return abs(deltaPx) > viewportHeightCss * STALE_METRIC_VIEWPORT_RATIO
+        }
+    }
 }
+
 

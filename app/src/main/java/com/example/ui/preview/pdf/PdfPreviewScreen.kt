@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import android.webkit.WebView
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -51,7 +52,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.BuildConfig
 import com.example.core.format.PdfDocumentValidator
+import com.example.core.format.PdfPrintAuthPolicy
+import com.example.core.format.PdfRenderRoute
+import com.example.core.format.PdfRenderRoutePolicy
 import com.example.data.RecentFileEntity
 import com.example.ui.preview.viewers.PdfSearchSnapshot
 import java.io.File
@@ -199,7 +204,10 @@ fun PdfPreviewScreen(
                         onWebViewChanged = { webViewRef = it },
                         onJavascriptReady = {},
                         onDocumentLoaded = { pageCount ->
-                            com.example.core.format.PdfPrintAuthPolicy.markUnlocked(File(fileEntity.path))
+                            com.example.core.format.PdfPrintAuthPolicy.markUnlocked(
+                                File(fileEntity.path),
+                                pdfPassword.takeIf { it.isNotEmpty() }
+                            )
                             isPdfReady = true
                             requirePassword = false
                             passwordError = false
@@ -240,6 +248,21 @@ fun PdfPreviewScreen(
                         },
                         onPageRenderFailed = { _, _ ->
                             if (!requirePassword) {
+                                webViewRef = null
+                                isPdfReady = false
+                                useNativeFallback = true
+                            }
+                        },
+                        onRouteSample = { samples ->
+                            val isEncrypted = PdfPrintAuthPolicy.isPdfEncrypted(File(fileEntity.path))
+                            val route = PdfRenderRoutePolicy.decideRoute(samples, isEncrypted = isEncrypted)
+                            if (BuildConfig.DEBUG) {
+                                Log.d(
+                                    "PDF_ROUTE",
+                                    "file=${fileEntity.name} medianArea=${PdfRenderRoutePolicy.medianPageAreaPx(samples)} encrypted=$isEncrypted route=$route"
+                                )
+                            }
+                            if (route == PdfRenderRoute.NATIVE_FALLBACK && !requirePassword) {
                                 webViewRef = null
                                 isPdfReady = false
                                 useNativeFallback = true
