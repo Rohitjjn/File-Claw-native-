@@ -1,7 +1,6 @@
 package com.example.ui.preview.pdf
 
 import android.net.Uri
-import android.os.Handler
 import android.util.Log
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebResourceRequest
@@ -11,7 +10,6 @@ import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewClientCompat
 import com.example.utils.PdfRangeResponder
 import java.io.File
-import kotlin.math.abs
 
 internal fun isBundledPdfReaderUriParts(
     scheme: String?,
@@ -43,15 +41,13 @@ internal fun parsePdfSliceQuery(startParam: String?, endParam: String?): Pair<Lo
     return start to end
 }
 
-/** Local asset/range interception and pinch-zoom render-scale policy for the PDF reader WebView. */
+/** Local asset and range request interception for the PDF.js reader WebView. */
 internal class PdfWebViewClient(
     private val pdfFile: File,
     private val assetLoader: WebViewAssetLoader,
-    private val zoomSettleHandler: Handler,
     private val isActive: () -> Boolean,
     private val onRendererGone: () -> Unit,
-    private val onPageFinished: (WebView) -> Unit = {},
-    private val onScaleUpdated: (Float) -> Unit = {}
+    private val onPageFinished: (WebView) -> Unit = {}
 ) : WebViewClientCompat() {
 
     override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
@@ -65,33 +61,14 @@ internal class PdfWebViewClient(
         super.onPageFinished(view, url)
         if (!isActive()) return
         view.evaluateJavascript(
-            "if (window.initPdfZoomAnchorSpace) initPdfZoomAnchorSpace(); else if (window.syncPdfZoomAnchorSpace) syncPdfZoomAnchorSpace();",
+            "if (window.installPdfZoomTouchHandlers) installPdfZoomTouchHandlers();",
             null
         )
         onPageFinished(view)
     }
 
-    override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) {
-        // During the pinch the WebView only magnifies the rasterized bitmap; once the gesture
-        // settles we re-render the visible pages at the new resolution for a crisp zoom.
-        super.onScaleChanged(view, oldScale, newScale)
-        if (!isActive()) return
-        onScaleUpdated(newScale)
-        if (abs(newScale - oldScale) < 0.01f) return
-        zoomSettleHandler.removeCallbacksAndMessages(null)
-        zoomSettleHandler.postDelayed({
-            if (isActive()) {
-                view.evaluateJavascript(
-                    "if (window.syncPdfZoomAnchorSpace) syncPdfZoomAnchorSpace(); if (window.setPdfRenderScale) setPdfRenderScale($newScale);",
-                    null
-                )
-            }
-        }, 260L)
-    }
-
     override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
         Log.e("PdfJsReader", "PDF renderer process gone (crashed=${detail.didCrash()})")
-        zoomSettleHandler.removeCallbacksAndMessages(null)
         if (isActive()) onRendererGone()
         return true
     }

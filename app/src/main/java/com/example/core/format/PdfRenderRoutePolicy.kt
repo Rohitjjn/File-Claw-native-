@@ -23,7 +23,6 @@ object PdfRenderRoutePolicy {
     const val MEDIAN_AREA_THRESHOLD_PX: Long = 12_000_000L
     const val SAMPLE_PAGE_LIMIT: Int = 3
     const val SCANNED_PAGE_PIXEL_BUDGET: Double = 3.5e6
-    const val FAST_PASS_PIXEL_BUDGET: Double = 1.25e6
     const val MAX_CONCURRENT_RENDERS: Int = 2
 
     fun medianPageAreaPx(firstPages: List<PdfPagePixelSize>): Long {

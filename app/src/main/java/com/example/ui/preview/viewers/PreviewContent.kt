@@ -60,6 +60,7 @@ data class PreviewContentState(
     val docxTopOffsetPx: Float = 0f,
     val pdfTopOffsetPx: Float = 0f,
     val pptxTopOffsetPx: Float = 0f,
+    val isSearchInViewerOpen: Boolean = false,
 )
 
 /** Explicit effects requested by a route; the renderer never reaches into the coordinator. */
@@ -85,7 +86,12 @@ data class PreviewContentActions(
     val onDocxWebViewCreated: (WebView?) -> Unit,
     val onDocxReady: () -> Unit,
     val onDocxRendererFallback: (Boolean) -> Unit,
-    val closePresentation: () -> Unit
+    val closePresentation: () -> Unit,
+    val openInViewerSearch: () -> Unit = {},
+    val jumpToSlideDialog: () -> Unit = {},
+    val printPresentation: () -> Unit = {},
+    val shareCurrentFile: () -> Unit = {},
+    val openPropertiesDialog: () -> Unit = {}
 )
 
 /** Dispatches every file state to its viewer using only snapshot inputs and explicit effects. */
@@ -365,9 +371,16 @@ fun PreviewContent(state: PreviewContentState, actions: PreviewContentActions, m
                                 searchQuery = state.inViewerSearchQuery,
                                 searchTriggerNext = state.searchTriggerNext,
                                 searchTriggerPrev = state.searchTriggerPrev,
+                                isSearchOpen = state.isSearchInViewerOpen,
                                 onSingleTap = actions.toggleBars,
                                 onSlideProgressChanged = actions.onPdfPageChanged,
                                 onSearchResultCount = actions.onDocxSearchResultCount,
+                                onBackClick = actions.onBack,
+                                onOpenSearch = actions.openInViewerSearch,
+                                onJumpToSlide = actions.jumpToSlideDialog,
+                                onPrintClick = actions.printPresentation,
+                                onShareClick = actions.shareCurrentFile,
+                                onPropertiesClick = actions.openPropertiesDialog,
                                 modifier = Modifier.fillMaxSize()
                             )
                         }

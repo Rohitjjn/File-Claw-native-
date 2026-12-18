@@ -217,8 +217,8 @@ fun MarkdownPreview(
             val textBodyStrong = if (useThemeOverride) syntaxTheme.hexText else if (isNightMode) "#faf9f5" else "#252523" // body_strong
             val textSecondary = if (useThemeOverride) syntaxTheme.hexText else if (isNightMode) "#a39f93" else "#6c6a64" // muted
             val textSecondarySoft = if (useThemeOverride) syntaxTheme.hexText else if (isNightMode) "#8e8779" else "#8e8b82" // muted_soft
-            val accent = if (useThemeOverride) syntaxTheme.hexAccent else if (isNightMode) "#e08567" else "#cc785c" // primary (coral)
-            val accentActive = if (useThemeOverride) syntaxTheme.hexAccent else if (isNightMode) "#f09a7d" else "#a9583e" // primary_active
+            val accent = if (useThemeOverride) syntaxTheme.hexAccent else if (isNightMode) "#60A5FA" else "#2563EB"
+            val accentActive = if (useThemeOverride) syntaxTheme.hexAccent else if (isNightMode) "#93C5FD" else "#1D4ED8"
             val border = if (isNightMode) "#2d2b28" else "#e6dfd8" // hairline
             val borderSoft = if (isNightMode) "#211f1d" else "#ebe6df" // hairline_soft
             val cardBg = if (isNightMode) "#2a2723" else "#efe9de" // surface_card
@@ -234,7 +234,7 @@ fun MarkdownPreview(
             <!DOCTYPE html>
             <html>
             <head>
-                <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=0.25, maximum-scale=5.0, user-scalable=yes">
+                <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no">
                 <style>
                     :root {
                         --bg-color: $bgColor;
@@ -276,39 +276,30 @@ fun MarkdownPreview(
                     #text-scroller {
                         position: absolute;
                         inset: 0;
-                        overflow: auto;
+                        overflow-x: hidden;
+                        overflow-y: auto;
                         overscroll-behavior: contain;
                         -webkit-overflow-scrolling: touch;
                         background-color: var(--bg-color);
+                        padding: 0;
                     }
                     #text-stage {
                         position: relative;
-                        display: flex;
-                        justify-content: center;
-                        align-items: flex-start;
                         width: 100%;
                         min-height: 100%;
                     }
+                    #zoom-layer {
+                        position: relative;
+                        width: 100%;
+                        min-height: 100%;
+                        transform-origin: 0 0;
+                        will-change: transform;
+                        touch-action: pan-y;
+                    }
                     #document-content {
-                        flex: 0 0 100%;
                         width: 100%;
                         max-width: 100%;
                         padding: 16px;
-                    }
-                    #text-scroller.zoom-anchor-space #text-stage {
-                        width: 200%;
-                        justify-content: flex-start;
-                        padding-top: 50vh;
-                        padding-bottom: 50vh;
-                    }
-                    #text-scroller.zoom-anchor-space #text-stage::before {
-                        content: "";
-                        flex: 0 0 25%;
-                    }
-                    #text-scroller.zoom-anchor-space #document-content {
-                        flex: 0 0 50%;
-                        width: 50%;
-                        max-width: none;
                     }
                     h1, h2, h3, h4, h5, h6 {
                         color: var(--text-primary);
@@ -440,15 +431,15 @@ fun MarkdownPreview(
                         max-width: 100%;
                         border-radius: 8px;
                     }
-                    .search-highlight { background: rgba(204, 120, 92, 0.32); color: inherit; border-radius: 2px; }
-                    .search-highlight-active { background: #cc785c; color: #ffffff; outline: 2px solid rgba(232, 165, 90, 0.9); }
-                    .line-anchor-flash { background: rgba(204, 120, 92, 0.32); color: inherit; border-radius: 2px; outline: 2px solid #cc785c; transition: background 0.4s ease; }
+                    .search-highlight { background: rgba(37, 99, 235, 0.28); color: inherit; border-radius: 2px; }
+                    .search-highlight-active { background: #2563EB; color: #ffffff; outline: 2px solid rgba(96, 165, 250, 0.9); }
+                    .line-anchor-flash { background: rgba(37, 99, 235, 0.28); color: inherit; border-radius: 2px; outline: 2px solid #2563EB; transition: background 0.4s ease; }
                     @media print {
                         html, body { height: auto !important; overflow: visible !important; }
                         #text-scroller { position: static !important; overflow: visible !important; }
                         #text-stage { width: 100% !important; padding: 0 !important; display: block !important; }
-                        #text-stage::before { display: none !important; }
-                        #document-content { flex: none !important; width: 100% !important; max-width: 100% !important; }
+                        #zoom-layer { transform: none !important; transition: none !important; width: 100% !important; }
+                        #document-content { width: 100% !important; max-width: 100% !important; }
                         .code-header, .copy-btn { display: none !important; }
                         .code-block-container { break-inside: avoid; }
                     }
@@ -456,7 +447,7 @@ fun MarkdownPreview(
                 $DocumentPreviewScript
             </head>
             <body>
-                <div id="text-scroller"><div id="text-stage"><main id="document-content">$rawHtml</main></div></div>
+                <div id="text-scroller"><div id="text-stage"><div id="zoom-layer"><main id="document-content">$rawHtml</main></div></div></div>
             </body>
             </html>
             """.trimIndent()
@@ -618,9 +609,9 @@ private fun SearchableDocumentWebView(
                         domStorageEnabled = false
                         allowFileAccess = false
                         allowContentAccess = false
-                        builtInZoomControls = true
+                        builtInZoomControls = false
                         displayZoomControls = false
-                        setSupportZoom(true)
+                        setSupportZoom(false)
                         useWideViewPort = true
                         loadWithOverviewMode = true
                     }
@@ -635,6 +626,9 @@ private fun SearchableDocumentWebView(
                                 scrollFraction = fraction
                                 currentVirtualPage = page
                                 totalVirtualPages = total
+                            },
+                            onZoomScaleUpdated = { scale ->
+                                doubleTapStateMachine.onScaleUpdated(scale)
                             }
                         ),
                         "Android"
@@ -663,16 +657,11 @@ private fun SearchableDocumentWebView(
                                 isPageReady = true
                                 isLoading = false
                                 doubleTapStateMachine.onPageFinished()
+                                doubleTapStateMachine.onAnchorSpaceInitialized()
                                 view.evaluateJavascript(
-                                    "(function(){var m=window.initTextZoomAnchorSpace?window.initTextZoomAnchorSpace():{initialized:false};if(window.reportDocumentScrollProgress)reportDocumentScrollProgress();return JSON.stringify(m);})()"
-                                ) { json ->
-                                    val initialized = runCatching {
-                                        org.json.JSONObject(json ?: "{}").optBoolean("initialized", false)
-                                    }.getOrDefault(false)
-                                    if (initialized) {
-                                        doubleTapStateMachine.onAnchorSpaceInitialized()
-                                    }
-                                }
+                                    "if(window.installTextZoomTouchHandlers)installTextZoomTouchHandlers();if(window.reportDocumentScrollProgress)reportDocumentScrollProgress();",
+                                    null
+                                )
                             }
                         }
 
@@ -788,7 +777,8 @@ class WebAppInterface(
     private val context: android.content.Context,
     private val onSearchResultsChanged: (Int, Int, Boolean) -> Unit = { _, _, _ -> },
     private val onTapRequested: () -> Unit = {},
-    private val onScrollProgressChanged: (Float, Int, Int) -> Unit = { _, _, _ -> }
+    private val onScrollProgressChanged: (Float, Int, Int) -> Unit = { _, _, _ -> },
+    private val onZoomScaleUpdated: (Float) -> Unit = {}
 ) {
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
@@ -819,6 +809,15 @@ class WebAppInterface(
                 currentPage.coerceAtLeast(1),
                 totalPages.coerceAtLeast(1)
             )
+        }
+    }
+
+    @android.webkit.JavascriptInterface
+    fun onZoomScaleChanged(scale: Float) {
+        mainHandler.post {
+            if (scale.isFinite() && scale > 0f) {
+                onZoomScaleUpdated(scale)
+            }
         }
     }
 }

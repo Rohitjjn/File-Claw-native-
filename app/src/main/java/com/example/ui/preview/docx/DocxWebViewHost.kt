@@ -91,8 +91,8 @@ internal fun DocxWebViewHost(
                     allowFileAccessFromFileURLs = false
                     @Suppress("DEPRECATION")
                     allowUniversalAccessFromFileURLs = false
-                    setSupportZoom(true)
-                    builtInZoomControls = true
+                    setSupportZoom(false)
+                    builtInZoomControls = false
                     displayZoomControls = false
                     useWideViewPort = true
                     loadWithOverviewMode = false
@@ -125,7 +125,7 @@ internal fun DocxWebViewHost(
                                         if (alive.get() && id == generation) {
                                             nativeFitScale = renderedFitScale.coerceAtLeast(0.01f)
                                             web.evaluateJavascript(
-                                                "(function(){if(!window.__docxNativeFitScale)window.__docxNativeFitScale=$nativeFitScale;if(window.DocxViewer&&DocxViewer.initZoomAnchorSpace)DocxViewer.initZoomAnchorSpace();})()",
+                                                "(function(){if(!window.__docxNativeFitScale)window.__docxNativeFitScale=$nativeFitScale;})()",
                                                 null
                                             )
                                             viewerReady = true
@@ -143,7 +143,14 @@ internal fun DocxWebViewHost(
                     onProgress = { id, loaded, total -> if (id == generation) onProgress(id, loaded, total) },
                     onFailure = { id, code -> if (id == generation) onFailure(id, code) },
                     onSearch = onSearch,
-                    onScrollProgress = onScrollProgress
+                    onScrollProgress = onScrollProgress,
+                    onZoomScaleChanged = { scale ->
+                        if (alive.get()) {
+                            val relZoom = com.example.core.format.DocxZoomPolicy.coerce(scale)
+                            doubleTapStateMachine.onScaleUpdated(relZoom)
+                            onZoom(relZoom)
+                        }
+                    }
                 )
                 addJavascriptInterface(bridge, "DocxBridge")
                 webViewClient = DocxWebViewClient(
@@ -161,15 +168,6 @@ internal fun DocxWebViewHost(
                             page.evaluateJavascript(
                                 "DocxViewer.setTheme($dark,${org.json.JSONObject.quote(paper)},${org.json.JSONObject.quote(pagePaper)},${org.json.JSONObject.quote(ink)},${org.json.JSONObject.quote(edge)});", null
                             )
-                        }
-                    },
-                    onScaleChanged = { scale ->
-                        if (alive.get()) {
-                            val relZoom = com.example.core.format.DocxZoomPolicy.fromWebViewScale(
-                                scale, web.resources.displayMetrics.density, nativeFitScale
-                            )
-                            doubleTapStateMachine.onScaleUpdated(relZoom)
-                            onZoom(relZoom)
                         }
                     }
                 )

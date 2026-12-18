@@ -305,8 +305,8 @@ class Round15FeaturesTest {
             java.io.File("app/src/main/assets/pdfjs/search.html")
         ).first { it.isFile }
         val html = searchHtmlFile.readText()
-        assertTrue(html.contains("fastPassPixelBudget = 1.25e6"))
-        assertTrue(html.contains("scannedPagePixelBudget = 3.5e6"))
+        assertFalse(html.contains("fastPassPixelBudget"))
+        assertFalse(html.contains("needsUpgradePass"))
         assertTrue(html.contains("maxConcurrentRenders = 2"))
         assertTrue(html.contains("window.trimPdfMemory"))
         assertTrue(html.contains("pdfWorker.destroy()"))
@@ -455,33 +455,33 @@ class Round15FeaturesTest {
             "app/src/main/java/com/example/ui/preview/viewers/TextWebViewGestures.kt"
         ).readText()
 
-        assertFalse(pdfGestures.contains("classList.contains('zoom-anchor-space')"))
-        assertFalse(docxGestures.contains("classList.contains('zoom-anchor-space')"))
-        assertFalse(textGestures.contains("classList.contains('zoom-anchor-space')"))
+        assertFalse(pdfGestures.contains("zoom-anchor-space"))
+        assertFalse(docxGestures.contains("zoom-anchor-space"))
+        assertFalse(textGestures.contains("zoom-anchor-space"))
+        assertFalse(pdfGestures.contains("zoomBy("))
+        assertFalse(docxGestures.contains("zoomBy("))
+        assertFalse(textGestures.contains("zoomBy("))
 
         val searchHtml = resolveExisting(
             "src/main/assets/pdfjs/search.html",
             "app/src/main/assets/pdfjs/search.html"
         ).readText()
-        assertTrue(searchHtml.contains("initPdfZoomAnchorSpace"))
-        assertTrue(searchHtml.contains("applyPdfFocalZoom"))
-        assertTrue(searchHtml.contains("preparePdfZoomOut"))
+        assertTrue(searchHtml.contains("pdfDoubleTapAt"))
+        assertTrue(searchHtml.contains("schedulePdfCrispRerender"))
 
         val docxViewerJs = resolveExisting(
             "src/main/assets/docx_viewer/viewer.js",
             "app/src/main/assets/docx_viewer/viewer.js"
         ).readText()
-        assertTrue(docxViewerJs.contains("initZoomAnchorSpace"))
-        assertTrue(docxViewerJs.contains("applyFocalZoom"))
-        assertTrue(docxViewerJs.contains("prepareZoomOut"))
+        assertTrue(docxViewerJs.contains("doubleTapAt"))
+        assertTrue(docxViewerJs.contains("installZoomTouchHandlers"))
 
         val textSupport = resolveExisting(
             "src/main/java/com/example/ui/screens/DocumentPreviewSupport.kt",
             "app/src/main/java/com/example/ui/screens/DocumentPreviewSupport.kt"
         ).readText()
-        assertTrue(textSupport.contains("initTextZoomAnchorSpace"))
-        assertTrue(textSupport.contains("applyTextFocalZoom"))
-        assertTrue(textSupport.contains("prepareTextZoomOut"))
+        assertTrue(textSupport.contains("textDoubleTapAt"))
+        assertTrue(textSupport.contains("installTextZoomTouchHandlers"))
     }
 
     @Test

@@ -12,8 +12,7 @@ internal class DocxWebViewClient(
     private val assets: WebViewAssetLoader,
     private val onFailure: (String) -> Unit,
     private val onExternalUrl: (Uri) -> Unit = {},
-    private val onPageFinished: (WebView) -> Unit = {},
-    private val onScaleChanged: (Float) -> Unit = {}
+    private val onPageFinished: (WebView) -> Unit = {}
 ) : WebViewClient() {
     override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest?): WebResourceResponse? {
         val uri = request?.url ?: return null
@@ -53,19 +52,6 @@ internal class DocxWebViewClient(
     }
 
     override fun onPageFinished(view: WebView?, url: String?) {
-        view?.evaluateJavascript(
-            "if (window.DocxViewer && DocxViewer.initZoomAnchorSpace) DocxViewer.initZoomAnchorSpace();",
-            null
-        )
         view?.let(onPageFinished)
-    }
-
-    override fun onScaleChanged(view: WebView, oldScale: Float, newScale: Float) {
-        super.onScaleChanged(view, oldScale, newScale)
-        view.evaluateJavascript(
-            "if (window.DocxViewer && DocxViewer.syncZoomAnchorSpace) DocxViewer.syncZoomAnchorSpace();",
-            null
-        )
-        onScaleChanged(newScale)
     }
 }

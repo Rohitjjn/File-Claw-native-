@@ -1,5 +1,6 @@
 package com.example.ui.preview.pptx
 
+import android.content.pm.ActivityInfo
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
@@ -9,6 +10,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
@@ -18,6 +20,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -35,7 +38,10 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.outlined.ErrorOutline
+import androidx.compose.material.icons.outlined.ScreenRotation
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -44,6 +50,7 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -60,13 +67,19 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import com.example.core.format.PresentationSlideExtractor
+import com.example.ui.screens.findHostActivity
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.launch
@@ -82,8 +95,8 @@ private val StageCrimsonError = Color(0xFFF87171)
 
 /**
  * Full-screen "Atelier Stage" slideshow presenter supporting portrait and landscape aspect fitting,
- * 3-second idle HUD fade, left/center/right tap navigation, 2.2x focal double-tap zoom + pan,
- * and `±1` lazy media bitmap decoding.
+ * 3-second idle HUD fade, auto-advance playback (`3s`/`5s`/`10s` with active-dot countdown),
+ * bottom-left landscape + immersive bar toggle, directional tap navigation, and 2.2x focal zoom.
  */
 @Composable
 fun PresentationSlideshowOverlay(
@@ -91,18 +104,55 @@ fun PresentationSlideshowOverlay(
     initialSlide: Int,
     onSlideChanged: (Int) -> Unit,
     onDismiss: () -> Unit,
+    viewerState: PptxViewerState = rememberPptxViewerState(deck.sourceFilePath),
     mediaLoader: PptxSlideMediaLoader? = null,
     onRetryExtract: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    BackHandler { onDismiss() }
+    val context = LocalContext.current
+    val view = LocalView.current
+    val activity = remember(context) { context.findHostActivity() }
+    val initialActivityOrientation = remember(activity) {
+        activity?.requestedOrientation ?: ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+    }
+
+    val exitCleanly: () -> Unit = {
+        viewerState.exitSlideshow()
+        onDismiss()
+    }
+
+    BackHandler { exitCleanly() }
+
+    DisposableEffect(activity, viewerState.isLandscapeFullscreen) {
+        val window = activity?.window
+        val insetsController = window?.let { WindowCompat.getInsetsController(it, view) }
+        if (viewerState.isLandscapeFullscreen) {
+            activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            insetsController?.systemBarsBehavior =
+                WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            insetsController?.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            activity?.requestedOrientation = initialActivityOrientation
+            insetsController?.show(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose { }
+    }
+
+    DisposableEffect(activity) {
+        onDispose {
+            val window = activity?.window
+            val insetsController = window?.let { WindowCompat.getInsetsController(it, view) }
+            insetsController?.show(WindowInsetsCompat.Type.systemBars())
+            activity?.requestedOrientation = initialActivityOrientation
+        }
+    }
 
     val slides = deck.slides
     if (slides.isEmpty()) {
         SlideshowEmptyErrorStage(
             message = deck.note ?: "Could not open slides from this presentation.",
             onRetry = onRetryExtract,
-            onDismiss = onDismiss,
+            onDismiss = exitCleanly,
             modifier = modifier
         )
         return
@@ -115,6 +165,7 @@ fun PresentationSlideshowOverlay(
     var showHud by rememberSaveable { mutableStateOf(true) }
     var hudInteractionTick by remember { mutableIntStateOf(0) }
     var activePageZoom by remember { mutableFloatStateOf(1f) }
+    var countdownProgress by remember { mutableFloatStateOf(0f) }
 
     LaunchedEffect(showHud, hudInteractionTick) {
         if (showHud) {
@@ -128,18 +179,57 @@ fun PresentationSlideshowOverlay(
             .distinctUntilChanged()
             .collect { page ->
                 activePageZoom = 1f
+                viewerState.resetAutoAdvanceTimer()
                 val slideNumber = slides.getOrNull(page)?.slideNumber ?: (page + 1)
                 mediaLoader?.updateFocusSlide(slideNumber)
                 onSlideChanged(page + 1)
             }
     }
 
-    Box(
+    LaunchedEffect(pagerState.isScrollInProgress) {
+        if (pagerState.isScrollInProgress && viewerState.isAutoAdvanceEnabled) {
+            viewerState.resetAutoAdvanceTimer()
+        }
+    }
+
+    LaunchedEffect(
+        viewerState.isAutoAdvanceEnabled,
+        viewerState.autoAdvanceSeconds,
+        pagerState.currentPage,
+        viewerState.autoAdvanceResetToken,
+        slides.size
+    ) {
+        if (!viewerState.isAutoAdvanceEnabled || pagerState.currentPage >= slides.lastIndex) {
+            countdownProgress = 0f
+            if (viewerState.isAutoAdvanceEnabled && pagerState.currentPage >= slides.lastIndex) {
+                viewerState.updateAutoAdvanceEnabled(false)
+            }
+            return@LaunchedEffect
+        }
+        val totalMs = viewerState.autoAdvanceSeconds * 1000L
+        val stepMs = 50L
+        var elapsed = 0L
+        countdownProgress = 0f
+        while (elapsed < totalMs) {
+            delay(stepMs)
+            elapsed += stepMs
+            countdownProgress = (elapsed.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
+        }
+        if (pagerState.currentPage < slides.lastIndex) {
+            pagerState.animateScrollToPage(pagerState.currentPage + 1)
+        } else {
+            viewerState.updateAutoAdvanceEnabled(false)
+        }
+    }
+
+    BoxWithConstraints(
         modifier = modifier
             .fillMaxSize()
             .background(StageObsidianBg)
             .testTag("pptx_premium_slideshow")
     ) {
+        val isCompactWidth = maxWidth < 480.dp
+
         HorizontalPager(
             state = pagerState,
             userScrollEnabled = activePageZoom <= 1.05f,
@@ -205,8 +295,10 @@ fun PresentationSlideshowOverlay(
                                     targetOffsetY = ((centerY - tap.y) * (newScale - 1f)).coerceIn(-maxPanY, maxPanY)
                                 }
                                 hudInteractionTick++
+                                viewerState.resetAutoAdvanceTimer()
                             },
                             onTap = { tap ->
+                                viewerState.resetAutoAdvanceTimer()
                                 if (targetScale > 1.05f) {
                                     showHud = !showHud
                                     if (showHud) hudInteractionTick++
@@ -235,6 +327,7 @@ fun PresentationSlideshowOverlay(
                             Modifier.pointerInput(pageIdx, targetScale) {
                                 detectDragGestures { change, dragAmount ->
                                     change.consume()
+                                    viewerState.resetAutoAdvanceTimer()
                                     val maxPanX = (size.width * (targetScale - 1f)) / 2f
                                     val maxPanY = (size.height * (targetScale - 1f)) / 2f
                                     targetOffsetX = (targetOffsetX + dragAmount.x).coerceIn(-maxPanX, maxPanX)
@@ -318,11 +411,13 @@ fun PresentationSlideshowOverlay(
                     }
                     Spacer(modifier = Modifier.width(12.dp))
                     Surface(
-                        onClick = onDismiss,
+                        onClick = exitCleanly,
                         shape = CircleShape,
                         color = HudPillBg.copy(alpha = 0.9f),
                         border = BorderStroke(1.dp, HudPillBorder),
-                        modifier = Modifier.defaultMinSize(minWidth = 48.dp, minHeight = 48.dp).testTag("pptx_slideshow_close_button")
+                        modifier = Modifier
+                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                            .testTag("pptx_slideshow_close_button")
                     ) {
                         Row(
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
@@ -335,21 +430,59 @@ fun PresentationSlideshowOverlay(
                     }
                 }
 
+                // Bottom-left Rotate button (48dp+ touch target), positioned clear of bottom-center pill on compact screens
+                Surface(
+                    onClick = {
+                        hudInteractionTick++
+                        viewerState.resetAutoAdvanceTimer()
+                        viewerState.toggleLandscapeFullscreen()
+                    },
+                    shape = CircleShape,
+                    color = if (viewerState.isLandscapeFullscreen) StageCobaltPrimary else HudPillBg.copy(alpha = 0.92f),
+                    border = BorderStroke(
+                        1.dp,
+                        if (viewerState.isLandscapeFullscreen) StageCobaltAccent else HudPillBorder
+                    ),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .navigationBarsPadding()
+                        .padding(start = 16.dp, bottom = if (isCompactWidth) 78.dp else 18.dp)
+                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                        .testTag("pptx_present_rotate")
+                ) {
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.size(48.dp)) {
+                        Icon(
+                            imageVector = Icons.Outlined.ScreenRotation,
+                            contentDescription = if (viewerState.isLandscapeFullscreen) {
+                                "Exit landscape fullscreen"
+                            } else {
+                                "Rotate to landscape fullscreen"
+                            },
+                            tint = HudInk,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                }
+
                 Surface(
                     shape = CircleShape,
                     color = HudPillBg.copy(alpha = 0.92f),
                     border = BorderStroke(1.dp, HudPillBorder),
-                    modifier = Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(bottom = 18.dp)
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(horizontal = 12.dp, vertical = 18.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 4.dp)
                     ) {
                         IconButton(
                             onClick = {
                                 if (pagerState.currentPage > 0) {
                                     hudInteractionTick++
+                                    viewerState.resetAutoAdvanceTimer()
                                     scope.launch { pagerState.animateScrollToPage(pagerState.currentPage - 1) }
                                 }
                             },
@@ -361,18 +494,76 @@ fun PresentationSlideshowOverlay(
                                 tint = if (pagerState.currentPage > 0) HudInk else HudInk.copy(alpha = 0.35f)
                             )
                         }
-                        SlideshowProgressDots(totalCount = slides.size, currentIndex = pagerState.currentPage)
+
+                        IconButton(
+                            onClick = {
+                                hudInteractionTick++
+                                viewerState.toggleAutoAdvance()
+                            },
+                            modifier = Modifier.testTag("pptx_present_autoplay_toggle")
+                        ) {
+                            Icon(
+                                imageVector = if (viewerState.isAutoAdvanceEnabled) Icons.Default.Pause else Icons.Default.PlayArrow,
+                                contentDescription = if (viewerState.isAutoAdvanceEnabled) "Pause auto-advance" else "Start auto-advance",
+                                tint = if (viewerState.isAutoAdvanceEnabled) StageCobaltAccent else HudInk
+                            )
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                                .clip(CircleShape)
+                                .clickable {
+                                    hudInteractionTick++
+                                    viewerState.cycleAutoAdvanceInterval()
+                                }
+                                .testTag("pptx_present_autoplay_interval"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Surface(
+                                shape = CircleShape,
+                                color = if (viewerState.isAutoAdvanceEnabled) {
+                                    StageCobaltPrimary.copy(alpha = 0.25f)
+                                } else {
+                                    Color.Transparent
+                                },
+                                border = BorderStroke(
+                                    1.dp,
+                                    if (viewerState.isAutoAdvanceEnabled) StageCobaltAccent else HudPillBorder
+                                )
+                            ) {
+                                Text(
+                                    text = "${viewerState.autoAdvanceSeconds}s",
+                                    color = if (viewerState.isAutoAdvanceEnabled) StageCobaltAccent else HudInk,
+                                    fontSize = 12.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+
+                        SlideshowProgressDots(
+                            totalCount = slides.size,
+                            currentIndex = pagerState.currentPage,
+                            isAutoAdvancing = viewerState.isAutoAdvanceEnabled,
+                            countdownProgress = countdownProgress
+                        )
+
                         Text(
                             text = "${pagerState.currentPage + 1} / ${slides.size}",
                             color = HudInk,
-                            fontSize = 13.sp,
+                            fontSize = 12.sp,
                             fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(horizontal = 6.dp).testTag("pptx_slideshow_counter")
+                            modifier = Modifier
+                                .padding(horizontal = 4.dp)
+                                .testTag("pptx_slideshow_counter")
                         )
+
                         IconButton(
                             onClick = {
                                 if (pagerState.currentPage < slides.lastIndex) {
                                     hudInteractionTick++
+                                    viewerState.resetAutoAdvanceTimer()
                                     scope.launch { pagerState.animateScrollToPage(pagerState.currentPage + 1) }
                                 }
                             },
@@ -392,7 +583,12 @@ fun PresentationSlideshowOverlay(
 }
 
 @Composable
-private fun SlideshowProgressDots(totalCount: Int, currentIndex: Int) {
+private fun SlideshowProgressDots(
+    totalCount: Int,
+    currentIndex: Int,
+    isAutoAdvancing: Boolean,
+    countdownProgress: Float
+) {
     if (totalCount <= 1) return
     val windowIndices = remember(totalCount, currentIndex) {
         if (totalCount <= 12) (0 until totalCount).toList()
@@ -407,14 +603,38 @@ private fun SlideshowProgressDots(totalCount: Int, currentIndex: Int) {
         modifier = Modifier.padding(horizontal = 4.dp)
     ) {
         windowIndices.forEach { idx ->
-            val dotWidth by animateDpAsState(if (idx == currentIndex) 14.dp else 6.dp, tween(180), label = "dot_width")
-            Box(
-                modifier = Modifier
-                    .height(6.dp)
-                    .width(dotWidth)
-                    .clip(CircleShape)
-                    .background(if (idx == currentIndex) StageCobaltAccent else Color(0xFF64748B))
-            )
+            val isCurrent = idx == currentIndex
+            val targetWidth = when {
+                isCurrent && isAutoAdvancing -> 22.dp
+                isCurrent -> 14.dp
+                else -> 6.dp
+            }
+            val dotWidth by animateDpAsState(targetWidth, tween(180), label = "dot_width")
+            if (isCurrent && isAutoAdvancing) {
+                Box(
+                    modifier = Modifier
+                        .height(6.dp)
+                        .width(dotWidth)
+                        .clip(CircleShape)
+                        .background(Color(0xFF475569))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxHeight()
+                            .fillMaxWidth(countdownProgress.coerceIn(0.08f, 1f))
+                            .clip(CircleShape)
+                            .background(StageCobaltAccent)
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .height(6.dp)
+                        .width(dotWidth)
+                        .clip(CircleShape)
+                        .background(if (isCurrent) StageCobaltAccent else Color(0xFF64748B))
+                )
+            }
         }
     }
 }
@@ -427,7 +647,11 @@ private fun SlideshowEmptyErrorStage(
     modifier: Modifier = Modifier
 ) {
     Box(
-        modifier = modifier.fillMaxSize().background(StageObsidianBg).padding(24.dp).testTag("pptx_premium_slideshow"),
+        modifier = modifier
+            .fillMaxSize()
+            .background(StageObsidianBg)
+            .padding(24.dp)
+            .testTag("pptx_premium_slideshow"),
         contentAlignment = Alignment.Center
     ) {
         Surface(

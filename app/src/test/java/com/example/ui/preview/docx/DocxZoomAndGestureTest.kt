@@ -1,7 +1,13 @@
 package com.example.ui.preview.docx
 
+import com.example.core.format.DocxDoubleTapStateMachine
 import com.example.core.format.DocxZoomPolicy
+import com.example.core.format.DoubleTapActionMode
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class DocxNativeZoomPolicyTest {
@@ -25,23 +31,43 @@ class DocxNativeZoomPolicyTest {
         assertEquals(1f, DocxZoomPolicy.doubleTapTarget(4f), .001f)
     }
 
-    @Test fun zoomOutPivotAlignsAnchorAtTapWhenRatioStarts() {
-        val ratio = 4f
-        val tapX = 800f
-        val anchorX = 920f
-        val pivotX = DocxDoubleTapMath.zoomOutPivot(anchorX, tapX, ratio)
-        val startScreenX = pivotX + ratio * (anchorX - pivotX)
-        assertEquals(tapX, startScreenX, 0.01f)
+    @Test fun doubleTapStateMachineRequiresReadinessAndPlansToggles() {
+        val sm = DocxDoubleTapStateMachine("doc-1")
+        assertFalse(sm.snapshot().isReadyForDoubleTap)
+        assertNull(sm.planDoubleTap(1f))
+
+        sm.onPageFinished()
+        sm.onDocumentLoaded(1f)
+        assertTrue(sm.snapshot().isReadyForDoubleTap)
+
+        val firstPlan = sm.planDoubleTap(1f)
+        assertNotNull(firstPlan)
+        assertEquals(DoubleTapActionMode.INITIALIZE_THEN_ZOOM, firstPlan!!.mode)
+        assertEquals(4f, firstPlan.targetRelativeZoom, 0.001f)
+
+        sm.completeDoubleTap(firstPlan.targetRelativeZoom)
+        assertTrue(sm.snapshot().initialized)
+        assertEquals(4f, sm.snapshot().currentRelativeZoom, 0.001f)
+
+        val zoomOutPlan = sm.planDoubleTap(4f)
+        assertNotNull(zoomOutPlan)
+        assertEquals(DoubleTapActionMode.FOCAL_ZOOM, zoomOutPlan!!.mode)
+        assertEquals(1f, zoomOutPlan.targetRelativeZoom, 0.001f)
     }
 
-    @Test fun zoomOutPivotEqualsTapWhenAnchorMatchesTap() {
-        assertEquals(540f, DocxDoubleTapMath.zoomOutPivot(540f, 540f, 4f), 0.001f)
-        assertEquals(200f, DocxDoubleTapMath.zoomOutPivot(200f, 200f, 2.5f), 0.001f)
-    }
+    @Test fun doubleTapStateMachineResetClearsStateForNewDocument() {
+        val sm = DocxDoubleTapStateMachine("doc-a")
+        sm.onPageFinished()
+        sm.onDocumentLoaded(1f)
+        sm.onAnchorSpaceInitialized()
+        sm.onScaleUpdated(2.5f)
+        assertTrue(sm.snapshot().isReadyForDoubleTap)
 
-    @Test fun zoomOutPivotHandlesDegenerateOrNonFiniteInputsSafely() {
-        assertEquals(300f, DocxDoubleTapMath.zoomOutPivot(300f, 300f, 1f), 0.001f)
-        assertEquals(120f, DocxDoubleTapMath.zoomOutPivot(Float.NaN, 120f, 4f), 0.001f)
-        assertEquals(120f, DocxDoubleTapMath.zoomOutPivot(400f, 120f, Float.POSITIVE_INFINITY), 0.001f)
+        sm.reset("doc-b")
+        val snap = sm.snapshot()
+        assertEquals("doc-b", snap.documentKey)
+        assertFalse(snap.isReadyForDoubleTap)
+        assertFalse(snap.initialized)
+        assertEquals(1f, snap.currentRelativeZoom, 0.001f)
     }
 }

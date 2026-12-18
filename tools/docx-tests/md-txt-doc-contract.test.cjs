@@ -43,18 +43,22 @@ test('Markdown and TXT trays use Claude orange Edit pill, remove tray Share, and
   assert.match(surface, /hasOutline = activeFile\?\.extension\?\.lowercase\(\) in EditCopyStorage\.MARKDOWN_EXTENSIONS && !isEditMode/);
 });
 
-test('Markdown and TXT previews wire 60fps double-tap zoom, live DocumentFastScroller, and non-destructive copy-save', () => {
+test('Markdown and TXT previews wire #zoom-layer double-tap zoom, live DocumentFastScroller, and non-destructive copy-save', () => {
   const textViewers = read('app/src/main/java/com/example/ui/preview/viewers/TextDocumentPreviews.kt');
   const gestures = read('app/src/main/java/com/example/ui/preview/viewers/TextWebViewGestures.kt');
+  const support = read('app/src/main/java/com/example/ui/screens/DocumentPreviewSupport.kt');
   const vm = read('app/src/main/java/com/example/viewmodel/MainViewModel.kt');
   const dialogs = read('app/src/main/java/com/example/ui/preview/chrome/PreviewDialogs.kt');
 
   assert.match(textViewers, /installTextGestureListeners\(/);
   assert.match(textViewers, /animateTextDoubleTapZoom\(/);
+  assert.match(textViewers, /setSupportZoom\(false\)/);
   assert.match(textViewers, /DocumentFastScroller\([\s\S]*?testTag = "text_page_scrubber"/);
-  assert.match(gestures, /ValueAnimator\.ofFloat\(0f, 1f\)/);
-  assert.match(gestures, /duration = 260L/);
-  assert.match(gestures, /PixelCopy\.request/);
+  assert.match(gestures, /window\.textDoubleTapAt/);
+  assert.doesNotMatch(gestures, /ValueAnimator\.ofFloat|PixelCopy\.request|zoomBy\(|zoom-anchor-space/);
+  assert.match(support, /id="zoom-layer"/);
+  assert.match(support, /function textDoubleTapAt\(/);
+  assert.match(support, /200ms cubic-bezier\(0\.25, 0\.1, 0\.25, 1\)/);
   assert.match(vm, /EditCopyStorage\.isNonDestructiveCopyExtension\(ext\)/);
   assert.match(vm, /EditCopyStorage\.resolveSaveDestination/);
   assert.match(dialogs, /EditCopyStorage\.isNonDestructiveCopyExtension/);

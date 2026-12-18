@@ -1,8 +1,10 @@
 package com.example.ui.preview.pdf
 
 import android.content.Context
+import android.graphics.pdf.PdfRenderer
 import android.os.Handler
 import android.os.Looper
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.util.Log
 import android.webkit.WebView
@@ -54,12 +56,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.BuildConfig
 import com.example.core.format.PdfDocumentValidator
+import com.example.core.format.PdfPagePixelSize
 import com.example.core.format.PdfPrintAuthPolicy
 import com.example.core.format.PdfRenderRoute
 import com.example.core.format.PdfRenderRoutePolicy
 import com.example.data.RecentFileEntity
 import com.example.ui.preview.viewers.PdfSearchSnapshot
 import java.io.File
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -98,6 +102,7 @@ fun PdfPreviewScreen(
     var webViewRef by remember(fileEntity.path) { mutableStateOf<WebView?>(null) }
     var isPdfReady by remember(fileEntity.path) { mutableStateOf(false) }
     var preflightPassed by remember(fileEntity.path) { mutableStateOf(false) }
+    var routeResolved by remember(fileEntity.path) { mutableStateOf(false) }
     var requirePassword by remember(fileEntity.path) { mutableStateOf(false) }
     var passwordError by remember(fileEntity.path) { mutableStateOf(false) }
     var pdfPassword by remember(fileEntity.path) { mutableStateOf("") }
@@ -120,12 +125,26 @@ fun PdfPreviewScreen(
 
     LaunchedEffect(fileEntity.path, pdfReloadKey) {
         preflightPassed = false
-        val validation = withContext(Dispatchers.IO) { PdfDocumentValidator.validate(File(fileEntity.path)) }
+        routeResolved = false
+        val file = File(fileEntity.path)
+        val validation = withContext(Dispatchers.IO) { PdfDocumentValidator.validate(file) }
         if (validation.isValid) {
+            val probe = withContext(Dispatchers.IO) {
+                probePdfRenderRoute(context.resources.displayMetrics.density, file)
+            }
+            if (BuildConfig.DEBUG) {
+                Log.d(
+                    "PDF_ROUTE",
+                    "file=${fileEntity.name} route=${probe.route} probeMs=${probe.probeMs} medianArea=${probe.medianAreaPx} encrypted=${probe.isEncrypted}"
+                )
+            }
+            useNativeFallback = (probe.route == PdfRenderRoute.NATIVE_FALLBACK)
             preflightPassed = true
+            routeResolved = true
         } else {
             pdfErrorMessage = validation.errorMessage ?: "This PDF could not be opened."
             isPdfReady = false
+            routeResolved = true
         }
     }
 
@@ -160,7 +179,7 @@ fun PdfPreviewScreen(
                 .fillMaxSize()
                 .graphicsLayer { translationY = topContentOffsetPx }
         ) {
-            if (preflightPassed && pdfErrorMessage == null) {
+            if (preflightPassed && routeResolved && pdfErrorMessage == null) {
                 if (useNativeFallback) {
                     NativePdfFallbackView(
                         filePath = fileEntity.path,
@@ -253,21 +272,6 @@ fun PdfPreviewScreen(
                                 useNativeFallback = true
                             }
                         },
-                        onRouteSample = { samples ->
-                            val isEncrypted = PdfPrintAuthPolicy.isPdfEncrypted(File(fileEntity.path))
-                            val route = PdfRenderRoutePolicy.decideRoute(samples, isEncrypted = isEncrypted)
-                            if (BuildConfig.DEBUG) {
-                                Log.d(
-                                    "PDF_ROUTE",
-                                    "file=${fileEntity.name} medianArea=${PdfRenderRoutePolicy.medianPageAreaPx(samples)} encrypted=$isEncrypted route=$route"
-                                )
-                            }
-                            if (route == PdfRenderRoute.NATIVE_FALLBACK && !requirePassword) {
-                                webViewRef = null
-                                isPdfReady = false
-                                useNativeFallback = true
-                            }
-                        },
                         onResetFlagsForReload = {
                             isPdfReady = false
                         },
@@ -299,6 +303,7 @@ fun PdfPreviewScreen(
                         pdfErrorMessage = null
                         useNativeFallback = false
                         preflightPassed = false
+                        routeResolved = false
                         isPdfReady = false
                         requirePassword = false
                         passwordError = false
@@ -331,6 +336,63 @@ fun PdfPreviewScreen(
             )
         }
     }
+}
+
+internal data class PdfPreBootProbeResult(
+    val route: PdfRenderRoute,
+    val medianAreaPx: Long,
+    val isEncrypted: Boolean,
+    val probeMs: Long
+)
+
+/**
+ * Lightweight pre-boot page-dimension probe on Dispatchers.IO: opens the PDF read-only with
+ * [PdfRenderer], reads page.width/height for up to [PdfRenderRoutePolicy.SAMPLE_PAGE_LIMIT]
+ * pages without rendering or allocating any bitmaps, and routes scanned/huge PDFs directly
+ * to [PdfRenderRoute.NATIVE_FALLBACK] before WebView initialization.
+ */
+internal fun probePdfRenderRoute(displayDensity: Float, file: File): PdfPreBootProbeResult {
+    val startMs = SystemClock.uptimeMillis()
+    val safeDensity = displayDensity.takeIf { it.isFinite() && it > 0f } ?: 1f
+    val trailerEncrypted = runCatching { PdfPrintAuthPolicy.isPdfEncrypted(file) }.getOrDefault(false)
+    if (trailerEncrypted) {
+        return PdfPreBootProbeResult(
+            route = PdfRenderRoute.PDF_JS,
+            medianAreaPx = 0L,
+            isEncrypted = true,
+            probeMs = SystemClock.uptimeMillis() - startMs
+        )
+    }
+    var securityEncrypted = false
+    val samples = mutableListOf<PdfPagePixelSize>()
+    try {
+        ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY).use { pfd ->
+            PdfRenderer(pfd).use { renderer ->
+                val sampleCount = minOf(PdfRenderRoutePolicy.SAMPLE_PAGE_LIMIT, renderer.pageCount)
+                for (i in 0 until sampleCount) {
+                    renderer.openPage(i).use { page ->
+                        samples += PdfPagePixelSize(
+                            widthPx = (page.width * safeDensity).roundToInt().coerceAtLeast(1),
+                            heightPx = (page.height * safeDensity).roundToInt().coerceAtLeast(1)
+                        )
+                    }
+                }
+            }
+        }
+    } catch (_: SecurityException) {
+        securityEncrypted = true
+    } catch (_: Exception) {
+        // Corrupted or non-standard structure falls through cleanly to PDF.js error handling.
+    }
+    val isEncrypted = trailerEncrypted || securityEncrypted
+    val medianArea = PdfRenderRoutePolicy.medianPageAreaPx(samples)
+    val route = PdfRenderRoutePolicy.decideRoute(samples, isEncrypted = isEncrypted)
+    return PdfPreBootProbeResult(
+        route = route,
+        medianAreaPx = medianArea,
+        isEncrypted = isEncrypted,
+        probeMs = SystemClock.uptimeMillis() - startMs
+    )
 }
 
 /** Light loading surface with black progress indicator matching DocxLoadingOverlay. */

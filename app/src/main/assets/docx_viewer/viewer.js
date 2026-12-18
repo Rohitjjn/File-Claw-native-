@@ -23,11 +23,17 @@
     let lastKnownScrollRatio = 0;
     let fitResizeObserver = null;
     let fitReflowTimer = 0;
-    let zoomAnchorFrame = 0;
-    let zoomAnchorInitialized = false;
-    let zoomBaseScrollLeft = 0;
-    let zoomPadTop = 0;
-    let zoomPadBottom = 0;
+    const MAX_ZOOM = 10.0;
+    const zoomState = {
+        scale: 1,
+        tx: 0,
+        ty: 0,
+        panX: 0,
+        panY: 0,
+        pinch: null,
+        panning: false,
+        animTimer: 0
+    };
 
     function send(method, payload) {
         try {
@@ -98,69 +104,201 @@
 
     function contentScrollBounds() {
         if (!els.scroller) return { minTop: 0, maxTop: 0 };
-        const minTop = zoomAnchorInitialized ? zoomPadTop : 0;
-        const maxRaw = Math.max(0, els.scroller.scrollHeight - els.scroller.clientHeight);
-        const maxTop = zoomAnchorInitialized ? Math.max(minTop, maxRaw - zoomPadBottom) : maxRaw;
-        return { minTop, maxTop };
+        const maxTop = Math.max(0, els.scroller.scrollHeight - els.scroller.clientHeight);
+        return { minTop: 0, maxTop };
     }
 
-    function clampUnzoomedScrollerBounds() {
-        if (!els.scroller || !zoomAnchorInitialized || window.__docxDoubleTapZoomActive || printMode) return;
-        const v = window.visualViewport;
-        const baseFit = window.__docxNativeFitScale || fitScale || 1;
-        const scale = v && v.scale > 0 ? v.scale : 1;
-        if (scale > baseFit * 1.05) return;
-        if (Math.abs(els.scroller.scrollLeft - zoomBaseScrollLeft) > 0.5) {
-            els.scroller.scrollLeft = zoomBaseScrollLeft;
-        }
-        const bounds = contentScrollBounds();
-        if (els.scroller.scrollTop < bounds.minTop) {
-            els.scroller.scrollTop = bounds.minTop;
-        } else if (els.scroller.scrollTop > bounds.maxTop) {
-            els.scroller.scrollTop = bounds.maxTop;
-        }
-    }
-
-    function refreshZoomAnchorMetrics() {
-        if (!els.scroller || !els.document) return { initialized: false };
-        const stageStyle = els.stage ? getComputedStyle(els.stage) : null;
-        zoomPadTop = stageStyle ? (parseFloat(stageStyle.paddingTop) || 0) : 0;
-        zoomPadBottom = stageStyle ? (parseFloat(stageStyle.paddingBottom) || 0) : 0;
-        const docRect = els.document.getBoundingClientRect();
-        const scrollerRect = els.scroller.getBoundingClientRect();
-        zoomBaseScrollLeft = Math.max(0, els.scroller.scrollLeft + (docRect.left - scrollerRect.left));
-        const v = window.visualViewport;
-        const scale = v && v.scale > 0 ? v.scale : 1;
-        window.__docxInitialZoomMetrics = {
-            initialized: true,
-            scale,
-            baseScrollLeft: zoomBaseScrollLeft,
-            padTop: zoomPadTop,
-            padBottom: zoomPadBottom,
-            scrollTop: els.scroller.scrollTop
+    function getZoomBounds(scale) {
+        const scroller = els.scroller;
+        const layer = els.zoomLayer;
+        const vw = Math.max(1, scroller ? scroller.clientWidth : (window.innerWidth || 1));
+        const vh = Math.max(1, scroller ? scroller.clientHeight : (window.innerHeight || 1));
+        const scrollTop = scroller ? scroller.scrollTop : 0;
+        const cw = Math.max(vw, layer ? layer.offsetWidth : vw);
+        const ch = Math.max(vh, layer ? Math.max(layer.scrollHeight, layer.offsetHeight) : vh);
+        return {
+            vw,
+            vh,
+            cw,
+            ch,
+            scrollTop,
+            minTx: Math.min(0, vw - cw * scale),
+            maxTx: 0,
+            minTy: Math.min(scrollTop, scrollTop + vh - ch * scale),
+            maxTy: scrollTop
         };
-        return window.__docxInitialZoomMetrics;
     }
 
-    function initZoomAnchorSpace() {
-        if (printMode || !els.scroller || !els.document) return { initialized: false };
-        if (!zoomAnchorInitialized || !els.scroller.classList.contains('zoom-anchor-space')) {
-            const b = els.document.getBoundingClientRect();
-            els.scroller.classList.add('zoom-anchor-space');
-            void els.scroller.offsetWidth;
-            const a = els.document.getBoundingClientRect();
-            els.scroller.scrollLeft = Math.max(0, els.scroller.scrollLeft + (a.left - b.left));
-            els.scroller.scrollTop = Math.max(0, els.scroller.scrollTop + (a.top - b.top));
-            zoomAnchorInitialized = true;
+    function clampZoomTransform(tx, ty, scale) {
+        const b = getZoomBounds(scale);
+        return {
+            tx: Math.max(b.minTx, Math.min(b.maxTx, tx)),
+            ty: Math.max(b.minTy, Math.min(b.maxTy, ty)),
+            bounds: b
+        };
+    }
+
+    function applyZoomTransform(animate) {
+        const layer = els.zoomLayer;
+        if (!layer) return;
+        layer.style.transition = animate ? 'transform 200ms cubic-bezier(0.25, 0.1, 0.25, 1)' : 'none';
+        if (zoomState.scale <= 1.001 && Math.abs(zoomState.tx) < 0.5 && Math.abs(zoomState.ty) < 0.5) {
+            layer.style.transform = 'none';
+            layer.style.touchAction = 'pan-y';
+        } else {
+            layer.style.transform = `translate(${zoomState.tx}px, ${zoomState.ty}px) scale(${zoomState.scale})`;
+            layer.style.touchAction = 'none';
         }
-        const metrics = refreshZoomAnchorMetrics();
-        clampUnzoomedScrollerBounds();
-        return metrics;
+    }
+
+    function resetZoomImmediate(targetScrollTop) {
+        if (zoomState.animTimer) {
+            clearTimeout(zoomState.animTimer);
+            zoomState.animTimer = 0;
+        }
+        zoomState.pinch = null;
+        zoomState.panning = false;
+        zoomState.scale = 1;
+        zoomState.tx = 0;
+        zoomState.ty = 0;
+        applyZoomTransform(false);
+        if (els.scroller && typeof targetScrollTop === 'number' && Number.isFinite(targetScrollTop)) {
+            const maxTop = Math.max(0, els.scroller.scrollHeight - els.scroller.clientHeight);
+            els.scroller.scrollTop = Math.max(0, Math.min(maxTop, targetScrollTop));
+        }
+        send('onZoomScaleChanged', { scale: 1 });
+    }
+
+    function doubleTapAt(tapCssX, tapCssY, requestedTarget) {
+        if (printMode || !readySent || !els.scroller || !els.zoomLayer) return zoomState.scale;
+        if (zoomState.animTimer) {
+            clearTimeout(zoomState.animTimer);
+            zoomState.animTimer = 0;
+        }
+        const b = getZoomBounds(zoomState.scale);
+        const cx = (tapCssX - zoomState.tx) / zoomState.scale;
+        const cy = (tapCssY - (zoomState.ty - b.scrollTop)) / zoomState.scale;
+        const target = Math.max(1, Math.min(MAX_ZOOM, Number(requestedTarget) || (zoomState.scale < 1.5 ? 4.0 : 1.0)));
+
+        if (target <= 1.02) {
+            const maxScroll1x = Math.max(0, b.ch - b.vh);
+            const targetScrollTop = Math.max(0, Math.min(maxScroll1x, cy - tapCssY));
+            zoomState.scale = 1;
+            zoomState.tx = 0;
+            zoomState.ty = b.scrollTop - targetScrollTop;
+            applyZoomTransform(true);
+            zoomState.animTimer = window.setTimeout(() => {
+                zoomState.animTimer = 0;
+                resetZoomImmediate(targetScrollTop);
+                reportScrollProgress();
+            }, 215);
+            send('onZoomScaleChanged', { scale: 1 });
+            return 1;
+        }
+
+        const rawTx = tapCssX - cx * target;
+        const rawTy = tapCssY + b.scrollTop - cy * target;
+        const clamped = clampZoomTransform(rawTx, rawTy, target);
+        zoomState.scale = target;
+        zoomState.tx = clamped.tx;
+        zoomState.ty = clamped.ty;
+        applyZoomTransform(true);
+        zoomState.animTimer = window.setTimeout(() => {
+            zoomState.animTimer = 0;
+            applyZoomTransform(false);
+        }, 215);
+        send('onZoomScaleChanged', { scale: target });
+        return target;
+    }
+
+    function installZoomTouchHandlers() {
+        if (!els.scroller || els.scroller.__docxZoomInstalled) return;
+        els.scroller.__docxZoomInstalled = true;
+
+        els.scroller.addEventListener('touchstart', e => {
+            if (printMode || !readySent || !els.zoomLayer) return;
+            if (zoomState.animTimer) {
+                clearTimeout(zoomState.animTimer);
+                zoomState.animTimer = 0;
+                applyZoomTransform(false);
+            }
+            if (e.touches.length === 2) {
+                e.preventDefault();
+                const sr = els.scroller.getBoundingClientRect();
+                const t0 = e.touches[0], t1 = e.touches[1];
+                const mx = (t0.clientX + t1.clientX) / 2 - sr.left;
+                const my = (t0.clientY + t1.clientY) / 2 - sr.top;
+                const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+                const cx = (mx - zoomState.tx) / zoomState.scale;
+                const cy = (my - (zoomState.ty - els.scroller.scrollTop)) / zoomState.scale;
+                zoomState.pinch = { dist0: Math.max(10, dist), startScale: zoomState.scale, cx, cy };
+                zoomState.panning = false;
+                applyZoomTransform(false);
+            } else if (e.touches.length === 1 && zoomState.scale > 1.02) {
+                zoomState.panning = true;
+                zoomState.panX = e.touches[0].clientX;
+                zoomState.panY = e.touches[0].clientY;
+                applyZoomTransform(false);
+            }
+        }, { passive: false });
+
+        els.scroller.addEventListener('touchmove', e => {
+            if (printMode || !readySent || !els.zoomLayer) return;
+            if (e.touches.length === 2 && zoomState.pinch) {
+                e.preventDefault();
+                const sr = els.scroller.getBoundingClientRect();
+                const t0 = e.touches[0], t1 = e.touches[1];
+                const mx = (t0.clientX + t1.clientX) / 2 - sr.left;
+                const my = (t0.clientY + t1.clientY) / 2 - sr.top;
+                const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+                const nextScale = Math.max(1, Math.min(MAX_ZOOM, zoomState.pinch.startScale * (dist / zoomState.pinch.dist0)));
+                const rawTx = mx - zoomState.pinch.cx * nextScale;
+                const rawTy = my + els.scroller.scrollTop - zoomState.pinch.cy * nextScale;
+                const clamped = clampZoomTransform(rawTx, rawTy, nextScale);
+                zoomState.scale = nextScale;
+                zoomState.tx = clamped.tx;
+                zoomState.ty = clamped.ty;
+                applyZoomTransform(false);
+                send('onZoomScaleChanged', { scale: zoomState.scale });
+            } else if (e.touches.length === 1 && zoomState.panning && zoomState.scale > 1.02) {
+                e.preventDefault();
+                const dx = e.touches[0].clientX - zoomState.panX;
+                const dy = e.touches[0].clientY - zoomState.panY;
+                zoomState.panX = e.touches[0].clientX;
+                zoomState.panY = e.touches[0].clientY;
+                const clamped = clampZoomTransform(zoomState.tx + dx, zoomState.ty + dy, zoomState.scale);
+                zoomState.tx = clamped.tx;
+                zoomState.ty = clamped.ty;
+                applyZoomTransform(false);
+                reportPage();
+            }
+        }, { passive: false });
+
+        function endTouch(e) {
+            if (e.touches.length === 1 && zoomState.pinch) {
+                zoomState.pinch = null;
+                if (zoomState.scale > 1.02) {
+                    zoomState.panning = true;
+                    zoomState.panX = e.touches[0].clientX;
+                    zoomState.panY = e.touches[0].clientY;
+                }
+            } else if (e.touches.length === 0) {
+                zoomState.pinch = null;
+                zoomState.panning = false;
+                if (zoomState.scale <= 1.02 && (zoomState.scale !== 1 || zoomState.tx !== 0 || zoomState.ty !== 0)) {
+                    resetZoomImmediate(els.scroller.scrollTop - zoomState.ty);
+                    reportScrollProgress();
+                } else {
+                    send('onZoomScaleChanged', { scale: zoomState.scale });
+                }
+            }
+        }
+        els.scroller.addEventListener('touchend', endTouch, { passive: true });
+        els.scroller.addEventListener('touchcancel', endTouch, { passive: true });
     }
 
     function reportScrollProgress() {
         if (!els.scroller || !readySent) return;
-        clampUnzoomedScrollerBounds();
         const bounds = contentScrollBounds();
         const span = Math.max(0, bounds.maxTop - bounds.minTop);
         const progress = span > 0 ? Math.min(1, Math.max(0, (els.scroller.scrollTop - bounds.minTop) / span)) : 0;
@@ -173,7 +311,6 @@
         if (id !== renderId || readySent) return;
         const metrics = visibleLayoutMetrics();
         if (!window.DocxRenderReadiness.hasVisibleLayout(metrics) || !visibleContent()) return;
-        if (!printMode) initZoomAnchorSpace();
         readySent = true;
         rememberFitScrollProgress();
         status('');
@@ -262,6 +399,7 @@
         group.forEach(mark => mark.classList.add('docx-highlight-active'));
         const mark = group[0];
         if (scroll && mark) {
+            if (zoomState.scale > 1.02) resetZoomImmediate();
             const rect = mark.getBoundingClientRect();
             els.scroller.scrollTo({ top: Math.max(0, els.scroller.scrollTop + rect.top - 80), behavior: 'smooth' });
             if (rect.width * rect.height <= 0) mark.scrollIntoView({ block: 'center' });
@@ -279,7 +417,6 @@
     let scrollReportScheduled = false;
     function configureScrollReporting() {
         els.scroller.addEventListener('scroll', () => {
-            clampUnzoomedScrollerBounds();
             rememberFitScrollProgress();
             if (scrollReportScheduled) return;
             scrollReportScheduled = true;
@@ -345,17 +482,16 @@
             if (!readySent || !els.scroller || !els.document) return;
             const viewportWidth = fitViewportWidth();
             if (Math.abs(viewportWidth - lastFitViewportWidth) < 1) return;
+            if (zoomState.scale > 1.02) resetZoomImmediate();
             const scrollRatio = lastKnownScrollRatio;
             const appliedScale = applyFitToWidth(viewportWidth);
             if (!appliedScale) return;
             lastFitViewportWidth = viewportWidth;
-            if (zoomAnchorInitialized) refreshZoomAnchorMetrics();
-            els.scroller.scrollLeft = zoomAnchorInitialized ? zoomBaseScrollLeft : 0;
+            els.scroller.scrollLeft = 0;
             requestAnimationFrame(() => {
                 alignFittedPageToGutter();
                 requestAnimationFrame(() => {
                     if (!els.scroller || !els.scroller.isConnected) return;
-                    if (zoomAnchorInitialized) refreshZoomAnchorMetrics();
                     const bounds = contentScrollBounds();
                     const newRange = Math.max(0, bounds.maxTop - bounds.minTop);
                     els.scroller.scrollTop = bounds.minTop + scrollRatio * newRange;
@@ -374,53 +510,6 @@
         fitResizeObserver.observe(els.scroller);
     }
 
-    function stopZoomAnchorCorrection() {
-        if (window.__docxDoubleTapZoomActive && window.__docxZoomCorrectionStartedAt) {
-            window.__docxZoomCorrectionStop = {
-                frames: window.__docxZoomCorrectionFrames || 0,
-                durationMs: performance.now() - window.__docxZoomCorrectionStartedAt
-            };
-        }
-        if (zoomAnchorFrame) cancelAnimationFrame(zoomAnchorFrame);
-        zoomAnchorFrame = 0;
-        if (els.document) els.document.classList.remove('docx-zooming');
-    }
-
-    function startZoomAnchorCorrection(anchorX, anchorY, tapX, tapY, density) {
-        stopZoomAnchorCorrection();
-        if (!els.scroller || !els.document) return false;
-        els.document.classList.add('docx-zooming');
-        const correct = () => {
-            if (!window.__docxDoubleTapZoomActive || !els.scroller.isConnected || !els.document.isConnected) {
-                stopZoomAnchorCorrection();
-                return;
-            }
-            const viewport = window.visualViewport;
-            if (viewport && viewport.scale > 0) {
-                const documentRect = els.document.getBoundingClientRect();
-                const scrollerRect = els.scroller.getBoundingClientRect();
-                const x = tapX / (density * viewport.scale) + viewport.offsetLeft - (documentRect.left - scrollerRect.left);
-                const y = tapY / (density * viewport.scale) + viewport.offsetTop - (documentRect.top - scrollerRect.top);
-                const dx = anchorX - x;
-                const dy = anchorY - y;
-                if (Math.abs(dx) > 0.5 || Math.abs(dy) > 0.5) {
-                    els.scroller.scrollLeft += dx;
-                    els.scroller.scrollTop += dy;
-                }
-                window.__docxAnchorCorrection = {
-                    x, y, dx, dy, scrollLeft: els.scroller.scrollLeft, scrollTop: els.scroller.scrollTop,
-                    maxScrollTop: els.scroller.scrollHeight - els.scroller.clientHeight, scale: viewport.scale
-                };
-                window.__docxZoomCorrectionFrames = (window.__docxZoomCorrectionFrames || 0) + 1;
-            }
-            zoomAnchorFrame = requestAnimationFrame(correct);
-        };
-        window.__docxZoomCorrectionFrames = 0;
-        window.__docxZoomCorrectionStartedAt = performance.now();
-        zoomAnchorFrame = requestAnimationFrame(correct);
-        return true;
-    }
-
     function prepareForPrint() {
         printMode = true;
         if (fitResizeObserver) {
@@ -429,10 +518,8 @@
         }
         if (fitReflowTimer) clearTimeout(fitReflowTimer);
         fitReflowTimer = 0;
-        stopZoomAnchorCorrection();
+        resetZoomImmediate(0);
         if (els.scroller) {
-            zoomAnchorInitialized = false;
-            els.scroller.classList.remove('zoom-anchor-space');
             els.scroller.scrollLeft = 0;
             els.scroller.scrollTop = 0;
         }
@@ -441,6 +528,10 @@
             viewportMeta.content = 'width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no';
         }
         document.documentElement.classList.add('print-prepared');
+        if (els.zoomLayer) {
+            els.zoomLayer.style.setProperty('transform', 'none', 'important');
+            els.zoomLayer.style.setProperty('padding', '0', 'important');
+        }
         if (els.document) {
             for (const property of ['transform', 'transform-origin', 'width', 'max-width', 'margin', 'margin-bottom']) {
                 els.document.style.removeProperty(property);
@@ -509,13 +600,8 @@
         pageNaturalWidth = 0;
         lastFitViewportWidth = 0;
         lastKnownScrollRatio = 0;
-        zoomAnchorInitialized = false;
-        zoomBaseScrollLeft = 0;
-        zoomPadTop = 0;
-        zoomPadBottom = 0;
-        window.__docxInitialZoomMetrics = null;
+        resetZoomImmediate(0);
         if (els.scroller) {
-            els.scroller.classList.remove('zoom-anchor-space');
             els.scroller.scrollLeft = 0;
             els.scroller.scrollTop = 0;
         }
@@ -632,12 +718,14 @@
         next() { if (matches.length) activateMatch(matchIndex + 1, true); },
         previous() { if (matches.length) activateMatch(matchIndex - 1, true); },
         goToPage(index) {
+            if (zoomState.scale > 1.02) resetZoomImmediate();
             const pages = els.document.querySelectorAll('.docx, section.docx');
             const page = pages[Math.max(0, Math.min(pages.length - 1, Number(index) || 0))];
             if (page) els.scroller.scrollTo({ top: els.scroller.scrollTop + page.getBoundingClientRect().top - els.scroller.getBoundingClientRect().top, behavior: 'smooth' });
         },
         scrollToFraction(fraction) {
             if (!els.scroller || !readySent) return;
+            if (zoomState.scale > 1.02) resetZoomImmediate();
             const clamped = Math.min(1, Math.max(0, Number(fraction) || 0));
             const bounds = contentScrollBounds();
             const span = Math.max(0, bounds.maxTop - bounds.minTop);
@@ -645,131 +733,11 @@
             rememberFitScrollProgress();
             reportScrollProgress();
         },
-        initZoomAnchorSpace() {
-            return initZoomAnchorSpace();
-        },
-        syncZoomAnchorSpace() {
-            const v = window.visualViewport;
-            const baseFit = window.__docxNativeFitScale || fitScale || 1;
-            if (window.__docxDoubleTapZoomActive || !els.scroller || !els.document || !v) return;
-            if (!zoomAnchorInitialized && !printMode) {
-                initZoomAnchorSpace();
-                return;
-            }
-            if (v.scale <= baseFit * 1.05) {
-                clampUnzoomedScrollerBounds();
-            }
-        },
-        applyFocalZoom(anchorX, anchorY, tapX, tapY, density, target) {
-            window.__docxDoubleTapZoomActive = true;
-            const s = els.scroller;
-            const d = els.document;
-            const v = window.visualViewport;
-            if (!s || !d || !v) {
-                window.__docxDoubleTapZoomActive = false;
-                return;
-            }
-            if (!zoomAnchorInitialized) {
-                initZoomAnchorSpace();
-            }
-            let stable = 0;
-            let tries = 0;
-            let correctedOnce = false;
-            let staleRereadOnce = false;
-            window.__docxZoomCorrectionFrames = 0;
-            function readFocalDelta() {
-                const r = d.getBoundingClientRect();
-                const sr = s.getBoundingClientRect();
-                const scale = v.scale > 0 ? v.scale : 1;
-                const x = tapX / (density * scale) + v.offsetLeft - (r.left - sr.left);
-                const y = tapY / (density * scale) + v.offsetTop - (r.top - sr.top);
-                return { scale, x, y, dx: anchorX - x, dy: anchorY - y };
-            }
-            function applyClampedScroll(dx, dy) {
-                const maxLeft = Math.max(0, s.scrollWidth - s.clientWidth);
-                const maxTop = Math.max(0, s.scrollHeight - s.clientHeight);
-                s.scrollLeft = Math.max(0, Math.min(maxLeft, s.scrollLeft + dx));
-                s.scrollTop = Math.max(0, Math.min(maxTop, s.scrollTop + dy));
-            }
-            function settle() {
-                const m = readFocalDelta();
-                window.__docxAnchorCorrection = {
-                    x: m.x, y: m.y, dx: m.dx, dy: m.dy,
-                    scrollLeft: s.scrollLeft, scrollTop: s.scrollTop,
-                    maxScrollTop: s.scrollHeight - s.clientHeight, scale: m.scale
-                };
-                window.__docxZoomCorrectionFrames = (window.__docxZoomCorrectionFrames || 0) + 1;
-                if (Math.abs(m.scale - target) > Math.max(0.05, target * 0.03)) {
-                    stable = 0;
-                    if (tries++ < 24) {
-                        requestAnimationFrame(settle);
-                    } else {
-                        window.__docxDoubleTapZoomActive = false;
-                    }
-                    return;
-                }
-                const viewportH = Math.max(1, s.clientHeight || window.innerHeight || 1);
-                if (!correctedOnce) {
-                    if (!staleRereadOnce && Math.abs(m.dy) > viewportH * 0.40) {
-                        staleRereadOnce = true;
-                        void s.offsetHeight;
-                        requestAnimationFrame(settle);
-                        return;
-                    }
-                    applyClampedScroll(m.dx, m.dy);
-                    correctedOnce = true;
-                    stable = 0;
-                    if (tries++ < 24) {
-                        requestAnimationFrame(settle);
-                        return;
-                    }
-                }
-                if (Math.abs(m.dx) <= 1.0 && Math.abs(m.dy) <= 1.0) {
-                    stable++;
-                } else if (tries < 24) {
-                    applyClampedScroll(m.dx, m.dy);
-                    stable = 0;
-                }
-                if (stable < 3 && tries++ < 24) {
-                    requestAnimationFrame(settle);
-                    return;
-                }
-                window.__docxDoubleTapZoomActive = false;
-            }
-            requestAnimationFrame(settle);
-        },
-        prepareZoomOut(anchorX, anchorY, tapX, tapY, density, target) {
-            const v = window.visualViewport;
-            const scale = v && v.scale > 0 ? v.scale : 1;
-            if (Math.abs(scale - target) > Math.max(0.05, target * 0.05)) {
-                return { ready: false };
-            }
-            const s = els.scroller;
-            const d = els.document;
-            if (!s || !d || !v) {
-                return { ready: true, sx1: tapX, sy1: tapY };
-            }
-            if (!zoomAnchorInitialized) initZoomAnchorSpace();
-            const bounds = contentScrollBounds();
-            s.scrollLeft = zoomBaseScrollLeft;
-            const r = d.getBoundingClientRect();
-            const sr = s.getBoundingClientRect();
-            const curY = tapY / (density * scale) + v.offsetTop - (r.top - sr.top);
-            s.scrollTop = Math.max(bounds.minTop, Math.min(bounds.maxTop, s.scrollTop + (anchorY - curY)));
-            const r1 = d.getBoundingClientRect();
-            const sr1 = s.getBoundingClientRect();
-            return {
-                ready: true,
-                sx1: ((r1.left - sr1.left) + anchorX - v.offsetLeft) * (density * scale),
-                sy1: ((r1.top - sr1.top) + anchorY - v.offsetTop) * (density * scale)
-            };
+        doubleTapAt(tapCssX, tapCssY, targetZoom) {
+            return doubleTapAt(Number(tapCssX) || 0, Number(tapCssY) || 0, targetZoom);
         },
         clearSearch() { clearHighlights(); send('onSearchResults', { total: 0, current: 0, truncated: false }); },
         recalculateFitToWidth() { return recalculateFitToWidth(); },
-        startZoomAnchorCorrection(anchorX, anchorY, tapX, tapY, density) {
-            return startZoomAnchorCorrection(anchorX, anchorY, tapX, tapY, density);
-        },
-        stopZoomAnchorCorrection() { stopZoomAnchorCorrection(); },
         prepareForPrint() { return prepareForPrint(); },
         setTheme(dark, paper, pagePaper, ink, edge) {
             const root = document.documentElement;
@@ -778,15 +746,17 @@
                 if (typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)) root.style.setProperty(name, value);
             }
         },
-        getState() { return { ready: readySent, pages: pageCount(), zoom: window.visualViewport ? window.visualViewport.scale : 1, fitScale, nativeFitScale: window.__docxNativeFitScale || fitScale, scrollRatio: lastKnownScrollRatio }; }
+        getState() { return { ready: readySent, pages: pageCount(), zoom: zoomState.scale, fitScale, nativeFitScale: window.__docxNativeFitScale || fitScale, scrollRatio: lastKnownScrollRatio }; }
     };
 
     document.addEventListener('DOMContentLoaded', () => {
         els.scroller = document.getElementById('scroller');
         els.stage = document.getElementById('stage');
+        els.zoomLayer = document.getElementById('zoom-layer');
         els.document = document.getElementById('scaled-document');
         els.status = document.getElementById('status');
         configureScrollReporting();
+        installZoomTouchHandlers();
         runFromUrl();
     });
 })();

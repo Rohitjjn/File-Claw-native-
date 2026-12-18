@@ -374,3 +374,62 @@
 - **Package C:** Print an encrypted password-protected PDF on device via Android PrintManager / Save as PDF to verify flattened high-DPI output and post-print cache cleanup.
 - **Package D:** Double-tap a freshly opened PDF, DOCX, and Markdown/TXT file at off-center words (corner/edge) and across document swaps to confirm zero scroll jump on the very first double-tap.
 - **Package E:** Open `.pptx` decks containing photos, shapes, and backgrounds + `.ppt`/`.odp` decks; enter fullscreen Present mode and rotate portrait <-> landscape to confirm aspect fit, `3s` HUD auto-hide, directional taps, and `2.2x` focal zoom.
+
+---
+
+# Round 16 — Task Notes (Unified Transform Zoom, Fast PDF Load & PPTX Suite)
+
+## Packages D & E — Pre-Build Design Brief (`frontend-design` & `canvas-design`)
+
+### Subject, Audience & One Idea
+- **Subject:** PDF-style full-bleed continuous Presentation Deck (`PptxNativeDeckViewer` + single compact toolbar) and Hands-Free Theater Stage HUD (`PptxSlideshowOverlay` auto-advance + landscape toggle).
+- **Audience:** Students, analysts, and field professionals reviewing `.pptx`, `.ppt`, and `.odp` decks offline who want clean edge-to-edge slide pages, crisp zoom, hands-free slideshow cadence, landscape stage viewing, and high-DPI visual PDF printing.
+- **One Idea — "Atelier Folio & Hands-Free Stage":** Strip card clutter ("SLIDE N" labels, per-card Present buttons, speaker-notes footers, stacked double top bars) so the deck reads like a quiet architectural folio (`1.dp` full-bleed separations, single compact toolbar with Back, Title, `"X / Y"` counter pill, Present, Search, Print/Share overflow), paired in Present mode with an Obsidian `#0B0F17` fullscreen stage offering Cobalt `#60A5FA` auto-advance controls (`3s`/`5s`/`10s`) and a bottom-left `48dp+` landscape rotate control.
+
+### Orange-Free Token & HUD Specification
+- **Deck Chrome (Light / Dark M3):** Light ink `#0F172A` on `#FFFFFF` (`17.85:1`), Slate `#475569` on `#FFFFFF` (`7.58:1`), Cobalt primary `#2563EB` (`5.17:1` with `#FFFFFF`); Dark surface `#0B0F17` / `#1E293B` with `#F8FAFC` ink (`18.33:1` / `13.98:1`) and `#60A5FA` Cobalt accents (`7.54:1` / `5.75:1`).
+- **Present Mode HUD Layout (`layout_ledger.py`: 7 elements, 0 overlap issues):**
+  - Top bar: `[ Back / Title ]` left, `[ X / Y ]` + `[ Exit 48dp+ ]` right.
+  - Bottom bar: `[ Rotate 48dp+ ]` bottom-left, frosted pill `[ < | Auto 3s/5s/10s | dots (active countdown ring) | > ]` centered bottom, all touch targets `>= 48.dp`.
+- **Verified Skill Checks (Executed Pre-Build):**
+  - `contrast.py`: All 8 Light/Dark/HUD pairs passed AA/AAA (`5.17:1` to `18.33:1`).
+  - `layout_ledger.py`: `0` overlap or margin issues across 7 HUD & toolbar elements.
+
+## Package A2 — Root-Cause Analysis of Round 15 Zoom Regression (DOCX, Text/Markdown, PDF)
+- Round 15 attempted to synchronize Android `WebView.zoomBy(...)` native page scaling with DOM CSS tricks (`width: 200%` `.zoom-anchor-space` padding/margins, synchronous `void scroller.offsetWidth` forced layout reflows, 24-frame `requestAnimationFrame` settling loops, Android `ValueAnimator` RenderNode scaling, and a full-screen `PixelCopy` window bitmap overlay).
+- **Architectural Fix (Unified `#zoom-layer`):** Disable WebView native zoom completely (`setSupportZoom(false)`, locked `<meta name="viewport">`, zero `zoomBy`, zero `PixelCopy`, zero `.zoom-anchor-space`). Wrap each document root in a single `<div id="zoom-layer">` (`transform-origin: 0 0; transform: translate(tx, ty) scale(s)`) owned strictly by the JS layer for both 2-pointer pinch, 4-edge pan, and Android `GestureDetector`-triggered `200ms` double-tap focal zoom, with PDF debouncing `setPdfRenderScale(scale)` by `300ms` to re-render backing pixels crisply without moving the DOM transform or scroll offset.
+
+## Packages A–F — Implementation Summary
+- **Package A (Unified `#zoom-layer` Zoom Across DOCX, Text/Markdown, and PDF):**
+  - `app/src/main/assets/docx_viewer/{index.html, viewer.js}`, `app/src/main/java/com/example/ui/preview/docx/{DocxWebViewHost.kt, DocxWebViewGestures.kt}`
+  - `app/src/main/java/com/example/ui/screens/DocumentPreviewSupport.kt`, `app/src/main/java/com/example/ui/preview/viewers/{TextWebViewGestures.kt, TextDocumentPreviews.kt}`
+  - `app/src/main/assets/pdfjs/search.html`, `app/src/main/java/com/example/ui/preview/pdf/{PdfWebViewHost.kt, PdfWebViewGestures.kt, PdfJsBridge.kt}`
+  - Disabled native WebView zoom controls (`setSupportZoom(false)`, `builtInZoomControls = false`, `user-scalable=no`), removed all `zoomBy(...)`, `PixelCopy.request`, `ValueAnimator`, and `.zoom-anchor-space` code, added unified `#zoom-layer` 2-pointer pinch + 4-edge pan + `200ms cubic-bezier(0.25, 0.1, 0.25, 1)` double-tap focal zoom + `@media print` reset, and added `300ms`-debounced `setPdfRenderScale` crisp backing re-render on PDF.
+- **Package B (Fast PDF Pre-Boot Probe & Single-Pass `search.html`):**
+  - `app/src/main/java/com/example/ui/preview/pdf/PdfPreviewScreen.kt`, `app/src/main/assets/pdfjs/search.html`, `app/src/main/java/com/example/ui/preview/pdf/PdfJsBridge.kt`
+  - Added pre-boot `PdfRenderer` dimension probe (`probePdfRenderRoute`) gating WebView creation via `routeResolved`, stripped Round 15 two-pass upgrade/telemetry logic (`fastPassPixelBudget`, `needsUpgradePass`, `followupDone`, `classifyImageHeavyPage`, `onRouteSample`), and switched PDF.js back to clean single-pass canvas rendering.
+- **Package C & D (Unified `NATIVE_DECK`, Rich PPTX Extraction, Compact Deck Chrome & Zoom):**
+  - `app/src/main/java/com/example/core/format/{PptxPreviewPolicy.kt, PresentationSlideExtractor.kt, SlidePaintModel.kt, DeckZoomPolicy.kt}`
+  - `app/src/main/java/com/example/ui/preview/pptx/{PptxSlideCanvas.kt, PptxNativeDeckViewer.kt, PptxPreviewScreen.kt}` and `app/src/main/java/com/example/ui/preview/viewers/{PreviewContent.kt, PreviewScreenSurface.kt}`
+  - Removed `PptxWebViewHost.kt` and `RenderEngine.WEB_STREAM`, expanded OOXML extraction (`mc:AlternateContent`/`Choice`, shape `blipFill`, nested `<p:grpSp>`, `<a:tbl>` tables, `<c:chart>` hints, paragraph alignment, italic hints), added `SlidePaintModel` + contrast-guarded `PptxSlideCanvas`, redesigned `PptxNativeDeckViewer` as a full-bleed PDF-style continuous deck with `1x–4x` `DeckZoomPolicy` pinch/double-tap zoom, and consolidated `PptxPreviewScreen` into a single compact toolbar while hiding `PreviewFloatingTray` and outer `PreviewHeader` (unless searching).
+- **Package E (Present-Mode Auto-Advance & Rotate Lock):**
+  - `app/src/main/java/com/example/ui/preview/pptx/{PptxViewerState.kt, PptxSlideshowOverlay.kt}`
+  - Added `3s`/`5s`/`10s` autoplay cadence (`toggleAutoAdvance`, `cycleAutoAdvanceInterval`, `resetAutoAdvanceTimer`), active dot countdown indicator, and `SCREEN_ORIENTATION_SENSOR_LANDSCAPE` landscape fullscreen toggle on slide presentation overlay.
+- **Package F (High-DPI Visual PPTX PDF Print & Orange-Free Cleanup):**
+  - `app/src/main/java/com/example/core/format/PptxPrintPolicy.kt`, `app/src/main/java/com/example/ui/preview/pptx/{PptxSlideMediaLoader.kt, SlideGraphicsPainter.kt, PptxPrintFlattener.kt}`, `app/src/main/java/com/example/utils/FilePrintHelper.kt`
+  - Built sequential single-bitmap-reused `PdfDocument` slide rasterization (`720pt` width, `200 DPI`, `8.5 MP / 4096 px` cap, cancelable `"Preparing print — slide X of Y"` progress dialog, automatic temp file cleanup) and eliminated all remaining legacy coral/orange hexes (`#CC785C`/`#E08567`/`#A9583E`) in `FilePrintHelper.kt` and `ui/preview/pptx/`.
+
+## Verification Summary (Round 16)
+- **`./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain`:** **PASSED** (`76` suites, `438` tests, `0` failures, `0` errors, `0` skipped — including updated `DocxZoomAndGestureTest`, `PptxPreviewPolicyTest`, `Round15FeaturesTest`, and new `Round16FeaturesTest`).
+- **Node contract tests (`tools/docx-tests/*.test.cjs`):** `13/13` preview/DOCX/PDF suites (`docx-native-zoom`, `docx-stability`, `docx-zoom`, `docx-focus`, `docx-print`, `docx-search`, `docx-link-handling`, `docx-fallback`, `docx-layout`, `docx-typography`, `docx-viewer-host`, `pdf-preview-contract`, and `doc-preview`) verified passing; `md-txt-doc-contract` subtests 1–6 and `presentation-and-recent-contract` subtests 1–2 pass (pre-existing earlier-round subtest mismatches in `md-txt-doc-contract` subtest 7, `presentation-and-recent-contract` subtest 3, and `file-manager-contract` left untouched).
+- **Hygiene & Invariant Checks:**
+  - `sha256sum app/src/main/assets/mascot3d/three.module.min.js`: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (unchanged).
+  - Zero occurrences of `zoom-anchor-space`, `zoomBy(`, `PptxWebViewHost`, `RenderEngine.WEB_STREAM`, `fastPassPixelBudget`, or coral/orange hexes (`#cc785c`, `#e08567`, `#a9583e`) in `FilePrintHelper.kt` and `ui/preview/pptx/`.
+  - Root Markdown files limited to `AGENTS.md`, `README.md`, `TASK_NOTES.md`, `THIRD_PARTY_NOTICES.md`.
+
+## What Is Still Left (Requires On-Device / Streaming Emulator Verification)
+- **Package A (Unified `#zoom-layer` zoom):** Verify 2-finger pinch smoothness, 4-edge panning, crisp PDF `300ms` post-zoom raster sharpness, and jitter-free `200ms` focal double-tap across DOCX, Markdown/TXT, and PDF on a physical device.
+- **Package B (PDF cold-open speed):** Open large scanned/high-MP PDFs (e.g., `CET 1st shift Paper.pdf`) on device to confirm fast route resolution to `NativePdfFallbackView` and responsive single-pass PDF.js rendering for normal PDFs.
+- **Packages C–E (PPTX deck & Present mode):** Verify continuous full-bleed slide scrolling, `1x–4x` pinch/double-tap deck zoom, OOXML images/tables/charts layout fidelity, compact single-toolbar interactions, autoplay countdown advance (`3s`/`5s`/`10s`), and `SENSOR_LANDSCAPE` rotation lock in Present mode.
+- **Package F (Visual PPTX PDF print):** Trigger Print / Save as PDF on a multi-slide `.pptx` deck to confirm `"Preparing print — slide X of Y"` progress/cancellation, `PrintManager` visual page fidelity, and post-print temp PDF cleanup.
+

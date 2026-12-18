@@ -31,13 +31,13 @@ test('Sidebar Recent list and Home Recent cards replace X/star/chevron with 3-do
   assert.doesNotMatch(home, /drawer_recent_more_\$\{file\.id\}[\s\S]*Icons\.Default\.ChevronRight/);
 });
 
-test('Presentation viewer streams via WebViewAssetLoader with zero Base64, supports PPT/ODP/PPTX, Claude orange Play tray, and overflow actions', () => {
+test('Presentation viewer unifies on native NATIVE_DECK engine with compact chrome, Present autoplay/rotate, and visual PDF flattening', () => {
   const vm = read('app/src/main/java/com/example/viewmodel/MainViewModel.kt');
-  const tray = read('app/src/main/java/com/example/ui/preview/chrome/PreviewFloatingTray.kt');
-  const menu = read('app/src/main/java/com/example/ui/preview/chrome/PreviewOverflowMenu.kt');
+  const policy = read('app/src/main/java/com/example/core/format/PptxPreviewPolicy.kt');
+  const screen = read('app/src/main/java/com/example/ui/preview/pptx/PptxPreviewScreen.kt');
+  const deck = read('app/src/main/java/com/example/ui/preview/pptx/PptxNativeDeckViewer.kt');
+  const overlay = read('app/src/main/java/com/example/ui/preview/pptx/PptxSlideshowOverlay.kt');
   const surface = read('app/src/main/java/com/example/ui/preview/viewers/PreviewScreenSurface.kt');
-  const host = read('app/src/main/java/com/example/ui/preview/pptx/PptxWebViewHost.kt');
-  const html = read('app/src/main/assets/editor/pptx_editor.html');
   const printHelper = read('app/src/main/java/com/example/utils/FilePrintHelper.kt');
 
   assert.match(vm, /data class PptxSuccess\(val file: RecentFileEntity\)/);
@@ -46,27 +46,19 @@ test('Presentation viewer streams via WebViewAssetLoader with zero Base64, suppo
   assert.match(vm, /PptxPreviewPolicy\.ODF_PRESENTATION_EXTENSIONS/);
   assert.match(vm, /"ppt" -> FileContentState\.PptxSuccess/);
 
-  assert.match(host, /WebViewAssetLoader\.Builder\(\)/);
-  assert.match(host, /onRenderProcessGone/);
-  assert.match(host, /loadPptxFromUrl/);
-  assert.match(html, /function loadPptxFromUrl\(/);
-  assert.doesNotMatch(html, /<div id="toolbar">/);
+  assert.doesNotMatch(policy, /WEB_STREAM/);
+  assert.ok(!fs.existsSync(path.join(root, 'app/src/main/java/com/example/ui/preview/pptx/PptxWebViewHost.kt')));
+  assert.match(screen, /PptxDeckCompactToolbar\(/);
+  assert.match(screen, /PptxNativeDeckViewer\(/);
+  assert.match(deck, /DeckZoomPolicy/);
+  assert.match(overlay, /pptx_present_autoplay_toggle/);
+  assert.match(overlay, /pptx_present_rotate/);
 
-  assert.match(tray, /val isPresentation: Boolean = false/);
-  assert.match(tray, /if \(state\.isPresentation\)/);
-  assert.match(tray, /PreviewTrayAction\.START_SLIDESHOW/);
-  assert.match(tray, /ClaudeSquarePlayButton\(/);
-  assert.match(tray, /testTag = "tray_slideshow_play_button"/);
-  assert.match(tray, /Icons\.Default\.PlayArrow/);
-
-  assert.match(menu, /isPresentation: Boolean = false/);
-  assert.match(menu, /"Start Slideshow"/);
-  assert.match(menu, /"Go to Slide"/);
-  assert.match(menu, /"Find in Slides"/);
-
-  assert.match(surface, /PreviewTrayAction\.START_SLIDESHOW/);
-  assert.match(surface, /FilePrintHelper\.printPresentation\(/);
+  assert.match(surface, /flattenPresentationForPrint\(/);
+  assert.match(surface, /testTag\("pptx_flatten_progress"\)/);
   assert.match(printHelper, /fun printPresentation\(/);
+  assert.match(printHelper, /flattenPresentationForPrint\(/);
+  assert.doesNotMatch(printHelper, /#CC785C|#cc785c/);
 });
 
 test('Low-end device optimizations eliminate sync listFiles in Compose rows and bound thumbnail caches by KiB', () => {

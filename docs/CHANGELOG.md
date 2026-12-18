@@ -1,5 +1,14 @@
 # Changelog
 
+## [Unreleased] Round 16 — Unified Transform Zoom, Fast PDF Pre-Boot Probe & PPTX Deck/Present/Print Upgrade
+
+- **Unified `#zoom-layer` Transform Zoom (DOCX, Text/Markdown, PDF):** Disabled native WebView zoom controls and removed all `zoomBy`, `PixelCopy`, `ValueAnimator`, and `.zoom-anchor-space` code paths; moved pinch, 4-edge pan, and `200ms` focal double-tap zoom into a clean CSS `#zoom-layer` transform with `@media print` reset and `300ms`-debounced crisp PDF re-rasterization (`setPdfRenderScale`).
+- **PDF Cold-Open Performance:** Moved `PdfRenderer` dimension probing before WebView creation (`routeResolved` gate in `PdfPreviewScreen`) and stripped two-pass pixel-upgrade/telemetry complexity from `search.html` back to clean single-pass rendering.
+- **PPTX Unified Native Deck, Rich Extraction & Zoom:** Consolidated all presentation previews onto `RenderEngine.NATIVE_DECK` (removed `PptxWebViewHost`), added `mc:AlternateContent`/`Choice`, shape `blipFill`, nested `<p:grpSp>`, `<a:tbl>` tables, `<c:chart>` hints, alignment, and italic extraction in `PresentationSlideExtractor`, redesigned `PptxNativeDeckViewer` as a PDF-style full-bleed continuous deck with `1x–4x` pinch/double-tap zoom (`DeckZoomPolicy`), and replaced double preview toolbars/floating trays with a single compact PPTX toolbar.
+- **Present Mode Auto-Advance & Landscape Toggle:** Added `3s`/`5s`/`10s` hands-free autoplay cadence, active dot progress indicator, and `SENSOR_LANDSCAPE` rotation toggle in `PptxSlideshowOverlay` and `PptxViewerState`.
+- **Visual PPTX PDF Print & Orange-Free Cleanup:** Added cancelable sequential `PdfDocument` rasterization (`PptxPrintPolicy`, `SlideGraphicsPainter`, `PptxPrintFlattener`) wired into `FilePrintHelper.printPresentation` and removed all legacy `#cc785c` coral accents from `FilePrintHelper`.
+- **PASS:** `./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain` (`76` suites, `438` tests passing, `0` failures).
+
 ## [Unreleased] Round 15 — Strict Sort, Scanned PDF Speed, Encrypted Print Flattening, First Double-Tap Focal Fix & PPTX Visual Rebuild
 
 - **Category & Drill-Down Sort (`Date modified`):** Migrated default arrival-sort preference (`fm_category_arrival_v2_*`) to strict `DATE_MODIFIED DESC, DATE_ADDED DESC, _id DESC` SQL ordering, disabled client per-page re-sorting in `MediaStoreEntriesPagingSource`, and propagated `inheritedCategory` across drilled-down folder navigation and breadcrumbs (`FolderBrowserSortPolicy`).

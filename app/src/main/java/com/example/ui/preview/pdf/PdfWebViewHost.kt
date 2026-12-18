@@ -30,7 +30,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.webkit.WebViewAssetLoader
 import com.example.core.format.PdfDoubleTapStateMachine
-import com.example.core.format.PdfPagePixelSize
 import com.example.core.format.PdfRenderBudgetPolicy
 import com.example.core.format.PdfRotationPolicy
 import com.example.core.format.PdfZoomPolicy
@@ -67,7 +66,6 @@ internal fun PdfWebViewHost(
     onScrollProgress: (Float, Int, Int) -> Unit = { _, _, _ -> },
     onRendererGone: () -> Unit,
     onPageRenderFailed: (Int, String) -> Unit = { _, _ -> },
-    onRouteSample: (List<PdfPagePixelSize>) -> Unit = {},
     onResetFlagsForReload: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -139,7 +137,6 @@ internal fun PdfWebViewHost(
     val latestWebViewChanged = rememberUpdatedState(onWebViewChanged)
     val latestScrollProgress = rememberUpdatedState(onScrollProgress)
     val latestPageRenderFailed = rememberUpdatedState(onPageRenderFailed)
-    val latestRouteSample = rememberUpdatedState(onRouteSample)
 
     DisposableEffect(context, filePath, reloadKey) {
         val appContext = context.applicationContext
@@ -243,9 +240,9 @@ internal fun PdfWebViewHost(
                         domStorageEnabled = false
                         allowFileAccess = false
                         allowContentAccess = false
-                        builtInZoomControls = true
+                        builtInZoomControls = false
                         displayZoomControls = false
-                        setSupportZoom(true)
+                        setSupportZoom(false)
                         useWideViewPort = true
                         loadWithOverviewMode = false
                         cacheMode = WebSettings.LOAD_NO_CACHE
@@ -306,8 +303,8 @@ internal fun PdfWebViewHost(
                             onPageRenderFailed = { page, reason ->
                                 latestPageRenderFailed.value(page, reason)
                             },
-                            onRouteSample = { samples ->
-                                latestRouteSample.value(samples)
+                            onZoomScaleChanged = { scale ->
+                                doubleTapStateMachine.onScaleUpdated(scale)
                             },
                             getPdfByteLength = {
                                 if (pdfFile.isFile) pdfFile.length() else 0L
@@ -318,7 +315,6 @@ internal fun PdfWebViewHost(
                     webViewClient = PdfWebViewClient(
                         pdfFile = pdfFile,
                         assetLoader = assetLoader,
-                        zoomSettleHandler = zoomSettleHandler,
                         isActive = { alive.get() },
                         onRendererGone = {
                             isPdfReady = false
@@ -326,19 +322,9 @@ internal fun PdfWebViewHost(
                             doubleTapStateMachine.reset(filePath)
                             latestRendererGone.value()
                         },
-                        onPageFinished = { view ->
-                            val density = view.resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
-                            @Suppress("DEPRECATION")
-                            val cssScale = (view.scale / density).takeIf { it.isFinite() && it > 0f }
-                                ?: PdfZoomPolicy.DEFAULT_ZOOM
-                            doubleTapStateMachine.onPageFinished(cssScale)
-                            doubleTapStateMachine.onAnchorSpaceInitialized(cssScale)
-                        },
-                        onScaleUpdated = { newScale ->
-                            val density = resources.displayMetrics.density.takeIf { it > 0f } ?: 1f
-                            if (newScale.isFinite() && newScale > 0f) {
-                                doubleTapStateMachine.onScaleUpdated(newScale / density)
-                            }
+                        onPageFinished = {
+                            doubleTapStateMachine.onPageFinished(PdfZoomPolicy.DEFAULT_ZOOM)
+                            doubleTapStateMachine.onAnchorSpaceInitialized(PdfZoomPolicy.DEFAULT_ZOOM)
                         }
                     )
                     webChromeClient = object : WebChromeClient() {

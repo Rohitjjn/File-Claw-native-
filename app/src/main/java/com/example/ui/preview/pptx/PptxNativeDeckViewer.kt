@@ -1,15 +1,20 @@
 package com.example.ui.preview.pptx
 
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
@@ -21,44 +26,51 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.outlined.ErrorOutline
-import androidx.compose.material.icons.outlined.PlayArrow
 import androidx.compose.material.icons.outlined.SearchOff
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.core.format.DeckZoomPolicy
 import com.example.core.format.PresentationSlideExtractor
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.launch
 import kotlin.math.abs
 
 /**
- * Clean vertical presentation deck viewer rendering aspect-accurate OOXML slide canvases
- * (embedded photos, shapes, backgrounds, and text frames) with lazy `±1` image decoding
- * and a compact single-line outline chip for text-only `.ppt` / `.odp` decks.
+ * Full-bleed vertical PDF-style presentation deck viewer with `1.dp` slide separations,
+ * sharp edges, `[1x, 4x]` pinch/pan/focal-double-tap zoom via [DeckZoomPolicy], lazy `±1`
+ * image decoding, and a compact single-line outline badge for text-only `.ppt` / `.odp` decks.
  */
 @Composable
 fun PptxNativeDeckViewer(
@@ -78,6 +90,7 @@ fun PptxNativeDeckViewer(
     val listState = rememberLazyListState()
     val density = LocalDensity.current
     val topPaddingDp = with(density) { topOffsetPx.coerceAtLeast(0f).toDp() }
+    val scope = rememberCoroutineScope()
 
     val filteredSlides = remember(deck.slides, searchQuery) {
         val q = searchQuery.trim()
@@ -86,6 +99,8 @@ fun PptxNativeDeckViewer(
             slide.title.contains(q, ignoreCase = true) ||
                 slide.bodyParagraphs.any { it.contains(q, ignoreCase = true) } ||
                 slide.textBoxes.any { box -> box.paragraphs.any { it.contains(q, ignoreCase = true) } } ||
+                slide.tables.any { tbl -> tbl.rows.any { row -> row.any { it.contains(q, ignoreCase = true) } } } ||
+                slide.charts.any { ch -> ch.title.contains(q, ignoreCase = true) } ||
                 slide.speakerNotes.contains(q, ignoreCase = true)
         }
     }
@@ -95,7 +110,34 @@ fun PptxNativeDeckViewer(
         mutableIntStateOf(deck.slides.firstOrNull()?.slideNumber ?: 1)
     }
 
+    // Deck zoom/pan state backed by DeckZoomPolicy
+    var zoomScale by remember(deck.sourceFilePath) { mutableFloatStateOf(DeckZoomPolicy.MIN_ZOOM) }
+    var zoomPanX by remember(deck.sourceFilePath) { mutableFloatStateOf(0f) }
+    var zoomPanY by remember(deck.sourceFilePath) { mutableFloatStateOf(0f) }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+
+    fun resetZoomImmediate() {
+        zoomScale = DeckZoomPolicy.MIN_ZOOM
+        zoomPanX = 0f
+        zoomPanY = 0f
+    }
+
+    val zoomEasing = remember { CubicBezierEasing(0.25f, 0.1f, 0.25f, 1f) }
+    suspend fun animateZoomTo(target: DeckZoomPolicy.DeckTransformState) {
+        val startScale = zoomScale
+        val startPanX = zoomPanX
+        val startPanY = zoomPanY
+        val progress = Animatable(0f)
+        progress.animateTo(1f, animationSpec = tween(durationMillis = 200, easing = zoomEasing)) {
+            val t = value
+            zoomScale = startScale + (target.scale - startScale) * t
+            zoomPanX = startPanX + (target.panX - startPanX) * t
+            zoomPanY = startPanY + (target.panY - startPanY) * t
+        }
+    }
+
     LaunchedEffect(searchQuery, filteredSlides.size) {
+        resetZoomImmediate()
         if (searchQuery.isBlank()) {
             activeMatchOrd = 0
             onSearchResultCount(0, 0, false)
@@ -107,6 +149,7 @@ fun PptxNativeDeckViewer(
 
     LaunchedEffect(searchTriggerNext) {
         if (searchTriggerNext > 0 && filteredSlides.isNotEmpty() && searchQuery.isNotBlank()) {
+            resetZoomImmediate()
             activeMatchOrd = (activeMatchOrd + 1) % filteredSlides.size
             listState.animateScrollToItem(activeMatchOrd)
             onSearchResultCount(filteredSlides.size, activeMatchOrd, false)
@@ -115,6 +158,7 @@ fun PptxNativeDeckViewer(
 
     LaunchedEffect(searchTriggerPrev) {
         if (searchTriggerPrev > 0 && filteredSlides.isNotEmpty() && searchQuery.isNotBlank()) {
+            resetZoomImmediate()
             activeMatchOrd = if (activeMatchOrd > 0) activeMatchOrd - 1 else filteredSlides.lastIndex
             listState.animateScrollToItem(activeMatchOrd)
             onSearchResultCount(filteredSlides.size, activeMatchOrd, false)
@@ -147,6 +191,7 @@ fun PptxNativeDeckViewer(
 
     LaunchedEffect(viewerState.scrollRequestToken) {
         val targetSlide = viewerState.requestedSlide ?: return@LaunchedEffect
+        resetZoomImmediate()
         val idx = filteredSlides.indexOfFirst { it.slideNumber == targetSlide }.takeIf { it >= 0 }
             ?: (targetSlide - 1).coerceIn(0, (filteredSlides.size - 1).coerceAtLeast(0))
         if (filteredSlides.isNotEmpty()) {
@@ -155,13 +200,13 @@ fun PptxNativeDeckViewer(
         viewerState.consumeScrollRequest()
     }
 
+    val canvasBackdrop = if (isDarkTheme) Color(0xFF0B0F17) else Color(0xFFE2E8F0)
+
     Column(
         modifier = modifier
             .fillMaxSize()
+            .background(canvasBackdrop)
             .padding(top = topPaddingDp)
-            .pointerInput(Unit) {
-                detectTapGestures(onTap = { onSingleTap() })
-            }
             .testTag("pptx_native_deck_viewer")
     ) {
         if (deck.isTextOnlyFormat && deck.slides.isNotEmpty()) {
@@ -169,7 +214,7 @@ fun PptxNativeDeckViewer(
                 formatLabel = deck.formatLabel,
                 isDarkTheme = isDarkTheme,
                 modifier = Modifier
-                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .padding(horizontal = 12.dp, vertical = 6.dp)
                     .align(Alignment.CenterHorizontally)
             )
         }
@@ -190,30 +235,106 @@ fun PptxNativeDeckViewer(
                 )
             }
         } else {
-            LazyColumn(
-                state = listState,
-                contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
-                verticalArrangement = Arrangement.spacedBy(16.dp),
+            val isZoomed = zoomScale > DeckZoomPolicy.ZOOM_ACTIVE_THRESHOLD
+            Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 860.dp)
-                    .align(Alignment.CenterHorizontally)
+                    .clipToBounds()
+                    .onSizeChanged { viewportSize = it }
+                    .pointerInput(deck.sourceFilePath) {
+                        detectTapGestures(
+                            onTap = { onSingleTap() },
+                            onDoubleTap = { tapOffset ->
+                                val vpW = viewportSize.width.toFloat().coerceAtLeast(1f)
+                                val vpH = viewportSize.height.toFloat().coerceAtLeast(1f)
+                                val current = DeckZoomPolicy.DeckTransformState(zoomScale, zoomPanX, zoomPanY)
+                                val target = DeckZoomPolicy.computeDoubleTapState(
+                                    current = current,
+                                    tapX = tapOffset.x,
+                                    tapY = tapOffset.y,
+                                    viewportWidthPx = vpW,
+                                    viewportHeightPx = vpH
+                                )
+                                scope.launch { animateZoomTo(target) }
+                            }
+                        )
+                    }
+                    .pointerInput(deck.sourceFilePath) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                val pointerCount = event.changes.count { it.pressed }
+                                val isActivelyZoomed = zoomScale > DeckZoomPolicy.ZOOM_ACTIVE_THRESHOLD
+                                if (pointerCount >= 2 || isActivelyZoomed) {
+                                    val zoomChange = event.calculateZoom()
+                                    val panChange = event.calculatePan()
+                                    val centroid = event.calculateCentroid(useCurrent = false)
+                                    val vpW = viewportSize.width.toFloat().coerceAtLeast(1f)
+                                    val vpH = viewportSize.height.toFloat().coerceAtLeast(1f)
+                                    val current = DeckZoomPolicy.DeckTransformState(zoomScale, zoomPanX, zoomPanY)
+                                    val next = DeckZoomPolicy.applyTransformGesture(
+                                        current = current,
+                                        zoomChange = zoomChange,
+                                        panChangeX = panChange.x,
+                                        panChangeY = panChange.y,
+                                        centroidX = if (centroid.x.isFinite()) centroid.x else vpW / 2f,
+                                        centroidY = if (centroid.y.isFinite()) centroid.y else vpH / 2f,
+                                        viewportWidthPx = vpW,
+                                        viewportHeightPx = vpH
+                                    )
+                                    zoomScale = next.scale
+                                    zoomPanX = next.panX
+                                    zoomPanY = next.panY
+                                    if (pointerCount >= 2 || next.isZoomed) {
+                                        event.changes.forEach { change ->
+                                            if (change.positionChanged()) {
+                                                change.consume()
+                                            }
+                                        }
+                                    }
+                                }
+                            } while (event.changes.any { it.pressed })
+                        }
+                    }
             ) {
-                itemsIndexed(
-                    items = filteredSlides,
-                    key = { _, s -> s.slideNumber },
-                    contentType = { _, _ -> "SlideFolioCard" }
-                ) { _, slide ->
-                    val shouldDecode = abs(slide.slideNumber - focusSlideNumber) <= 1
-                    NativeSlideCard(
-                        slide = slide,
-                        mediaLoader = mediaLoader,
-                        shouldDecodeImages = shouldDecode,
-                        searchQuery = searchQuery,
-                        isDarkTheme = isDarkTheme,
-                        onTapSlide = onSingleTap,
-                        onPlayFromSlide = { viewerState.enterSlideshow(slide.slideNumber) }
-                    )
+                LazyColumn(
+                    state = listState,
+                    userScrollEnabled = !isZoomed,
+                    contentPadding = PaddingValues(0.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp),
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .graphicsLayer {
+                            scaleX = zoomScale
+                            scaleY = zoomScale
+                            translationX = zoomPanX
+                            translationY = zoomPanY
+                        }
+                ) {
+                    itemsIndexed(
+                        items = filteredSlides,
+                        key = { _, s -> s.slideNumber },
+                        contentType = { _, _ -> "SlidePdfPage" }
+                    ) { _, slide ->
+                        val shouldDecode = abs(slide.slideNumber - focusSlideNumber) <= 1
+                        Surface(
+                            shape = RectangleShape,
+                            color = if (isDarkTheme) Color(0xFF181C24) else Color.White,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("pptx_slide_page_${slide.slideNumber}")
+                        ) {
+                            PptxSlideCanvas(
+                                slide = slide,
+                                mediaLoader = mediaLoader,
+                                shouldDecodeImages = shouldDecode,
+                                isDarkSurfaceFallback = isDarkTheme,
+                                searchQuery = searchQuery,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -244,127 +365,6 @@ private fun TextOnlyFormatChip(
             overflow = TextOverflow.Ellipsis,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
         )
-    }
-}
-
-@Composable
-private fun NativeSlideCard(
-    slide: PresentationSlideExtractor.ExtractedSlide,
-    mediaLoader: PptxSlideMediaLoader?,
-    shouldDecodeImages: Boolean,
-    searchQuery: String,
-    isDarkTheme: Boolean,
-    onTapSlide: () -> Unit,
-    onPlayFromSlide: () -> Unit
-) {
-    val cardBg = if (isDarkTheme) Color(0xFF181C24) else Color.White
-    val borderColor = if (isDarkTheme) Color(0xFF2B3444) else Color(0xFFE2E8F0)
-    val headerBg = if (isDarkTheme) Color(0xFF1E293B) else Color(0xFFF8FAFC)
-    val accent = if (isDarkTheme) Color(0xFF60A5FA) else Color(0xFF2563EB)
-    val mutedInk = if (isDarkTheme) Color(0xFF94A3B8) else Color(0xFF475569)
-
-    Surface(
-        shape = RoundedCornerShape(16.dp),
-        color = cardBg,
-        border = BorderStroke(1.dp, borderColor),
-        shadowElevation = 2.dp,
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(16.dp))
-            .clickable(onClick = onTapSlide)
-    ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            // Minimal folio header with explicit >= 48dp accessible touch target on Present
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(headerBg)
-                    .padding(start = 14.dp, end = 6.dp, top = 2.dp, bottom = 2.dp),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = "SLIDE ${slide.slideNumber}",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.Bold,
-                    letterSpacing = 0.8.sp,
-                    color = accent
-                )
-
-                Box(
-                    modifier = Modifier
-                        .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .clickable(onClick = onPlayFromSlide)
-                        .padding(horizontal = 6.dp)
-                        .testTag("pptx_present_slide_${slide.slideNumber}"),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(8.dp),
-                        color = accent.copy(alpha = 0.14f)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.PlayArrow,
-                                contentDescription = "Present from slide ${slide.slideNumber}",
-                                tint = accent,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = "Present",
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = accent
-                            )
-                        }
-                    }
-                }
-            }
-
-            HorizontalDivider(color = borderColor.copy(alpha = 0.7f))
-
-            PptxSlideCanvas(
-                slide = slide,
-                mediaLoader = mediaLoader,
-                shouldDecodeImages = shouldDecodeImages,
-                isDarkSurfaceFallback = isDarkTheme,
-                searchQuery = searchQuery,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            if (slide.speakerNotes.isNotBlank()) {
-                HorizontalDivider(color = borderColor)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Outlined.Notes,
-                        contentDescription = null,
-                        tint = mutedInk,
-                        modifier = Modifier
-                            .padding(top = 2.dp)
-                            .size(15.dp)
-                    )
-                    Text(
-                        text = slide.speakerNotes,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        color = mutedInk,
-                        maxLines = 3,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-            }
-        }
     }
 }
 

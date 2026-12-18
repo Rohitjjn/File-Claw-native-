@@ -3,22 +3,20 @@ package com.example.core.format
 import kotlin.math.abs
 
 /**
- * Memory- and format-aware routing & resource budget policy for presentation files
- * (`.pptx`, `.pptm`, `.ppsx`, `.potx`, `.potm`, `.odp`, `.otp`, `.ppt`).
+ * Unified presentation routing & resource budget policy for `.pptx`, `.pptm`, `.ppsx`,
+ * `.potx`, `.potm`, `.odp`, `.otp`, and `.ppt` files.
  *
- * Pure Kotlin: keeps unit tests fast and enforces hard safety ceilings for low-RAM devices
- * and slide media bitmap caches.
+ * Always routes to [RenderEngine.NATIVE_DECK] so all decks use the fast, offline Compose
+ * deck renderer with bounded memory and deterministic zoom/search/print behavior.
  */
 object PptxPreviewPolicy {
 
-    const val STANDARD_WEB_STREAM_LIMIT_BYTES = 18L * 1024L * 1024L
-    const val LOW_RAM_WEB_STREAM_LIMIT_BYTES = 6L * 1024L * 1024L
     const val HARD_SLIDE_LIMIT = 200
     const val LOW_RAM_SLIDE_LIMIT = 120
     const val LOW_RAM_MEMORY_CLASS_MB = 192
     const val MAX_PPT_STREAM_BYTES = 24 * 1024 * 1024
 
-    // Package E: Slide bitmap cache & decode caps
+    // Slide bitmap cache & decode caps
     const val SLIDE_BITMAP_LRU_BUDGET_BYTES = 24L * 1024L * 1024L
     const val LOW_RAM_SLIDE_BITMAP_LRU_BUDGET_BYTES = 12L * 1024L * 1024L
     const val MAX_MEDIA_ENTRY_BYTES = 16 * 1024 * 1024
@@ -33,9 +31,7 @@ object PptxPreviewPolicy {
         OOXML_PRESENTATION_EXTENSIONS + ODF_PRESENTATION_EXTENSIONS + LEGACY_PRESENTATION_EXTENSIONS
 
     enum class RenderEngine {
-        /** Stream raw bytes over WebViewAssetLoader directly to pptx_editor.html (no Base64). */
-        WEB_STREAM,
-        /** Native Jetpack Compose slide cards extracted safely with bounded memory. */
+        /** Native Jetpack Compose slide deck extracted safely with bounded memory. */
         NATIVE_DECK
     }
 
@@ -58,8 +54,8 @@ object PptxPreviewPolicy {
         if (isLowRamProfile) LOW_RAM_SLIDE_BITMAP_LRU_BUDGET_BYTES else SLIDE_BITMAP_LRU_BUDGET_BYTES
 
     /**
-     * Computes the smallest power-of-two [BitmapFactory.Options.inSampleSize] so decoded
-     * dimensions stay <= [maxOversample] * target display size (default <= 1.5x display).
+     * Computes the smallest power-of-two `inSampleSize` so decoded dimensions stay
+     * <= [maxOversample] * target display size (default <= 1.5x display).
      */
     fun computeBitmapInSampleSize(
         rawWidthPx: Int,
@@ -88,65 +84,24 @@ object PptxPreviewPolicy {
     }
 
     fun selectBudget(
-        extension: String,
-        fileBytes: Long,
+        @Suppress("UNUSED_PARAMETER") extension: String,
+        @Suppress("UNUSED_PARAMETER") fileBytes: Long,
         memoryClassMb: Int = 256,
-        isLowRamDevice: Boolean = false,
-        webViewProcessFailed: Boolean = false
+        isLowRamDevice: Boolean = false
     ): Budget {
-        val ext = extension.lowercase().trim().removePrefix(".")
         val lowRam = isLowRamDevice || memoryClassMb in 1..LOW_RAM_MEMORY_CLASS_MB
         val maxSlides = if (lowRam) LOW_RAM_SLIDE_LIMIT else HARD_SLIDE_LIMIT
         val maxExtractBytes = if (lowRam) 8 * 1024 * 1024 else 20 * 1024 * 1024
         val bitmapBudget = slideBitmapBudgetBytes(lowRam)
 
-        if (ext in ODF_PRESENTATION_EXTENSIONS || ext in LEGACY_PRESENTATION_EXTENSIONS) {
-            return Budget(
-                engine = RenderEngine.NATIVE_DECK,
-                isLowRamProfile = lowRam,
-                maxSlides = maxSlides,
-                maxExtractBytes = maxExtractBytes,
-                bitmapCacheBudgetBytes = bitmapBudget,
-                optimizationReason = if (ext == "ppt") {
-                    "Legacy binary PowerPoint (.ppt) rendered natively for fast, low-memory viewing."
-                } else {
-                    "OpenDocument Presentation (.odp) rendered natively with speaker notes."
-                }
-            )
-        }
-
-        if (webViewProcessFailed) {
-            return Budget(
-                engine = RenderEngine.NATIVE_DECK,
-                isLowRamProfile = lowRam,
-                maxSlides = maxSlides,
-                maxExtractBytes = maxExtractBytes,
-                bitmapCacheBudgetBytes = bitmapBudget,
-                optimizationReason = "Switched to lightweight native slide view to preserve memory."
-            )
-        }
-
-        val webLimit = if (lowRam) LOW_RAM_WEB_STREAM_LIMIT_BYTES else STANDARD_WEB_STREAM_LIMIT_BYTES
-        return if (fileBytes in 1L..webLimit) {
-            Budget(
-                engine = RenderEngine.WEB_STREAM,
-                isLowRamProfile = lowRam,
-                maxSlides = maxSlides,
-                maxExtractBytes = maxExtractBytes,
-                bitmapCacheBudgetBytes = bitmapBudget,
-                optimizationReason = null
-            )
-        } else {
-            val mb = (fileBytes / (1024.0 * 1024.0)).let { String.format("%.1f", it) }
-            Budget(
-                engine = RenderEngine.NATIVE_DECK,
-                isLowRamProfile = lowRam,
-                maxSlides = maxSlides,
-                maxExtractBytes = maxExtractBytes,
-                bitmapCacheBudgetBytes = bitmapBudget,
-                optimizationReason = "Large presentation ($mb MB): opened in fast memory-safe slide mode."
-            )
-        }
+        return Budget(
+            engine = RenderEngine.NATIVE_DECK,
+            isLowRamProfile = lowRam,
+            maxSlides = maxSlides,
+            maxExtractBytes = maxExtractBytes,
+            bitmapCacheBudgetBytes = bitmapBudget,
+            optimizationReason = null
+        )
     }
 }
 
@@ -159,7 +114,7 @@ data class SlideBitmapCacheKey(
 
 /**
  * Pure-Kotlin bounded LRU cache for decoded presentation media that always evicts
- * far-offscreen slides first relative to [currentSlideNumber], breaking ties by
+ * far-offscreen slides first relative to `currentSlideNumber`, breaking ties by
  * least-recent access order, keeping total cached bytes <= [maxBudgetBytes].
  */
 class SlideBitmapLruCache<V>(

@@ -2,12 +2,10 @@
 <html lang="en">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1, minimum-scale=1, maximum-scale=8, user-scalable=yes">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no">
   <title>File Claw PDF Reader</title>
   <style>
-    /* Loop 14: PDF is ALWAYS light mode. The dark palette, the invert/natural page
-       classifier and every night-mode CSS rule were removed — the viewer keeps the
-       original light look no matter what the system or in-app theme says. */
+    /* Loop 14: PDF is ALWAYS light mode. */
     :root {
       color-scheme: light;
       --reader-background: #f0f0f0;
@@ -24,22 +22,28 @@
     #pdf-scroller {
       position: absolute;
       inset: 0;
-      overflow: auto;
+      overflow-x: hidden;
+      overflow-y: auto;
       overscroll-behavior: contain;
       -webkit-overflow-scrolling: touch;
       background: var(--reader-background);
+      padding: 0;
     }
     #pdf-stage {
       position: relative;
-      display: flex;
-      justify-content: center;
-      align-items: flex-start;
       width: 100%;
       min-height: 100%;
     }
+    #zoom-layer {
+      position: relative;
+      width: 100%;
+      min-height: 100%;
+      transform-origin: 0 0;
+      will-change: transform;
+      touch-action: pan-y;
+    }
     #pdf-document {
       position: relative;
-      flex: 0 0 100%;
       width: 100%;
       max-width: 100%;
       display: flex;
@@ -48,21 +52,6 @@
       align-items: center;
       gap: 16px;
       padding: 12px 10px 32px;
-    }
-    #pdf-scroller.zoom-anchor-space #pdf-stage {
-      width: 200%;
-      justify-content: flex-start;
-      padding-top: 50vh;
-      padding-bottom: 50vh;
-    }
-    #pdf-scroller.zoom-anchor-space #pdf-stage::before {
-      content: "";
-      flex: 0 0 25%;
-    }
-    #pdf-scroller.zoom-anchor-space #pdf-document {
-      flex: 0 0 50%;
-      width: 50%;
-      max-width: none;
     }
     .pdf-page {
       position: relative;
@@ -90,17 +79,15 @@
     .pdf-search-highlight {
       position: absolute;
       min-width: 2px;
-      background: rgba(204, 120, 92, .48);
+      background: rgba(37, 99, 235, .36);
       border-radius: 2px;
-      box-shadow: inset 0 0 0 1px rgba(122, 61, 40, .25);
+      box-shadow: inset 0 0 0 1px rgba(29, 78, 216, .30);
     }
     .pdf-search-highlight.active {
-      background: rgba(232, 165, 90, .82);
-      outline: 2px solid rgba(204, 120, 92, .95);
+      background: rgba(96, 165, 250, .72);
+      outline: 2px solid #2563EB;
       z-index: 2;
     }
-    /* Loop 12 (Bug C): per-page render failure recovery. A failed page used to stay
-       permanently blank until the user scrolled far enough away and back. */
     .page-failure {
       position: absolute;
       inset: 0;
@@ -120,15 +107,21 @@
     .page-failure button {
       padding: 8px 18px;
       border-radius: 8px;
-      border: 1px solid rgba(25, 25, 25, .2);
-      background: rgba(204, 120, 92, .14);
-      color: #a9583e;
+      border: 1px solid rgba(37, 99, 235, .28);
+      background: rgba(37, 99, 235, .12);
+      color: #1D4ED8;
       font: 600 13px sans-serif;
+    }
+    @media print {
+      html, body { height: auto !important; overflow: visible !important; }
+      #pdf-scroller { position: static !important; overflow: visible !important; }
+      #pdf-stage { width: 100% !important; height: auto !important; }
+      #zoom-layer { transform: none !important; transition: none !important; width: 100% !important; }
     }
   </style>
 </head>
 <body>
-  <div id="pdf-scroller"><div id="pdf-stage"><main id="pdf-document" aria-label="PDF document"></main></div></div>
+  <div id="pdf-scroller"><div id="pdf-stage"><div id="zoom-layer"><main id="pdf-document" aria-label="PDF document"></main></div></div></div>
   <script>
     window.addEventListener('error', function (event) {
       if (window.Android && window.Android.onPdfError && event && event.message) {
@@ -153,8 +146,6 @@
     // per-page number ignored that 3-5 pages are resident at once inside the
     // IntersectionObserver prefetch window — the main reason heavy PDFs struggled.
     let pagePixelBudget = 6.0e6;
-    const fastPassPixelBudget = 1.25e6;
-    const scannedPagePixelBudget = 3.5e6;
     const maxRenderRatio = 8;
     const residentPageWindow = 3;
     const maxConcurrentRenders = 2;
@@ -200,81 +191,242 @@
     let activeRenderCount = 0;
     let lastReportedProgress = -1;
     let lastReportedProgressPage = -1;
-    let zoomAnchorInitialized = false;
-    let zoomBaseScrollLeft = 0;
-    let zoomPadTop = 0;
-    let zoomPadBottom = 0;
+
+    const MAX_PDF_ZOOM = 8.0;
+    const pdfZoomState = {
+      scale: 1,
+      tx: 0,
+      ty: 0,
+      panX: 0,
+      panY: 0,
+      pinch: null,
+      panning: false,
+      animTimer: 0,
+      rerenderTimer: 0
+    };
 
     function getPdfScroller() {
       return document.getElementById('pdf-scroller') || document.scrollingElement || document.documentElement || document.body;
     }
 
+    function getPdfZoomLayer() {
+      return document.getElementById('zoom-layer');
+    }
+
     function contentScrollBounds(scroller) {
       if (!scroller) return { minTop: 0, maxTop: 0 };
-      const minTop = zoomAnchorInitialized ? zoomPadTop : 0;
-      const maxRaw = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-      const maxTop = zoomAnchorInitialized ? Math.max(minTop, maxRaw - zoomPadBottom) : maxRaw;
-      return { minTop: minTop, maxTop: maxTop };
+      const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+      return { minTop: 0, maxTop: maxTop };
     }
 
-    function clampUnzoomedScrollerBounds(scroller) {
-      if (!scroller || !zoomAnchorInitialized || window.__pdfZoomSettling) return;
-      const v = window.visualViewport;
-      const scale = (v && v.scale > 0) ? v.scale : 1;
-      if (scale > 1.05) return;
-      if (Math.abs(scroller.scrollLeft - zoomBaseScrollLeft) > 0.5) {
-        scroller.scrollLeft = zoomBaseScrollLeft;
-      }
-      const bounds = contentScrollBounds(scroller);
-      if (scroller.scrollTop < bounds.minTop) {
-        scroller.scrollTop = bounds.minTop;
-      } else if (scroller.scrollTop > bounds.maxTop) {
-        scroller.scrollTop = bounds.maxTop;
-      }
+    function notifyPdfZoomScale(scale) {
+      bridgeCall('onZoomScaleChanged', scale);
     }
 
-    function refreshPdfZoomAnchorMetrics(scroller, doc) {
-      const stage = document.getElementById('pdf-stage');
-      const stageStyle = stage ? getComputedStyle(stage) : null;
-      zoomPadTop = stageStyle ? (parseFloat(stageStyle.paddingTop) || 0) : 0;
-      zoomPadBottom = stageStyle ? (parseFloat(stageStyle.paddingBottom) || 0) : 0;
-      if (scroller && doc) {
-        const docRect = doc.getBoundingClientRect();
-        const scrollerRect = scroller.getBoundingClientRect();
-        zoomBaseScrollLeft = Math.max(0, scroller.scrollLeft + (docRect.left - scrollerRect.left));
-      } else if (scroller) {
-        zoomBaseScrollLeft = Math.max(0, (scroller.clientWidth || 0) * 0.5);
+    function schedulePdfCrispRerender() {
+      if (pdfZoomState.rerenderTimer) {
+        clearTimeout(pdfZoomState.rerenderTimer);
       }
-      const v = window.visualViewport;
-      const scale = (v && v.scale > 0) ? v.scale : 1;
-      window.__pdfInitialZoomMetrics = {
-        initialized: true,
-        scale: scale,
-        baseScrollLeft: zoomBaseScrollLeft,
-        padTop: zoomPadTop,
-        padBottom: zoomPadBottom,
-        scrollTop: scroller ? scroller.scrollTop : 0
+      pdfZoomState.rerenderTimer = window.setTimeout(function () {
+        pdfZoomState.rerenderTimer = 0;
+        setPdfRenderScale(pdfZoomState.scale);
+      }, 300);
+    }
+
+    function getPdfZoomBounds(scale) {
+      const scroller = getPdfScroller();
+      const layer = getPdfZoomLayer();
+      const vw = Math.max(1, scroller ? scroller.clientWidth : (window.innerWidth || 1));
+      const vh = Math.max(1, scroller ? scroller.clientHeight : (window.innerHeight || 1));
+      const scrollTop = scroller ? scroller.scrollTop : 0;
+      const cw = Math.max(vw, layer ? layer.offsetWidth : vw);
+      const ch = Math.max(vh, layer ? Math.max(layer.scrollHeight, layer.offsetHeight) : vh);
+      return {
+        vw: vw,
+        vh: vh,
+        cw: cw,
+        ch: ch,
+        scrollTop: scrollTop,
+        minTx: Math.min(0, vw - cw * scale),
+        maxTx: 0,
+        minTy: Math.min(scrollTop, scrollTop + vh - ch * scale),
+        maxTy: scrollTop
       };
-      return window.__pdfInitialZoomMetrics;
     }
 
-    function initPdfZoomAnchorSpace() {
-      const scroller = document.getElementById('pdf-scroller');
-      const doc = document.getElementById('pdf-document');
-      if (!scroller || !doc) return { initialized: false };
-      if (!zoomAnchorInitialized || !scroller.classList.contains('zoom-anchor-space')) {
-        const before = doc.getBoundingClientRect();
-        scroller.classList.add('zoom-anchor-space');
-        void scroller.offsetWidth;
-        const after = doc.getBoundingClientRect();
-        scroller.scrollLeft = Math.max(0, scroller.scrollLeft + (after.left - before.left));
-        scroller.scrollTop = Math.max(0, scroller.scrollTop + (after.top - before.top));
-        zoomAnchorInitialized = true;
+    function clampPdfZoomTransform(tx, ty, scale) {
+      const b = getPdfZoomBounds(scale);
+      return {
+        tx: Math.max(b.minTx, Math.min(b.maxTx, tx)),
+        ty: Math.max(b.minTy, Math.min(b.maxTy, ty)),
+        bounds: b
+      };
+    }
+
+    function applyPdfZoomTransform(animate) {
+      const layer = getPdfZoomLayer();
+      if (!layer) return;
+      layer.style.transition = animate ? 'transform 200ms cubic-bezier(0.25, 0.1, 0.25, 1)' : 'none';
+      if (pdfZoomState.scale <= 1.001 && Math.abs(pdfZoomState.tx) < 0.5 && Math.abs(pdfZoomState.ty) < 0.5) {
+        layer.style.transform = 'none';
+        layer.style.touchAction = 'pan-y';
+      } else {
+        layer.style.transform = `translate(${pdfZoomState.tx}px, ${pdfZoomState.ty}px) scale(${pdfZoomState.scale})`;
+        layer.style.touchAction = 'none';
       }
-      const metrics = refreshPdfZoomAnchorMetrics(scroller, doc);
-      clampUnzoomedScrollerBounds(scroller);
-      lastKnownScrollAnchor = captureScrollAnchor();
-      return metrics;
+    }
+
+    function resetPdfZoomImmediate(targetScrollTop) {
+      if (pdfZoomState.animTimer) {
+        clearTimeout(pdfZoomState.animTimer);
+        pdfZoomState.animTimer = 0;
+      }
+      pdfZoomState.pinch = null;
+      pdfZoomState.panning = false;
+      pdfZoomState.scale = 1;
+      pdfZoomState.tx = 0;
+      pdfZoomState.ty = 0;
+      applyPdfZoomTransform(false);
+      const scroller = getPdfScroller();
+      if (scroller && typeof targetScrollTop === 'number' && Number.isFinite(targetScrollTop)) {
+        const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
+        scroller.scrollTop = Math.max(0, Math.min(maxTop, targetScrollTop));
+      }
+      notifyPdfZoomScale(1);
+      schedulePdfCrispRerender();
+    }
+
+    function pdfDoubleTapAt(tapCssX, tapCssY, requestedTarget) {
+      const scroller = getPdfScroller();
+      const layer = getPdfZoomLayer();
+      if (!scroller || !layer) return pdfZoomState.scale;
+      if (pdfZoomState.animTimer) {
+        clearTimeout(pdfZoomState.animTimer);
+        pdfZoomState.animTimer = 0;
+      }
+      const b = getPdfZoomBounds(pdfZoomState.scale);
+      const cx = (tapCssX - pdfZoomState.tx) / pdfZoomState.scale;
+      const cy = (tapCssY - (pdfZoomState.ty - b.scrollTop)) / pdfZoomState.scale;
+      const target = Math.max(1, Math.min(MAX_PDF_ZOOM, Number(requestedTarget) || (pdfZoomState.scale < 1.5 ? 4.0 : 1.0)));
+
+      if (target <= 1.02) {
+        const maxScroll1x = Math.max(0, b.ch - b.vh);
+        const targetScrollTop = Math.max(0, Math.min(maxScroll1x, cy - tapCssY));
+        pdfZoomState.scale = 1;
+        pdfZoomState.tx = 0;
+        pdfZoomState.ty = b.scrollTop - targetScrollTop;
+        applyPdfZoomTransform(true);
+        pdfZoomState.animTimer = window.setTimeout(function () {
+          pdfZoomState.animTimer = 0;
+          resetPdfZoomImmediate(targetScrollTop);
+          reportScrollProgress(true);
+        }, 215);
+        notifyPdfZoomScale(1);
+        return 1;
+      }
+
+      const rawTx = tapCssX - cx * target;
+      const rawTy = tapCssY + b.scrollTop - cy * target;
+      const clamped = clampPdfZoomTransform(rawTx, rawTy, target);
+      pdfZoomState.scale = target;
+      pdfZoomState.tx = clamped.tx;
+      pdfZoomState.ty = clamped.ty;
+      applyPdfZoomTransform(true);
+      pdfZoomState.animTimer = window.setTimeout(function () {
+        pdfZoomState.animTimer = 0;
+        applyPdfZoomTransform(false);
+        schedulePdfCrispRerender();
+      }, 215);
+      notifyPdfZoomScale(target);
+      return target;
+    }
+
+    function installPdfZoomTouchHandlers() {
+      const scroller = getPdfScroller();
+      if (!scroller || scroller.__pdfZoomInstalled) return;
+      scroller.__pdfZoomInstalled = true;
+
+      scroller.addEventListener('touchstart', function (e) {
+        if (!getPdfZoomLayer()) return;
+        if (pdfZoomState.animTimer) {
+          clearTimeout(pdfZoomState.animTimer);
+          pdfZoomState.animTimer = 0;
+          applyPdfZoomTransform(false);
+        }
+        if (e.touches.length === 2) {
+          e.preventDefault();
+          const sr = scroller.getBoundingClientRect();
+          const t0 = e.touches[0], t1 = e.touches[1];
+          const mx = (t0.clientX + t1.clientX) / 2 - sr.left;
+          const my = (t0.clientY + t1.clientY) / 2 - sr.top;
+          const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+          const cx = (mx - pdfZoomState.tx) / pdfZoomState.scale;
+          const cy = (my - (pdfZoomState.ty - scroller.scrollTop)) / pdfZoomState.scale;
+          pdfZoomState.pinch = { dist0: Math.max(10, dist), startScale: pdfZoomState.scale, cx: cx, cy: cy };
+          pdfZoomState.panning = false;
+          applyPdfZoomTransform(false);
+        } else if (e.touches.length === 1 && pdfZoomState.scale > 1.02) {
+          pdfZoomState.panning = true;
+          pdfZoomState.panX = e.touches[0].clientX;
+          pdfZoomState.panY = e.touches[0].clientY;
+          applyPdfZoomTransform(false);
+        }
+      }, { passive: false });
+
+      scroller.addEventListener('touchmove', function (e) {
+        if (!getPdfZoomLayer()) return;
+        if (e.touches.length === 2 && pdfZoomState.pinch) {
+          e.preventDefault();
+          const sr = scroller.getBoundingClientRect();
+          const t0 = e.touches[0], t1 = e.touches[1];
+          const mx = (t0.clientX + t1.clientX) / 2 - sr.left;
+          const my = (t0.clientY + t1.clientY) / 2 - sr.top;
+          const dist = Math.hypot(t1.clientX - t0.clientX, t1.clientY - t0.clientY);
+          const nextScale = Math.max(1, Math.min(MAX_PDF_ZOOM, pdfZoomState.pinch.startScale * (dist / pdfZoomState.pinch.dist0)));
+          const rawTx = mx - pdfZoomState.pinch.cx * nextScale;
+          const rawTy = my + scroller.scrollTop - pdfZoomState.pinch.cy * nextScale;
+          const clamped = clampPdfZoomTransform(rawTx, rawTy, nextScale);
+          pdfZoomState.scale = nextScale;
+          pdfZoomState.tx = clamped.tx;
+          pdfZoomState.ty = clamped.ty;
+          applyPdfZoomTransform(false);
+          notifyPdfZoomScale(pdfZoomState.scale);
+          schedulePdfCrispRerender();
+        } else if (e.touches.length === 1 && pdfZoomState.panning && pdfZoomState.scale > 1.02) {
+          e.preventDefault();
+          const dx = e.touches[0].clientX - pdfZoomState.panX;
+          const dy = e.touches[0].clientY - pdfZoomState.panY;
+          pdfZoomState.panX = e.touches[0].clientX;
+          pdfZoomState.panY = e.touches[0].clientY;
+          const clampedPan = clampPdfZoomTransform(pdfZoomState.tx + dx, pdfZoomState.ty + dy, pdfZoomState.scale);
+          pdfZoomState.tx = clampedPan.tx;
+          pdfZoomState.ty = clampedPan.ty;
+          applyPdfZoomTransform(false);
+        }
+      }, { passive: false });
+
+      function endTouch(e) {
+        if (e.touches.length === 1 && pdfZoomState.pinch) {
+          pdfZoomState.pinch = null;
+          if (pdfZoomState.scale > 1.02) {
+            pdfZoomState.panning = true;
+            pdfZoomState.panX = e.touches[0].clientX;
+            pdfZoomState.panY = e.touches[0].clientY;
+          }
+        } else if (e.touches.length === 0) {
+          pdfZoomState.pinch = null;
+          pdfZoomState.panning = false;
+          if (pdfZoomState.scale <= 1.02 && (pdfZoomState.scale !== 1 || pdfZoomState.tx !== 0 || pdfZoomState.ty !== 0)) {
+            resetPdfZoomImmediate(scroller.scrollTop - pdfZoomState.ty);
+            reportScrollProgress(true);
+          } else {
+            notifyPdfZoomScale(pdfZoomState.scale);
+            schedulePdfCrispRerender();
+          }
+        }
+      }
+      scroller.addEventListener('touchend', endTouch, { passive: true });
+      scroller.addEventListener('touchcancel', endTouch, { passive: true });
     }
     // Loop 14: PDF view rotation in degrees clockwise (0/90/180/270), driven from
     // Android via setPageRotation(). Pure viewer state — rotating NEVER reloads the
@@ -507,22 +659,13 @@
     // floor of 1.0: a page whose 1x area already exceeds the budget is downsampled
     // into a legal canvas instead of producing an oversized canvas that Chromium
     // silently renders blank (pdf.js #11195 class of bugs).
-    function renderPixelRatio(record, isFastPass) {
+    function renderPixelRatio(record) {
       const width = Math.max(1, record.viewport.width);
       const height = Math.max(1, record.viewport.height);
       const dpr = window.devicePixelRatio || 1;
       const baseDpr = renderScaleHint <= 1.05 ? Math.min(dpr, 2.25) : dpr;
       const desired = baseDpr * Math.max(1, renderScaleHint);
-      let effectiveBudget = pagePixelBudget;
-      if (record.isImageHeavy) {
-        effectiveBudget = renderScaleHint > 1.05
-          ? Math.min(effectiveBudget, scannedPagePixelBudget * Math.min(renderScaleHint, 1.75))
-          : Math.min(effectiveBudget, scannedPagePixelBudget);
-      }
-      if (isFastPass) {
-        effectiveBudget = Math.min(effectiveBudget, fastPassPixelBudget);
-      }
-      const areaCap = Math.sqrt(effectiveBudget / (width * height));
+      const areaCap = Math.sqrt(pagePixelBudget / (width * height));
       const dimensionCap = maxCanvasDimensionPx / Math.max(width, height);
       return Math.max(minRenderRatio, Math.min(desired, maxRenderRatio, areaCap, dimensionCap));
     }
@@ -647,10 +790,7 @@
           if (visA !== visB) return visA - visB;
           const distA = Math.abs(a.pageNumber - Math.max(1, currentPage));
           const distB = Math.abs(b.pageNumber - Math.max(1, currentPage));
-          if (distA !== distB) return distA - distB;
-          const fastA = a.fastPassRendered ? 1 : 0;
-          const fastB = b.fastPassRendered ? 1 : 0;
-          return fastA - fastB;
+          return distA - distB;
         });
         const record = renderQueue.shift();
         if (!record) continue;
@@ -658,11 +798,6 @@
         if (record.disposed || record.rendered || record.renderFailed || !record.viewport) continue;
         const anchor = Math.max(1, currentPage || 1);
         if (!record.visible && !record.forceRenderOnce && !isRecordInPrefetchWindow(record, anchor)) continue;
-        if (record.needsUpgradePass && !record.visible) {
-          record.needsUpgradePass = false;
-          record.rendered = Boolean(record.canvas && record.canvas.width > 0);
-          continue;
-        }
         record.forceRenderOnce = false;
         activeRenderCount++;
         renderRecordNow(record).finally(function () {
@@ -676,36 +811,11 @@
       const record = pageRecords[pageNumber - 1];
       if (!record) return;
       clearPageFailure(record);
-      record.fastPassRendered = false;
-      record.needsUpgradePass = false;
       enqueueRender(record, true);
     }
 
     function renderRecord(record) {
       enqueueRender(record, false);
-    }
-
-    async function classifyImageHeavyPage(record, page) {
-      if (record.scannedClassified || !page || typeof page.getOperatorList !== 'function') return;
-      record.scannedClassified = true;
-      try {
-        const opList = await page.getOperatorList();
-        const fnArray = opList && opList.fnArray ? opList.fnArray : [];
-        const OPS = pdfjsLib.OPS || {};
-        let imgCount = 0;
-        let textCount = 0;
-        for (let i = 0; i < fnArray.length; i++) {
-          const op = fnArray[i];
-          if (op === OPS.paintImageXObject || op === OPS.paintInlineImageXObject || op === OPS.paintImageMaskXObject) {
-            imgCount++;
-          } else if (op === OPS.showText || op === OPS.showSpacedText) {
-            textCount++;
-          }
-        }
-        record.isImageHeavy = imgCount >= 1 && (textCount <= 20 || imgCount >= 3);
-      } catch (_) {
-        record.isImageHeavy = false;
-      }
     }
 
     async function renderRecordNow(record) {
@@ -714,30 +824,19 @@
       try {
         const page = await ensurePage(record);
         if (!page || record.disposed) return;
-        await classifyImageHeavyPage(record, page);
         updateRecordGeometry(record, Boolean(record.canvas && record.canvas.width > 0));
         if (!record.viewport || record.rendered || record.renderTask || record.renderFailed) return;
         const anchor = Math.max(1, currentPage || 1);
         if (!record.visible && !record.forceRenderOnce && !isRecordInPrefetchWindow(record, anchor)) return;
-        if (record.needsUpgradePass && !record.visible) {
-          record.needsUpgradePass = false;
-          record.rendered = Boolean(record.canvas && record.canvas.width > 0);
-          return;
-        }
         enforceResidentWindow();
 
-        const fullRatio = renderPixelRatio(record, false);
-        const fastRatio = renderPixelRatio(record, true);
-        const runFastPass = !record.fastPassRendered && !record.retriedHalfScale && !record.needsUpgradePass &&
-          (fullRatio > fastRatio + 0.08);
-        const baseRatio = runFastPass ? fastRatio : fullRatio;
+        const baseRatio = renderPixelRatio(record);
         const pixelRatio = record.retriedHalfScale
           ? Math.max(minRenderRatio, baseRatio * 0.5)
           : baseRatio;
 
         if (record.canvas.width > 0 &&
-            record.canvas.width >= Math.floor(record.viewport.width * pixelRatio) - 1 &&
-            !record.needsUpgradePass) {
+            Math.abs(record.canvas.width - Math.floor(record.viewport.width * pixelRatio)) <= 1) {
           record.rendered = true;
           return;
         }
@@ -775,8 +874,6 @@
           }
           record.canvas = target;
           record.renderedRatio = pixelRatio;
-          record.fastPassRendered = true;
-          record.needsUpgradePass = false;
           record.rendered = true;
           record.lastRenderedAt = Date.now();
           record.renderTask = null;
@@ -785,15 +882,6 @@
           enforceResidentWindow();
           if (!record.visible && !isRecordInPrefetchWindow(record, Math.max(1, currentPage || 1))) {
             releaseRecord(record);
-          } else if (runFastPass && record.visible && !record.retriedHalfScale && renderPixelRatio(record, false) > pixelRatio + 0.08) {
-            // Pass 2: upgrade ONLY while still visible, keeping fast-pass canvas on screen until ready.
-            record.needsUpgradePass = true;
-            record.rendered = false;
-            enqueueRender(record, false);
-          } else if (!runFastPass && record.visible && !record.followupDone && !record.retriedHalfScale && renderPixelRatio(record, false) > pixelRatio + 0.08) {
-            record.followupDone = true;
-            record.rendered = false;
-            enqueueRender(record, false);
           }
         } catch (error) {
           if (error && error.name !== 'RenderingCancelledException') {
@@ -801,7 +889,6 @@
             if (!record.retriedHalfScale) {
               record.retriedHalfScale = true;
               record.rendered = false;
-              record.needsUpgradePass = false;
               target.width = 0;
               target.height = 0;
               enqueueRender(record, true);
@@ -833,7 +920,6 @@
         if (record.visible && record.rendered && record.canvas && record.canvas.width > 0 && !record.renderTask) {
           const targetRatio = renderPixelRatio(record);
           if (Math.abs(targetRatio - (record.renderedRatio || 0)) > 0.08) {
-            record.followupDone = false;
             record.rendered = false;
             enqueueRender(record, false);
           }
@@ -854,7 +940,6 @@
         if (record.visible && record.rendered && record.canvas && record.canvas.width > 0 && !record.renderTask) {
           const targetRatio = renderPixelRatio(record);
           if (Math.abs(targetRatio - (record.renderedRatio || 0)) > 0.08) {
-            record.followupDone = false;
             record.rendered = false;
             enqueueRender(record, false);
           }
@@ -868,8 +953,6 @@
       record.canvas.width = 0;
       record.canvas.height = 0;
       record.rendered = false;
-      record.fastPassRendered = false;
-      record.needsUpgradePass = false;
       clearPageFailure(record);
       // Loop 12: drop the PDFPageProxy as well. page.cleanup() frees the worker-side
       // operator list and decoded objects for this page (it is a safe no-op while a
@@ -973,7 +1056,6 @@
     function reportScrollProgress(force) {
       const scroller = getPdfScroller();
       if (!scroller || !pageRecords.length) return;
-      clampUnzoomedScrollerBounds(scroller);
       if (!isResizingLayout) {
         lastKnownScrollAnchor = captureScrollAnchor();
       }
@@ -1003,7 +1085,6 @@
       if (!scroller) return;
       scrollListenerAttached = true;
       scroller.addEventListener('scroll', function () {
-        clampUnzoomedScrollerBounds(scroller);
         if (scrollReportFrame) return;
         scrollReportFrame = requestAnimationFrame(function () {
           scrollReportFrame = 0;
@@ -1048,13 +1129,8 @@
         if (record.page) { try { record.page.cleanup(); } catch (_) {} }
       });
       const scroller = document.getElementById('pdf-scroller');
-      zoomAnchorInitialized = false;
-      zoomBaseScrollLeft = 0;
-      zoomPadTop = 0;
-      zoomPadBottom = 0;
-      window.__pdfInitialZoomMetrics = null;
+      resetPdfZoomImmediate(0);
       if (scroller) {
-        scroller.classList.remove('zoom-anchor-space');
         scroller.scrollLeft = 0;
         scroller.scrollTop = 0;
         lastLayoutWidth = scroller.clientWidth || window.innerWidth || 0;
@@ -1062,6 +1138,7 @@
         lastLayoutWidth = window.innerWidth || 0;
       }
       attachScrollerListener();
+      installPdfZoomTouchHandlers();
       const root = document.getElementById('pdf-document');
       root.replaceChildren();
       pageRecords = [];
@@ -1077,25 +1154,6 @@
       const placeholderScale = computePageScale(baseViewport.width);
       const placeholderWidth = baseViewport.width * placeholderScale;
       const placeholderHeight = baseViewport.height * placeholderScale;
-
-      const dpr = Math.max(1, window.devicePixelRatio || 1);
-      const sampleCount = Math.min(3, documentProxy.numPages);
-      const routeSamples = [{
-        width: Math.max(1, Math.round(baseViewport.width * dpr)),
-        height: Math.max(1, Math.round(baseViewport.height * dpr))
-      }];
-      for (let s = 2; s <= sampleCount; s++) {
-        try {
-          const samplePage = await documentProxy.getPage(s);
-          const svp = samplePage.getViewport({ scale: 1 });
-          routeSamples.push({
-            width: Math.max(1, Math.round(svp.width * dpr)),
-            height: Math.max(1, Math.round(svp.height * dpr))
-          });
-          try { samplePage.cleanup(); } catch (_) {}
-        } catch (_) {}
-      }
-      bridgeCall('onPdfRouteSample', JSON.stringify(routeSamples));
 
       for (let pageNumber = 1; pageNumber <= documentProxy.numPages; pageNumber++) {
         const pageElement = document.createElement('section');
@@ -1118,15 +1176,10 @@
           baseHeight: baseViewport.height,
           viewport: null,
           rendered: false,
-          fastPassRendered: false,
-          needsUpgradePass: false,
-          scannedClassified: false,
-          isImageHeavy: false,
           renderTask: null,
           renderStarting: false,
           queued: false,
           forceRenderOnce: false,
-          followupDone: false,
           renderFailed: false,
           retriedHalfScale: false,
           failureOverlay: null,
@@ -1171,7 +1224,6 @@
           enqueueRender(record, false);
         });
       }
-      initPdfZoomAnchorSpace();
       bridgeCall('onPdfDocumentLoaded', documentProxy.numPages);
       if (pageRecords.length) {
         currentPage = 1;
@@ -1454,12 +1506,12 @@
       if (!record || !record.element) return;
       const scroller = getPdfScroller();
       if (!scroller) return;
+      if (pdfZoomState.scale > 1.02) {
+        resetPdfZoomImmediate();
+      }
       const bounds = contentScrollBounds(scroller);
       const top = scroller.scrollTop + record.element.getBoundingClientRect().top - scroller.getBoundingClientRect().top - 12;
-      const v = window.visualViewport;
-      const minBound = (v && v.scale > 1.05) ? 0 : bounds.minTop;
-      const maxBound = (v && v.scale > 1.05) ? Math.max(0, scroller.scrollHeight - scroller.clientHeight) : bounds.maxTop;
-      scroller.scrollTo({ top: Math.max(minBound, Math.min(maxBound, top)), behavior: behavior || 'smooth' });
+      scroller.scrollTo({ top: Math.max(bounds.minTop, Math.min(bounds.maxTop, top)), behavior: behavior || 'smooth' });
     }
 
     function showPdfSearchMatch(index) {
@@ -1490,160 +1542,15 @@
     function scrollToPdfFraction(fraction) {
       const scroller = getPdfScroller();
       if (!scroller || !pageRecords.length) return;
+      if (pdfZoomState.scale > 1.02) {
+        resetPdfZoomImmediate();
+      }
       const clamped = Math.min(1, Math.max(0, Number(fraction) || 0));
       const bounds = contentScrollBounds(scroller);
       const span = Math.max(0, bounds.maxTop - bounds.minTop);
       scroller.scrollTo({ top: bounds.minTop + clamped * span, behavior: 'instant' });
       lastKnownScrollAnchor = captureScrollAnchor();
       reportScrollProgress(true);
-    }
-
-    function syncPdfZoomAnchorSpace() {
-      const scroller = document.getElementById('pdf-scroller');
-      const doc = document.getElementById('pdf-document');
-      const v = window.visualViewport;
-      if (window.__pdfZoomSettling || !scroller || !doc || !v) return;
-      if (!zoomAnchorInitialized) {
-        initPdfZoomAnchorSpace();
-        return;
-      }
-      if (v.scale <= 1.05) {
-        clampUnzoomedScrollerBounds(scroller);
-        lastKnownScrollAnchor = captureScrollAnchor();
-      }
-    }
-
-    function applyPdfFocalZoom(anchorX, anchorY, tapX, tapY, density, targetScale) {
-      window.__pdfZoomSettling = true;
-      const scroller = document.getElementById('pdf-scroller');
-      const doc = document.getElementById('pdf-document');
-      const v = window.visualViewport;
-      if (!v) {
-        window.__pdfZoomSettling = false;
-        return;
-      }
-      if (!scroller || !doc) {
-        let stableWin = 0;
-        let triesWin = 0;
-        let correctedWin = false;
-        function settleWin() {
-          const scale = v.scale > 0 ? v.scale : 1;
-          if (Math.abs(scale - targetScale) > Math.max(0.05, targetScale * 0.03) && triesWin < 20) {
-            triesWin++;
-            requestAnimationFrame(settleWin);
-            return;
-          }
-          if (!correctedWin) {
-            correctedWin = true;
-            const curX = v.pageLeft + tapX / (density * scale);
-            const curY = v.pageTop + tapY / (density * scale);
-            window.scrollBy({ left: anchorX - curX, top: anchorY - curY, behavior: 'instant' });
-          } else {
-            stableWin++;
-          }
-          if (stableWin < 3 && triesWin++ < 24) {
-            requestAnimationFrame(settleWin);
-            return;
-          }
-          window.__pdfZoomSettling = false;
-        }
-        requestAnimationFrame(settleWin);
-        return;
-      }
-      if (!zoomAnchorInitialized) {
-        initPdfZoomAnchorSpace();
-      }
-      let stable = 0;
-      let tries = 0;
-      let correctedOnce = false;
-      let staleRereadOnce = false;
-      function readFocalDelta() {
-        const r = doc.getBoundingClientRect();
-        const sr = scroller.getBoundingClientRect();
-        const scale = v.scale > 0 ? v.scale : 1;
-        const x = tapX / (density * scale) + v.offsetLeft - (r.left - sr.left);
-        const y = tapY / (density * scale) + v.offsetTop - (r.top - sr.top);
-        return { scale: scale, dx: anchorX - x, dy: anchorY - y };
-      }
-      function applyClampedScroll(dx, dy) {
-        const maxLeft = Math.max(0, scroller.scrollWidth - scroller.clientWidth);
-        const maxTop = Math.max(0, scroller.scrollHeight - scroller.clientHeight);
-        scroller.scrollLeft = Math.max(0, Math.min(maxLeft, scroller.scrollLeft + dx));
-        scroller.scrollTop = Math.max(0, Math.min(maxTop, scroller.scrollTop + dy));
-      }
-      function settle() {
-        const m = readFocalDelta();
-        if (Math.abs(m.scale - targetScale) > Math.max(0.05, targetScale * 0.03)) {
-          stable = 0;
-          if (tries++ < 24) {
-            requestAnimationFrame(settle);
-          } else {
-            window.__pdfZoomSettling = false;
-          }
-          return;
-        }
-        const viewportH = Math.max(1, scroller.clientHeight || window.innerHeight || 1);
-        if (!correctedOnce) {
-          if (!staleRereadOnce && Math.abs(m.dy) > viewportH * 0.40) {
-            staleRereadOnce = true;
-            void scroller.offsetHeight;
-            requestAnimationFrame(settle);
-            return;
-          }
-          applyClampedScroll(m.dx, m.dy);
-          correctedOnce = true;
-          stable = 0;
-          if (tries++ < 24) {
-            requestAnimationFrame(settle);
-            return;
-          }
-        }
-        if (Math.abs(m.dx) <= 1.0 && Math.abs(m.dy) <= 1.0) {
-          stable++;
-        } else if (tries < 24) {
-          applyClampedScroll(m.dx, m.dy);
-          stable = 0;
-        }
-        if (stable < 3 && tries++ < 24) {
-          requestAnimationFrame(settle);
-          return;
-        }
-        window.__pdfZoomSettling = false;
-      }
-      requestAnimationFrame(settle);
-    }
-
-    function preparePdfZoomOut(anchorX, anchorY, tapX, tapY, density, targetScale) {
-      const v = window.visualViewport;
-      const scale = (v && v.scale > 0) ? v.scale : 1;
-      if (Math.abs(scale - targetScale) > Math.max(0.05, targetScale * 0.05)) {
-        return { ready: false };
-      }
-      const scroller = document.getElementById('pdf-scroller');
-      const doc = document.getElementById('pdf-document');
-      if (!scroller || !doc || !v) {
-        const desiredTop = Math.max(0, anchorY - tapY / (density * scale));
-        window.scrollTo({ left: 0, top: desiredTop, behavior: 'instant' });
-        const pL = v ? v.pageLeft : (window.scrollX || 0);
-        const pT = v ? v.pageTop : (window.scrollY || 0);
-        return { ready: true, sx1: (anchorX - pL) * (density * scale), sy1: (anchorY - pT) * (density * scale) };
-      }
-      if (!zoomAnchorInitialized) {
-        initPdfZoomAnchorSpace();
-      }
-      const bounds = contentScrollBounds(scroller);
-      scroller.scrollLeft = zoomBaseScrollLeft;
-      const r = doc.getBoundingClientRect();
-      const sr = scroller.getBoundingClientRect();
-      const curY = tapY / (density * scale) + v.offsetTop - (r.top - sr.top);
-      scroller.scrollTop = Math.max(bounds.minTop, Math.min(bounds.maxTop, scroller.scrollTop + (anchorY - curY)));
-      const r1 = doc.getBoundingClientRect();
-      const sr1 = scroller.getBoundingClientRect();
-      return {
-        ready: true,
-        sx1: ((r1.left - sr1.left) + anchorX - v.offsetLeft) * (density * scale),
-        sy1: ((r1.top - sr1.top) + anchorY - v.offsetTop) * (density * scale)
-      };
     }
 
     // Loop 14: PDF night mode was removed — the bridge entry point is gone. PDFs
@@ -1730,6 +1637,9 @@
     function setPageRotation(degrees) {
       const next = ((Math.round(Number(degrees) || 0) % 360) + 360) % 360;
       if (next === pageRotation || next % 90 !== 0 || !pdfDocument) return;
+      if (pdfZoomState.scale > 1.02) {
+        resetPdfZoomImmediate();
+      }
       const anchor = captureScrollAnchor();
       pageRotation = next;
       pageRecords.forEach(function (record) {
@@ -1812,14 +1722,13 @@
       clearTimeout(resizeTimer);
       resizeTimer = setTimeout(function () {
         lastLayoutWidth = (scroller && scroller.clientWidth) || window.innerWidth || 0;
-        setPdfZoom(currentZoom, true);
-        if (zoomAnchorInitialized) {
-          refreshPdfZoomAnchorMetrics(scroller, document.getElementById('pdf-document'));
+        if (pdfZoomState.scale > 1.02) {
+          resetPdfZoomImmediate();
         }
+        setPdfZoom(currentZoom, true);
         restoreScrollAnchor(preservedAnchor);
         requestAnimationFrame(function () {
           restoreScrollAnchor(preservedAnchor);
-          clampUnzoomedScrollerBounds(scroller);
           isResizingLayout = false;
           reportScrollProgress(true);
         });
@@ -1958,10 +1867,10 @@
     window.showPdfSearchMatch = showPdfSearchMatch;
     window.gotoPdfPage = goToPdfPage;
     window.scrollToPdfFraction = scrollToPdfFraction;
-    window.initPdfZoomAnchorSpace = initPdfZoomAnchorSpace;
-    window.applyPdfFocalZoom = applyPdfFocalZoom;
-    window.preparePdfZoomOut = preparePdfZoomOut;
-    window.syncPdfZoomAnchorSpace = syncPdfZoomAnchorSpace;
+    window.pdfZoomState = pdfZoomState;
+    window.pdfDoubleTapAt = pdfDoubleTapAt;
+    window.installPdfZoomTouchHandlers = installPdfZoomTouchHandlers;
+    window.resetPdfZoomImmediate = resetPdfZoomImmediate;
     window.setPdfZoom = setPdfZoom;
     window.setPageRotation = setPageRotation;
     window.setPdfRenderScale = setPdfRenderScale;

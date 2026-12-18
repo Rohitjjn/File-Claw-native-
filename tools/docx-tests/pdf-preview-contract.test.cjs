@@ -52,21 +52,24 @@ test('PDF preview uses topContentOffsetPx translation for smooth focus mode and 
   assert.match(tray, /PreviewTrayKind\.PDF -> \{[\s\S]*PagePill[\s\S]*ROTATE[\s\S]*FIND[\s\S]*PRINT[\s\S]*SHARE/);
 });
 
-test('PDF preview implements 60fps native double-tap zoom matching DOCX without JS click timer conflicts', () => {
+test('PDF preview uses unified #zoom-layer transform zoom and pre-boot PdfRenderer dimension probe', () => {
   const gestures = read('app/src/main/java/com/example/ui/preview/pdf/PdfWebViewGestures.kt');
   const host = read('app/src/main/java/com/example/ui/preview/pdf/PdfWebViewHost.kt');
+  const screen = read('app/src/main/java/com/example/ui/preview/pdf/PdfPreviewScreen.kt');
   const html = read('app/src/main/assets/pdfjs/search.html');
 
-  assert.match(gestures, /fun WebView\.installPdfGestureListeners/);
-  assert.match(gestures, /fun WebView\.animatePdfDoubleTapZoom/);
-  assert.match(gestures, /PathInterpolator\(0\.25f, 0\.1f, 0\.25f, 1\.0f\)/);
-  assert.match(gestures, /PixelCopy\.request/);
-  assert.match(gestures, /postVisualStateCallback/);
-  assert.match(gestures, /zoomBy\(target \/ current\)/);
+  assert.match(screen, /fun probePdfRenderRoute\(/);
+  assert.match(screen, /PdfRenderer\(/);
+  assert.match(screen, /if \(preflightPassed && routeResolved && pdfErrorMessage == null\)/);
+  assert.match(host, /setSupportZoom\(false\)/);
   assert.match(host, /installPdfGestureListeners\(/);
   assert.match(host, /animatePdfDoubleTapZoom\(/);
-  assert.doesNotMatch(host, /setPdfZoom\(1\.0\)/);
+  assert.match(gestures, /fun WebView\.installPdfGestureListeners/);
+  assert.match(gestures, /fun WebView\.animatePdfDoubleTapZoom/);
+  assert.match(gestures, /window\.pdfDoubleTapAt/);
+  assert.doesNotMatch(gestures, /zoomBy\(|PixelCopy\.request|ValueAnimator\.ofFloat|postVisualStateCallback/);
   assert.doesNotMatch(html, /bridgeCall\('onPdfDoubleTap'\)|bridgeCall\('onPdfSingleTap'\)/);
+  assert.doesNotMatch(html, /fastPassPixelBudget|needsUpgradePass|followupDone|classifyImageHeavyPage|onRouteSample/);
 });
 
 test('PDF multi-page loading avoids WebView 206/AbortController failure via HTTP 200 slice transport and null encoding', () => {
@@ -85,18 +88,18 @@ test('PDF multi-page loading avoids WebView 206/AbortController failure via HTTP
   assert.match(html, /getPdfByteLength/);
 });
 
-test('PDF double-tap zoom anchors against #pdf-scroller.zoom-anchor-space without centering back', () => {
+test('PDF zoom anchors against #zoom-layer with 300ms debounced crisp rerender and @media print reset', () => {
   const gestures = read('app/src/main/java/com/example/ui/preview/pdf/PdfWebViewGestures.kt');
   const html = read('app/src/main/assets/pdfjs/search.html');
-  const client = read('app/src/main/java/com/example/ui/preview/pdf/PdfWebViewClient.kt');
 
-  assert.match(html, /#pdf-scroller\.zoom-anchor-space #pdf-stage/);
-  assert.match(html, /#pdf-scroller\.zoom-anchor-space #pdf-document/);
-  assert.match(gestures, /zoom-anchor-space/);
-  assert.match(gestures, /document\.getElementById\('pdf-document'\)/);
-  assert.match(gestures, /s\.scrollLeft\+=dx;s\.scrollTop\+=dy/);
-  assert.match(client, /syncPdfZoomAnchorSpace/);
-  assert.match(html, /function syncPdfZoomAnchorSpace\(\)/);
+  assert.match(html, /#zoom-layer\s*\{[^}]*transform-origin:\s*0 0/);
+  assert.match(html, /function pdfDoubleTapAt\(/);
+  assert.match(html, /200ms cubic-bezier\(0\.25, 0\.1, 0\.25, 1\)/);
+  assert.match(html, /schedulePdfCrispRerender\(/);
+  assert.match(html, /setPdfRenderScale\(pdfZoomState\.scale\)/);
+  assert.match(html, /@media print[\s\S]*?#zoom-layer\s*\{[^}]*transform:\s*none\s*!important/);
+  assert.doesNotMatch(html, /zoom-anchor-space/);
+  assert.doesNotMatch(gestures, /zoom-anchor-space/);
 });
 
 test('PDF rotation avoids black blink via light window background, crossfade rotation, and resize width guard', () => {

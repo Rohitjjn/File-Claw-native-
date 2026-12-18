@@ -6,7 +6,6 @@ import android.os.Looper
 import android.util.Log
 import android.webkit.JavascriptInterface
 import android.widget.Toast
-import com.example.core.format.PdfPagePixelSize
 import com.example.ui.preview.viewers.PdfPageSearchMatch
 import com.example.ui.preview.viewers.PdfSearchSnapshot
 import org.json.JSONArray
@@ -27,7 +26,7 @@ internal class PdfJsBridge(
     private val onDoubleTap: () -> Unit = {},
     private val onScrollProgress: (Float, Int, Int) -> Unit = { _, _, _ -> },
     private val onPageRenderFailed: (Int, String) -> Unit = { _, _ -> },
-    private val onRouteSample: (List<PdfPagePixelSize>) -> Unit = {},
+    private val onZoomScaleChanged: (Float) -> Unit = {},
     private val getPdfByteLength: () -> Long = { 0L }
 ) {
     private val mainHandler = Handler(Looper.getMainLooper())
@@ -110,20 +109,11 @@ internal class PdfJsBridge(
     }
 
     @JavascriptInterface
-    fun onPdfRouteSample(payload: String) {
-        val samples = runCatching {
-            val arr = JSONArray(payload)
-            buildList {
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    val w = obj.optInt("width", 0)
-                    val h = obj.optInt("height", 0)
-                    if (w > 0 && h > 0) add(PdfPagePixelSize(w, h))
-                }
+    fun onZoomScaleChanged(scale: Float) {
+        postIfCurrent {
+            if (scale.isFinite() && scale > 0f) {
+                this@PdfJsBridge.onZoomScaleChanged.invoke(scale)
             }
-        }.getOrDefault(emptyList())
-        if (samples.isNotEmpty()) {
-            postIfCurrent { onRouteSample(samples) }
         }
     }
 

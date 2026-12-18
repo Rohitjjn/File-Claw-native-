@@ -9,12 +9,12 @@ const viewer = read('app/src/main/assets/docx_viewer/viewer.js');
 const tray = read('app/src/main/java/com/example/ui/preview/docx/DocxTrayAction.kt');
 const nativeZoom = read('tools/docx-tests/docx-native-zoom.test.cjs');
 
-test('DOCX pinch/zoom regressions are guarded by Chromium and Android edge-pan coverage', () => {
-  assert.match(nativeZoom, /nativeWebViewZoomSupportsHorizontalPanToBothEdges/);
-  assert.match(nativeZoom, /builtInZoomControls/);
+test('DOCX pinch/zoom uses unified #zoom-layer transforms with zero legacy double-tap click bridges', () => {
+  assert.match(nativeZoom, /#zoom-layer/);
   assert.match(viewer, /function applyFitToWidth\(viewportWidth\)[\s\S]*?els\.document\.style\.transform = `translateX\(\$\{translateX\}px\) scale\(\$\{fit\.fitScale\}\)`/);
-  assert.doesNotMatch(viewer, /touchmove|function setZoom|transform\s*:\s*scale/);
-  assert.doesNotMatch(viewer, /onDocumentDoubleTap|onZoomChanged/);
+  assert.match(viewer, /function installZoomTouchHandlers\(\)/);
+  assert.match(viewer, /function doubleTapAt\(/);
+  assert.doesNotMatch(viewer, /onDocumentDoubleTap|zoom-anchor-space/);
 });
 
 test('DOCX tray action model exposes exactly the requested stable sequence', () => {

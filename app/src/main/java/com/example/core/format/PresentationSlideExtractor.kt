@@ -42,6 +42,13 @@ object PresentationSlideExtractor {
         val bottom: Float = 0f
     )
 
+    enum class SlideTextAlign {
+        START,
+        CENTER,
+        END,
+        JUSTIFY
+    }
+
     data class SlideImageElement(
         val mediaEntryPath: String,
         val bounds: NormalizedRect,
@@ -55,9 +62,22 @@ object PresentationSlideExtractor {
         val isTitle: Boolean = false,
         val fontSizeSpHint: Float? = null,
         val isBoldHint: Boolean = false,
+        val isItalicHint: Boolean = false,
         val fillHex: String? = null,
         val textColorHex: String? = null,
-        val alignCenter: Boolean = false
+        val alignCenter: Boolean = false,
+        val textAlign: SlideTextAlign = if (alignCenter) SlideTextAlign.CENTER else SlideTextAlign.START
+    )
+
+    data class SlideTable(
+        val bounds: NormalizedRect,
+        val rows: List<List<String>>
+    )
+
+    data class SlideChartPlaceholder(
+        val bounds: NormalizedRect,
+        val title: String = "Chart",
+        val chartTypeHint: String = "Chart"
     )
 
     data class ExtractedSlide(
@@ -70,7 +90,9 @@ object PresentationSlideExtractor {
         val backgroundHex: String? = null,
         val backgroundImageEntry: String? = null,
         val imageElements: List<SlideImageElement> = emptyList(),
-        val textBoxes: List<SlideTextBox> = emptyList()
+        val textBoxes: List<SlideTextBox> = emptyList(),
+        val tables: List<SlideTable> = emptyList(),
+        val charts: List<SlideChartPlaceholder> = emptyList()
     )
 
     data class PresentationDeck(
@@ -292,7 +314,15 @@ object PresentationSlideExtractor {
                             slideRels = slideRels,
                             validEntryPaths = entryMap.keys,
                             slideWidthEmu = slideWidthEmu,
-                            slideHeightEmu = slideHeightEmu
+                            slideHeightEmu = slideHeightEmu,
+                            chartMetadataResolver = { chartPath ->
+                                val cEntry = entryMap[chartPath.lowercase()]
+                                if (cEntry != null && remainingBytes > 8_192) {
+                                    zip.getInputStream(cEntry).use { cStream ->
+                                        parseChartMeta(BoundedInputStream(cStream, 256 * 1024))
+                                    }
+                                } else null
+                            }
                         )
                     }
                     remainingBytes -= (entry.size.coerceIn(0L, 2_000_000L)).toInt()
@@ -338,7 +368,9 @@ object PresentationSlideExtractor {
                             backgroundHex = parsedSlide.backgroundHex,
                             backgroundImageEntry = parsedSlide.backgroundImageEntry,
                             imageElements = parsedSlide.images,
-                            textBoxes = parsedSlide.textBoxes
+                            textBoxes = parsedSlide.textBoxes,
+                            tables = parsedSlide.tables,
+                            charts = parsedSlide.charts
                         )
                     )
                 }
@@ -481,12 +513,86 @@ object PresentationSlideExtractor {
         val backgroundImageEntry: String?,
         val images: List<SlideImageElement>,
         val textBoxes: List<SlideTextBox>,
+        val tables: List<SlideTable>,
+        val charts: List<SlideChartPlaceholder>,
         val notesTargetPath: String?
     )
+
+    private data class ChartMeta(val title: String?, val chartTypeHint: String)
+
+    private enum class AltContentMode { BETWEEN, CHOICE, FALLBACK }
+
+    private data class AltContentFrame(
+        var mode: AltContentMode = AltContentMode.BETWEEN,
+        var choiceStartOutputCount: Int = 0,
+        var choiceProducedContent: Boolean = false
+    )
+
+    private fun parseChartMeta(input: InputStream): ChartMeta? {
+        var foundTitle: String? = null
+        var inTitle = false
+        var inTitleText = false
+        val titleBuf = StringBuilder()
+        var typeHint = "Chart"
+
+        val handler = object : DefaultHandler() {
+            override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes?) {
+                val local = qName.substringAfterLast(':')
+                when (local) {
+                    "title" -> inTitle = true
+                    "t" -> if (inTitle) inTitleText = true
+                    "barChart", "bar3DChart" -> typeHint = "Bar Chart"
+                    "lineChart", "line3DChart" -> typeHint = "Line Chart"
+                    "pieChart", "pie3DChart", "doughnutChart" -> typeHint = "Pie Chart"
+                    "areaChart", "area3DChart" -> typeHint = "Area Chart"
+                    "scatterChart", "bubbleChart" -> typeHint = "Scatter Chart"
+                    "radarChart" -> typeHint = "Radar Chart"
+                }
+            }
+
+            override fun characters(ch: CharArray, start: Int, length: Int) {
+                if (inTitle && inTitleText && length > 0) {
+                    titleBuf.append(ch, start, length)
+                }
+            }
+
+            override fun endElement(uri: String?, localName: String?, qName: String) {
+                val local = qName.substringAfterLast(':')
+                when (local) {
+                    "t" -> inTitleText = false
+                    "title" -> {
+                        inTitle = false
+                        val cleaned = titleBuf.toString().trim()
+                        if (cleaned.isNotEmpty() && foundTitle == null) {
+                            foundTitle = cleaned
+                        }
+                        titleBuf.clear()
+                    }
+                }
+            }
+        }
+        return runCatching {
+            createSafeSaxParser().parse(input, handler)
+            ChartMeta(title = foundTitle, chartTypeHint = typeHint)
+        }.getOrNull()
+    }
 
     private fun normalizeHexOrNull(raw: String?): String? {
         val clean = raw?.trim()?.removePrefix("#").orEmpty()
         return if (HEX_COLOR_REGEX.matches(clean)) "#${clean.uppercase()}" else null
+    }
+
+    private fun parseImageCropRect(attributes: Attributes?): ImageCropRect {
+        val l = (attributes?.getValue("l")?.toFloatOrNull() ?: 0f) / 100_000f
+        val t = (attributes?.getValue("t")?.toFloatOrNull() ?: 0f) / 100_000f
+        val r = (attributes?.getValue("r")?.toFloatOrNull() ?: 0f) / 100_000f
+        val b = (attributes?.getValue("b")?.toFloatOrNull() ?: 0f) / 100_000f
+        return ImageCropRect(
+            left = l.coerceIn(0f, 0.45f),
+            top = t.coerceIn(0f, 0.45f),
+            right = r.coerceIn(0f, 0.45f),
+            bottom = b.coerceIn(0f, 0.45f)
+        )
     }
 
     private fun parseOoxmlSlideXml(
@@ -494,7 +600,8 @@ object PresentationSlideExtractor {
         slideRels: Map<String, String>,
         validEntryPaths: Set<String>,
         slideWidthEmu: Long,
-        slideHeightEmu: Long
+        slideHeightEmu: Long,
+        chartMetadataResolver: (String) -> ChartMeta? = { null }
     ): ParsedOoxmlSlide {
         val allParagraphs = mutableListOf<String>()
         var titleParagraph: String? = null
@@ -502,9 +609,18 @@ object PresentationSlideExtractor {
         var backgroundImageEntry: String? = null
         val images = mutableListOf<SlideImageElement>()
         val textBoxes = mutableListOf<SlideTextBox>()
+        val tables = mutableListOf<SlideTable>()
+        val charts = mutableListOf<SlideChartPlaceholder>()
         val notesTargetPath = slideRels.values.firstOrNull { it.contains("notesSlides/", ignoreCase = true) }
 
         val groupStack = mutableListOf<EmuTransform>()
+        val altContentStack = mutableListOf<AltContentFrame>()
+
+        fun outputCount(): Int =
+            images.size + textBoxes.size + tables.size + charts.size + allParagraphs.size
+
+        fun isSkippedByAltContent(): Boolean =
+            altContentStack.any { it.mode == AltContentMode.FALLBACK && it.choiceProducedContent }
 
         var inBg = false
         var inBgPr = false
@@ -519,32 +635,81 @@ object PresentationSlideExtractor {
         var picInSpPr = false
 
         var inSp = false
+        var spDesc = ""
         var spPlaceholderType = ""
         var spXfrm: EmuTransform? = null
         var spInSpPr = false
+        var spInBlipFill = false
+        var spEmbedId: String? = null
+        var spCrop = ImageCropRect()
         var spFillHex: String? = null
         var spInTxBody = false
         var spParagraphs = mutableListOf<String>()
         var spMaxFontPt: Float? = null
         var spAnyBold = false
+        var spAnyItalic = false
         var spTextColorHex: String? = null
-        var spAlignCenter = false
+        var spTextAlign: SlideTextAlign? = null
+
+        var inGraphicFrame = false
+        var gfDesc = ""
+        var gfXfrm: EmuTransform? = null
+        var inTbl = false
+        var tblRows = mutableListOf<List<String>>()
+        var currentTblRow: MutableList<String>? = null
+        var inTc = false
+        var tcParagraphs = mutableListOf<String>()
+        var inChart = false
+        var chartRelId: String? = null
 
         var inTextRun = false
         val currentParagraph = StringBuilder()
 
-        var inGrpSpPr = false
+        var grpSpPrDepth = 0
         var currentGroupXfrm: EmuTransform? = null
 
         val handler = object : DefaultHandler() {
             override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes?) {
                 val local = qName.substringAfterLast(':')
                 when (local) {
-                    "bg" -> if (!inSp && !inPic) inBg = true
+                    "AlternateContent" -> {
+                        if (!isSkippedByAltContent()) {
+                            altContentStack.add(AltContentFrame())
+                        } else {
+                            // Keep stack balanced even inside skipped fallback
+                            altContentStack.add(AltContentFrame(mode = AltContentMode.FALLBACK, choiceProducedContent = true))
+                        }
+                        return
+                    }
+                    "Choice" -> {
+                        altContentStack.lastOrNull()?.let { frame ->
+                            frame.mode = AltContentMode.CHOICE
+                            frame.choiceStartOutputCount = outputCount()
+                        }
+                        return
+                    }
+                    "Fallback" -> {
+                        altContentStack.lastOrNull()?.let { frame ->
+                            frame.mode = AltContentMode.FALLBACK
+                        }
+                        return
+                    }
+                }
+                if (isSkippedByAltContent()) return
+
+                when (local) {
+                    "bg" -> if (!inSp && !inPic && !inGraphicFrame) inBg = true
                     "bgPr" -> if (inBg) inBgPr = true
                     "gradFill" -> if (inBgPr) inGradFill = true
-                    "grpSp" -> if (!inPic) groupStack.add(EmuTransform())
-                    "grpSpPr" -> if (groupStack.isNotEmpty() && !inSp && !inPic) inGrpSpPr = true
+                    "grpSp" -> if (!inPic && !inSp && !inGraphicFrame) {
+                        groupStack.add(EmuTransform())
+                    }
+                    "grpSpPr" -> if (groupStack.isNotEmpty() && !inSp && !inPic && !inGraphicFrame) {
+                        grpSpPrDepth++
+                        if (grpSpPrDepth == 1) {
+                            currentGroupXfrm = groupStack.last()
+                        }
+                    }
                     "pic" -> {
                         inPic = true
                         picDesc = ""
@@ -556,22 +721,42 @@ object PresentationSlideExtractor {
                     }
                     "sp" -> {
                         inSp = true
+                        spDesc = ""
                         spPlaceholderType = ""
                         spXfrm = null
                         spInSpPr = false
+                        spInBlipFill = false
+                        spEmbedId = null
+                        spCrop = ImageCropRect()
                         spFillHex = null
                         spInTxBody = false
                         spParagraphs = mutableListOf()
                         spMaxFontPt = null
                         spAnyBold = false
+                        spAnyItalic = false
                         spTextColorHex = null
-                        spAlignCenter = false
+                        spTextAlign = null
+                    }
+                    "graphicFrame" -> if (!inSp && !inPic) {
+                        inGraphicFrame = true
+                        gfDesc = ""
+                        gfXfrm = null
+                        inTbl = false
+                        tblRows = mutableListOf()
+                        currentTblRow = null
+                        inTc = false
+                        tcParagraphs = mutableListOf()
+                        inChart = false
+                        chartRelId = null
                     }
                     "cNvPr" -> {
-                        if (inPic) {
-                            val d = attributes?.getValue("descr")?.trim().orEmpty()
-                            val n = attributes?.getValue("name")?.trim().orEmpty()
-                            if (picDesc.isEmpty()) picDesc = d.ifEmpty { n }
+                        val d = attributes?.getValue("descr")?.trim().orEmpty()
+                        val n = attributes?.getValue("name")?.trim().orEmpty()
+                        val label = d.ifEmpty { n }
+                        when {
+                            inPic && picDesc.isEmpty() -> picDesc = label
+                            inSp && spDesc.isEmpty() -> spDesc = label
+                            inGraphicFrame && !inTbl && !inChart && gfDesc.isEmpty() -> gfDesc = label
                         }
                     }
                     "ph" -> {
@@ -579,33 +764,31 @@ object PresentationSlideExtractor {
                             spPlaceholderType = attributes?.getValue("type")?.trim().orEmpty()
                         }
                     }
-                    "blipFill" -> if (inPic) picInBlipFill = true
+                    "blipFill" -> {
+                        if (inPic) picInBlipFill = true
+                        else if (inSp && spInSpPr) spInBlipFill = true
+                    }
                     "blip" -> {
                         val embed = attributes?.getValue("r:embed")?.trim()
                             ?: attributes?.getValue("embed")?.trim()
                         if (!embed.isNullOrBlank()) {
-                            if (inPic && picInBlipFill && picEmbedId == null) {
-                                picEmbedId = embed
-                            } else if (inBgPr && backgroundImageEntry == null) {
-                                val resolved = slideRels[embed]
-                                if (resolved != null && validEntryPaths.contains(resolved.lowercase())) {
-                                    backgroundImageEntry = resolved
+                            when {
+                                inPic && picInBlipFill && picEmbedId == null -> picEmbedId = embed
+                                inSp && spInBlipFill && spEmbedId == null -> spEmbedId = embed
+                                inBgPr && backgroundImageEntry == null -> {
+                                    val resolved = slideRels[embed]
+                                    if (resolved != null && validEntryPaths.contains(resolved.lowercase())) {
+                                        backgroundImageEntry = resolved
+                                    }
                                 }
                             }
                         }
                     }
                     "srcRect" -> {
                         if (inPic && picInBlipFill) {
-                            val l = (attributes?.getValue("l")?.toFloatOrNull() ?: 0f) / 100_000f
-                            val t = (attributes?.getValue("t")?.toFloatOrNull() ?: 0f) / 100_000f
-                            val r = (attributes?.getValue("r")?.toFloatOrNull() ?: 0f) / 100_000f
-                            val b = (attributes?.getValue("b")?.toFloatOrNull() ?: 0f) / 100_000f
-                            picCrop = ImageCropRect(
-                                left = l.coerceIn(0f, 0.45f),
-                                top = t.coerceIn(0f, 0.45f),
-                                right = r.coerceIn(0f, 0.45f),
-                                bottom = b.coerceIn(0f, 0.45f)
-                            )
+                            picCrop = parseImageCropRect(attributes)
+                        } else if (inSp && spInBlipFill) {
+                            spCrop = parseImageCropRect(attributes)
                         }
                     }
                     "spPr" -> {
@@ -614,9 +797,10 @@ object PresentationSlideExtractor {
                     }
                     "xfrm" -> {
                         when {
-                            inPic && picInSpPr -> picXfrm = EmuTransform()
-                            inSp && spInSpPr -> spXfrm = EmuTransform()
-                            inGrpSpPr && groupStack.isNotEmpty() -> currentGroupXfrm = groupStack.last()
+                            inPic && picInSpPr && picXfrm == null -> picXfrm = EmuTransform()
+                            inSp && spInSpPr && spXfrm == null -> spXfrm = EmuTransform()
+                            inGraphicFrame && !inTbl && !inChart && gfXfrm == null -> gfXfrm = EmuTransform()
+                            grpSpPrDepth > 0 && groupStack.isNotEmpty() -> currentGroupXfrm = groupStack.last()
                         }
                     }
                     "off" -> {
@@ -625,7 +809,8 @@ object PresentationSlideExtractor {
                         val target = when {
                             inPic && picInSpPr -> picXfrm
                             inSp && spInSpPr -> spXfrm
-                            inGrpSpPr -> currentGroupXfrm
+                            inGraphicFrame && !inTbl && !inChart -> gfXfrm
+                            grpSpPrDepth > 0 -> currentGroupXfrm
                             else -> null
                         }
                         target?.apply {
@@ -640,7 +825,8 @@ object PresentationSlideExtractor {
                         val target = when {
                             inPic && picInSpPr -> picXfrm
                             inSp && spInSpPr -> spXfrm
-                            inGrpSpPr -> currentGroupXfrm
+                            inGraphicFrame && !inTbl && !inChart -> gfXfrm
+                            grpSpPrDepth > 0 -> currentGroupXfrm
                             else -> null
                         }
                         target?.apply {
@@ -650,13 +836,13 @@ object PresentationSlideExtractor {
                         }
                     }
                     "chOff" -> {
-                        if (inGrpSpPr && currentGroupXfrm != null) {
+                        if (grpSpPrDepth > 0 && currentGroupXfrm != null) {
                             currentGroupXfrm?.chOffX = attributes?.getValue("x")?.toLongOrNull() ?: 0L
                             currentGroupXfrm?.chOffY = attributes?.getValue("y")?.toLongOrNull() ?: 0L
                         }
                     }
                     "chExt" -> {
-                        if (inGrpSpPr && currentGroupXfrm != null) {
+                        if (grpSpPrDepth > 0 && currentGroupXfrm != null) {
                             currentGroupXfrm?.chExtCx = attributes?.getValue("cx")?.toLongOrNull() ?: 0L
                             currentGroupXfrm?.chExtCy = attributes?.getValue("cy")?.toLongOrNull() ?: 0L
                         }
@@ -672,11 +858,36 @@ object PresentationSlideExtractor {
                             }
                         }
                     }
+                    "tbl" -> if (inGraphicFrame) {
+                        inTbl = true
+                        tblRows = mutableListOf()
+                    }
+                    "tr" -> if (inGraphicFrame && inTbl) {
+                        currentTblRow = mutableListOf()
+                    }
+                    "tc" -> if (inGraphicFrame && inTbl && currentTblRow != null) {
+                        inTc = true
+                        tcParagraphs = mutableListOf()
+                    }
+                    "chart" -> if (inGraphicFrame) {
+                        inChart = true
+                        if (chartRelId == null) {
+                            chartRelId = attributes?.getValue("r:id")?.trim()
+                                ?: attributes?.getValue("id")?.trim()
+                        }
+                    }
                     "txBody" -> if (inSp) spInTxBody = true
-                    "p" -> currentParagraph.clear()
-                    "pPr" -> if (inSp && spInTxBody) {
-                        if (attributes?.getValue("algn").equals("ctr", ignoreCase = true)) {
-                            spAlignCenter = true
+                    "p" -> if ((inSp && spInTxBody) || (inGraphicFrame && inTbl && inTc)) {
+                        currentParagraph.clear()
+                    }
+                    "pPr" -> if (inSp && spInTxBody && spTextAlign == null) {
+                        val algn = attributes?.getValue("algn")?.trim()?.lowercase()
+                        spTextAlign = when (algn) {
+                            "ctr" -> SlideTextAlign.CENTER
+                            "r" -> SlideTextAlign.END
+                            "just" -> SlideTextAlign.JUSTIFY
+                            "l" -> SlideTextAlign.START
+                            else -> null
                         }
                     }
                     "rPr" -> if (inSp && spInTxBody) {
@@ -687,14 +898,21 @@ object PresentationSlideExtractor {
                         if (attributes?.getValue("b") == "1" || attributes?.getValue("b") == "true") {
                             spAnyBold = true
                         }
+                        if (attributes?.getValue("i") == "1" || attributes?.getValue("i") == "true") {
+                            spAnyItalic = true
+                        }
                     }
-                    "t" -> inTextRun = true
-                    "br" -> if (currentParagraph.isNotEmpty()) currentParagraph.append('\n')
+                    "t" -> if ((inSp && spInTxBody) || (inGraphicFrame && inTbl && inTc)) {
+                        inTextRun = true
+                    }
+                    "br" -> if (((inSp && spInTxBody) || (inGraphicFrame && inTbl && inTc)) && currentParagraph.isNotEmpty()) {
+                        currentParagraph.append('\n')
+                    }
                 }
             }
 
             override fun characters(ch: CharArray, start: Int, length: Int) {
-                if (inTextRun && length > 0) {
+                if (!isSkippedByAltContent() && inTextRun && length > 0) {
                     currentParagraph.append(ch, start, length)
                 }
             }
@@ -702,31 +920,78 @@ object PresentationSlideExtractor {
             override fun endElement(uri: String?, localName: String?, qName: String) {
                 val local = qName.substringAfterLast(':')
                 when (local) {
+                    "AlternateContent" -> {
+                        if (altContentStack.isNotEmpty()) altContentStack.removeAt(altContentStack.lastIndex)
+                        return
+                    }
+                    "Choice" -> {
+                        altContentStack.lastOrNull()?.let { frame ->
+                            frame.choiceProducedContent = outputCount() > frame.choiceStartOutputCount
+                            frame.mode = AltContentMode.BETWEEN
+                        }
+                        return
+                    }
+                    "Fallback" -> {
+                        altContentStack.lastOrNull()?.let { frame ->
+                            frame.mode = AltContentMode.BETWEEN
+                        }
+                        return
+                    }
+                }
+                if (isSkippedByAltContent()) return
+
+                when (local) {
                     "t" -> inTextRun = false
                     "p" -> {
-                        val clean = currentParagraph.toString().trim()
-                        if (clean.isNotEmpty()) {
-                            allParagraphs.add(clean)
-                            if (inSp && spInTxBody) {
-                                spParagraphs.add(clean)
+                        if ((inSp && spInTxBody) || (inGraphicFrame && inTbl && inTc)) {
+                            val clean = currentParagraph.toString().trim()
+                            if (clean.isNotEmpty()) {
+                                allParagraphs.add(clean)
+                                if (inSp && spInTxBody) {
+                                    spParagraphs.add(clean)
+                                } else if (inGraphicFrame && inTbl && inTc) {
+                                    tcParagraphs.add(clean)
+                                }
                             }
+                            currentParagraph.clear()
                         }
-                        currentParagraph.clear()
                     }
+                    "tc" -> {
+                        if (inGraphicFrame && inTbl && inTc) {
+                            currentTblRow?.add(tcParagraphs.joinToString(" ").trim())
+                            inTc = false
+                            tcParagraphs = mutableListOf()
+                        }
+                    }
+                    "tr" -> {
+                        if (inGraphicFrame && inTbl) {
+                            currentTblRow?.let { row ->
+                                if (row.isNotEmpty()) tblRows.add(row.toList())
+                            }
+                            currentTblRow = null
+                        }
+                    }
+                    "tbl" -> if (inGraphicFrame) inTbl = false
                     "txBody" -> spInTxBody = false
                     "spPr" -> {
                         picInSpPr = false
                         spInSpPr = false
+                        spInBlipFill = false
                     }
-                    "blipFill" -> picInBlipFill = false
+                    "blipFill" -> {
+                        picInBlipFill = false
+                        spInBlipFill = false
+                    }
                     "gradFill" -> inGradFill = false
                     "bgPr" -> inBgPr = false
                     "bg" -> inBg = false
                     "grpSpPr" -> {
-                        inGrpSpPr = false
-                        currentGroupXfrm = null
+                        if (grpSpPrDepth > 0) grpSpPrDepth--
+                        if (grpSpPrDepth == 0) currentGroupXfrm = null
                     }
-                    "grpSp" -> if (groupStack.isNotEmpty()) groupStack.removeAt(groupStack.lastIndex)
+                    "grpSp" -> if (groupStack.isNotEmpty() && !inPic && !inSp && !inGraphicFrame) {
+                        groupStack.removeAt(groupStack.lastIndex)
+                    }
                     "pic" -> {
                         val embed = picEmbedId
                         val xfrm = picXfrm
@@ -755,24 +1020,80 @@ object PresentationSlideExtractor {
                             titleParagraph = spParagraphs.first()
                         }
                         val xfrm = spXfrm
-                        if (xfrm != null && xfrm.hasExt && spParagraphs.isNotEmpty()) {
+                        if (xfrm != null && xfrm.hasExt) {
                             val box = xfrm.resolveInSlide(groupStack)
                             box.toNormalizedRect(slideWidthEmu, slideHeightEmu)?.let { rect ->
-                                textBoxes.add(
-                                    SlideTextBox(
-                                        bounds = rect,
-                                        paragraphs = spParagraphs.toList(),
-                                        isTitle = isTitleShape || ((spMaxFontPt ?: 0f) >= 24f && textBoxes.none { it.isTitle }),
-                                        fontSizeSpHint = spMaxFontPt,
-                                        isBoldHint = spAnyBold || isTitleShape,
-                                        fillHex = spFillHex,
-                                        textColorHex = spTextColorHex,
-                                        alignCenter = spAlignCenter || spPlaceholderType.equals("ctrTitle", ignoreCase = true)
+                                val shapeEmbed = spEmbedId
+                                if (shapeEmbed != null) {
+                                    val resolved = slideRels[shapeEmbed]
+                                    if (resolved != null && validEntryPaths.contains(resolved.lowercase())) {
+                                        images.add(
+                                            SlideImageElement(
+                                                mediaEntryPath = resolved,
+                                                bounds = rect,
+                                                crop = spCrop,
+                                                description = spDesc
+                                            )
+                                        )
+                                    }
+                                }
+                                if (spParagraphs.isNotEmpty()) {
+                                    val effectiveAlign = spTextAlign ?: if (spPlaceholderType.equals("ctrTitle", ignoreCase = true)) {
+                                        SlideTextAlign.CENTER
+                                    } else {
+                                        SlideTextAlign.START
+                                    }
+                                    textBoxes.add(
+                                        SlideTextBox(
+                                            bounds = rect,
+                                            paragraphs = spParagraphs.toList(),
+                                            isTitle = isTitleShape || ((spMaxFontPt ?: 0f) >= 24f && textBoxes.none { it.isTitle }),
+                                            fontSizeSpHint = spMaxFontPt,
+                                            isBoldHint = spAnyBold || isTitleShape,
+                                            isItalicHint = spAnyItalic,
+                                            fillHex = spFillHex,
+                                            textColorHex = spTextColorHex,
+                                            alignCenter = effectiveAlign == SlideTextAlign.CENTER,
+                                            textAlign = effectiveAlign
+                                        )
                                     )
-                                )
+                                }
                             }
                         }
                         inSp = false
+                    }
+                    "graphicFrame" -> {
+                        val xfrm = gfXfrm
+                        if (xfrm != null && xfrm.hasExt) {
+                            val box = xfrm.resolveInSlide(groupStack)
+                            box.toNormalizedRect(slideWidthEmu, slideHeightEmu)?.let { rect ->
+                                if (tblRows.isNotEmpty()) {
+                                    tables.add(SlideTable(bounds = rect, rows = tblRows.toList()))
+                                } else if (inChart) {
+                                    val resolvedChart = chartRelId?.let { slideRels[it] }
+                                    val meta = resolvedChart?.let(chartMetadataResolver)
+                                    val chartTitle = meta?.title?.takeIf { it.isNotBlank() }
+                                        ?: gfDesc.takeIf { it.isNotBlank() }
+                                        ?: meta?.chartTypeHint
+                                        ?: "Chart"
+                                    val typeHint = meta?.chartTypeHint ?: "Chart"
+                                    charts.add(
+                                        SlideChartPlaceholder(
+                                            bounds = rect,
+                                            title = chartTitle,
+                                            chartTypeHint = typeHint
+                                        )
+                                    )
+                                    if (allParagraphs.none { it == chartTitle }) {
+                                        allParagraphs.add(chartTitle)
+                                    }
+                                }
+                                Unit
+                            }
+                        }
+                        inGraphicFrame = false
+                        inTbl = false
+                        inChart = false
                     }
                 }
             }
@@ -785,6 +1106,8 @@ object PresentationSlideExtractor {
             backgroundImageEntry = backgroundImageEntry,
             images = images,
             textBoxes = textBoxes,
+            tables = tables,
+            charts = charts,
             notesTargetPath = notesTargetPath
         )
     }

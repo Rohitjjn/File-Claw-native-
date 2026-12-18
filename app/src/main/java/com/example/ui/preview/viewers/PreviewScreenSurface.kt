@@ -51,9 +51,12 @@ import com.example.core.format.PdfPrintAuthPolicy
 import com.example.core.format.PdfPrintDecision
 import com.example.core.format.PdfPrintFlattenPolicy
 import com.example.core.format.PdfPrintPath
+import com.example.core.format.PptxPrintPolicy
 import com.example.ui.preview.pdf.FlattenPrintHandle
 import com.example.ui.preview.pdf.flattenEncryptedPdfForPrint
 import com.example.ui.preview.pdf.verifyPdfPasswordWithPdfJs
+import com.example.ui.preview.pptx.PptxPrintFlattenHandle
+import com.example.ui.preview.pptx.flattenPresentationForPrint
 import com.example.utils.FilePrintHelper
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
@@ -108,12 +111,21 @@ internal fun PreviewScreenSurface(
     var isPreparingPrint by remember(activeFile?.path) { mutableStateOf(false) }
     var flattenProgress by remember(activeFile?.path) { mutableStateOf<Pair<Int, Int>?>(null) }
 
+    var activePptxPrintHandle by remember(activeFile?.path) { mutableStateOf<PptxPrintFlattenHandle?>(null) }
+    var activePptxPrintFile by remember(activeFile?.path) { mutableStateOf<File?>(null) }
+    var isPreparingPptxPrint by remember(activeFile?.path) { mutableStateOf(false) }
+    var pptxPrintProgress by remember(activeFile?.path) { mutableStateOf<Pair<Int, Int>?>(null) }
+
     DisposableEffect(activeFile?.path) {
         onDispose {
             activeFlattenHandle?.cancel()
             activeFlattenHandle = null
             PdfPrintFlattenPolicy.cleanupTempPrintFile(activeFlattenedPrintFile)
             activeFlattenedPrintFile = null
+            activePptxPrintHandle?.cancel()
+            activePptxPrintHandle = null
+            PptxPrintPolicy.cleanupTempPrintFile(activePptxPrintFile)
+            activePptxPrintFile = null
             PdfPrintFlattenPolicy.cleanupPrintCacheDir(context.cacheDir)
         }
     }
@@ -233,6 +245,78 @@ internal fun PreviewScreenSurface(
         }
     }
 
+    val launchPptxPrint: (RecentFileEntity) -> Unit = { entity ->
+        if (!isPreparingPptxPrint) {
+            val sourceDeck = File(entity.path)
+            PptxPrintPolicy.cleanupTempPrintFile(activePptxPrintFile)
+            activePptxPrintFile = null
+            isPreparingPptxPrint = true
+            pptxPrintProgress = 0 to 0
+
+            runCatching {
+                activePptxPrintHandle = flattenPresentationForPrint(
+                    context = context,
+                    presentationFile = sourceDeck,
+                    jobName = entity.name,
+                    onProgress = { cur, total ->
+                        pptxPrintProgress = cur to total
+                    },
+                    onSuccess = { flattenedFile ->
+                        activePptxPrintHandle = null
+                        isPreparingPptxPrint = false
+                        pptxPrintProgress = null
+                        activePptxPrintFile = flattenedFile
+                        runCatching {
+                            FilePrintHelper.printPdf(
+                                context = context,
+                                pdfFile = flattenedFile,
+                                jobName = entity.name,
+                                onPrintJobFinished = {
+                                    PptxPrintPolicy.cleanupTempPrintFile(flattenedFile)
+                                    if (activePptxPrintFile == flattenedFile) {
+                                        activePptxPrintFile = null
+                                    }
+                                }
+                            )
+                        }.onFailure { err ->
+                            android.util.Log.w("PreviewScreenSurface", "Presentation print launch failed", err)
+                            PptxPrintPolicy.cleanupTempPrintFile(flattenedFile)
+                            if (activePptxPrintFile == flattenedFile) {
+                                activePptxPrintFile = null
+                            }
+                            android.widget.Toast.makeText(
+                                context,
+                                PptxPrintPolicy.PRINT_ERROR_TOAST,
+                                android.widget.Toast.LENGTH_SHORT
+                            ).show()
+                        }
+                    },
+                    onError = { reason ->
+                        activePptxPrintHandle = null
+                        isPreparingPptxPrint = false
+                        pptxPrintProgress = null
+                        android.util.Log.w("PreviewScreenSurface", "Presentation print flatten error for ${entity.name}: $reason")
+                        android.widget.Toast.makeText(
+                            context,
+                            PptxPrintPolicy.PRINT_ERROR_TOAST,
+                            android.widget.Toast.LENGTH_SHORT
+                        ).show()
+                    }
+                )
+            }.onFailure { err ->
+                activePptxPrintHandle = null
+                isPreparingPptxPrint = false
+                pptxPrintProgress = null
+                android.util.Log.w("PreviewScreenSurface", "Unable to start presentation print flatten", err)
+                android.widget.Toast.makeText(
+                    context,
+                    PptxPrintPolicy.PRINT_ERROR_TOAST,
+                    android.widget.Toast.LENGTH_SHORT
+                ).show()
+            }
+        }
+    }
+
     val extractProgress by viewModel.archiveExtractProgress.collectAsState()
     LaunchedEffect(extractProgress == null) {
         if (extractProgress == null) {
@@ -249,7 +333,7 @@ internal fun PreviewScreenSurface(
     ) { innerPadding ->
         val usesTopTranslationOffset = fileState is MainViewModel.FileContentState.DocxSuccess ||
             fileState is MainViewModel.FileContentState.PdfSuccess ||
-            fileState is MainViewModel.FileContentState.PptxSuccess
+            (fileState is MainViewModel.FileContentState.PptxSuccess && isSearchInViewerOpen)
         val density = LocalDensity.current
         val currentStatusTopPx = WindowInsets.statusBars.getTop(density)
         var latchedStatusTopPx by remember { mutableIntStateOf(currentStatusTopPx) }
@@ -321,7 +405,8 @@ internal fun PreviewScreenSurface(
                     pptxViewerState = pptxViewerState,
                     docxTopOffsetPx = animatedHeaderOffsetPx,
                     pdfTopOffsetPx = animatedHeaderOffsetPx,
-                    pptxTopOffsetPx = animatedHeaderOffsetPx
+                    pptxTopOffsetPx = if (fileState is MainViewModel.FileContentState.PptxSuccess && isSearchInViewerOpen) animatedHeaderOffsetPx else 0f,
+                    isSearchInViewerOpen = isSearchInViewerOpen
                 ),
                 actions = PreviewContentActions(
                     onBack = handleBack,
@@ -374,7 +459,12 @@ internal fun PreviewScreenSurface(
                     onDocxWebViewCreated = { screenState.docxPreviewWebView = it },
                     onDocxReady = { screenState.docxPreviewReady = true },
                     onDocxRendererFallback = { fallback -> screenState.isDocxRenderFallback = fallback },
-                    closePresentation = { viewModel.closeCurrentFile() }
+                    closePresentation = { viewModel.closeCurrentFile() },
+                    openInViewerSearch = { if (!isSearchInViewerOpen) toggleInViewerSearch() },
+                    jumpToSlideDialog = { screenState.showJumpDialog = true },
+                    printPresentation = { activeFile?.let(launchPptxPrint) },
+                    shareCurrentFile = { activeFile?.let { shareFile(context, File(it.path), it.extension) } },
+                    openPropertiesDialog = { screenState.showPropertiesDialog = true }
                 ),
                 modifier = Modifier.fillMaxSize().padding(top = contentTopPaddingDp)
             )
@@ -388,7 +478,7 @@ internal fun PreviewScreenSurface(
             val isText = fileState is MainViewModel.FileContentState.TextSuccess ||
                 (activeExt in setOf("txt", "md", "markdown", "json", "xml", "html", "htm", "js", "ts", "css", "log", "yaml", "yml", "ini", "conf", "sh", "py", "java", "kt", "c", "cpp", "h", "sql", "csv", "tsv"))
 
-            val showFloatingBar = isPdf || isDocx || isPptx || isImage || isText
+            val showFloatingBar = isPdf || isDocx || isImage || isText
 
             if (showFloatingBar) {
                 val trayKind = when {
@@ -425,7 +515,7 @@ internal fun PreviewScreenSurface(
                             }
                             PreviewTrayAction.FIND -> toggleInViewerSearch()
                             PreviewTrayAction.PRINT -> when {
-                                isPptx -> activeFile?.let { FilePrintHelper.printPresentation(context, File(it.path), it.name) }
+                                isPptx -> activeFile?.let(launchPptxPrint)
                                 trayKind == PreviewTrayKind.PDF -> activeFile?.let(launchPdfPrint)
                                 trayKind == PreviewTrayKind.DOCX -> docxViewerState.print()
                                 trayKind == PreviewTrayKind.IMAGE -> activeFile?.let { FilePrintHelper.printImage(context, File(it.path), it.name) }
@@ -491,7 +581,7 @@ internal fun PreviewScreenSurface(
             PreviewHeader(
 
                 state = PreviewHeaderState(
-                    visible = screenState.isBarsVisible && !pptxViewerState.isSlideshowActive,
+                    visible = (!isPptx || isSearchInViewerOpen) && screenState.isBarsVisible && !pptxViewerState.isSlideshowActive,
                     title = fileState.fileOrNull?.name ?: "Preview",
                     searchOpen = isSearchInViewerOpen,
                     query = inViewerSearchQuery,
@@ -561,7 +651,7 @@ internal fun PreviewScreenSurface(
                                 when {
                                     ext == "pdf" -> launchPdfPrint(entity)
                                     fileState is MainViewModel.FileContentState.DocxSuccess || fileState is MainViewModel.FileContentState.DocxPreviewLimitExceeded || ext in setOf("docx", "docm", "dotx", "dotm", "doc") -> docxViewerState.print()
-                                    fileState is MainViewModel.FileContentState.PptxSuccess || com.example.core.format.PptxPreviewPolicy.isPresentationExtension(ext) -> FilePrintHelper.printPresentation(context, File(entity.path), entity.name)
+                                    fileState is MainViewModel.FileContentState.PptxSuccess || com.example.core.format.PptxPreviewPolicy.isPresentationExtension(ext) -> launchPptxPrint(entity)
                                     ext in setOf("png", "jpg", "jpeg", "webp", "gif") -> FilePrintHelper.printImage(context, File(entity.path), entity.name)
                                     else -> {
                                         val textState = fileState as? MainViewModel.FileContentState.TextSuccess
@@ -845,6 +935,49 @@ internal fun PreviewScreenSurface(
                 TextButton(
                     onClick = cancelFlatten,
                     modifier = Modifier.testTag("pdf_flatten_progress_cancel")
+                ) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (isPreparingPptxPrint) {
+        val (currentSlide, totalSlides) = pptxPrintProgress ?: (0 to 0)
+        val cancelPptxPrint: () -> Unit = {
+            activePptxPrintHandle?.cancel()
+            activePptxPrintHandle = null
+            isPreparingPptxPrint = false
+            pptxPrintProgress = null
+            PptxPrintPolicy.cleanupTempPrintFile(activePptxPrintFile)
+            activePptxPrintFile = null
+        }
+        AlertDialog(
+            onDismissRequest = cancelPptxPrint,
+            modifier = Modifier.testTag("pptx_flatten_progress"),
+            title = { Text("Preparing print") },
+            text = {
+                Column(modifier = Modifier.fillMaxWidth()) {
+                    Text(
+                        text = PptxPrintPolicy.formatProgressText(currentSlide, totalSlides),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    if (totalSlides > 0 && currentSlide > 0) {
+                        LinearProgressIndicator(
+                            progress = { (currentSlide.toFloat() / totalSlides.toFloat()).coerceIn(0f, 1f) },
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    } else {
+                        LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                    }
+                }
+            },
+            confirmButton = {},
+            dismissButton = {
+                TextButton(
+                    onClick = cancelPptxPrint,
+                    modifier = Modifier.testTag("pptx_flatten_progress_cancel")
                 ) {
                     Text("Cancel")
                 }

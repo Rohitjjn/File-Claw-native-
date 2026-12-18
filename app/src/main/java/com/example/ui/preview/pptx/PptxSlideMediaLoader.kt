@@ -90,6 +90,50 @@ class PptxSlideMediaLoader(
         }
     }
 
+    /**
+     * Bounded synchronous decode + crop for sequential PDF print flattening on a background worker.
+     * Caller owns the returned [Bitmap] and must recycle it promptly after drawing.
+     */
+    fun decodeBitmapForPrint(
+        entryPath: String,
+        crop: PresentationSlideExtractor.ImageCropRect = PresentationSlideExtractor.ImageCropRect(),
+        targetWidthPx: Int,
+        targetHeightPx: Int
+    ): Bitmap? {
+        val safeW = targetWidthPx.coerceIn(64, PptxPreviewPolicy.MAX_MEDIA_ENTRY_BYTES.coerceAtMost(4096))
+        val safeH = targetHeightPx.coerceIn(64, 4096)
+        val bytes = PresentationSlideExtractor.readBoundedMediaEntry(
+            file = deckFile,
+            entryPath = entryPath,
+            maxBytes = PptxPreviewPolicy.MAX_MEDIA_ENTRY_BYTES
+        ) ?: return null
+
+        val boundsOpts = BitmapFactory.Options().apply {
+            inJustDecodeBounds = true
+        }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, boundsOpts)
+        val rawW = boundsOpts.outWidth
+        val rawH = boundsOpts.outHeight
+        if (rawW <= 0 || rawH <= 0) return null
+
+        val sampleSize = PptxPreviewPolicy.computeBitmapInSampleSize(
+            rawWidthPx = rawW,
+            rawHeightPx = rawH,
+            targetWidthPx = safeW,
+            targetHeightPx = safeH,
+            maxOversample = PptxPreviewPolicy.MAX_BITMAP_OVERSAMPLE
+        )
+        val decodeOpts = BitmapFactory.Options().apply {
+            inSampleSize = sampleSize
+            inPreferredConfig = Bitmap.Config.ARGB_8888
+        }
+        val decoded = runCatching {
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, decodeOpts)
+        }.getOrNull() ?: return null
+
+        return applyCropIfNeeded(decoded, crop)
+    }
+
     fun clear() {
         cache.clear()
     }

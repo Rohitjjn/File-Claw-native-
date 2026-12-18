@@ -2,7 +2,6 @@ package com.example.core.format
 
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
-import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -19,55 +18,48 @@ class PptxPreviewPolicyTest {
     }
 
     @Test
-    fun `streams moderate pptx over WebViewAssetLoader on standard device`() {
-        val budget = PptxPreviewPolicy.selectBudget(
+    fun `routes all moderate and large pptx decks to unified native deck on standard device`() {
+        val moderate = PptxPreviewPolicy.selectBudget(
             extension = "pptx",
             fileBytes = 4L * 1024L * 1024L,
             memoryClassMb = 256,
             isLowRamDevice = false
         )
-        assertEquals(PptxPreviewPolicy.RenderEngine.WEB_STREAM, budget.engine)
-        assertFalse(budget.isLowRamProfile)
-        assertEquals(PptxPreviewPolicy.HARD_SLIDE_LIMIT, budget.maxSlides)
-        assertNull(budget.optimizationReason)
-    }
+        assertEquals(PptxPreviewPolicy.RenderEngine.NATIVE_DECK, moderate.engine)
+        assertFalse(moderate.isLowRamProfile)
+        assertEquals(PptxPreviewPolicy.HARD_SLIDE_LIMIT, moderate.maxSlides)
+        assertNull(moderate.optimizationReason)
 
-    @Test
-    fun `routes large pptx to memory-safe native deck on standard device`() {
-        val budget = PptxPreviewPolicy.selectBudget(
+        val large = PptxPreviewPolicy.selectBudget(
             extension = "pptx",
-            fileBytes = PptxPreviewPolicy.STANDARD_WEB_STREAM_LIMIT_BYTES + 1L,
+            fileBytes = 64L * 1024L * 1024L,
             memoryClassMb = 256,
             isLowRamDevice = false
         )
-        assertEquals(PptxPreviewPolicy.RenderEngine.NATIVE_DECK, budget.engine)
-        assertNotNull(budget.optimizationReason)
+        assertEquals(PptxPreviewPolicy.RenderEngine.NATIVE_DECK, large.engine)
+        assertEquals(PptxPreviewPolicy.HARD_SLIDE_LIMIT, large.maxSlides)
+        assertNull(large.optimizationReason)
     }
 
     @Test
-    fun `tightens threshold and slide cap on low-ram devices`() {
-        val overLowRamLimit = PptxPreviewPolicy.selectBudget(
+    fun `tightens slide and extract cap on low-ram devices while keeping unified native engine`() {
+        val lowRam = PptxPreviewPolicy.selectBudget(
             extension = "pptx",
-            fileBytes = PptxPreviewPolicy.LOW_RAM_WEB_STREAM_LIMIT_BYTES + 1024L,
+            fileBytes = 10L * 1024L * 1024L,
             memoryClassMb = 128,
             isLowRamDevice = true
         )
-        assertEquals(PptxPreviewPolicy.RenderEngine.NATIVE_DECK, overLowRamLimit.engine)
-        assertTrue(overLowRamLimit.isLowRamProfile)
-        assertEquals(PptxPreviewPolicy.LOW_RAM_SLIDE_LIMIT, overLowRamLimit.maxSlides)
+        assertEquals(PptxPreviewPolicy.RenderEngine.NATIVE_DECK, lowRam.engine)
+        assertTrue(lowRam.isLowRamProfile)
+        assertEquals(PptxPreviewPolicy.LOW_RAM_SLIDE_LIMIT, lowRam.maxSlides)
+        assertEquals(PptxPreviewPolicy.LOW_RAM_SLIDE_BITMAP_LRU_BUDGET_BYTES, lowRam.bitmapCacheBudgetBytes)
     }
 
     @Test
-    fun `routes odp otp and legacy ppt to native deck and recovers on webview failure`() {
-        val odp = PptxPreviewPolicy.selectBudget("odp", 512L * 1024L)
-        val ppt = PptxPreviewPolicy.selectBudget("ppt", 512L * 1024L)
-        val fallback = PptxPreviewPolicy.selectBudget(
-            extension = "pptx",
-            fileBytes = 1024L * 1024L,
-            webViewProcessFailed = true
-        )
-        assertEquals(PptxPreviewPolicy.RenderEngine.NATIVE_DECK, odp.engine)
-        assertEquals(PptxPreviewPolicy.RenderEngine.NATIVE_DECK, ppt.engine)
-        assertEquals(PptxPreviewPolicy.RenderEngine.NATIVE_DECK, fallback.engine)
+    fun `routes odp otp ppt and ppsx uniformly to native deck`() {
+        for (ext in listOf("odp", "otp", "ppt", "ppsx", "potx", "pptm", "potm")) {
+            val budget = PptxPreviewPolicy.selectBudget(ext, 512L * 1024L)
+            assertEquals("Expected NATIVE_DECK for $ext", PptxPreviewPolicy.RenderEngine.NATIVE_DECK, budget.engine)
+        }
     }
 }

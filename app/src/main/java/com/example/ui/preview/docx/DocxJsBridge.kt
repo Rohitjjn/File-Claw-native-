@@ -13,7 +13,8 @@ internal class DocxJsBridge(
     private val onProgress: (generation: Long, loadedBytes: Long, totalBytes: Long) -> Unit,
     private val onFailure: (generation: Long, code: String) -> Unit,
     private val onSearch: (total: Int, current: Int, truncated: Boolean) -> Unit,
-    private val onScrollProgress: (progress: Float, page: Int, pages: Int) -> Unit = { _, _, _ -> }
+    private val onScrollProgress: (progress: Float, page: Int, pages: Int) -> Unit = { _, _, _ -> },
+    private val onZoomScaleChanged: (scale: Float) -> Unit = {}
 ) {
     private val main = Handler(Looper.getMainLooper())
     private fun post(action: () -> Unit) = main.post { if (isCurrent()) action() }
@@ -59,6 +60,14 @@ internal class DocxJsBridge(
         val rawProgress = json.optDouble("progress", 0.0).toFloat()
         val safeProgress = if (rawProgress.isNaN()) 0f else rawProgress.coerceIn(0f, 1f)
         onScrollProgress(safeProgress, json.optInt("page", 1), json.optInt("pages", 1))
+    }
+
+    @JavascriptInterface fun onZoomScaleChanged(payload: String) = post {
+        val json = runCatching { JSONObject(payload) }.getOrNull() ?: return@post
+        val rawScale = json.optDouble("scale", 1.0).toFloat()
+        if (rawScale.isFinite() && rawScale > 0f) {
+            onZoomScaleChanged(rawScale)
+        }
     }
 
 }
