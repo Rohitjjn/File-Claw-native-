@@ -224,6 +224,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val fileManagerViewerOpen: StateFlow<Boolean> = _fileManagerViewerOpen.asStateFlow()
 
     fun openFileInFileManager(fileEntity: RecentFileEntity, archivePassword: String = "") {
+        if (com.example.core.audio.AudioFilePolicy.isAudioEntity(fileEntity)) {
+            openAudioTrack(fileEntity)
+            return
+        }
         _fileManagerViewerOpen.value = true
         getApplication<Application>()
             .getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
@@ -232,6 +236,25 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             .putString(KEY_FILE_MANAGER_VIEWER_PATH, fileEntity.path)
             .apply()
         openFileInternal(fileEntity, archivePassword, emitNavigation = false)
+    }
+
+    /** Single entry point for audio opened from category tiles, folders, Search, or Recent. */
+    fun openAudioTrack(fileEntity: RecentFileEntity) {
+        viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            _navigationEvent.send(NavigationEvent.NavigateToPlayer(fileEntity.path))
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val existing = repository.getRecentFileByPath(fileEntity.path)
+                val updated = if (existing != null) {
+                    fileEntity.copy(id = existing.id, lastOpened = System.currentTimeMillis())
+                } else {
+                    fileEntity.copy(lastOpened = System.currentTimeMillis())
+                }
+                repository.insertRecentFile(updated)
+                indexFile(fileEntity.path)
+            }
+        }
     }
 
     fun closeFileManagerViewer() {
@@ -698,6 +721,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Navigation trigger event (prevents race conditions)
     sealed class NavigationEvent {
         data class NavigateToPreview(val fileState: FileContentState) : NavigationEvent()
+        data class NavigateToPlayer(val trackPath: String) : NavigationEvent()
         data class ShowError(val message: String) : NavigationEvent()
     }
 
@@ -795,6 +819,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         archivePassword: String = "",
         emitNavigation: Boolean
     ) {
+        if (com.example.core.audio.AudioFilePolicy.isAudioEntity(fileEntity)) {
+            openAudioTrack(fileEntity)
+            return
+        }
         openFileJob?.cancel()
         _isEditMode.value = false
         val loading = FileContentState.Loading(fileEntity)
@@ -849,6 +877,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     }.getOrNull()
                 }
                 val detection = FormatDetector.detect(file, file.name, sourceMime)
+                if (detection.spec.kind == FileKind.AUDIO) {
+                    _fileManagerViewerOpen.value = false
+                    openAudioTrack(finalEntity)
+                    _currentFileState.value = FileContentState.Idle
+                    return@launch
+                }
                 val nextState = buildContentState(file, finalEntity, detection, archivePassword, settingsState.value.defaultEncoding)
                 _currentFileState.value = nextState
                 if (_fileManagerViewerOpen.value &&

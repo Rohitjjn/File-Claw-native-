@@ -133,13 +133,9 @@ import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.ui.text.input.ImeAction
-import android.media.MediaPlayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material3.Slider
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
@@ -158,133 +154,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-
-@Composable
-fun AudioPlayer(
-    fileEntity: RecentFileEntity,
-    modifier: Modifier = Modifier
-) {
-    var mediaPlayer by remember { mutableStateOf<MediaPlayer?>(null) }
-    var isPlaying by remember { mutableStateOf(false) }
-    var currentPos by remember { mutableStateOf(0) }
-    var duration by remember { mutableStateOf(1) }
-
-    LaunchedEffect(fileEntity) {
-        try {
-            val mp = MediaPlayer().apply {
-                setDataSource(fileEntity.path)
-                prepare()
-                setOnCompletionListener {
-                    isPlaying = false
-                }
-            }
-            mediaPlayer = mp
-            duration = mp.duration
-
-            while (true) {
-                val mpActive = mediaPlayer
-                if (mpActive != null) {
-                    try {
-                        if (mpActive.isPlaying) {
-                            currentPos = mpActive.currentPosition
-                        }
-                    } catch (e: Exception) {
-                        break
-                    }
-                } else {
-                    break
-                }
-                delay(500)
-            }
-        } catch (e: Exception) {
-            // handle error
-        }
-    }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            mediaPlayer?.apply {
-                try {
-                    if (isPlaying) {
-                        stop()
-                    }
-                } catch (ignored: Exception) {}
-                release()
-            }
-            mediaPlayer = null
-        }
-    }
-
-    Column(
-        modifier = modifier.padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        MediaThumbnailOrIcon(
-            name = fileEntity.name,
-            path = fileEntity.path,
-            extension = fileEntity.extension.ifBlank { "mp3" },
-            contentUri = fileEntity.sourceUri,
-            sizeDp = 96,
-            cornerRadius = 20.dp
-        )
-        Spacer(modifier = Modifier.height(24.dp))
-        Text(
-            text = fileEntity.name,
-            fontSize = 18.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Progress bar / Slider
-        Slider(
-            value = currentPos.toFloat(),
-            onValueChange = { newVal ->
-                mediaPlayer?.seekTo(newVal.toInt())
-                currentPos = newVal.toInt()
-            },
-            valueRange = 0f..duration.toFloat(),
-            modifier = Modifier.fillMaxWidth()
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween
-        ) {
-            Text(text = formatTime(currentPos), fontSize = 12.sp, color = Color.Gray)
-            Text(text = formatTime(duration), fontSize = 12.sp, color = Color.Gray)
-        }
-
-        Spacer(modifier = Modifier.height(16.dp))
-
-        // Play / Pause FAB
-        FloatingActionButton(
-            onClick = {
-                val mp = mediaPlayer ?: return@FloatingActionButton
-                try {
-                    if (isPlaying) {
-                        mp.pause()
-                        isPlaying = false
-                    } else {
-                        mp.start()
-                        isPlaying = true
-                    }
-                } catch (e: Exception) {
-                    e.printStackTrace()
-                }
-            },
-            containerColor = MaterialTheme.colorScheme.primary,
-            contentColor = Color.White
-        ) {
-            Icon(
-                imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                contentDescription = "Play/Pause"
-            )
-        }
-    }
-}
 
 @Composable
 fun VideoPlayer(
@@ -383,13 +252,6 @@ fun HexViewer(
             }
         }
     }
-}
-
-fun formatTime(ms: Int): String {
-    val totalSecs = ms / 1000
-    val mins = totalSecs / 60
-    val secs = totalSecs % 60
-    return String.format("%02d:%02d", mins, secs)
 }
 
 internal fun shareFile(context: android.content.Context, file: File, extension: String) {

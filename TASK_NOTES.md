@@ -545,3 +545,104 @@ All 10 pre-existing failing contract subtests were audited against current Kotli
 2. **Bug 2 (PPTX / PPT / ODP Viewer & Present Mode):** Open multi-slide decks with grouped shapes, theme `bgRef` backgrounds, layout placeholders, merged-cell tables, and cropped images; verify Present mode auto-starts at `5s`, pill cycles `3s -> 5s -> 10s -> Pause` synced with active-dot progress, `SENSOR_LANDSCAPE` rotation preserves slide index & elapsed timer, `1x <-> 4x` focal double-tap & pinch zoom work smoothly, and visual PDF print succeeds.
 3. **Bug 3 (Scanned-PDF Speed):** Cold-open `CET 1st shift Paper.pdf` (and mixed text+scan PDFs); confirm fast-pass paint latency, crisp upgrade pass, rapid fling prefetch + opposite-direction cancellation, and disk LRU cache hit on revisit (`adb logcat -s PDF_PERF`).
 4. **Bug 4 (Photo / Video / Album / Audio Thumbnails):** Scroll Photos grid, Photo Albums covers, Videos grid/list, Audio files, and Home Recent items including files with blank or stale MediaStore URIs; confirm ordered `CONTENT_URI -> FILE_PATH` fallback loads real thumbnails instead of blanks/generic icons (`adb logcat -s THUMB_DEBUG`).
+
+---
+
+# Round 19 — Design Brief (Music Player Rebuild, Part 1 of 2)
+
+> Written **before** creating any UI code. Scope locked to Part 1 (native editorial player screen, parent-folder playlist queue, artwork LRU, audio actions). Out of scope for Round 19: Equalizer UI, foreground/background `MediaSessionService`, notification/lock-screen controls, mini-player bar, and focus/immersive mode (reserved for Round 20).
+
+- **Subject:** Native Jetpack Compose Music Player ("Sonata — Claude Warm Editorial") replacing the legacy `AudioPreview` / `AudioPlayer` inside File Claw Native.
+- **Audience:** File Claw users opening MP3, M4A, FLAC, WAV, OGG, Opus, AAC, and other device audio files from Audio category tiles, folder browser rows, Search results, or Recent files who want calm, tactile playback with instant access to the parent folder's tracks.
+- **One Idea:** A single non-scrollable warm-paper listening card featuring a slowly spinning pressed-vinyl disc (or embedded album art inside the same `22.dp` rounded frame), Newsreader serif typography, hairline rules, and a terracotta play control — backed by a pure-Kotlin folder playlist state machine and three calm bottom sheets.
+- **Palette Exception (Round 19 Scoped):** Allowed **only** inside `com.example.ui.player` and `com.example.core.audio`. All other screens remain strictly orange-free (Cobalt/Emerald/Crimson/Slate).
+  - **Light:** paper `#FAF9F6`, elevated `#F2EFE9`, surface `#FFFFFF`, hover `#EAE5DC`, hairline `#E6E2D8`, strong `#D5CFC2`, ink `#1A1918`, secondary `#6B6860`, muted `#969288`, terracotta `#D97757` (hover `#C66444`, tint 12%, glow 24%), danger `#C2412D` (tint 10%).
+  - **Dark:** paper `#141413`, elevated `#1C1B19`, surface `#232220`, hover `#26241F`, hairline `#33312C`, strong `#44413A`, ink `#F5F4F1`, secondary `#B5B1A8`, muted `#8A867C`, terracotta `#D97757`, danger `#C2412D`.
+  - **5 Deterministic Track Gradient + Accent Variants:**
+    1. `#EDE7DC -> #DFD5C3`, accent `#D97757`
+    2. `#EAD9CE -> #DEC2B2`, accent `#C56546`
+    3. `#E4E6DF -> #CFD4C7`, accent `#7C8B74`
+    4. `#ECE9E2 -> #DCD6CA`, accent `#B87A56`
+    5. `#E8DFD3 -> #D6C7B4`, accent `#8C6D53`
+- **Typography (Bundled Offline OFL Fonts via `font-util`):**
+  - `Newsreader` -> `app/src/main/res/font/newsreader.ttf` (`R.font.newsreader`, serif display for track title, sheet headers, vinyl `No. 01`).
+  - `Inter` -> `app/src/main/res/font/inter.ttf` (`R.font.inter`, humanist sans for artist, menu items, buttons).
+  - `JetBrains Mono` -> `app/src/main/res/font/jetbrains_mono.ttf` (`R.font.jetbrains_mono`, tabular timestamps, `SIDE A`, `"Next"` queue badge, Properties values).
+- **Layout Ledger (`390 × 844`, `16.dp` safe margin, max width `440.dp` centered):**
+  - Paper background + faint `18.dp` dot-grid texture (`#6B6860` at 7% alpha).
+  - Header bar: left Back circle button (`40.dp` visual, `48.dp` touch target), right Playlist + 3-dot circle buttons (`40.dp` visual, `48.dp` touch targets).
+  - Main Player Box (`28.dp` corners, `1.dp` hairline border, subtle card shadow): large artwork frame (`max 290.dp`, `22.dp` corners, `82%` Canvas vinyl disc with 3 groove rings and `38%` center label `"SIDE A"` / italic `"No. 01"` / center dot, 360°/26s spin only while playing) -> Newsreader title + Inter artist -> draggable seek bar (`5.dp` track, `14.dp` white thumb w/ `2.5.dp` terracotta ring scaling `1.22x` on drag, `48.dp` hit height) + monospace timestamps -> 5-button control row (`Shuffle | Prev | Play/Pause 62.dp | Next | Repeat`).
+  - Overlays (`#1A1918` 32% backdrop, `0.32s` cubic-bezier slide): Playlist bottom sheet (`LazyColumn`, `maxHeight 78%`), Player 3-dot sheet (Share audio, Set as ringtone, Sleep timer + live status, Properties, Move to trash — **no** Equalizer / Background play), Per-song 3-dot sheet (Play next, Add to queue, Share, Properties, Move to trash), Sleep timer chip sheet (`Off / 5 / 10 / 15 / 30 / 60 min`), Centered Audio Properties modal (`maxWidth 360.dp`, `24.dp` corners), Ringtone permission guidance dialog, Error card (`Retry` + `Skip`), Top-center toast pill (`~2.2s`).
+- **Design Skill Script Results (`frontend-design` / `canvas-design`, temp clone deleted after checks):**
+  - `contrast.py` highlights:
+    - Light ink/paper `#1A1918/#FAF9F6` = `16.67:1` (AAA); ink/elevated `#1A1918/#F2EFE9` = `15.30:1` (AAA); secondary/paper `#6B6860/#FAF9F6` = `5.28:1` (AA); secondary/elevated `#6B6860/#F2EFE9` = `4.85:1` (AA); danger/paper `#C2412D/#FAF9F6` = `4.88:1` (AA); white/terracotta `#FFFFFF/#D97757` = `3.12:1` (AA large/UI); `#C66444/#FAF9F6` = `3.76:1` (AA large/UI); `#FFFFFF/#C66444` = `3.96:1` (AA large/UI).
+    - **Contrast fixes applied from script output:** Light muted `#969288/#FAF9F6` measured `2.95:1` (< 3.0), so small muted labels (e.g. `sleepTimerStatus`, `"Off"`) use `secondary` (`#6B6860`, `5.28:1`) in Light mode. Light `#D97757/#FAF9F6` measured `2.97:1`, so small active terracotta text (active row title, `"Next"` pill) uses `#C66444` (`3.76:1`) in Light mode while keeping `#D97757` on primary fills/icons. Vinyl label accents 2–5 (`#C56546`, `#7C8B74`, `#B87A56`, `#8C6D53`) all pass `>= 3.35:1` with `#FAF9F6` (`#8C6D53` = `4.51:1`).
+    - Dark ink/paper `#F5F4F1/#141413` = `16.76:1` (AAA); ink/elevated = `15.65:1` (AAA); secondary/paper `#B5B1A8/#141413` = `8.62:1` (AAA); muted/paper `#8A867C/#141413` = `5.08:1` (AA); terracotta/paper `#D97757/#141413` = `5.90:1` (AA); terracotta/elevated = `5.51:1` (AA); danger/paper `#C2412D/#141413` = `3.59:1` (AA large/UI).
+  - `layout_ledger.py --min-gap 4` on 15-element player viewport ledger (`390 × 844`, margin `16`, enforcing `48.dp` minimum touch targets): **`15 element(s), 0 problem(s)`** (exit 0).
+  - Note: Temporary `/tmp/agent-skills` clone deleted after running checks. `frontend-design` prose guidelines were read from `/tmp/agent-skills/skills/frontend-design/SKILL.md`.
+
+---
+
+## Round 19 — Task Notes (Implementation, Decisions & Verification)
+
+### Scope & Architecture Summary
+- **Part 1 of 2 strictly enforced:** No Equalizer UI, no foreground `MediaSessionService`, no notification/lock-screen controls, no mini-player bar on other screens, and no focus/immersive mode.
+- **Process-wide playback (best-effort in-process backgrounding):** `PlayerController` is owned lazily by `FileClawApp` and exposed via `PlayerViewModel`. Audio keeps playing while navigating back to other in-app screens or rotating the device. Reopening the currently active track does **not** restart from zero. No foreground service runs in Round 19 (OS may reclaim playback if the app is backgrounded under memory pressure; Round 20 adds `MediaSessionService` + notifications).
+- **Bundled Offline OFL Fonts:** Installed via `font-util` into `app/src/main/res/font/` (`newsreader.ttf`, `inter.ttf`, `jetbrains_mono.ttf`). Zero runtime network font fetches.
+- **Dependencies Added:** `androidx.media3:media3-exoplayer:1.3.1` and `androidx.media3:media3-session:1.3.1` in `gradle/libs.versions.toml` and `app/build.gradle.kts` (compatible with `compileSdk = 34`, `minSdk = 26`, Kotlin `1.9.22`).
+- **Deferred Bug Backlog:** Created `docs/BUG_BACKLOG.md` tracking Round 18 stability items without modifying or regressing them.
+
+### Files Created
+- `docs/BUG_BACKLOG.md`
+- `app/src/main/res/font/newsreader.ttf`, `inter.ttf`, `jetbrains_mono.ttf`
+- `app/src/main/java/com/example/core/audio/AudioTrackModels.kt` (`AudioTrack`, `RepeatMode`, `EditorialTrackVariant`, `AudioFilePolicy`)
+- `app/src/main/java/com/example/core/audio/PlayerQueueStateMachine.kt` (pure-Kotlin state machine matching HTML reference verbatim: `ALL -> ONE -> OFF -> ALL`, `upNextQueue` prepend/append + duplicates, `elapsed > 4s` restart, trash/deleted adjustments, 2-consecutive-error auto-skip)
+- `app/src/main/java/com/example/core/audio/AudioArtworkLoader.kt` (`AudioArtworkPolicy`, `BoundedArtworkLru` max 24 entries, `<= 512px` off-main decode keyed `path|lastModified|size`)
+- `app/src/main/java/com/example/core/audio/AudioQueueRepository.kt` (parent-folder MediaStore query `IS_MUSIC != 0` + `duration > 1000ms` + direct folder fallback, natural sort, lazy metadata enrichment)
+- `app/src/main/java/com/example/core/audio/AudioActions.kt` (`SleepTimerPolicy`, `AudioActionHelper` share via `FileProvider` + ringtone assignment with `WRITE_SETTINGS` recovery)
+- `app/src/main/java/com/example/core/audio/PlayerController.kt` (Media3 `ExoPlayer` singleton w/ `USAGE_MEDIA`/`CONTENT_TYPE_MUSIC`, `handleAudioFocus = true`, `handleAudioBecomingNoisy = true`, ~500ms progress tick pausing during scrub, sleep timer, trash flow)
+- `app/src/main/java/com/example/viewmodel/PlayerViewModel.kt`
+- `app/src/main/java/com/example/ui/player/PlayerThemeTokens.kt` (Light & Dark Claude Warm Editorial tokens, bundled OFL font families, `18.dp` paper dot-grid modifier)
+- `app/src/main/java/com/example/ui/player/PlayerArtworkAndEq.kt` (Canvas vinyl disc w/ 3 grooves, `"SIDE A"`, italic `"No. 01"`, center dot, `360°/26s` spin holding angle on pause; embedded art fallback; staggered 3-bar `MiniEqualizerBars`)
+- `app/src/main/java/com/example/ui/player/PlayerSheetsAndModals.kt` (`EditorialBackdrop`, `PlaylistBottomSheet`, `PlayerMenuBottomSheet`, `SongItemMenuBottomSheet`, `SleepTimerBottomSheet`, `AudioPropertiesModal`, `RingtonePermissionDialog`, `PlayerErrorCard`)
+- `app/src/main/java/com/example/ui/player/EditorialMusicPlayerScreen.kt` (non-scrollable shell `maxWidth 440.dp`, header circles, main `28.dp` card, seek bar with clamped `14.dp` white/terracotta thumb scaling `1.22x` on drag, exact 5-control row, toast pill, kebab-case `testTag`s)
+- `app/src/test/java/com/example/core/audio/PlayerQueueStateMachineTest.kt`
+- `app/src/test/java/com/example/core/audio/AudioPoliciesTest.kt`
+
+### Files Modified
+- `gradle/libs.versions.toml` & `app/build.gradle.kts` (Media3 `1.3.1` deps)
+- `app/src/main/AndroidManifest.xml` (added `WRITE_SETTINGS` with `tools:ignore="ProtectedPermissions"` for ringtone flow)
+- `app/src/main/java/com/example/FileClawApp.kt` (lazy `playerController` singleton + trim memory cleanup)
+- `app/src/main/java/com/example/viewmodel/MainViewModel.kt` (single `openAudioTrack` entry function + `NavigationEvent.NavigateToPlayer` intercepting AUDIO from category tiles, folder browser, Search, and Recent)
+- `app/src/main/java/com/example/MainActivity.kt` (`playerViewModel`, `composable("player")`, `LAST_OPENED` audio shortcut routing)
+- `app/src/main/java/com/example/ui/preview/viewers/PreviewContent.kt` (removed `AudioPlayer` branch while preserving `MediaSuccess` for `VideoPlayer`)
+- `app/src/main/java/com/example/ui/preview/viewers/MediaAndBinaryPreviews.kt` (removed legacy `AudioPlayer` and unused `formatTime`)
+
+### Verification Outputs (Actual Runs After Final Edits)
+- **Gradle Unit Tests & Debug APK Build (`./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain`):**
+  - `BUILD SUCCESSFUL in 18s`
+  - Unit tests: **81 suites, 486 tests, 0 failures, 0 errors, 0 skipped** (+31 new Round 19 JVM tests; `app/build/test-results/testDebugUnitTest/TEST-*.xml`).
+  - Zero new compiler warnings after switching `Icons.Outlined.PlaylistPlay` -> `Icons.AutoMirrored.Outlined.PlaylistPlay`.
+- **Node Contract Tests (`node --test --test-reporter=dot tools/docx-tests/*.test.cjs`):**
+  - **16/16 files passed, 67/67 subtests passed, 0 failures.**
+- **Static Invariant & Hygiene Checks:**
+  - `sha256sum app/src/main/assets/mascot3d/three.module.min.js`: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (exact match).
+  - `docs/BUG_BACKLOG.md`: present (`2.9K`).
+  - `zoomBy(`, `zoom-anchor-space`, `PptxWebViewHost`, `RenderEngine.WEB_STREAM` in `app/src/main`: `0`.
+  - `NoticeBanner`, `optimizationReason` in `app/src/main/java/com/example/ui/preview/pptx`: `0`.
+  - `AudioPlayer(` in `app/src/main/java/com/example/`: `0`.
+  - Orange/coral hex grep outside `ui/player/` + `core/audio/`: `0` new matches (only pre-existing `AppearanceBottomSheet.kt:47`).
+  - Color literals inside `ui/player/` + `core/audio/`: strictly within the Round 19 editorial whitelist.
+  - Scope-lock grep inside `ui/player/` + `core/audio/`: zero `MediaSessionService`, `NotificationCompat`, Equalizer UI, mini-player, or focus mode code.
+- **Git Note:** Container is not a git repository (`fatal: not a git repository`), so no git commit was executed. Suggested commit message:
+  `feat(player): native editorial music player part 1 — folder playlist queue, artwork, actions; defer stability fixes to backlog`
+
+### Honest On-Device QA Checklist (Not Executed in Container — No Emulator/ADB)
+1. Open audio files from all 4 entry points (AUDIO category tile, folder browser row, Search result, Recent file) and confirm identical parent-folder playlist order and metadata.
+2. Verify Light and Dark editorial palettes, dot-grid background texture, Newsreader/Inter/JetBrains Mono rendering, spinning vinyl angle preservation across pause/resume, and embedded artwork fallback inside the `22.dp` frame.
+3. Scrub and tap the seek bar (`0%`, mid-track, `100%`), confirm thumb scales `1.22x` while dragging and timestamps stay synchronized without fighting the 500ms tick.
+4. Test `Shuffle`, `Repeat` (`ALL -> ONE` with `"1"` badge -> `OFF`), `Prev` restart (`> 4s`) vs wrap (`<= 4s`), `Play next` / `Add to queue` `"Next"` badges + duplicates, and Back button leaving audio playing while reopening the same track resumes without resetting to `00:00`.
+5. Test audio actions: `Share audio` chooser, `Set as ringtone` (both permission-denied Settings redirect + auto-retry on return, and success toast `"Ringtone set"`), `Sleep timer` chips pausing playback at zero across sheet close and rotation, `Audio Properties` modal values (bitrate, sample rate, duration, size), and `Move to trash` queue adjustment (current / before / after / last track).
+6. Test headset unplug / audio focus ducking/pause, corrupt audio file (`Retry` / `Skip` + 2-error auto-skip), externally deleted track skip + toast, and large 500+ track folder scrolling smoothness.
+
+

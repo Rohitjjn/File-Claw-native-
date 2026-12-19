@@ -41,8 +41,10 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.SearchScreen
+import com.example.ui.player.EditorialMusicPlayerScreen
 import com.example.ui.theme.FilesClawTheme
 import com.example.viewmodel.MainViewModel
+import com.example.viewmodel.PlayerViewModel
 import kotlinx.coroutines.flow.first
 
 class MainActivity : ComponentActivity() {
@@ -55,6 +57,8 @@ class MainActivity : ComponentActivity() {
 
     /** Same instance Compose gets from viewModel(): both are scoped to this Activity. */
     private val mainViewModel: MainViewModel by viewModels()
+    private val playerViewModel: PlayerViewModel by viewModels()
+    private val activePlayerTrackPath = mutableStateOf<String?>(null)
 
     /**
      * Shortcut intents to act on. Deliberately Compose state that starts null on every (re)creation:
@@ -235,15 +239,23 @@ class MainActivity : ComponentActivity() {
                                         db.recentFileDao().getAllRecentFiles().first().firstOrNull()
                                     }
                                     if (lastFile != null) {
-                                        mainViewModel.closeFileManagerViewer()
-                                        mainViewModel.openFile(lastFile)
-                                        if (lastFile.extension.lowercase() == "txt" && settings.defaultToEditOnOpen) {
-                                            navController.navigate("editor") {
+                                        if (com.example.core.audio.AudioFilePolicy.isAudioEntity(lastFile)) {
+                                            activePlayerTrackPath.value = lastFile.path
+                                            playerViewModel.openTrack(lastFile.path)
+                                            navController.navigate("player") {
                                                 launchSingleTop = true
                                             }
                                         } else {
-                                            navController.navigate("preview") {
-                                                launchSingleTop = true
+                                            mainViewModel.closeFileManagerViewer()
+                                            mainViewModel.openFile(lastFile)
+                                            if (lastFile.extension.lowercase() == "txt" && settings.defaultToEditOnOpen) {
+                                                navController.navigate("editor") {
+                                                    launchSingleTop = true
+                                                }
+                                            } else {
+                                                navController.navigate("preview") {
+                                                    launchSingleTop = true
+                                                }
                                             }
                                         }
                                     } else {
@@ -315,6 +327,16 @@ class MainActivity : ComponentActivity() {
                                                 popUpTo("preview") { inclusive = true }
                                                 launchSingleTop = true
                                             }
+                                        }
+                                    }
+                                }
+                                is MainViewModel.NavigationEvent.NavigateToPlayer -> {
+                                    activePlayerTrackPath.value = event.trackPath
+                                    playerViewModel.openTrack(event.trackPath)
+                                    val currentRoute = navController.currentBackStackEntry?.destination?.route
+                                    if (currentRoute != "player") {
+                                        navController.navigate("player") {
+                                            launchSingleTop = true
                                         }
                                     }
                                 }
@@ -443,6 +465,27 @@ class MainActivity : ComponentActivity() {
                                 viewModel = mainViewModel,
                                 onBackClick = {
                                     navController.popBackStack()
+                                }
+                            )
+                        }
+
+                        composable("player") {
+                            val isDark = when (settings.theme) {
+                                "Dark" -> true
+                                "Light" -> false
+                                else -> androidx.compose.foundation.isSystemInDarkTheme()
+                            }
+                            EditorialMusicPlayerScreen(
+                                playerViewModel = playerViewModel,
+                                initialTrackPath = activePlayerTrackPath.value,
+                                isDarkTheme = isDark,
+                                onBackClick = {
+                                    if (!navController.popBackStack()) {
+                                        navController.navigate("home") {
+                                            popUpTo(navController.graph.id) { inclusive = true }
+                                            launchSingleTop = true
+                                        }
+                                    }
                                 }
                             )
                         }

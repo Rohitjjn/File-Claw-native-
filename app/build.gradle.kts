@@ -160,6 +160,8 @@ dependencies {
     implementation("com.github.mhiew:android-pdf-viewer:3.2.0-beta.3")
     implementation("org.jetbrains:markdown:0.7.3")
     implementation("androidx.webkit:webkit:1.12.1")
+    implementation(libs.androidx.media3.exoplayer)
+    implementation(libs.androidx.media3.session)
 
     // Archives and Excel (read-only). CSV/TSV is parsed by com.example.core.csv.
     implementation(libs.commons.compress)
