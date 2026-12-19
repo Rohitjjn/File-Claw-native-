@@ -41,6 +41,8 @@ import com.example.ui.screens.HomeScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.SplashScreen
 import com.example.ui.screens.SearchScreen
+import com.example.services.PlayerPlaybackService
+import com.example.ui.player.EditorialEqualizerScreen
 import com.example.ui.player.EditorialMusicPlayerScreen
 import com.example.ui.theme.FilesClawTheme
 import com.example.viewmodel.MainViewModel
@@ -205,6 +207,21 @@ class MainActivity : ComponentActivity() {
                     // Handle App Shortcuts & Archive Notification Deep-Link Intents
                     LaunchedEffect(pendingShortcutIntent.value) {
                         pendingShortcutIntent.value?.let { actIntent ->
+                            val openPlayerFromNotification = actIntent.getBooleanExtra(
+                                PlayerPlaybackService.EXTRA_OPEN_PLAYER,
+                                false
+                            )
+                            if (openPlayerFromNotification) {
+                                val currentRoute = navController.currentBackStackEntry?.destination?.route
+                                if (currentRoute != "player") {
+                                    navController.navigate("player") {
+                                        launchSingleTop = true
+                                    }
+                                }
+                                pendingShortcutIntent.value = null
+                                return@LaunchedEffect
+                            }
+
                             val openModal = actIntent.getBooleanExtra(
                                 com.example.data.filemanager.FileTransferWorker.EXTRA_OPEN_ARCHIVE_MODAL,
                                 false
@@ -486,6 +503,26 @@ class MainActivity : ComponentActivity() {
                                             launchSingleTop = true
                                         }
                                     }
+                                },
+                                onOpenEqualizer = {
+                                    navController.navigate("equalizer") {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            )
+                        }
+
+                        composable("equalizer") {
+                            val isDark = when (settings.theme) {
+                                "Dark" -> true
+                                "Light" -> false
+                                else -> androidx.compose.foundation.isSystemInDarkTheme()
+                            }
+                            EditorialEqualizerScreen(
+                                playerViewModel = playerViewModel,
+                                isDarkTheme = isDark,
+                                onBackClick = {
+                                    navController.popBackStack()
                                 }
                             )
                         }
@@ -508,6 +545,11 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         _permissionCheckState.value = hasRequiredPermissions(this)
+    }
+
+    override fun onStop() {
+        super.onStop()
+        playerViewModel.onAppHidden(isChangingConfigurations)
     }
 
     private fun hasRequiredPermissions(context: android.content.Context): Boolean {

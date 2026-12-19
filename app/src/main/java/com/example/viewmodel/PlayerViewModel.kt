@@ -4,6 +4,7 @@ import android.app.Application
 import androidx.lifecycle.AndroidViewModel
 import com.example.FileClawApp
 import com.example.core.audio.AudioTrack
+import com.example.core.audio.EqualizerUiState
 import com.example.core.audio.PlayerController
 import com.example.core.audio.PlayerUiState
 import kotlinx.coroutines.flow.StateFlow
@@ -17,6 +18,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     private val controller: PlayerController = (application as FileClawApp).playerController
 
     val uiState: StateFlow<PlayerUiState> = controller.uiState
+    val equalizerState: StateFlow<EqualizerUiState> = controller.equalizerState
 
     fun openTrack(path: String) = controller.openTrack(path)
     fun togglePlayPause() = controller.togglePlayPause()
@@ -40,4 +42,15 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun moveTrackToTrash(track: AudioTrack) = controller.moveTrackToTrash(track)
     fun enrichTrackForProperties(track: AudioTrack) = controller.enrichTrackForProperties(track)
     fun consumeToast(toastId: Long) = controller.consumeToast(toastId)
+
+    fun setEqualizerEnabled(enabled: Boolean) = controller.setEqualizerEnabled(enabled)
+    fun setEqualizerBandPercent(bandIndex: Int, percent: Int) =
+        controller.setEqualizerBandPercent(bandIndex, percent)
+    fun applyEqualizerPreset(presetName: String) = controller.applyEqualizerPreset(presetName)
+    fun resetEqualizer() = controller.resetEqualizer()
+
+    fun setBackgroundPlayEnabled(enabled: Boolean, notificationBlocked: Boolean = false) =
+        controller.setBackgroundPlayEnabled(enabled, notificationBlocked)
+    fun onAppHidden(isChangingConfigurations: Boolean) =
+        controller.onAppHidden(isChangingConfigurations)
 }

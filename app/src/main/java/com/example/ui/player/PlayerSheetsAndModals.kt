@@ -40,8 +40,10 @@ import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.Bedtime
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.Equalizer
 import androidx.compose.material.icons.outlined.ErrorOutline
 import androidx.compose.material.icons.outlined.FastForward
+import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NotificationsNone
@@ -53,6 +55,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -435,7 +439,7 @@ private fun PlaylistRowItem(
 
 /**
  * Bottom Sheet 2: Player screen 3-dot menu.
- * Round 19 scope lock: **NO Equalizer** and **NO Background play** entries.
+ * Round 20 adds Equalizer and Background play toggle rows.
  */
 @Composable
 fun PlayerMenuBottomSheet(
@@ -443,9 +447,12 @@ fun PlayerMenuBottomSheet(
     track: AudioTrack?,
     trackIndex: Int,
     sleepStatusLabel: String,
+    backgroundPlayEnabled: Boolean,
     onShare: () -> Unit,
     onSetRingtone: () -> Unit,
     onOpenSleepTimer: () -> Unit,
+    onOpenEqualizer: () -> Unit,
+    onToggleBackgroundPlay: (Boolean) -> Unit,
     onOpenProperties: () -> Unit,
     onMoveToTrash: () -> Unit
 ) {
@@ -528,6 +535,19 @@ fun PlayerMenuBottomSheet(
                 trailingTag = "sleep_timer_status",
                 onClick = onOpenSleepTimer,
                 testTag = "song_menu_sleep"
+            )
+            EditorialMenuRow(
+                icon = Icons.Outlined.Equalizer,
+                label = "Equalizer",
+                onClick = onOpenEqualizer,
+                testTag = "player_menu_equalizer"
+            )
+            EditorialToggleMenuRow(
+                icon = Icons.Outlined.Headphones,
+                label = "Background play",
+                checked = backgroundPlayEnabled,
+                onCheckedChange = onToggleBackgroundPlay,
+                testTag = "player_menu_background_toggle"
             )
             EditorialMenuRow(
                 icon = Icons.Outlined.Info,
@@ -974,6 +994,94 @@ fun RingtonePermissionDialog(
     }
 }
 
+/** Calm pre-permission dialog shown on Android 13+ before requesting `POST_NOTIFICATIONS`. */
+@Composable
+fun BackgroundNotificationPermissionDialog(
+    visible: Boolean,
+    onAllow: () -> Unit,
+    onContinueWithout: () -> Unit
+) {
+    val colors = LocalEditorialColors.current
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(180)),
+        exit = fadeOut(tween(150))
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.backdrop)
+                .padding(24.dp)
+        ) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = colors.paper,
+                border = BorderStroke(1.dp, colors.hairline),
+                shadowElevation = 20.dp,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 360.dp)
+                    .testTag("background_notification_permission_dialog")
+            ) {
+                Column(modifier = Modifier.padding(20.dp)) {
+                    Text(
+                        text = "Show playback controls",
+                        fontFamily = EditorialFonts.Serif,
+                        fontWeight = FontWeight.Medium,
+                        fontSize = 20.sp,
+                        color = colors.ink
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Allow notifications so File Claw can display play/pause, skip, and lock-screen controls while music plays in the background.",
+                        fontFamily = EditorialFonts.Sans,
+                        fontSize = 13.5.sp,
+                        lineHeight = 20.sp,
+                        color = colors.secondary
+                    )
+                    Spacer(modifier = Modifier.height(18.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.End,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        TextButton(
+                            onClick = onContinueWithout,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("background_notif_dialog_skip")
+                        ) {
+                            Text(
+                                text = "Not now",
+                                fontFamily = EditorialFonts.Sans,
+                                color = colors.secondary
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Button(
+                            onClick = onAllow,
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = colors.terracotta,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("background_notif_dialog_allow")
+                        ) {
+                            Text(
+                                text = "Allow",
+                                fontFamily = EditorialFonts.Sans,
+                                fontWeight = FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
 /** Calm inline error card shown inside the artwork frame when a track fails to decode. */
 @Composable
 fun PlayerErrorCard(
@@ -1119,5 +1227,56 @@ private fun EditorialMenuRow(
                 modifier = if (trailingTag != null) Modifier.testTag(trailingTag) else Modifier
             )
         }
+    }
+}
+
+@Composable
+private fun EditorialToggleMenuRow(
+    icon: ImageVector,
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    testTag: String
+) {
+    val colors = LocalEditorialColors.current
+    val switchColors = SwitchDefaults.colors(
+        checkedThumbColor = Color.White,
+        checkedTrackColor = colors.terracotta,
+        checkedBorderColor = colors.terracotta,
+        uncheckedThumbColor = Color.White,
+        uncheckedTrackColor = if (colors.isDark) colors.strong else colors.secondary,
+        uncheckedBorderColor = if (colors.isDark) colors.strong else colors.secondary
+    )
+
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onCheckedChange(!checked) }
+            .padding(start = 14.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)
+            .testTag(testTag)
+    ) {
+        Icon(
+            imageVector = icon,
+            contentDescription = null,
+            tint = colors.secondary,
+            modifier = Modifier.size(18.dp)
+        )
+        Spacer(modifier = Modifier.width(14.dp))
+        Text(
+            text = label,
+            fontFamily = EditorialFonts.Sans,
+            fontWeight = FontWeight.Normal,
+            fontSize = 14.sp,
+            color = colors.ink,
+            modifier = Modifier.weight(1f)
+        )
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            colors = switchColors
+        )
     }
 }

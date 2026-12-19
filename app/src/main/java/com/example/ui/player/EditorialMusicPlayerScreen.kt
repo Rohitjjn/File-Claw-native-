@@ -1,7 +1,13 @@
 package com.example.ui.player
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.os.Build
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -81,6 +87,7 @@ import com.example.core.audio.AudioActionHelper
 import com.example.core.audio.AudioArtworkLoader
 import com.example.core.audio.AudioFilePolicy
 import com.example.core.audio.AudioTrack
+import com.example.core.audio.BackgroundPlaybackPolicy
 import com.example.core.audio.RepeatMode
 import com.example.viewmodel.PlayerViewModel
 import kotlinx.coroutines.delay
@@ -106,12 +113,24 @@ fun EditorialMusicPlayerScreen(
     initialTrackPath: String?,
     isDarkTheme: Boolean = isSystemInDarkTheme(),
     onBackClick: () -> Unit,
+    onOpenEqualizer: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val state by playerViewModel.uiState.collectAsState()
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val editorialColors = if (isDarkTheme) DarkEditorialPlayerColors else LightEditorialPlayerColors
+    var showBgNotificationDialog by remember { mutableStateOf(false) }
+
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        showBgNotificationDialog = false
+        playerViewModel.setBackgroundPlayEnabled(
+            enabled = true,
+            notificationBlocked = !granted
+        )
+    }
 
     LaunchedEffect(initialTrackPath) {
         if (!initialTrackPath.isNullOrBlank()) {
@@ -503,12 +522,13 @@ fun EditorialMusicPlayerScreen(
                 onClose = closeOverlays
             )
 
-            // Bottom Sheet 2: Player screen 3-dot menu (NO Equalizer, NO Background play)
+            // Bottom Sheet 2: Player screen 3-dot menu (Round 20: includes Equalizer & Background play)
             PlayerMenuBottomSheet(
                 visible = activeOverlay == ActivePlayerOverlay.PLAYER_MENU,
                 track = currentTrack,
                 trackIndex = state.queue.currentIndex,
                 sleepStatusLabel = state.sleepStatusLabel,
+                backgroundPlayEnabled = state.backgroundPlayEnabled,
                 onShare = {
                     currentTrack?.let { playerViewModel.shareTrack(it) }
                     closeOverlays()
@@ -519,6 +539,32 @@ fun EditorialMusicPlayerScreen(
                 },
                 onOpenSleepTimer = {
                     activeOverlay = ActivePlayerOverlay.SLEEP_TIMER
+                },
+                onOpenEqualizer = {
+                    closeOverlays()
+                    onOpenEqualizer()
+                },
+                onToggleBackgroundPlay = { enabled ->
+                    if (!enabled) {
+                        playerViewModel.setBackgroundPlayEnabled(false)
+                    } else {
+                        val hasNotifPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+                            ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.POST_NOTIFICATIONS
+                            ) == PackageManager.PERMISSION_GRANTED
+                        val needsPrompt = BackgroundPlaybackPolicy.notificationNeeded(
+                            backgroundPlayEnabled = true,
+                            sdkInt = Build.VERSION.SDK_INT,
+                            hasPostNotificationsPermission = hasNotifPermission
+                        )
+                        if (needsPrompt) {
+                            closeOverlays()
+                            showBgNotificationDialog = true
+                        } else {
+                            playerViewModel.setBackgroundPlayEnabled(true, notificationBlocked = false)
+                        }
+                    }
                 },
                 onOpenProperties = {
                     currentTrack?.let {
@@ -596,6 +642,23 @@ fun EditorialMusicPlayerScreen(
                     }
                 },
                 onDismiss = { playerViewModel.dismissRingtonePermissionDialog() }
+            )
+
+            // Android 13+ notification pre-permission explanation for background playback controls
+            BackgroundNotificationPermissionDialog(
+                visible = showBgNotificationDialog,
+                onAllow = {
+                    showBgNotificationDialog = false
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                    } else {
+                        playerViewModel.setBackgroundPlayEnabled(true, notificationBlocked = false)
+                    }
+                },
+                onContinueWithout = {
+                    showBgNotificationDialog = false
+                    playerViewModel.setBackgroundPlayEnabled(true, notificationBlocked = true)
+                }
             )
 
             // Subtle top-center toast pill (~2.2s)

@@ -1,16 +1,21 @@
 package com.example.core.audio
 
 import android.content.Context
+import android.content.Intent
+import android.content.SharedPreferences
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import com.example.core.filemanager.FileManagerRepository
+import com.example.services.PlayerPlaybackService
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -36,7 +41,8 @@ data class PlayerUiState(
     val sleepTimerRemainingSeconds: Long? = null,
     val toastMessage: String? = null,
     val toastId: Long = 0L,
-    val pendingRingtoneTrack: AudioTrack? = null
+    val pendingRingtoneTrack: AudioTrack? = null,
+    val backgroundPlayEnabled: Boolean = false
 ) {
     val currentTrack: AudioTrack?
         get() = queue.currentTrack
@@ -54,17 +60,25 @@ data class PlayerUiState(
 /**
  * Process-wide singleton audio playback engine owned by [com.example.FileClawApp].
  *
- * Round 19 intentionally runs **without** a foreground `MediaSessionService` or
- * lock-screen notification (those land in Round 20). Playback continues while the
- * app process stays alive and across in-app screen navigation / rotation.
+ * Round 20 attaches [EqualizerEngine] to the single [ExoPlayer] audio session and
+ * optionally backs playback with [PlayerPlaybackService] (Media3 `MediaSessionService`)
+ * when the user enables Background play.
  */
 class PlayerController(appContext: Context) {
+
+    private companion object {
+        const val TAG_BG = "PLAYER_BG"
+        const val BG_PREFS_NAME = "player_bg_prefs"
+        const val KEY_BACKGROUND_PLAY_ENABLED = "background_play_enabled"
+    }
 
     private val context = appContext.applicationContext
     private val mainHandler = Handler(Looper.getMainLooper())
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val queueRepository = AudioQueueRepository(context)
     private val fileManagerRepository = FileManagerRepository(context)
+    private val bgPrefs: SharedPreferences =
+        context.getSharedPreferences(BG_PREFS_NAME, Context.MODE_PRIVATE)
 
     private var exoPlayer: ExoPlayer? = null
     private var progressJob: Job? = null
@@ -75,8 +89,17 @@ class PlayerController(appContext: Context) {
     private var activeSessionFolderPath: String? = null
     private var lastLoadedTrackPath: String? = null
 
-    private val _uiState = MutableStateFlow(PlayerUiState())
+    private val _uiState = MutableStateFlow(
+        PlayerUiState(
+            backgroundPlayEnabled = bgPrefs.getBoolean(KEY_BACKGROUND_PLAY_ENABLED, false)
+        )
+    )
     val uiState: StateFlow<PlayerUiState> = _uiState.asStateFlow()
+    val equalizerState: StateFlow<EqualizerUiState> = EqualizerEngine.uiState
+
+    init {
+        EqualizerEngine.initialize(context)
+    }
 
     private val playerListener = object : Player.Listener {
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -86,6 +109,7 @@ class PlayerController(appContext: Context) {
                     _uiState.update { it.copy(isBuffering = true) }
                 }
                 Player.STATE_READY -> {
+                    EqualizerEngine.attach(context, player.audioSessionId)
                     val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
                     _uiState.update { state ->
                         val updatedTracks = state.queue.currentTrack?.let { current ->
@@ -117,7 +141,14 @@ class PlayerController(appContext: Context) {
 
         override fun onIsPlayingChanged(isPlaying: Boolean) {
             _uiState.update { it.copy(queue = it.queue.copy(isPlaying = isPlaying)) }
-            if (isPlaying) startProgressTicker() else stopProgressTicker()
+            if (isPlaying) {
+                startProgressTicker()
+                if (_uiState.value.backgroundPlayEnabled) {
+                    startPlaybackService()
+                }
+            } else {
+                stopProgressTicker()
+            }
         }
 
         override fun onPlayerError(error: PlaybackException) {
@@ -139,6 +170,11 @@ class PlayerController(appContext: Context) {
         }
     }
 
+    /** Exposes the single shared [ExoPlayer] instance for [PlayerPlaybackService]. */
+    fun getOrCreatePlayerForSession(): ExoPlayer = ensurePlayer()
+
+    fun isBackgroundPlayEnabled(): Boolean = _uiState.value.backgroundPlayEnabled
+
     private fun ensurePlayer(): ExoPlayer {
         exoPlayer?.let { return it }
         val audioAttributes = AudioAttributes.Builder()
@@ -152,6 +188,7 @@ class PlayerController(appContext: Context) {
             .also {
                 it.addListener(playerListener)
                 exoPlayer = it
+                EqualizerEngine.attach(context, it.audioSessionId)
             }
     }
 
@@ -425,12 +462,89 @@ class PlayerController(appContext: Context) {
         AudioArtworkLoader.clearMemoryCache()
     }
 
+    fun setEqualizerEnabled(enabled: Boolean) = EqualizerEngine.setEnabled(enabled)
+
+    fun setEqualizerBandPercent(bandIndex: Int, percent: Int) =
+        EqualizerEngine.setBandLevelPercent(bandIndex, percent)
+
+    fun applyEqualizerPreset(presetName: String) = EqualizerEngine.applyPreset(presetName)
+
+    fun resetEqualizer() = EqualizerEngine.resetToFlat()
+
+    /**
+     * Toggles background playback persistence and synchronizes [PlayerPlaybackService].
+     * When [notificationBlocked] is true (Android 13+ notification permission denied),
+     * background play remains enabled but displays the specific blocked-notification toast.
+     */
+    fun setBackgroundPlayEnabled(enabled: Boolean, notificationBlocked: Boolean = false) {
+        bgPrefs.edit().putBoolean(KEY_BACKGROUND_PLAY_ENABLED, enabled).apply()
+        _uiState.update { it.copy(backgroundPlayEnabled = enabled) }
+        Log.i(TAG_BG, "backgroundPlayEnabled=$enabled notificationBlocked=$notificationBlocked")
+
+        if (enabled) {
+            if (_uiState.value.currentTrack != null) {
+                startPlaybackService()
+            }
+            val message = if (notificationBlocked) {
+                BackgroundPlaybackPolicy.toastForNotificationBlocked()
+            } else {
+                BackgroundPlaybackPolicy.toastFor(true)
+            }
+            showToast(message)
+        } else {
+            stopPlaybackService()
+            showToast(BackgroundPlaybackPolicy.toastFor(false))
+        }
+    }
+
+    /** Called from `MainActivity.onStop()` to pause playback when background play is OFF. */
+    fun onAppHidden(isChangingConfigurations: Boolean) {
+        if (isChangingConfigurations) {
+            Log.d(TAG_BG, "onAppHidden ignored due to configuration change")
+            return
+        }
+        val bgEnabled = _uiState.value.backgroundPlayEnabled
+        if (BackgroundPlaybackPolicy.shouldPauseWhenAppHidden(bgEnabled)) {
+            val player = exoPlayer
+            if (player != null && player.isPlaying) {
+                Log.i(TAG_BG, "pausing playback on app hidden (backgroundPlayEnabled=false)")
+                player.pause()
+            } else {
+                Log.d(TAG_BG, "app hidden with backgroundPlayEnabled=false (player not playing)")
+            }
+        } else {
+            Log.d(TAG_BG, "app hidden with backgroundPlayEnabled=true (continuing playback)")
+        }
+    }
+
+    private fun startPlaybackService() {
+        runCatching {
+            val intent = Intent(context, PlayerPlaybackService::class.java)
+            context.startService(intent)
+            Log.d(TAG_BG, "requested PlayerPlaybackService start")
+        }.onFailure { err ->
+            Log.w(TAG_BG, "failed to start PlayerPlaybackService: ${err.message}")
+        }
+    }
+
+    private fun stopPlaybackService() {
+        runCatching {
+            val intent = Intent(context, PlayerPlaybackService::class.java)
+            context.stopService(intent)
+            Log.d(TAG_BG, "requested PlayerPlaybackService stop")
+        }.onFailure { err ->
+            Log.w(TAG_BG, "failed to stop PlayerPlaybackService: ${err.message}")
+        }
+    }
+
     fun release() {
         mainHandler.post {
             stopProgressTicker()
             sleepTimerJob?.cancel()
             loadQueueJob?.cancel()
             metadataJob?.cancel()
+            stopPlaybackService()
+            EqualizerEngine.detach()
             exoPlayer?.removeListener(playerListener)
             exoPlayer?.release()
             exoPlayer = null
@@ -490,10 +604,25 @@ class PlayerController(appContext: Context) {
         }
 
         val player = ensurePlayer()
-        val uri = track.contentUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+        val contentUri = track.contentUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
             ?.takeIf { it.scheme == "content" }
-            ?: Uri.fromFile(file)
-        val mediaItem = MediaItem.fromUri(uri)
+        val uri = contentUri ?: Uri.fromFile(file)
+        val albumLabel = _uiState.value.queue.folderName.ifBlank { track.album }
+        val mediaMetadata = MediaMetadata.Builder()
+            .setTitle(track.title)
+            .setArtist(track.artist)
+            .setAlbumTitle(albumLabel.takeIf { it.isNotBlank() })
+            .apply {
+                if (contentUri != null) {
+                    setArtworkUri(contentUri)
+                }
+            }
+            .build()
+        val mediaItem = MediaItem.Builder()
+            .setUri(uri)
+            .setMediaId(track.id)
+            .setMediaMetadata(mediaMetadata)
+            .build()
 
         lastLoadedTrackPath = track.path
         player.setMediaItem(mediaItem)
@@ -502,6 +631,9 @@ class PlayerController(appContext: Context) {
         }
         player.playWhenReady = autoPlay
         player.prepare()
+        if (autoPlay && _uiState.value.backgroundPlayEnabled) {
+            startPlaybackService()
+        }
     }
 
     private fun enrichTrackAsync(track: AudioTrack) {

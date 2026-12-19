@@ -646,3 +646,108 @@ All 10 pre-existing failing contract subtests were audited against current Kotli
 6. Test headset unplug / audio focus ducking/pause, corrupt audio file (`Retry` / `Skip` + 2-error auto-skip), externally deleted track skip + toast, and large 500+ track folder scrolling smoothness.
 
 
+
+
+---
+
+## Round 20 — Design Brief + Task Notes
+
+### Design Brief (Written Before Coding)
+
+- **Subject:** Native Equalizer editor screen (`EditorialEqualizerScreen`) reachable exclusively from the Editorial Music Player's 3-dot menu, plus true background playback via Media3 `MediaSessionService`.
+- **Audience:** File Claw Native listeners who play local music folders offline and want tactile, distraction-free sound shaping and reliable lock-screen/notification controls without extra bloat or Focus Mode.
+- **One Idea:** Treat the equalizer like an editorial hi-fi tone sheet—a quiet paper surface with a single master toggle card, a crisp wrap grid of named curve presets (revealing an automatic `Custom` state when bent), and calm frequency faders that dim back when bypassed.
+- **Palette Reuse Statement:** Strictly reuses the Round 19 `Claude Warm Editorial` palette tokens via `LocalEditorialColors` (Light & Dark) and bundled offline fonts (`Newsreader`, `Inter`, `JetBrains Mono`). Orange/terracotta hexes remain strictly confined to `com.example.ui.player`, `com.example.core.audio`, and `com.example.services` (player service only). No Focus Mode anywhere.
+- **Contrast Fixes Applied (Light Mode):**
+  - Switch ON thumb: `#FFFFFF` on `#D97757` (`3.12:1`, passes AA large/UI; replaces `#FAF9F6` at `2.97:1`).
+  - Switch OFF track: `colors.secondary` (`#6B6860`) in Light mode so `#FFFFFF` thumb achieves `5.56:1` (replaces `#D5CFC2` at `1.55:1`).
+  - Light slider active track + thumb border: `colors.terracottaText` (`#C66444`) on `#F2EFE9` (`3.45:1`, passes AA large/UI; replaces `#D97757` at `2.72:1`).
+  - Light inactive slider track: `colors.strong` (`#D5CFC2`) for clearer visibility on `#F2EFE9`.
+
+#### Verbatim `contrast.py` Output (First Pass — Light & Dark Equalizer Pairs)
+```text
+EQ Light title/paper                   -> rc=0 #1A1918 on #FAF9F6: 16.67:1  AA body pass, AA large/UI pass, AAA body pass
+EQ Light body/elevated                 -> rc=0 #1A1918 on #F2EFE9: 15.3:1  AA body pass, AA large/UI pass, AAA body pass
+EQ Light secondary/paper               -> rc=0 #6B6860 on #FAF9F6: 5.28:1  AA body pass, AA large/UI pass, AAA body FAIL
+EQ Light secondary/elevated            -> rc=0 #6B6860 on #F2EFE9: 4.85:1  AA body pass, AA large/UI pass, AAA body FAIL
+EQ Light selected preset text/paper    -> rc=0 #C66444 on #FAF9F6: 3.76:1  AA body FAIL, AA large/UI pass, AAA body FAIL
+EQ Light switch thumb/terracotta       -> rc=1 #FAF9F6 on #D97757: 2.97:1  AA body FAIL, AA large/UI FAIL, AAA body FAIL
+EQ Light switch thumb/strong           -> rc=1 #FFFFFF on #D5CFC2: 1.55:1  AA body FAIL, AA large/UI FAIL, AAA body FAIL
+EQ Light white/terracotta              -> rc=0 #FFFFFF on #D97757: 3.12:1  AA body FAIL, AA large/UI pass, AAA body FAIL
+EQ Light slider active/elevated        -> rc=1 #D97757 on #F2EFE9: 2.72:1  AA body FAIL, AA large/UI FAIL, AAA body FAIL
+EQ Light slider track/elevated         -> rc=0 #E6E2D8 on #F2EFE9: 1.13:1  AA body FAIL, AA large/UI FAIL, AAA body FAIL
+EQ Light reset text/paper              -> rc=0 #C66444 on #FAF9F6: 3.76:1  AA body FAIL, AA large/UI pass, AAA body FAIL
+EQ Light ink/surface                   -> rc=0 #1A1918 on #FFFFFF: 17.56:1  AA body pass, AA large/UI pass, AAA body pass
+EQ Dark title/paper                    -> rc=0 #F5F4F1 on #141413: 16.76:1  AA body pass, AA large/UI pass, AAA body pass
+EQ Dark body/elevated                  -> rc=0 #F5F4F1 on #1C1B19: 15.65:1  AA body pass, AA large/UI pass, AAA body pass
+EQ Dark secondary/paper                -> rc=0 #B5B1A8 on #141413: 8.62:1  AA body pass, AA large/UI pass, AAA body pass
+EQ Dark secondary/elevated             -> rc=0 #B5B1A8 on #1C1B19: 8.05:1  AA body pass, AA large/UI pass, AAA body pass
+EQ Dark muted/paper                    -> rc=0 #8A867C on #141413: 5.08:1  AA body pass, AA large/UI pass, AAA body FAIL
+EQ Dark selected preset text/paper     -> rc=0 #D97757 on #141413: 5.9:1  AA body pass, AA large/UI pass, AAA body FAIL
+EQ Dark selected preset text/elevated  -> rc=0 #D97757 on #1C1B19: 5.51:1  AA body pass, AA large/UI pass, AAA body FAIL
+EQ Dark ink/surface                    -> rc=0 #F5F4F1 on #232220: 14.45:1  AA body pass, AA large/UI pass, AAA body pass
+```
+
+#### Verbatim `contrast.py` Output (Follow-Up Fixes for Failing Light Pairs)
+```text
+#FFFFFF on #6B6860: 5.56:1  AA body pass, AA large/UI pass, AAA body FAIL
+#C66444 on #F2EFE9: 3.45:1  AA body FAIL, AA large/UI pass, AAA body FAIL
+#6B6860 on #FAF9F6: 5.28:1  AA body pass, AA large/UI pass, AAA body FAIL
+```
+
+#### Verbatim `layout_ledger.py --min-gap 4` Output (390x844, margin 16, 15 content elements w/ 48dp touch targets)
+```text
+16 element(s), 0 problem(s)
+```
+
+### Architecture Decision — Shared `ExoPlayer` + `MediaSessionService`
+- `PlayerPlaybackService` (`com.example.services`) extends Media3 `MediaSessionService` in the same process and wraps the single `ExoPlayer` owned by `FileClawApp.playerController` via a `QueueAwareForwardingPlayer` so notification/lock-screen Next and Previous actions drive `PlayerQueueStateMachine` directly.
+- `PlayerPlaybackService.onDestroy()` releases **only** the `MediaSession`; the shared `ExoPlayer` remains intact across service stop/restart.
+- `onTaskRemoved()` keeps the service alive only when `backgroundPlayEnabled == true` and `player.isPlaying == true`.
+- `EqualizerEngine` attaches strictly to the `ExoPlayer`'s `audioSessionId` (never global session 0), guards double-attach, persists preferences in `player_eq_prefs`, and degrades gracefully (`deviceSupported = false`) if unavailable on device.
+- No custom notification channels created (Media3 `MediaSessionService` manages its single default channel).
+- No new dependencies, no font downloads, no Room schema changes, no Focus Mode anywhere.
+
+### Files Created
+- `app/src/main/java/com/example/core/audio/EqualizerModels.kt`
+- `app/src/main/java/com/example/core/audio/EqualizerEngine.kt`
+- `app/src/main/java/com/example/services/PlayerPlaybackService.kt`
+- `app/src/main/java/com/example/ui/player/EditorialEqualizerScreen.kt`
+- `app/src/test/java/com/example/core/audio/EqualizerStatePolicyTest.kt`
+- `tools/docx-tests/music-player-contract.test.cjs`
+
+### Files Updated
+- `app/src/main/java/com/example/core/audio/PlayerController.kt`
+- `app/src/main/java/com/example/viewmodel/PlayerViewModel.kt`
+- `app/src/main/java/com/example/ui/player/PlayerSheetsAndModals.kt`
+- `app/src/main/java/com/example/ui/player/EditorialMusicPlayerScreen.kt`
+- `app/src/main/java/com/example/MainActivity.kt`
+- `app/src/main/AndroidManifest.xml`
+- `TASK_NOTES.md` (append-only)
+
+### Verification Results (Verbatim)
+- **Gradle (`./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain`):**
+  - `BUILD SUCCESSFUL in 1m 30s`
+  - `48 actionable tasks: 23 executed, 25 up-to-date`
+  - JUnit XML summary: `suites=82 tests=497 failures=0 errors=0 skipped=0` (baseline was 81 suites / 486 tests; +1 suite, +11 tests).
+- **Node Contract Tests (`node --test tools/docx-tests/*.test.cjs`):**
+  - `files=17`
+  - `# tests 74 / # pass 74 / # fail 0 / # cancelled 0 / # skipped 0 / # todo 0` (baseline was 16 files / 67 subtests; +1 file, +7 subtests).
+- **Static Invariant Checks:**
+  - `sha256sum app/src/main/assets/mascot3d/three.module.min.js`: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6`
+  - `AudioPlayer(` in `app/src/main/java/com/example/`: `0`
+  - `focusMode|FocusMode` in `app/src/main/java/com/example/`: `0`
+  - `androidx.media3.session.MediaSessionService` count in `AndroidManifest.xml`: `1`
+  - `FOREGROUND_SERVICE_MEDIA_PLAYBACK` count in `AndroidManifest.xml`: `1`
+  - `docs/BUG_BACKLOG.md`: untouched (`2.9K`)
+  - Orange hex check outside `ui/player/`, `core/audio/`, `services/`: zero new leaks (only pre-existing `0xFFCC785C` entries in `AppearanceBottomSheet.kt`, `Color.kt`, `FileManagerDashboard.kt`, `FileManagerModels.kt`, and `FileManagerRepository.kt`).
+- **Git Note:** Container is not a git repository (`fatal: not a git repository`), so no git commit was executed. Suggested commit message:
+  `feat(player): music player part 2 — equalizer screen + background playback via media session`
+
+### Honest On-Device QA Checklist (Not Executed in Container — No Emulator/ADB)
+1. Open the Music Player 3-dot menu and verify `Equalizer` appears directly under `Sleep timer`, and `Background play` toggle sits right below it.
+2. Open `Equalizer`, check Light & Dark contrast (especially switch OFF track in Light mode and active slider color), toggle `Equalizer` ON/OFF, and confirm body dims when bypassed.
+3. Select each preset in order (`Flat`, `Bass Boost`, `Vocal`, `Treble Boost`, `Rock`, `Electronic`), drag a band slider, verify `Custom` chip appears automatically, tap `Reset to Flat`, force-close/reopen app, and confirm preferences persist (`adb logcat -s PLAYER_EQ`).
+4. On Android 13+, toggle `Background play` ON without notification permission granted: verify pre-permission dialog appears; test both **Allow** (MediaStyle notification + lock-screen Next/Prev/Play/Pause controls) and **Not now** / deny (exact toast `"Notification blocked — playback continues but without controls"` while background play stays ON).
+5. With `Background play` ON, press Home and lock screen: confirm audio continues, Next/Prev cycle the folder queue, and tapping the notification reopens the player screen (`adb logcat -s PLAYER_BG`).
+6. With `Background play` OFF, press Home (not rotation): confirm playback pauses; rotate device and confirm playback does **not** pause (`PLAYER_BG` logs config-change skip).
