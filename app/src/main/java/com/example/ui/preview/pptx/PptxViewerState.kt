@@ -4,6 +4,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.Saver
 import androidx.compose.runtime.saveable.listSaver
@@ -12,7 +13,7 @@ import androidx.compose.runtime.setValue
 
 /**
  * UI-only controller coordinating slide tracking, Go to Slide jumps, Slideshow mode,
- * auto-advance playback cadence (`3s`/`5s`/`10s`), landscape fullscreen toggle, and
+ * auto-advance playback cadence (`3s`/`5s`/`10s`/`Pause`), landscape fullscreen toggle, and
  * offline visual printing for presentation formats.
  */
 @Stable
@@ -22,7 +23,8 @@ class PptxViewerState(
     initialSlideshowActive: Boolean = false,
     initialAutoAdvanceEnabled: Boolean = false,
     initialAutoAdvanceSeconds: Int = DEFAULT_AUTO_ADVANCE_SECONDS,
-    initialLandscapeFullscreen: Boolean = false
+    initialLandscapeFullscreen: Boolean = false,
+    initialAutoAdvanceElapsedMs: Long = 0L
 ) {
     var currentSlide by mutableIntStateOf(initialSlide.coerceAtLeast(1))
     var totalSlides by mutableIntStateOf(initialTotalSlides.coerceAtLeast(1))
@@ -32,6 +34,8 @@ class PptxViewerState(
     var autoAdvanceSeconds by mutableIntStateOf(coerceInterval(initialAutoAdvanceSeconds))
         private set
     var isLandscapeFullscreen by mutableStateOf(initialLandscapeFullscreen)
+        private set
+    var autoAdvanceElapsedMs by mutableLongStateOf(initialAutoAdvanceElapsedMs.coerceAtLeast(0L))
         private set
     var autoAdvanceResetToken by mutableIntStateOf(0)
         private set
@@ -51,6 +55,7 @@ class PptxViewerState(
         val clamped = slideOneBased.coerceIn(1, totalSlides.coerceAtLeast(1))
         currentSlide = clamped
         requestedSlide = clamped
+        autoAdvanceElapsedMs = 0L
         scrollRequestToken++
     }
 
@@ -58,27 +63,41 @@ class PptxViewerState(
         requestedSlide = null
     }
 
-    fun enterSlideshow(startSlide: Int = currentSlide) {
+    fun enterSlideshow(
+        startSlide: Int = currentSlide,
+        autoStartAutoAdvance: Boolean = true
+    ) {
         currentSlide = startSlide.coerceIn(1, totalSlides.coerceAtLeast(1))
         isSlideshowActive = true
+        isAutoAdvanceEnabled = autoStartAutoAdvance
+        autoAdvanceSeconds = DEFAULT_AUTO_ADVANCE_SECONDS
+        autoAdvanceElapsedMs = 0L
+        autoAdvanceResetToken++
     }
 
     fun exitSlideshow() {
         isSlideshowActive = false
         isAutoAdvanceEnabled = false
         isLandscapeFullscreen = false
+        autoAdvanceElapsedMs = 0L
     }
 
     fun toggleAutoAdvance() {
         isAutoAdvanceEnabled = !isAutoAdvanceEnabled
+        autoAdvanceElapsedMs = 0L
         autoAdvanceResetToken++
     }
 
     fun updateAutoAdvanceEnabled(enabled: Boolean) {
         if (isAutoAdvanceEnabled != enabled) {
             isAutoAdvanceEnabled = enabled
+            autoAdvanceElapsedMs = 0L
             autoAdvanceResetToken++
         }
+    }
+
+    fun updateAutoAdvanceElapsedMs(elapsedMs: Long) {
+        autoAdvanceElapsedMs = elapsedMs.coerceAtLeast(0L)
     }
 
     fun cycleAutoAdvanceInterval() {
@@ -88,15 +107,40 @@ class PptxViewerState(
         } else {
             AUTO_ADVANCE_INTERVALS[(idx + 1) % AUTO_ADVANCE_INTERVALS.size]
         }
+        autoAdvanceElapsedMs = 0L
+        autoAdvanceResetToken++
+    }
+
+    /**
+     * Cycles Present HUD auto-advance mode through `3s -> 5s -> 10s -> Pause -> 3s`,
+     * keeping the Play/Pause icon and active countdown dot synchronized.
+     */
+    fun cycleAutoAdvanceMode() {
+        if (!isAutoAdvanceEnabled) {
+            isAutoAdvanceEnabled = true
+            autoAdvanceSeconds = AUTO_ADVANCE_INTERVALS.first()
+        } else {
+            val idx = AUTO_ADVANCE_INTERVALS.indexOf(autoAdvanceSeconds)
+            if (idx < 0) {
+                autoAdvanceSeconds = DEFAULT_AUTO_ADVANCE_SECONDS
+            } else if (idx + 1 < AUTO_ADVANCE_INTERVALS.size) {
+                autoAdvanceSeconds = AUTO_ADVANCE_INTERVALS[idx + 1]
+            } else {
+                isAutoAdvanceEnabled = false
+            }
+        }
+        autoAdvanceElapsedMs = 0L
         autoAdvanceResetToken++
     }
 
     fun setAutoAdvanceInterval(seconds: Int) {
         autoAdvanceSeconds = coerceInterval(seconds)
+        autoAdvanceElapsedMs = 0L
         autoAdvanceResetToken++
     }
 
     fun resetAutoAdvanceTimer() {
+        autoAdvanceElapsedMs = 0L
         autoAdvanceResetToken++
     }
 
@@ -127,7 +171,8 @@ class PptxViewerState(
                     it.isSlideshowActive,
                     it.isAutoAdvanceEnabled,
                     it.autoAdvanceSeconds,
-                    it.isLandscapeFullscreen
+                    it.isLandscapeFullscreen,
+                    it.autoAdvanceElapsedMs
                 )
             },
             restore = { saved ->
@@ -137,7 +182,8 @@ class PptxViewerState(
                     initialSlideshowActive = (saved.getOrNull(2) as? Boolean) ?: false,
                     initialAutoAdvanceEnabled = (saved.getOrNull(3) as? Boolean) ?: false,
                     initialAutoAdvanceSeconds = (saved.getOrNull(4) as? Int) ?: DEFAULT_AUTO_ADVANCE_SECONDS,
-                    initialLandscapeFullscreen = (saved.getOrNull(5) as? Boolean) ?: false
+                    initialLandscapeFullscreen = (saved.getOrNull(5) as? Boolean) ?: false,
+                    initialAutoAdvanceElapsedMs = (saved.getOrNull(6) as? Number)?.toLong() ?: 0L
                 )
             }
         )

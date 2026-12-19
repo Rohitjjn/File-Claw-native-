@@ -154,6 +154,7 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.material.icons.outlined.RotateRight
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.semantics
@@ -260,7 +261,9 @@ fun MarkdownPreview(
                     html, body {
                         width: 100%;
                         height: 100%;
+                        min-height: 100vh;
                         margin: 0;
+                        padding: 0;
                         overflow: hidden;
                         background-color: var(--bg-color);
                     }
@@ -275,7 +278,12 @@ fun MarkdownPreview(
                     }
                     #text-scroller {
                         position: absolute;
-                        inset: 0;
+                        top: 0;
+                        right: 0;
+                        bottom: 0;
+                        left: 0;
+                        width: 100%;
+                        height: 100%;
                         overflow-x: hidden;
                         overflow-y: auto;
                         overscroll-behavior: contain;
@@ -435,8 +443,8 @@ fun MarkdownPreview(
                     .search-highlight-active { background: #2563EB; color: #ffffff; outline: 2px solid rgba(96, 165, 250, 0.9); }
                     .line-anchor-flash { background: rgba(37, 99, 235, 0.28); color: inherit; border-radius: 2px; outline: 2px solid #2563EB; transition: background 0.4s ease; }
                     @media print {
-                        html, body { height: auto !important; overflow: visible !important; }
-                        #text-scroller { position: static !important; overflow: visible !important; }
+                        html, body { height: auto !important; min-height: 0 !important; overflow: visible !important; }
+                        #text-scroller { position: static !important; width: auto !important; height: auto !important; overflow: visible !important; }
                         #text-stage { width: 100% !important; padding: 0 !important; display: block !important; }
                         #zoom-layer { transform: none !important; transition: none !important; width: 100% !important; }
                         #document-content { width: 100% !important; max-width: 100% !important; }
@@ -457,6 +465,7 @@ fun MarkdownPreview(
 
     SearchableDocumentWebView(
         html = generatedHtml,
+        previewKind = "markdown",
         backgroundColor = if (syntaxTheme.isAuto) {
             if (isNightMode) 0xFF151514.toInt() else 0xFFfaf9f5.toInt()
         } else {
@@ -506,6 +515,7 @@ internal fun PlainTextPreview(
     }
     SearchableDocumentWebView(
         html = generatedHtml,
+        previewKind = "text",
         backgroundColor = if (syntaxTheme.isAuto) {
             if (isDarkMode) 0xFF151514.toInt() else 0xFFfaf9f5.toInt()
         } else {
@@ -526,9 +536,23 @@ internal fun PlainTextPreview(
     )
 }
 
+private const val TXT_PREVIEW_HOST = "appassets.androidplatform.net"
+private const val TXT_PREVIEW_PATH_PREFIX = "/txt-preview/"
+private const val TXT_PREVIEW_ENTRY = "document.html"
+
+internal fun buildTextPreviewAssetUrl(version: Int): String =
+    "https://$TXT_PREVIEW_HOST${TXT_PREVIEW_PATH_PREFIX}$TXT_PREVIEW_ENTRY?v=$version"
+
+private fun logTxtPreview(message: String) {
+    if (com.example.BuildConfig.DEBUG) {
+        android.util.Log.d("TXT_PREVIEW", message)
+    }
+}
+
 @Composable
 private fun SearchableDocumentWebView(
     html: String?,
+    previewKind: String,
     backgroundColor: Int,
     searchQuery: String,
     searchTriggerNext: Int,
@@ -546,11 +570,19 @@ private fun SearchableDocumentWebView(
     var webViewRef by remember { mutableStateOf<android.webkit.WebView?>(null) }
     var isPageReady by remember { mutableStateOf(false) }
     var isLoading by remember { mutableStateOf(true) }
-    var scrollFraction by remember(html) { mutableFloatStateOf(0f) }
-    var currentVirtualPage by remember(html) { mutableIntStateOf(1) }
-    var totalVirtualPages by remember(html) { mutableIntStateOf(1) }
+    var renderError by remember { mutableStateOf<String?>(null) }
+    var retryToken by remember { mutableIntStateOf(0) }
+    val renderVersion = remember { java.util.concurrent.atomic.AtomicInteger(0) }
+    val htmlPayloadBytes = remember { java.util.concurrent.atomic.AtomicReference(ByteArray(0)) }
+    val activeRenderKey = remember(html, backgroundColor, retryToken) {
+        html?.let { "${it.length}:${it.hashCode()}:$backgroundColor:$retryToken" }
+    }
+    var scrollFraction by remember(activeRenderKey) { mutableFloatStateOf(0f) }
+    var currentVirtualPage by remember(activeRenderKey) { mutableIntStateOf(1) }
+    var totalVirtualPages by remember(activeRenderKey) { mutableIntStateOf(1) }
     var issuedSearch by remember { mutableStateOf(InViewerSearchCommandPolicy.Issued()) }
     val doubleTapStateMachine = remember { TextDoubleTapStateMachine("text") }
+    var activeVersion by remember { mutableIntStateOf(0) }
 
     val scrubHandler = remember { android.os.Handler(android.os.Looper.getMainLooper()) }
     val pendingScrubFraction = remember { floatArrayOf(-1f) }
@@ -571,6 +603,26 @@ private fun SearchableDocumentWebView(
     }
     DisposableEffect(Unit) {
         onDispose { scrubHandler.removeCallbacksAndMessages(null) }
+    }
+
+    // Watchdog: never leave the loading scrim covering rendered pixels if a WebView callback lags.
+    LaunchedEffect(activeVersion, isLoading, html != null, renderError) {
+        val wv = webViewRef
+        if (html != null && isLoading && renderError == null && wv != null && activeVersion > 0) {
+            kotlinx.coroutines.delay(900)
+            if (isLoading && renderError == null) {
+                logTxtPreview("watchdog clear overlay kind=$previewKind v=$activeVersion")
+                isPageReady = true
+                isLoading = false
+                doubleTapStateMachine.onPageFinished()
+                doubleTapStateMachine.onAnchorSpaceInitialized()
+                wv.evaluateJavascript(
+                    "if(window.installTextZoomTouchHandlers)installTextZoomTouchHandlers();if(window.reportDocumentScrollProgress)reportDocumentScrollProgress();",
+                    null
+                )
+                logTxtPreview("render done (watchdog) kind=$previewKind v=$activeVersion")
+            }
+        }
     }
 
     val dispatchLiveScrub: (Float) -> Unit = remember {
@@ -601,19 +653,44 @@ private fun SearchableDocumentWebView(
     Box(modifier = modifier.fillMaxSize()) {
         androidx.compose.ui.viewinterop.AndroidView(
             factory = { viewContext ->
+                val assetLoader = androidx.webkit.WebViewAssetLoader.Builder()
+                    .addPathHandler(TXT_PREVIEW_PATH_PREFIX, androidx.webkit.WebViewAssetLoader.PathHandler { path ->
+                        if (path != TXT_PREVIEW_ENTRY) return@PathHandler null
+                        val bytes = htmlPayloadBytes.get()
+                        logTxtPreview("HTML injected kind=$previewKind bytes=${bytes.size}")
+                        android.webkit.WebResourceResponse(
+                            "text/html",
+                            "utf-8",
+                            200,
+                            "OK",
+                            mapOf("Cache-Control" to "no-store"),
+                            java.io.ByteArrayInputStream(bytes)
+                        )
+                    })
+                    .build()
+
+                var visualStateSeq = 0L
                 android.webkit.WebView(viewContext).apply {
                     webViewRef = this
+                    layoutParams = android.widget.FrameLayout.LayoutParams(
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                        android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                    )
                     setBackgroundColor(backgroundColor)
                     settings.apply {
                         javaScriptEnabled = true
                         domStorageEnabled = false
                         allowFileAccess = false
                         allowContentAccess = false
+                        @Suppress("DEPRECATION")
+                        allowFileAccessFromFileURLs = false
+                        @Suppress("DEPRECATION")
+                        allowUniversalAccessFromFileURLs = false
                         builtInZoomControls = false
                         displayZoomControls = false
                         setSupportZoom(false)
-                        useWideViewPort = true
-                        loadWithOverviewMode = true
+                        useWideViewPort = false
+                        loadWithOverviewMode = false
                     }
                     addJavascriptInterface(
                         WebAppInterface(
@@ -629,60 +706,146 @@ private fun SearchableDocumentWebView(
                             },
                             onZoomScaleUpdated = { scale ->
                                 doubleTapStateMachine.onScaleUpdated(scale)
+                            },
+                            onContentReady = {
+                                logTxtPreview("DOM ready kind=$previewKind v=${renderVersion.get()}")
+                                val wv = webViewRef
+                                if (wv != null && wv.isAttachedToWindow) {
+                                    wv.postVisualStateCallback(
+                                        ++visualStateSeq,
+                                        object : android.webkit.WebView.VisualStateCallback() {
+                                            override fun onComplete(requestId: Long) {
+                                                isPageReady = true
+                                                isLoading = false
+                                                renderError = null
+                                                doubleTapStateMachine.onPageFinished()
+                                                doubleTapStateMachine.onAnchorSpaceInitialized()
+                                                logTxtPreview("render done (DOM+visual) kind=$previewKind v=${renderVersion.get()}")
+                                            }
+                                        }
+                                    )
+                                } else {
+                                    isPageReady = true
+                                    isLoading = false
+                                    renderError = null
+                                }
                             }
                         ),
                         "Android"
                     )
                     installTextGestureListeners(
-                        isActive = { isPageReady && !isLoading },
+                        isActive = { isPageReady && !isLoading && renderError == null },
                         onSingleTapConfirmed = { event ->
                             dispatchTextSingleTapIfNotInteractive(
                                 event = event,
                                 onTap = { latestSingleTapCallback.value() },
-                                isActive = { isPageReady && !isLoading }
+                                isActive = { isPageReady && !isLoading && renderError == null }
                             )
                         },
                         onDoubleTap = { event ->
                             animateTextDoubleTapZoom(
                                 event = event,
-                                isActive = { isPageReady && !isLoading },
+                                isActive = { isPageReady && !isLoading && renderError == null },
                                 stateMachine = doubleTapStateMachine
                             )
                         }
                     )
                     webViewClient = object : android.webkit.WebViewClient() {
+                        override fun shouldInterceptRequest(
+                            view: android.webkit.WebView?,
+                            request: android.webkit.WebResourceRequest?
+                        ): android.webkit.WebResourceResponse? {
+                            val uri = request?.url ?: return null
+                            val isLocal = uri.scheme == "https" &&
+                                uri.host == TXT_PREVIEW_HOST &&
+                                uri.path?.startsWith(TXT_PREVIEW_PATH_PREFIX) == true
+                            val response = if (isLocal) assetLoader.shouldInterceptRequest(uri) else null
+                            return response ?: android.webkit.WebResourceResponse(
+                                "text/plain",
+                                "utf-8",
+                                403,
+                                "Forbidden",
+                                emptyMap(),
+                                java.io.ByteArrayInputStream(ByteArray(0))
+                            )
+                        }
+
                         override fun onPageFinished(view: android.webkit.WebView?, url: String?) {
                             super.onPageFinished(view, url)
-                            view?.post {
-                                isPageReady = true
+                            if (view == null || url.isNullOrBlank() || url == "about:blank") return
+                            logTxtPreview("onPageFinished kind=$previewKind url=$url")
+                            view.postVisualStateCallback(
+                                ++visualStateSeq,
+                                object : android.webkit.WebView.VisualStateCallback() {
+                                    override fun onComplete(requestId: Long) {
+                                        if (renderError != null) return
+                                        isPageReady = true
+                                        isLoading = false
+                                        doubleTapStateMachine.onPageFinished()
+                                        doubleTapStateMachine.onAnchorSpaceInitialized()
+                                        view.evaluateJavascript(
+                                            "if(window.installTextZoomTouchHandlers)installTextZoomTouchHandlers();if(window.reportDocumentScrollProgress)reportDocumentScrollProgress();",
+                                            null
+                                        )
+                                        logTxtPreview("render done kind=$previewKind v=${renderVersion.get()}")
+                                    }
+                                }
+                            )
+                        }
+
+                        override fun onReceivedError(
+                            view: android.webkit.WebView?,
+                            request: android.webkit.WebResourceRequest?,
+                            error: android.webkit.WebResourceError?
+                        ) {
+                            if (request?.isForMainFrame == true) {
+                                val code = error?.errorCode ?: -1
+                                val desc = error?.description?.toString().orEmpty()
+                                logTxtPreview("error kind=$previewKind code=$code desc=$desc")
+                                isPageReady = false
                                 isLoading = false
-                                doubleTapStateMachine.onPageFinished()
-                                doubleTapStateMachine.onAnchorSpaceInitialized()
-                                view.evaluateJavascript(
-                                    "if(window.installTextZoomTouchHandlers)installTextZoomTouchHandlers();if(window.reportDocumentScrollProgress)reportDocumentScrollProgress();",
-                                    null
-                                )
+                                renderError = "Could not render document ($code)."
                             }
+                        }
+
+                        override fun onRenderProcessGone(
+                            view: android.webkit.WebView?,
+                            detail: android.webkit.RenderProcessGoneDetail?
+                        ): Boolean {
+                            logTxtPreview("error kind=$previewKind rendererProcessGone didCrash=${detail?.didCrash()}")
+                            isPageReady = false
+                            isLoading = false
+                            renderError = "Viewer renderer restarted unexpectedly."
+                            return true
                         }
 
                         override fun shouldOverrideUrlLoading(
                             view: android.webkit.WebView?,
                             request: android.webkit.WebResourceRequest?
                         ): Boolean {
-                            val url = request?.url?.toString().orEmpty()
-                            return !(url.startsWith("about:") || url.startsWith("data:"))
+                            val uri = request?.url ?: return true
+                            val isInternal = uri.scheme == "https" &&
+                                uri.host == TXT_PREVIEW_HOST &&
+                                uri.path?.startsWith(TXT_PREVIEW_PATH_PREFIX) == true
+                            return !isInternal
                         }
                     }
                 }
             },
             update = { webView ->
-                if (html != null && webView.tag != html) {
-                    webView.tag = html
+                webView.setBackgroundColor(backgroundColor)
+                if (html != null && activeRenderKey != null && webView.tag != activeRenderKey) {
+                    webView.tag = activeRenderKey
+                    val bytes = html.toByteArray(Charsets.UTF_8)
+                    htmlPayloadBytes.set(bytes)
+                    val nextV = renderVersion.incrementAndGet()
+                    activeVersion = nextV
                     isPageReady = false
                     isLoading = true
-                    doubleTapStateMachine.reset(html.hashCode().toString())
-                    webView.setBackgroundColor(backgroundColor)
-                    webView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+                    renderError = null
+                    doubleTapStateMachine.reset("${html.length}:${html.hashCode()}")
+                    logTxtPreview("load start kind=$previewKind v=$nextV htmlChars=${html.length} bytes=${bytes.size}")
+                    webView.loadUrl(buildTextPreviewAssetUrl(nextV))
                 }
             },
             // Loop 12 (Bug E): regenerated HTML used to leak the previous WebView (and its
@@ -692,13 +855,15 @@ private fun SearchableDocumentWebView(
                 doubleTapStateMachine.reset("")
                 webView.setOnTouchListener(null)
                 webView.stopLoading()
+                webView.removeJavascriptInterface("Android")
                 webView.tag = null
+                htmlPayloadBytes.set(ByteArray(0))
                 webView.destroy()
             },
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier.fillMaxSize().clipToBounds()
         )
 
-        if (isPageReady && !isLoading && totalVirtualPages > 1) {
+        if (isPageReady && !isLoading && renderError == null && totalVirtualPages > 1) {
             DocumentFastScroller(
                 scrollFraction = scrollFraction,
                 currentPage = currentVirtualPage,
@@ -710,7 +875,34 @@ private fun SearchableDocumentWebView(
             )
         }
 
-        if (html == null || isLoading) {
+        if (renderError != null) {
+            Box(
+                modifier = Modifier.fillMaxSize().background(Color(backgroundColor)).padding(24.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text(
+                        text = renderError ?: "Preview unavailable",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        fontSize = 15.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    Button(
+                        onClick = { retryToken++ },
+                        modifier = Modifier.testTag("txt_preview_retry_button"),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFF2563EB),
+                            contentColor = Color.White
+                        )
+                    ) {
+                        Text("Retry")
+                    }
+                }
+            }
+        } else if (html == null || isLoading) {
             Box(
                 modifier = Modifier.fillMaxSize().background(Color(backgroundColor)),
                 contentAlignment = Alignment.Center
@@ -778,7 +970,8 @@ class WebAppInterface(
     private val onSearchResultsChanged: (Int, Int, Boolean) -> Unit = { _, _, _ -> },
     private val onTapRequested: () -> Unit = {},
     private val onScrollProgressChanged: (Float, Int, Int) -> Unit = { _, _, _ -> },
-    private val onZoomScaleUpdated: (Float) -> Unit = {}
+    private val onZoomScaleUpdated: (Float) -> Unit = {},
+    private val onContentReady: () -> Unit = {}
 ) {
     private val mainHandler = android.os.Handler(android.os.Looper.getMainLooper())
 
@@ -819,5 +1012,10 @@ class WebAppInterface(
                 onZoomScaleUpdated(scale)
             }
         }
+    }
+
+    @android.webkit.JavascriptInterface
+    fun onContentRendered() {
+        mainHandler.post { onContentReady() }
     }
 }

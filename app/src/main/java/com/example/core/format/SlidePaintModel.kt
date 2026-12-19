@@ -39,13 +39,37 @@ object SlidePaintModel {
     data class PaintTable(
         val bounds: PresentationSlideExtractor.NormalizedRect,
         val rows: List<List<String>>,
+        val columnWidthFractions: List<Float> = emptyList(),
+        val cellSpans: List<List<PresentationSlideExtractor.TableCellSpan>> = emptyList(),
         val headerFillArgb: Long,
         val rowFillArgb: Long,
         val altRowFillArgb: Long,
         val borderArgb: Long,
         val headerInkArgb: Long,
         val bodyInkArgb: Long
-    )
+    ) {
+        fun normalizedColumnWidths(colCount: Int): FloatArray {
+            val safeCols = colCount.coerceAtLeast(1)
+            val result = FloatArray(safeCols)
+            if (columnWidthFractions.size == safeCols) {
+                var sum = 0f
+                for (i in 0 until safeCols) {
+                    val w = columnWidthFractions[i].takeIf { it.isFinite() && it > 0f } ?: 0f
+                    result[i] = w
+                    sum += w
+                }
+                if (sum > 0.0001f) {
+                    for (i in 0 until safeCols) {
+                        result[i] = result[i] / sum
+                    }
+                    return result
+                }
+            }
+            val eq = 1f / safeCols.toFloat()
+            for (i in 0 until safeCols) result[i] = eq
+            return result
+        }
+    }
 
     data class PaintChart(
         val bounds: PresentationSlideExtractor.NormalizedRect,
@@ -129,6 +153,8 @@ object SlidePaintModel {
             PaintTable(
                 bounds = tbl.bounds,
                 rows = tbl.rows,
+                columnWidthFractions = tbl.columnWidthFractions,
+                cellSpans = tbl.cellSpans,
                 headerFillArgb = if (isDarkBg) 0xFF1E293BL else 0xFFEFF6FFL,
                 rowFillArgb = if (isDarkBg) 0xFF111827L else 0xFFFFFFFFL,
                 altRowFillArgb = if (isDarkBg) 0xFF172030L else 0xFFF8FAFCL,

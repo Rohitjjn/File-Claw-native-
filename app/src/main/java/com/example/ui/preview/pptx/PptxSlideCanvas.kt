@@ -149,48 +149,71 @@ internal fun PptxSlideCanvas(
                 val bodyInk = Color(table.bodyInkArgb.toInt())
                 val cellSp = (10.5f * fontScale).coerceIn(7.5f, 13f)
                 val visibleRows = table.rows.take(12)
+                if (visibleRows.isEmpty()) return@forEach
                 val colCount = (visibleRows.maxOfOrNull { it.size } ?: 1).coerceAtLeast(1)
+                val rowCount = visibleRows.size
+                val colFractions = table.normalizedColumnWidths(colCount)
+                val colStarts = FloatArray(colCount + 1)
+                for (i in 0 until colCount) {
+                    colStarts[i + 1] = (colStarts[i] + colFractions[i]).coerceIn(0f, 1f)
+                }
+                colStarts[colCount] = 1f
+                val rowH = tblH / rowCount.toFloat()
 
-                Column(
+                Box(
                     modifier = Modifier
                         .offset(x = stageW * table.bounds.left, y = stageH * table.bounds.top)
                         .size(width = tblW, height = tblH)
                         .border(0.75.dp, borderCol)
                 ) {
-                    visibleRows.forEachIndexed { rIdx, rowCells ->
+                    for (rIdx in 0 until rowCount) {
                         val isHeader = rIdx == 0
                         val bg = when {
                             isHeader -> headerBg
                             rIdx % 2 == 1 -> rowBg
                             else -> altRowBg
                         }
-                        Row(
+                        Box(
                             modifier = Modifier
-                                .fillMaxWidth()
-                                .weight(1f)
+                                .offset(x = 0.dp, y = rowH * rIdx.toFloat())
+                                .size(width = tblW, height = rowH)
                                 .background(bg)
-                                .border(0.5.dp, borderCol.copy(alpha = 0.65f))
-                        ) {
-                            for (cIdx in 0 until colCount) {
-                                val cellText = rowCells.getOrNull(cIdx).orEmpty()
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .fillMaxHeight()
-                                        .border(0.5.dp, borderCol.copy(alpha = 0.45f))
-                                        .padding(horizontal = (3f * fontScale).dp, vertical = (1.5f * fontScale).dp),
-                                    contentAlignment = Alignment.CenterStart
-                                ) {
-                                    Text(
-                                        text = highlightQueryText(cellText, searchQuery, accentColor),
-                                        fontSize = cellSp.sp,
-                                        lineHeight = (cellSp * 1.18f).sp,
-                                        fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal,
-                                        color = if (isHeader) headerInk else bodyInk,
-                                        maxLines = 2,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                        )
+                    }
+                    visibleRows.forEachIndexed { rIdx, rowCells ->
+                        val isHeader = rIdx == 0
+                        val rowSpans = table.cellSpans.getOrNull(rIdx)
+                        for (cIdx in 0 until colCount) {
+                            val span = rowSpans?.getOrNull(cIdx) ?: PresentationSlideExtractor.TableCellSpan()
+                            if (span.isMergedContinuation) continue
+                            val endCol = (cIdx + span.colSpan).coerceIn(cIdx + 1, colCount)
+                            val endRow = (rIdx + span.rowSpan).coerceIn(rIdx + 1, rowCount)
+                            val xFrac = colStarts[cIdx]
+                            val wFrac = (colStarts[endCol] - xFrac).coerceAtLeast(0.01f)
+                            val cellBg = when {
+                                isHeader -> headerBg
+                                rIdx % 2 == 1 -> rowBg
+                                else -> altRowBg
+                            }
+                            val cellText = rowCells.getOrNull(cIdx).orEmpty()
+                            Box(
+                                modifier = Modifier
+                                    .offset(x = tblW * xFrac, y = rowH * rIdx.toFloat())
+                                    .size(width = tblW * wFrac, height = rowH * (endRow - rIdx).toFloat())
+                                    .background(cellBg)
+                                    .border(0.5.dp, borderCol.copy(alpha = 0.5f))
+                                    .padding(horizontal = (3f * fontScale).dp, vertical = (1.5f * fontScale).dp),
+                                contentAlignment = Alignment.CenterStart
+                            ) {
+                                Text(
+                                    text = highlightQueryText(cellText, searchQuery, accentColor),
+                                    fontSize = cellSp.sp,
+                                    lineHeight = (cellSp * 1.18f).sp,
+                                    fontWeight = if (isHeader) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isHeader) headerInk else bodyInk,
+                                    maxLines = if (endRow - rIdx > 1) 4 else 2,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }

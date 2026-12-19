@@ -583,14 +583,28 @@ internal val DocumentPreviewScript = """
         });
       }
 
+      function notifyContentRendered() {
+        try {
+          if (window.Android && window.Android.onContentRendered) {
+            window.Android.onContentRendered();
+          }
+        } catch (e) { /* non-fatal */ }
+      }
+
       document.addEventListener('DOMContentLoaded', function () {
-        decorateCodeBlocks();
-        installTextZoomTouchHandlers();
+        try { decorateCodeBlocks(); } catch (e) { /* non-fatal */ }
+        try { installTextZoomTouchHandlers(); } catch (e) { /* non-fatal */ }
         var scroller = getTextScroller();
-        if (scroller) {
+        if (scroller && !scroller.__scrollReportAttached) {
+          scroller.__scrollReportAttached = true;
           scroller.addEventListener('scroll', scheduleScrollReport, { passive: true });
         }
-        reportDocumentScrollProgress();
+        try { reportDocumentScrollProgress(); } catch (e) { /* non-fatal */ }
+        if (window.requestAnimationFrame) {
+          window.requestAnimationFrame(notifyContentRendered);
+        } else {
+          window.setTimeout(notifyContentRendered, 0);
+        }
       });
       window.addEventListener('scroll', scheduleScrollReport, { passive: true });
       window.addEventListener('resize', function () {
@@ -643,9 +657,9 @@ internal fun buildPlainTextPreviewHtml(
           <meta name="viewport" content="width=device-width, initial-scale=1.0, minimum-scale=1.0, maximum-scale=1.0, user-scalable=no">
           <style>
             * { box-sizing: border-box; }
-            html, body { width: 100%; height: 100%; margin: 0; overflow: hidden; background: $background; color: $foreground; }
+            html, body { width: 100%; height: 100%; min-height: 100vh; margin: 0; padding: 0; overflow: hidden; background: $background; color: $foreground; }
             body { font: ${fontSizePx}px/1.6 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; overflow-wrap: anywhere; }
-            #text-scroller { position: absolute; inset: 0; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; background: $background; padding: 0; }
+            #text-scroller { position: absolute; top: 0; right: 0; bottom: 0; left: 0; width: 100%; height: 100%; overflow-x: hidden; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; background: $background; padding: 0; }
             #text-stage { position: relative; width: 100%; min-height: 100%; }
             #zoom-layer { position: relative; width: 100%; min-height: 100%; transform-origin: 0 0; will-change: transform; touch-action: pan-y; }
             #document-content { width: 100%; max-width: 100%; padding: 16px; }
@@ -661,8 +675,8 @@ internal fun buildPlainTextPreviewHtml(
             .search-highlight-active { background: #2563EB; color: #ffffff; outline: 2px solid rgba(96, 165, 250, 0.9); }
             .line-anchor-flash { background: rgba(37, 99, 235, 0.28); color: inherit; border-radius: 2px; outline: 2px solid #2563EB; transition: background 0.4s ease; }
             @media print {
-              html, body { height: auto !important; overflow: visible !important; }
-              #text-scroller { position: static !important; overflow: visible !important; }
+              html, body { height: auto !important; min-height: 0 !important; overflow: visible !important; }
+              #text-scroller { position: static !important; width: auto !important; height: auto !important; overflow: visible !important; }
               #text-stage { width: 100% !important; padding: 0 !important; display: block !important; }
               #zoom-layer { transform: none !important; transition: none !important; width: 100% !important; }
               #document-content { width: 100% !important; max-width: 100% !important; }

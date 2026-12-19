@@ -1,6 +1,8 @@
 package com.example.ui.filemanager
 
 import android.net.Uri
+import android.util.Log
+import com.example.BuildConfig
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.animateFloatAsState
@@ -105,7 +107,10 @@ import androidx.paging.compose.LazyPagingItems
 import coil.compose.AsyncImage
 import coil.request.CachePolicy
 import coil.request.ImageRequest
+import com.example.ui.component.FallbackPhotoAsyncImage
 import com.example.ui.component.FileIcon
+import com.example.ui.component.ThumbnailAttemptStage
+import com.example.ui.component.ThumbnailFallbackPolicy
 import com.example.ui.component.VideoThumbnailCachePolicy
 import com.example.ui.component.formatFileSize
 import kotlinx.coroutines.flow.collectLatest
@@ -762,7 +767,6 @@ fun PhotoAlbumsView(
     initialScrollOffset: Int = 0,
     onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> }
 ) {
-    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val sortedAlbums = remember(albums, sortOption) {
         FileManagerRepository.sortPhotoAlbums(albums, sortOption)
@@ -818,9 +822,6 @@ fun PhotoAlbumsView(
                 ) {
                     item(key = "all_photos_shortcut") {
                         val firstCover = sortedAlbums.first()
-                        val allCoverKey = remember(firstCover.coverUri, firstCover.coverPath, firstCover.latestModified) {
-                            "album_all:${firstCover.coverUri ?: firstCover.coverPath}:${firstCover.latestModified}"
-                        }
                         val allInteraction = remember { MutableInteractionSource() }
                         val allPressed by allInteraction.collectIsPressedAsState()
                         val allScale by animateFloatAsState(
@@ -853,22 +854,14 @@ fun PhotoAlbumsView(
                                         .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
                                         .background(Color(0xFF1E293B))
                                 ) {
-                                    val allCoverRequest = remember(context, allCoverKey) {
-                                        ImageRequest.Builder(context)
-                                            .data(firstCover.coverUri ?: File(firstCover.coverPath))
-                                            .size(384, 384)
-                                            .memoryCacheKey(allCoverKey)
-                                            .diskCacheKey(allCoverKey)
-                                            .memoryCachePolicy(CachePolicy.ENABLED)
-                                            .diskCachePolicy(CachePolicy.ENABLED)
-                                            .placeholder(android.graphics.drawable.ColorDrawable(0xFF1E293B.toInt()))
-                                            .crossfade(120)
-                                            .build()
-                                    }
-                                    AsyncImage(
-                                        model = allCoverRequest,
+                                    FallbackPhotoAsyncImage(
+                                        contentUri = firstCover.coverUri,
+                                        filePath = firstCover.coverPath,
                                         contentDescription = "All Photos",
-                                        contentScale = ContentScale.Crop,
+                                        cacheKeyPrefix = "album_all",
+                                        targetSizePx = 384,
+                                        lastModifiedMs = firstCover.latestModified,
+                                        placeholderArgb = 0xFF1E293B.toInt(),
                                         modifier = Modifier.fillMaxSize()
                                     )
                                     Box(
@@ -940,9 +933,6 @@ fun PhotoAlbumsView(
                     ) { album ->
                         val selectionPath = remember(album) { resolveAlbumSelectionPath(album) }
                         val isSelected = selectedPaths.contains(selectionPath)
-                        val albumCoverKey = remember(album.id, album.coverUri, album.coverPath, album.latestModified) {
-                            "album_cover:${album.id}:${album.coverUri ?: album.coverPath}:${album.latestModified}"
-                        }
                         val cardInteraction = remember(album.id) { MutableInteractionSource() }
                         val isPressed by cardInteraction.collectIsPressedAsState()
                         val cardScale by animateFloatAsState(
@@ -998,22 +988,14 @@ fun PhotoAlbumsView(
                                         .clip(RoundedCornerShape(topStart = 14.dp, topEnd = 14.dp))
                                         .background(Color(0xFF1E293B))
                                 ) {
-                                    val albumCoverRequest = remember(context, albumCoverKey) {
-                                        ImageRequest.Builder(context)
-                                            .data(album.coverUri ?: File(album.coverPath))
-                                            .size(384, 384)
-                                            .memoryCacheKey(albumCoverKey)
-                                            .diskCacheKey(albumCoverKey)
-                                            .memoryCachePolicy(CachePolicy.ENABLED)
-                                            .diskCachePolicy(CachePolicy.ENABLED)
-                                            .placeholder(android.graphics.drawable.ColorDrawable(0xFF1E293B.toInt()))
-                                            .crossfade(120)
-                                            .build()
-                                    }
-                                    AsyncImage(
-                                        model = albumCoverRequest,
+                                    FallbackPhotoAsyncImage(
+                                        contentUri = album.coverUri,
+                                        filePath = album.coverPath,
                                         contentDescription = album.name,
-                                        contentScale = ContentScale.Crop,
+                                        cacheKeyPrefix = "album_cover_${album.id}",
+                                        targetSizePx = 384,
+                                        lastModifiedMs = album.latestModified,
+                                        placeholderArgb = 0xFF1E293B.toInt(),
                                         modifier = Modifier.fillMaxSize()
                                     )
                                     Box(
@@ -1092,9 +1074,6 @@ fun PhotoAlbumsView(
                 ) {
                     item(key = "all_photos_shortcut_row") {
                         val firstCover = sortedAlbums.first()
-                        val allCoverKey = remember(firstCover.coverUri, firstCover.coverPath, firstCover.latestModified) {
-                            "album_all:${firstCover.coverUri ?: firstCover.coverPath}:${firstCover.latestModified}"
-                        }
                         Surface(
                             onClick = { if (!isSelectionMode) onOpenAllPhotos() },
                             shape = RoundedCornerShape(14.dp),
@@ -1115,21 +1094,13 @@ fun PhotoAlbumsView(
                                         .background(Color(0xFF1E293B)),
                                     contentAlignment = Alignment.Center
                                 ) {
-                                    val allCoverRequest = remember(context, allCoverKey) {
-                                        ImageRequest.Builder(context)
-                                            .data(firstCover.coverUri ?: File(firstCover.coverPath))
-                                            .size(256, 256)
-                                            .memoryCacheKey(allCoverKey)
-                                            .diskCacheKey(allCoverKey)
-                                            .memoryCachePolicy(CachePolicy.ENABLED)
-                                            .diskCachePolicy(CachePolicy.ENABLED)
-                                            .crossfade(120)
-                                            .build()
-                                    }
-                                    AsyncImage(
-                                        model = allCoverRequest,
+                                    FallbackPhotoAsyncImage(
+                                        contentUri = firstCover.coverUri,
+                                        filePath = firstCover.coverPath,
                                         contentDescription = "All Photos",
-                                        contentScale = ContentScale.Crop,
+                                        cacheKeyPrefix = "album_all_row",
+                                        targetSizePx = 256,
+                                        lastModifiedMs = firstCover.latestModified,
                                         modifier = Modifier.fillMaxSize()
                                     )
                                     Box(
@@ -1180,9 +1151,6 @@ fun PhotoAlbumsView(
                     ) { album ->
                         val selectionPath = remember(album) { resolveAlbumSelectionPath(album) }
                         val isSelected = selectedPaths.contains(selectionPath)
-                        val albumCoverKey = remember(album.id, album.coverUri, album.coverPath, album.latestModified) {
-                            "album_cover:${album.id}:${album.coverUri ?: album.coverPath}:${album.latestModified}"
-                        }
                         Surface(
                             shape = RoundedCornerShape(14.dp),
                             color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.09f) else MaterialTheme.colorScheme.surface,
@@ -1210,21 +1178,13 @@ fun PhotoAlbumsView(
                                     .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val albumCoverRequest = remember(context, albumCoverKey) {
-                                    ImageRequest.Builder(context)
-                                        .data(album.coverUri ?: File(album.coverPath))
-                                        .size(256, 256)
-                                        .memoryCacheKey(albumCoverKey)
-                                        .diskCacheKey(albumCoverKey)
-                                        .memoryCachePolicy(CachePolicy.ENABLED)
-                                        .diskCachePolicy(CachePolicy.ENABLED)
-                                        .crossfade(120)
-                                        .build()
-                                }
-                                AsyncImage(
-                                    model = albumCoverRequest,
+                                FallbackPhotoAsyncImage(
+                                    contentUri = album.coverUri,
+                                    filePath = album.coverPath,
                                     contentDescription = album.name,
-                                    contentScale = ContentScale.Crop,
+                                    cacheKeyPrefix = "album_cover_row_${album.id}",
+                                    targetSizePx = 256,
+                                    lastModifiedMs = album.latestModified,
                                     modifier = Modifier
                                         .size(50.dp)
                                         .clip(RoundedCornerShape(10.dp))
@@ -1308,7 +1268,6 @@ fun AlbumPhotosGridView(
     initialScrollOffset: Int = 0,
     onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> }
 ) {
-    val context = LocalContext.current
     val haptic = LocalHapticFeedback.current
     val isInitialLoading = photos.loadState.refresh is LoadState.Loading && photos.itemCount == 0
     val subtitleCount = when {
@@ -1402,17 +1361,13 @@ fun AlbumPhotosGridView(
                                     }
                                 )
                         ) {
-                            val photoRequest = remember(context, photo.contentUri, photo.path, photo.dateModified) {
-                                ImageRequest.Builder(context)
-                                    .data(photo.contentUri ?: file)
-                                    .size(240)
-                                    .crossfade(true)
-                                    .build()
-                            }
-                            AsyncImage(
-                                model = photoRequest,
+                            FallbackPhotoAsyncImage(
+                                contentUri = photo.contentUri,
+                                filePath = photo.path,
                                 contentDescription = photo.name,
-                                contentScale = ContentScale.Crop,
+                                cacheKeyPrefix = "album_photo_grid",
+                                targetSizePx = 256,
+                                lastModifiedMs = photo.dateModified,
                                 modifier = Modifier.fillMaxSize()
                             )
 
@@ -1504,17 +1459,13 @@ fun AlbumPhotosGridView(
                                     .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                val photoRequest = remember(context, photo.contentUri, photo.path, photo.dateModified) {
-                                    ImageRequest.Builder(context)
-                                        .data(photo.contentUri ?: file)
-                                        .size(160)
-                                        .crossfade(true)
-                                        .build()
-                                }
-                                AsyncImage(
-                                    model = photoRequest,
+                                FallbackPhotoAsyncImage(
+                                    contentUri = photo.contentUri,
+                                    filePath = photo.path,
                                     contentDescription = photo.name,
-                                    contentScale = ContentScale.Crop,
+                                    cacheKeyPrefix = "album_photo_row",
+                                    targetSizePx = 160,
+                                    lastModifiedMs = photo.dateModified,
                                     modifier = Modifier
                                         .size(50.dp)
                                         .clip(RoundedCornerShape(10.dp))
@@ -1681,11 +1632,14 @@ fun VideosBrowserView(
                         val video = videos[idx] ?: return@items
                         val file = remember(video.path) { video.toFile() }
                         val isSelected = selectedPaths.contains(video.path)
-                        val thumbKey = remember(video.contentUri, video.path, video.dateModified) {
+                        val baseThumbKey = remember(video.contentUri, video.path, video.dateModified) {
                             VideoThumbnailCachePolicy.cacheKey(video.contentUri, video.path, video.dateModified)
                         }
-                        var thumbFailed by remember(thumbKey) { mutableStateOf(false) }
-                        var thumbLoaded by remember(thumbKey) { mutableStateOf(false) }
+                        var thumbStage by remember(baseThumbKey) {
+                            mutableStateOf(ThumbnailFallbackPolicy.initialStage(video.contentUri, video.path))
+                        }
+                        val thumbFailed = thumbStage == ThumbnailAttemptStage.EXHAUSTED
+                        var thumbLoaded by remember(baseThumbKey) { mutableStateOf(false) }
                         val fadeDelayMs = remember(idx) {
                             MediaGridVisualPolicy.computeStaggeredFadeDelayMs(idx)
                         }
@@ -1694,7 +1648,7 @@ fun VideosBrowserView(
                             animationSpec = tween(durationMillis = 200, delayMillis = fadeDelayMs),
                             label = "video_thumb_fade"
                         )
-                        val tileInteraction = remember(thumbKey) { MutableInteractionSource() }
+                        val tileInteraction = remember(baseThumbKey) { MutableInteractionSource() }
                         val isTilePressed by tileInteraction.collectIsPressedAsState()
 
                         Box(
@@ -1722,16 +1676,30 @@ fun VideosBrowserView(
                             contentAlignment = Alignment.Center
                         ) {
                             if (!thumbFailed) {
-                                val videoRequest = remember(context, thumbKey) {
-                                    val data: Any = video.contentUri
-                                        ?.takeIf { it.isNotBlank() }
-                                        ?.let(Uri::parse) ?: file
+                                val stageKey = remember(thumbStage, video.contentUri, video.path, video.dateModified) {
+                                    ThumbnailFallbackPolicy.buildStableKey(
+                                        prefix = "video_grid",
+                                        stage = thumbStage,
+                                        contentUri = video.contentUri,
+                                        path = video.path,
+                                        lastModifiedMs = video.dateModified
+                                    )
+                                }
+                                val videoRequest = remember(context, stageKey) {
+                                    val data: Any = when (thumbStage) {
+                                        ThumbnailAttemptStage.CONTENT_URI -> video.contentUri
+                                            ?.takeIf { it.isNotBlank() }
+                                            ?.let(Uri::parse) ?: file
+                                        ThumbnailAttemptStage.FILE_PATH -> file
+                                        ThumbnailAttemptStage.EXHAUSTED -> file
+                                    }
                                     VideoThumbnailCachePolicy.buildRequest(
                                         context = context,
                                         modelData = data,
                                         contentUri = video.contentUri,
                                         path = video.path,
-                                        lastModifiedMs = video.dateModified
+                                        lastModifiedMs = video.dateModified,
+                                        stableKeyOverride = stageKey
                                     )
                                 }
                                 AsyncImage(
@@ -1739,7 +1707,13 @@ fun VideosBrowserView(
                                     contentDescription = video.name,
                                     contentScale = ContentScale.Crop,
                                     onSuccess = { thumbLoaded = true },
-                                    onError = { thumbFailed = true },
+                                    onError = { err ->
+                                        val next = ThumbnailFallbackPolicy.nextStageOnFailure(thumbStage, video.path)
+                                        if (BuildConfig.DEBUG) {
+                                            Log.d("THUMB_DEBUG", "video grid error stage=$thumbStage next=$next name=${video.name} msg=${err.result.throwable.message}")
+                                        }
+                                        thumbStage = next
+                                    },
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .graphicsLayer { alpha = thumbAlpha }
@@ -1864,10 +1838,13 @@ fun VideosBrowserView(
                         val video = videos[idx] ?: return@items
                         val file = remember(video.path) { video.toFile() }
                         val isSelected = selectedPaths.contains(video.path)
-                        val thumbKey = remember(video.contentUri, video.path, video.dateModified) {
+                        val baseThumbKey = remember(video.contentUri, video.path, video.dateModified) {
                             VideoThumbnailCachePolicy.cacheKey(video.contentUri, video.path, video.dateModified)
                         }
-                        var thumbFailed by remember(thumbKey) { mutableStateOf(false) }
+                        var thumbStage by remember(baseThumbKey) {
+                            mutableStateOf(ThumbnailFallbackPolicy.initialStage(video.contentUri, video.path))
+                        }
+                        val thumbFailed = thumbStage == ThumbnailAttemptStage.EXHAUSTED
 
                         Surface(
                             shape = RoundedCornerShape(14.dp),
@@ -1909,23 +1886,43 @@ fun VideosBrowserView(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     if (!thumbFailed) {
-                                        val videoRequest = remember(context, thumbKey) {
-                                            val data: Any = video.contentUri
-                                                ?.takeIf { it.isNotBlank() }
-                                                ?.let(Uri::parse) ?: file
+                                        val stageKey = remember(thumbStage, video.contentUri, video.path, video.dateModified) {
+                                            ThumbnailFallbackPolicy.buildStableKey(
+                                                prefix = "video_row",
+                                                stage = thumbStage,
+                                                contentUri = video.contentUri,
+                                                path = video.path,
+                                                lastModifiedMs = video.dateModified
+                                            )
+                                        }
+                                        val videoRequest = remember(context, stageKey) {
+                                            val data: Any = when (thumbStage) {
+                                                ThumbnailAttemptStage.CONTENT_URI -> video.contentUri
+                                                    ?.takeIf { it.isNotBlank() }
+                                                    ?.let(Uri::parse) ?: file
+                                                ThumbnailAttemptStage.FILE_PATH -> file
+                                                ThumbnailAttemptStage.EXHAUSTED -> file
+                                            }
                                             VideoThumbnailCachePolicy.buildRequest(
                                                 context = context,
                                                 modelData = data,
                                                 contentUri = video.contentUri,
                                                 path = video.path,
-                                                lastModifiedMs = video.dateModified
+                                                lastModifiedMs = video.dateModified,
+                                                stableKeyOverride = stageKey
                                             )
                                         }
                                         AsyncImage(
                                             model = videoRequest,
                                             contentDescription = video.name,
                                             contentScale = ContentScale.Crop,
-                                            onError = { thumbFailed = true },
+                                            onError = { err ->
+                                                val next = ThumbnailFallbackPolicy.nextStageOnFailure(thumbStage, video.path)
+                                                if (BuildConfig.DEBUG) {
+                                                    Log.d("THUMB_DEBUG", "video row error stage=$thumbStage next=$next name=${video.name} msg=${err.result.throwable.message}")
+                                                }
+                                                thumbStage = next
+                                            },
                                             modifier = Modifier.fillMaxSize()
                                         )
                                         Box(

@@ -433,3 +433,115 @@
 - **Packages C–E (PPTX deck & Present mode):** Verify continuous full-bleed slide scrolling, `1x–4x` pinch/double-tap deck zoom, OOXML images/tables/charts layout fidelity, compact single-toolbar interactions, autoplay countdown advance (`3s`/`5s`/`10s`), and `SENSOR_LANDSCAPE` rotation lock in Present mode.
 - **Package F (Visual PPTX PDF print):** Trigger Print / Save as PDF on a multi-slide `.pptx` deck to confirm `"Preparing print — slide X of Y"` progress/cancellation, `PrintManager` visual page fidelity, and post-print temp PDF cleanup.
 
+# Round 18 — Task Notes (Stability Sprint: Preview Regressions, PPTX Repair, Scanned-PDF Speed & Thumbnail Fixes)
+
+## Scope & Feature-Freeze Posture
+- **Hard Feature Freeze:** Zero unrequested features; minimal, targeted diffs scoped strictly to Bugs 1–4, their unit regression tests, and repairing pre-existing stale workspace contract tests.
+- **Orange-Free Palette & Invariants Preserved:** Cobalt (`#2563EB`/`#60A5FA`), Emerald (`#2E7D5B`/`#4ADE80`), Crimson (`#C62828`/`#F87171`), Slate/Obsidian neutrals; `mascot3d/three.module.min.js` SHA-256 unchanged; `PdfRenderRoutePolicy`, `search.html`, `PdfJsBridge.kt`, Clean hub, Private Safe, Room v5, signing configs, and CI untouched.
+
+---
+
+## Package A (Bug 1) — TXT & Markdown Blank Previews
+- **Root-Cause Note:**
+  1. `TextDocumentPreviews.kt` previously pushed large inline HTML payloads through a `data:` / `about:blank` URL with `useWideViewPort = true` and `loadWithOverviewMode = true`, plus oversized CSS/JS render keys (`key(html)` hashing issues), while `DocumentPreviewSupport.kt` used `inset: 0` positioning without JS error isolation or an explicit post-paint readiness callback, leaving some WebView compositors stuck blank on initial open or rotation.
+  2. `FilePrintHelper.kt` printed text HTML with an `about:blank` base URL.
+- **Fix:**
+  - `app/src/main/java/com/example/ui/preview/viewers/TextDocumentPreviews.kt`: Served generated preview HTML offline over `WebViewAssetLoader` (`https://appassets.androidplatform.net/txtpreview/...`) backed by an `AtomicReference<ByteArray>`, enforced `MATCH_PARENT` `LayoutParams`, disabled `useWideViewPort`/`loadWithOverviewMode`, compacted render-tag keys, added a `900ms` visible-render watchdog with a retry card (`testTag("txt_preview_retry_button")`), and emitted `BuildConfig.DEBUG` `Log.d("TXT_PREVIEW", ...)` diagnostics.
+  - `app/src/main/java/com/example/ui/screens/DocumentPreviewSupport.kt`: Wrapped JS handlers in `try/catch`, added `notifyContentRendered()` callback, replaced `inset: 0` with explicit CSS bounds, and added clean print CSS resets.
+  - `app/src/main/java/com/example/utils/FilePrintHelper.kt`: Updated text print `loadDataWithBaseURL` to `"https://appassets.androidplatform.net/print/"`.
+- **Regression Tests Added:**
+  - `app/src/test/java/com/example/ui/screens/DocumentPreviewSupportTest.kt` (2 regression tests verifying offline HTML layout bounds, JS error guards, and `notifyContentRendered()` wiring).
+
+---
+
+## Package B (Bug 2) — PowerPoint (`PPTX`/`PPT`/`ODP`) Parser, Canvas Tables, Present Mode & Print
+- **Root-Cause Note:**
+  1. `PresentationSlideExtractor.kt` omitted slide layout/master placeholder (`<p:ph type="..." idx="...">`) geometry & text-color inheritance, theme scheme resolution, `<p:bgRef>` backgrounds, `srcRect` crop clamping, and OOXML table `<a:tblGrid>` column proportions + `gridSpan`/`rowSpan`/`hMerge`/`vMerge` cell spans; `SlidePaintModel`, `PptxSlideCanvas`, and `SlideGraphicsPainter` also divided table columns equally instead of honoring `tblGrid` widths and merged cells.
+  2. `PptxSlideshowOverlay.kt` hardcoded a `2.2f` double-tap zoom instead of `DeckZoomPolicy`, started Present mode paused instead of auto-advancing, lacked a unified `3s -> 5s -> 10s -> Pause` cadence pill synced with play/pause and active-dot progress, and reset slide/timer state across `SENSOR_LANDSCAPE` activity/configuration rotation.
+- **Fix:**
+  - `app/src/main/java/com/example/core/format/PresentationSlideExtractor.kt`, `SlidePaintModel.kt`, `app/src/main/java/com/example/ui/preview/pptx/{PptxSlideCanvas.kt, SlideGraphicsPainter.kt}`: Added layout/master placeholder + theme color + `<p:bgRef>` resolution, clamped `ImageCropRect`, parsed `tblGrid` `columnWidthFractions` and `TableCellSpan` (`colSpan`/`rowSpan`/`isMergedContinuation`), and added `PaintTable.normalizedColumnWidths(colCount)` honored in both interactive canvas and visual print painter.
+  - `app/src/main/java/com/example/ui/preview/pptx/{PptxViewerState.kt, PptxSlideshowOverlay.kt}`: Persisted `autoAdvanceElapsedMs` in `PptxViewerState.Saver`, defaulted `enterSlideshow(autoStartAutoAdvance = true)` at `5s`, added `cycleAutoAdvanceMode()` (`3s -> 5s -> 10s -> Pause -> 3s`) alongside preserved `cycleAutoAdvanceInterval()`, preserved page + elapsed timer across `SENSOR_LANDSCAPE` rotation via `rememberSaveable` `lastObservedPage`, and wired `DeckZoomPolicy.computeDoubleTapState` (`1x <-> 4x` focal zoom) and `DeckZoomPolicy.applyTransformGesture`.
+- **Regression Tests Added / Fixed:**
+  - `app/src/test/java/com/example/core/format/PptxPreviewPolicyTest.kt` (visual-route guard ensuring legacy `WEB_STREAM`/`PptxWebViewHost` cannot return).
+  - `app/src/test/java/com/example/core/format/PresentationSlideExtractorTest.kt` (synthetic OOXML fixture matrix `(a)`–`(l)` covering `AlternateContent`, nested `grpSp`, `tblGrid` spans, chart title fallbacks, `srcRect` crops, layout/master/theme/`bgRef` inheritance, 120-slide cap, 0-byte/truncated resilience, ODP, and legacy `.ppt`).
+  - `app/src/test/java/com/example/core/format/PptxPrintAndSlideshowTest.kt` (new suite testing `PptxPrintPolicy`, `PptxViewerState` rotation/pill defaults & Saver round-trip, `DeckZoomPolicy` focal zoom math, and `PaintTable.normalizedColumnWidths`).
+
+---
+
+## Package C (Bug 3) — Scanned-PDF Cold-Open & Page-Flip Speed
+- **Root-Cause Note:**
+  1. High-megapixel / image-heavy scanned PDFs routed cleanly to `NativePdfFallbackView` via `PdfRenderRoutePolicy`, but every page immediately rendered a full high-resolution bitmap (`32 MP / 32 MB`) synchronously without a fast preview pass, disk page cache, reusable scratch bitmap, or directional prefetch cancellation on rapid fling reversals.
+- **Fix (preserving Round 14 `PdfRenderRoutePolicy`, `search.html`, `PdfJsBridge.kt`, and `32 MP / 32 MB` caps):**
+  - `app/src/main/java/com/example/core/format/PdfFastPathPolicy.kt`: Pure-Kotlin policy computing ~1.4 MP fast-pass dimensions, crisp-pass dimensions capped within `32 MP / 32 MB`, upgrade eligibility (`shouldUpgradeToCrisp`), `+/- 2` directional prefetch plans with opposite-direction cancellation (`shouldCancelPrefetch`), deterministic raw cache keys (`path|size|mtime|page|budget`), 64 MB LRU eviction victims, and memory estimation.
+  - `app/src/main/java/com/example/ui/preview/pdf/PdfDiskPageCache.kt`: Atomic temp-write 64 MB disk LRU cache under `cacheDir/pdf_page_cache`.
+  - `app/src/main/java/com/example/ui/preview/pdf/{NativePdfFallbackView.kt, PdfPreviewScreen.kt}`: Two-pass fast+crisp page rendering with single reused scratch `Bitmap` under `Mutex`, `+/- 2` directional prefetch + cancellation on fling reversal, `PdfDiskPageCache` integration, and `BuildConfig.DEBUG` `Log.d("PDF_PERF", ...)` cold-open/route/pass timings.
+- **Regression Tests Added:**
+  - `app/src/test/java/com/example/core/format/PdfFastPathPolicyTest.kt` (pure-Kotlin JVM tests covering fast/crisp dimension caps, upgrade gating, directional prefetch & reversal cancellation, key stability, and 64 MB LRU eviction).
+
+---
+
+## Package D (Bug 4) — Photo / Video / Album / Audio Thumbnail Fallbacks
+- **Root-Cause Note:**
+  1. `MediaThumbnailOrIcon.kt`, `FileManagerBrowserViews.kt`, and `FileManagerFolderAndMediaViews.kt` gave Coil a single source (`contentUri` when non-blank, otherwise `File(path)`) and set `thumbFailed = true` on `onError` with **no fallback to `File(path)`** when MediaStore URIs were stale, blank, or rejected by Coil/`VideoFrameDecoder`.
+  2. `CoilThumbnailFetchers.kt` (`AudioAlbumArtFetcher.decodeBoundedAudioArt()`) branched so failures on `model.path` skipped attempting `model.contentUri` via `MediaMetadataRetriever`.
+- **Fix:**
+  - `app/src/main/java/com/example/ui/component/MediaThumbnailOrIcon.kt`: Added pure-Kotlin `ThumbnailAttemptStage` + `ThumbnailFallbackPolicy` (`CONTENT_URI -> FILE_PATH -> EXHAUSTED` with per-stage stable cache keys), updated `MediaThumbnailOrIcon` with ordered fallback + `BuildConfig.DEBUG` `Log.d("THUMB_DEBUG", ...)`, and added shared `FallbackPhotoAsyncImage` composable.
+  - `app/src/main/java/com/example/ui/filemanager/{FileManagerBrowserViews.kt, FileManagerFolderAndMediaViews.kt}`: Updated Photo category grid, `PhotoAlbumsBrowserView` All-Photos & album grid/list covers, `AlbumPhotosGridView` grid/list, and `VideosBrowserView` grid/list to use `FallbackPhotoAsyncImage` / `ThumbnailFallbackPolicy` ordered fallback (`HomeScreen.kt` and `AllFilesScreen.kt` already route through `MediaThumbnailOrIcon`).
+  - `app/src/main/java/com/example/utils/CoilThumbnailFetchers.kt`: Chained `path` -> `contentUri` (`MediaMetadataRetriever`) -> `ContentResolver.loadThumbnail` in `AudioAlbumArtFetcher.decodeBoundedAudioArt()` plus `THUMB_DEBUG` miss log.
+- **Regression Tests Added:**
+  - `app/src/test/java/com/example/ui/component/ThumbnailFallbackPolicyTest.kt` (tests `initialStage`, `nextStageOnFailure`, stage-distinct `buildStableKey`, `MediaThumbnailClassifier`, and `VideoThumbnailCachePolicy.cacheKey`).
+
+---
+
+## Rounds 12–16 Feature Regression Sweep
+Verified intact (no unintended changes or regressions):
+- 3D Mascot (`app/src/main/assets/mascot3d/three.module.min.js`, SHA-256 unchanged)
+- 6-Category `Total Files` Grid (`FileManagerDashboard.kt`), `PhotoAlbumsBrowserView` & `VideosBrowserView` grid/list views
+- System Apps tab, Trash `PermanentDeleteBottomSheet`, Private Safe (`AES/GCM` + PBKDF2), Clean hub (`CleanerDetailScreen.kt`)
+- Category sort (`DATE_DESC` default, `FileSystemBrowser` off-main-thread IO sorting/chunking)
+- Unified `#zoom-layer` transform zoom across DOCX/Markdown/TXT/PDF and `PdfRenderRoutePolicy` (`NativePdfFallbackView` vs `PdfWebViewHost`)
+- Room schema v5, release/debug `signingConfigs`, CI workflows, CSP
+
+---
+
+## Package E — Workspace Node Contract Test Fixes (`tools/docx-tests/*.test.cjs`)
+All 10 pre-existing failing contract subtests were audited against current Kotlin sources and updated from stale pre-Round-12 / orange-era regexes without weakening any functional invariant:
+1. `tools/docx-tests/md-txt-doc-contract.test.cjs`:
+   - Updated ZIP preview test (line 134) from removed `claudeOrange`/`cardOrange`/white-text assertions to Cobalt `accent` + neutral surface/surfaceVariant cards + zero forbidden orange hexes, and added assertions for Round 18 `WebViewAssetLoader`, `txt_preview_retry_button`, and `notifyContentRendered`.
+2. `tools/docx-tests/presentation-and-recent-contract.test.cjs`:
+   - Updated low-end optimization test (line 64) from removed `folderChildCounts`, `.size(280)`/`.size(260)`, `allocationByteCount / 1024`, and `getScaledFrameAtTime` assertions to match `FileSystemBrowser` off-main-thread IO chunking, `FallbackPhotoAsyncImage` (`384`/`256`/`160`), `ThumbnailFallbackPolicy`, and Coil `CacheManager` `MemoryCache.maxSizePercent(0.25)` + `DiskCache.maxSizeBytes`.
+3. `tools/docx-tests/file-manager-contract.test.cjs` (8 subtests):
+   - Dashboard test: `fm_categories_orange_box` -> `fm_categories_grid`.
+   - SubHeader test: `isSelectionMode && selectedCount > 0` -> `isSelectionMode` + `"Select items"` fallback.
+   - Workspace search bar test: `"Search files, photos..."` -> Unicode ellipsis `"Search files, photos…"`.
+   - Maximize dashboard test: `"Library"`/`FontFamily.Serif` -> `"Total Files"` + `fm_categories_grid`.
+   - Enhanced search test: `FileSearchRanker.firstMatchRange` -> `FileSearchEngine.findTokenHighlightRanges`, `repo.isProtectedInternal` -> `FileSearchEngine` `PathGuard.isRestrictedAndroidSubtree` + `TrashVaultPolicy.isTrashPath`.
+   - DashboardSnapshot test: `queryOtherCategoriesStatsMediaStore` -> `categoryEngine.refreshIfNeeded(`, `ws.getCachedDashboardSnapshot` -> `FileManagerSession`.
+   - Properties sheet test: `text = "File name"` / `text = "Location"` -> `text = fileEntity.name` + `PropertiesSectionBox("General" / "Location")`.
+   - Selection ribbon & thumbnails test: `Color.White`/`0xFF141413` -> theme-aware `barBg`/`activeTint`, `ws.loadSortOption` -> `FileManagerSession`, `thumbFile.embeddedPicture` -> `ThumbnailFallbackPolicy` + `CoilThumbnailFetchers.kt` `embeddedPicture`.
+
+---
+
+## Package F — Verification Outputs (Actual Runs After Final Edits)
+- **Gradle Unit Tests & Debug APK Build (`./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain`):**
+  - `BUILD SUCCESSFUL in 37s`
+  - Unit tests: **79 suites, 455 tests, 0 failures, 0 errors, 0 skipped** (`app/build/test-results/testDebugUnitTest/*.xml`).
+  - Debug APK assembled cleanly with zero Kotlin/Java compiler errors or new warnings.
+- **Node Contract Tests (`node --test --test-reporter=dot tools/docx-tests/*.test.cjs`):**
+  - **16/16 test files passed, 67/67 subtests passed, 0 failures.**
+- **Static Invariant & Hygiene Checks:**
+  - `sha256sum app/src/main/assets/mascot3d/three.module.min.js`: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (exact match).
+  - `zoomBy(` and `zoom-anchor-space` in `app/src/main`: `0` occurrences.
+  - `PptxWebViewHost` and `RenderEngine.WEB_STREAM` in `app/src/main`: `0` occurrences.
+  - `NoticeBanner` and `optimizationReason` in `app/src/main/java/com/example/ui/preview/pptx`: `0` occurrences.
+  - Forbidden orange/coral hex grep across `app/src/main/java`: `0` occurrences in any modified file (only pre-existing unused `ViewerSyntaxTheme.AUTO.hexAccent = "#cc785c"` in `AppearanceBottomSheet.kt:47`, left untouched under hard feature freeze and bypassed unless overridden).
+  - Root Markdown files limited cleanly to `AGENTS.md`, `README.md`, `TASK_NOTES.md`, `THIRD_PARTY_NOTICES.md`.
+
+---
+
+## What Is Still Left (Requires Physical Device / Streaming Emulator Verification)
+> **Environment Note:** No Android emulator or ADB connection exists in this container, so all runtime rendering, GPU WebView compositing, MediaStore URIs, and rotation transitions below were **not executed on device** and require manual QA on a real phone/emulator:
+1. **Bug 1 (TXT & Markdown Previews):** Open small and multi-KB `.txt`, `.md`, `.json`, `.xml` files in light and dark mode; confirm immediate non-blank WebView paint, `#zoom-layer` pinch/double-tap, retry button if stalled, and clean Print / Export PDF (`adb logcat -s TXT_PREVIEW`).
+2. **Bug 2 (PPTX / PPT / ODP Viewer & Present Mode):** Open multi-slide decks with grouped shapes, theme `bgRef` backgrounds, layout placeholders, merged-cell tables, and cropped images; verify Present mode auto-starts at `5s`, pill cycles `3s -> 5s -> 10s -> Pause` synced with active-dot progress, `SENSOR_LANDSCAPE` rotation preserves slide index & elapsed timer, `1x <-> 4x` focal double-tap & pinch zoom work smoothly, and visual PDF print succeeds.
+3. **Bug 3 (Scanned-PDF Speed):** Cold-open `CET 1st shift Paper.pdf` (and mixed text+scan PDFs); confirm fast-pass paint latency, crisp upgrade pass, rapid fling prefetch + opposite-direction cancellation, and disk LRU cache hit on revisit (`adb logcat -s PDF_PERF`).
+4. **Bug 4 (Photo / Video / Album / Audio Thumbnails):** Scroll Photos grid, Photo Albums covers, Videos grid/list, Audio files, and Home Recent items including files with blank or stale MediaStore URIs; confirm ordered `CONTENT_URI -> FILE_PATH` fallback loads real thumbnails instead of blanks/generic icons (`adb logcat -s THUMB_DEBUG`).

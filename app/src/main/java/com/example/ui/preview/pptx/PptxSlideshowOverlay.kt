@@ -11,7 +11,11 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,17 +71,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
+import com.example.core.format.DeckZoomPolicy
 import com.example.core.format.PresentationSlideExtractor
 import com.example.ui.screens.findHostActivity
 import kotlinx.coroutines.delay
@@ -163,6 +171,7 @@ fun PresentationSlideshowOverlay(
     val scope = rememberCoroutineScope()
 
     var showHud by rememberSaveable { mutableStateOf(true) }
+    var lastObservedPage by rememberSaveable { mutableIntStateOf(initialIdx) }
     var hudInteractionTick by remember { mutableIntStateOf(0) }
     var activePageZoom by remember { mutableFloatStateOf(1f) }
     var countdownProgress by remember { mutableFloatStateOf(0f) }
@@ -178,8 +187,11 @@ fun PresentationSlideshowOverlay(
         snapshotFlow { pagerState.currentPage }
             .distinctUntilChanged()
             .collect { page ->
-                activePageZoom = 1f
-                viewerState.resetAutoAdvanceTimer()
+                if (page != lastObservedPage) {
+                    lastObservedPage = page
+                    activePageZoom = 1f
+                    viewerState.resetAutoAdvanceTimer()
+                }
                 val slideNumber = slides.getOrNull(page)?.slideNumber ?: (page + 1)
                 mediaLoader?.updateFocusSlide(slideNumber)
                 onSlideChanged(page + 1)
@@ -208,13 +220,15 @@ fun PresentationSlideshowOverlay(
         }
         val totalMs = viewerState.autoAdvanceSeconds * 1000L
         val stepMs = 50L
-        var elapsed = 0L
-        countdownProgress = 0f
+        var elapsed = viewerState.autoAdvanceElapsedMs.coerceIn(0L, totalMs)
+        countdownProgress = (elapsed.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
         while (elapsed < totalMs) {
             delay(stepMs)
             elapsed += stepMs
+            viewerState.updateAutoAdvanceElapsedMs(elapsed)
             countdownProgress = (elapsed.toFloat() / totalMs.toFloat()).coerceIn(0f, 1f)
         }
+        viewerState.updateAutoAdvanceElapsedMs(0L)
         if (pagerState.currentPage < slides.lastIndex) {
             pagerState.animateScrollToPage(pagerState.currentPage + 1)
         } else {
@@ -239,13 +253,14 @@ fun PresentationSlideshowOverlay(
             val isActive = pagerState.currentPage == pageIdx
             val shouldDecodeImages = abs(pageIdx - pagerState.currentPage) <= 1
 
-            var targetScale by remember(pageIdx) { mutableFloatStateOf(1f) }
+            var targetScale by remember(pageIdx) { mutableFloatStateOf(DeckZoomPolicy.MIN_ZOOM) }
             var targetOffsetX by remember(pageIdx) { mutableFloatStateOf(0f) }
             var targetOffsetY by remember(pageIdx) { mutableFloatStateOf(0f) }
+            var stageContainerSize by remember(pageIdx) { mutableStateOf(IntSize.Zero) }
 
             LaunchedEffect(pagerState.currentPage) {
-                if (pagerState.currentPage != pageIdx && targetScale != 1f) {
-                    targetScale = 1f
+                if (pagerState.currentPage != pageIdx && targetScale != DeckZoomPolicy.MIN_ZOOM) {
+                    targetScale = DeckZoomPolicy.MIN_ZOOM
                     targetOffsetX = 0f
                     targetOffsetY = 0f
                 }
@@ -277,29 +292,28 @@ fun PresentationSlideshowOverlay(
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(horizontal = 12.dp, vertical = 12.dp)
+                    .onSizeChanged { stageContainerSize = it }
                     .pointerInput(pageIdx, slides.size) {
                         detectTapGestures(
                             onDoubleTap = { tap ->
-                                if (targetScale > 1.05f) {
-                                    targetScale = 1f
-                                    targetOffsetX = 0f
-                                    targetOffsetY = 0f
-                                } else {
-                                    val newScale = 2.2f
-                                    val centerX = size.width / 2f
-                                    val centerY = size.height / 2f
-                                    val maxPanX = (size.width * (newScale - 1f)) / 2f
-                                    val maxPanY = (size.height * (newScale - 1f)) / 2f
-                                    targetScale = newScale
-                                    targetOffsetX = ((centerX - tap.x) * (newScale - 1f)).coerceIn(-maxPanX, maxPanX)
-                                    targetOffsetY = ((centerY - tap.y) * (newScale - 1f)).coerceIn(-maxPanY, maxPanY)
-                                }
+                                val vpW = stageContainerSize.width.toFloat().coerceAtLeast(size.width.toFloat()).coerceAtLeast(1f)
+                                val vpH = stageContainerSize.height.toFloat().coerceAtLeast(size.height.toFloat()).coerceAtLeast(1f)
+                                val next = DeckZoomPolicy.computeDoubleTapState(
+                                    current = DeckZoomPolicy.DeckTransformState(targetScale, targetOffsetX, targetOffsetY),
+                                    tapX = tap.x,
+                                    tapY = tap.y,
+                                    viewportWidthPx = vpW,
+                                    viewportHeightPx = vpH
+                                )
+                                targetScale = next.scale
+                                targetOffsetX = next.panX
+                                targetOffsetY = next.panY
                                 hudInteractionTick++
                                 viewerState.resetAutoAdvanceTimer()
                             },
                             onTap = { tap ->
                                 viewerState.resetAutoAdvanceTimer()
-                                if (targetScale > 1.05f) {
+                                if (targetScale > DeckZoomPolicy.ZOOM_ACTIVE_THRESHOLD) {
                                     showHud = !showHud
                                     if (showHud) hudInteractionTick++
                                 } else {
@@ -322,22 +336,44 @@ fun PresentationSlideshowOverlay(
                             }
                         )
                     }
-                    .then(
-                        if (targetScale > 1.05f) {
-                            Modifier.pointerInput(pageIdx, targetScale) {
-                                detectDragGestures { change, dragAmount ->
-                                    change.consume()
+                    .pointerInput(pageIdx) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                val pointerCount = event.changes.count { it.pressed }
+                                val isActivelyZoomed = targetScale > DeckZoomPolicy.ZOOM_ACTIVE_THRESHOLD
+                                if (pointerCount >= 2 || isActivelyZoomed) {
+                                    val zoomChange = event.calculateZoom()
+                                    val panChange = event.calculatePan()
+                                    val centroid = event.calculateCentroid(useCurrent = false)
+                                    val vpW = stageContainerSize.width.toFloat().coerceAtLeast(size.width.toFloat()).coerceAtLeast(1f)
+                                    val vpH = stageContainerSize.height.toFloat().coerceAtLeast(size.height.toFloat()).coerceAtLeast(1f)
+                                    val next = DeckZoomPolicy.applyTransformGesture(
+                                        current = DeckZoomPolicy.DeckTransformState(targetScale, targetOffsetX, targetOffsetY),
+                                        zoomChange = zoomChange,
+                                        panChangeX = panChange.x,
+                                        panChangeY = panChange.y,
+                                        centroidX = if (centroid.x.isFinite()) centroid.x else vpW / 2f,
+                                        centroidY = if (centroid.y.isFinite()) centroid.y else vpH / 2f,
+                                        viewportWidthPx = vpW,
+                                        viewportHeightPx = vpH
+                                    )
+                                    targetScale = next.scale
+                                    targetOffsetX = next.panX
+                                    targetOffsetY = next.panY
                                     viewerState.resetAutoAdvanceTimer()
-                                    val maxPanX = (size.width * (targetScale - 1f)) / 2f
-                                    val maxPanY = (size.height * (targetScale - 1f)) / 2f
-                                    targetOffsetX = (targetOffsetX + dragAmount.x).coerceIn(-maxPanX, maxPanX)
-                                    targetOffsetY = (targetOffsetY + dragAmount.y).coerceIn(-maxPanY, maxPanY)
+                                    if (pointerCount >= 2 || next.isZoomed) {
+                                        event.changes.forEach { change ->
+                                            if (change.positionChanged()) {
+                                                change.consume()
+                                            }
+                                        }
+                                    }
                                 }
-                            }
-                        } else {
-                            Modifier
+                            } while (event.changes.any { it.pressed })
                         }
-                    ),
+                    },
                 contentAlignment = Alignment.Center
             ) {
                 val slideAspect = remember(slide.slideWidthEmu, slide.slideHeightEmu) {
@@ -434,7 +470,6 @@ fun PresentationSlideshowOverlay(
                 Surface(
                     onClick = {
                         hudInteractionTick++
-                        viewerState.resetAutoAdvanceTimer()
                         viewerState.toggleLandscapeFullscreen()
                     },
                     shape = CircleShape,
@@ -515,7 +550,7 @@ fun PresentationSlideshowOverlay(
                                 .clip(CircleShape)
                                 .clickable {
                                     hudInteractionTick++
-                                    viewerState.cycleAutoAdvanceInterval()
+                                    viewerState.cycleAutoAdvanceMode()
                                 }
                                 .testTag("pptx_present_autoplay_interval"),
                             contentAlignment = Alignment.Center
@@ -533,7 +568,11 @@ fun PresentationSlideshowOverlay(
                                 )
                             ) {
                                 Text(
-                                    text = "${viewerState.autoAdvanceSeconds}s",
+                                    text = if (viewerState.isAutoAdvanceEnabled) {
+                                        "${viewerState.autoAdvanceSeconds}s"
+                                    } else {
+                                        "Pause"
+                                    },
                                     color = if (viewerState.isAutoAdvanceEnabled) StageCobaltAccent else HudInk,
                                     fontSize = 12.sp,
                                     fontWeight = FontWeight.SemiBold,

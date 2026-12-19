@@ -124,6 +124,7 @@ fun PdfPreviewScreen(
     }
 
     LaunchedEffect(fileEntity.path, pdfReloadKey) {
+        val openStartMs = SystemClock.uptimeMillis()
         preflightPassed = false
         routeResolved = false
         val file = File(fileEntity.path)
@@ -133,9 +134,14 @@ fun PdfPreviewScreen(
                 probePdfRenderRoute(context.resources.displayMetrics.density, file)
             }
             if (BuildConfig.DEBUG) {
+                val totalRouteMs = SystemClock.uptimeMillis() - openStartMs
                 Log.d(
                     "PDF_ROUTE",
                     "file=${fileEntity.name} route=${probe.route} probeMs=${probe.probeMs} medianArea=${probe.medianAreaPx} encrypted=${probe.isEncrypted}"
+                )
+                Log.d(
+                    "PDF_PERF",
+                    "cold-open file=${fileEntity.name} route=${probe.route} route-resolve=${probe.probeMs}ms preflight+route=${totalRouteMs}ms"
                 )
             }
             useNativeFallback = (probe.route == PdfRenderRoute.NATIVE_FALLBACK)

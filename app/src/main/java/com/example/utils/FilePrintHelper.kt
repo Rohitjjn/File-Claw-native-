@@ -730,7 +730,7 @@ object FilePrintHelper {
                         }, 60000)
                     }
                 }
-                tempWebView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+                tempWebView.loadDataWithBaseURL("https://appassets.androidplatform.net/print/", html, "text/html", "UTF-8", null)
             } catch (e: Exception) {
                 // Fallback to text
                 printTextOrMarkdown(uiContext, markdownContent, title)
@@ -816,7 +816,7 @@ object FilePrintHelper {
                     }, 60000)
                 }
             }
-            tempWebView.loadDataWithBaseURL(null, html, "text/html", "UTF-8", null)
+            tempWebView.loadDataWithBaseURL("https://appassets.androidplatform.net/print/", html, "text/html", "UTF-8", null)
         }
     }
 

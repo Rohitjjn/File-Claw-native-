@@ -132,14 +132,21 @@ internal object SlideGraphicsPainter {
             val visibleRows = table.rows.take(12)
             if (visibleRows.isEmpty()) return@forEach
             val colCount = (visibleRows.maxOfOrNull { it.size } ?: 1).coerceAtLeast(1)
-            val rowH = (bottom - top) / visibleRows.size
-            val colW = (right - left) / colCount
+            val rowCount = visibleRows.size
+            val totalW = (right - left).coerceAtLeast(1f)
+            val rowH = (bottom - top) / rowCount
+            val colFractions = table.normalizedColumnWidths(colCount)
+            val colStarts = FloatArray(colCount + 1)
+            for (i in 0 until colCount) {
+                colStarts[i + 1] = (colStarts[i] + colFractions[i]).coerceIn(0f, 1f)
+            }
+            colStarts[colCount] = 1f
             val cellPx = (10.5f * fontScale).coerceIn(8f * fontScale, 13f * fontScale)
             val padH = (3f * fontScale).coerceAtLeast(2f)
             val padV = (1.5f * fontScale).coerceAtLeast(1f)
             strokePaint.color = table.borderArgb.toInt()
 
-            visibleRows.forEachIndexed { rIdx, rowCells ->
+            for (rIdx in 0 until rowCount) {
                 val isHeader = rIdx == 0
                 val rowTop = top + rIdx * rowH
                 val rowBottom = rowTop + rowH
@@ -149,12 +156,31 @@ internal object SlideGraphicsPainter {
                     else -> table.altRowFillArgb.toInt()
                 }
                 canvas.drawRect(left, rowTop, right, rowBottom, fillPaint)
-                canvas.drawRect(left, rowTop, right, rowBottom, strokePaint)
+            }
 
+            visibleRows.forEachIndexed { rIdx, rowCells ->
+                val isHeader = rIdx == 0
+                val rowSpans = table.cellSpans.getOrNull(rIdx)
                 for (cIdx in 0 until colCount) {
-                    val cellLeft = left + cIdx * colW
-                    val cellRight = cellLeft + colW
-                    canvas.drawRect(cellLeft, rowTop, cellRight, rowBottom, strokePaint)
+                    val span = rowSpans?.getOrNull(cIdx) ?: PresentationSlideExtractor.TableCellSpan()
+                    if (span.isMergedContinuation) continue
+                    val endCol = (cIdx + span.colSpan).coerceIn(cIdx + 1, colCount)
+                    val endRow = (rIdx + span.rowSpan).coerceIn(rIdx + 1, rowCount)
+                    val cellLeft = left + totalW * colStarts[cIdx]
+                    val cellRight = left + totalW * colStarts[endCol]
+                    val cellTop = top + rIdx * rowH
+                    val cellBottom = top + endRow * rowH
+                    val cellH = (cellBottom - cellTop).coerceAtLeast(1f)
+                    val cellW = (cellRight - cellLeft).coerceAtLeast(1f)
+
+                    fillPaint.color = when {
+                        isHeader -> table.headerFillArgb.toInt()
+                        rIdx % 2 == 1 -> table.rowFillArgb.toInt()
+                        else -> table.altRowFillArgb.toInt()
+                    }
+                    canvas.drawRect(cellLeft, cellTop, cellRight, cellBottom, fillPaint)
+                    canvas.drawRect(cellLeft, cellTop, cellRight, cellBottom, strokePaint)
+
                     val cellText = rowCells.getOrNull(cIdx).orEmpty()
                     if (cellText.isNotEmpty()) {
                         textPaint.color = if (isHeader) table.headerInkArgb.toInt() else table.bodyInkArgb.toInt()
@@ -164,22 +190,23 @@ internal object SlideGraphicsPainter {
                         } else {
                             Typeface.SANS_SERIF
                         }
-                        val availW = (colW - padH * 2f).roundToInt().coerceAtLeast(4)
+                        val availW = (cellW - padH * 2f).roundToInt().coerceAtLeast(4)
                         val layout = StaticLayout.Builder.obtain(cellText, 0, cellText.length, textPaint, availW)
                             .setAlignment(Layout.Alignment.ALIGN_NORMAL)
                             .setLineSpacing(0f, 1.18f)
-                            .setMaxLines(2)
+                            .setMaxLines(if (endRow - rIdx > 1) 4 else 2)
                             .setEllipsize(TextUtils.TruncateAt.END)
                             .build()
                         canvas.save()
-                        canvas.clipRect(cellLeft + padH, rowTop + padV, cellRight - padH, rowBottom - padV)
-                        val dy = rowTop + ((rowH - layout.height).coerceAtLeast(0f) / 2f)
+                        canvas.clipRect(cellLeft + padH, cellTop + padV, cellRight - padH, cellBottom - padV)
+                        val dy = cellTop + ((cellH - layout.height).coerceAtLeast(0f) / 2f)
                         canvas.translate(cellLeft + padH, dy)
                         layout.draw(canvas)
                         canvas.restore()
                     }
                 }
             }
+            canvas.drawRect(left, top, right, bottom, strokePaint)
         }
     }
 

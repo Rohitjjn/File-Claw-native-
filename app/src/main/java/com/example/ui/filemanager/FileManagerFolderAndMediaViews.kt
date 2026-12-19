@@ -135,6 +135,7 @@ import com.example.data.filemanager.ArchiveExtractor
 import com.example.data.filemanager.FileSystemBrowser
 import com.example.data.filemanager.StorageVolumeInfo
 import com.example.domain.filemanager.FileItem
+import com.example.ui.component.FallbackPhotoAsyncImage
 import com.example.ui.component.FileIcon
 import com.example.ui.component.MediaThumbnailOrIcon
 import com.example.ui.component.RealisticFileIcon
@@ -690,7 +691,6 @@ fun MediaCategoryListView(
                 }
             )
             isGridView -> {
-                val context = LocalContext.current
                 val isDark = MaterialTheme.colorScheme.background == ClaudeOnyx
                 val cobaltAccent = if (isDark) Color(0xFF60A5FA) else Color(0xFF2563EB)
                 val isPhotosCategory = category == FileManagerCategory.PHOTOS
@@ -758,17 +758,13 @@ fun MediaCategoryListView(
                                         }
                                     )
                             ) {
-                                val photoRequest = remember(context, entry.contentUri, entry.path, entry.dateModified) {
-                                    ImageRequest.Builder(context)
-                                        .data(entry.contentUri ?: file)
-                                        .size(240)
-                                        .crossfade(true)
-                                        .build()
-                                }
-                                AsyncImage(
-                                    model = photoRequest,
+                                FallbackPhotoAsyncImage(
+                                    contentUri = entry.contentUri,
+                                    filePath = entry.path,
                                     contentDescription = entry.name,
-                                    contentScale = ContentScale.Crop,
+                                    cacheKeyPrefix = "photo_cat_grid",
+                                    targetSizePx = 256,
+                                    lastModifiedMs = entry.dateModified,
                                     modifier = Modifier.fillMaxSize()
                                 )
                                 if (isSelectionMode) {

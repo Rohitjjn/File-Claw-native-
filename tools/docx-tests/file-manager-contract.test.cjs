@@ -33,10 +33,10 @@ test('Sidebar File System tab embeds Claude File Manager with animated maximize/
   assert.match(vm, /val isFileManagerMaximized: StateFlow<Boolean>/);
 });
 
-test('FileManagerDashboard wraps 6 categories in orange box, shows rounded quick pills, and pins interactive storage card', () => {
+test('FileManagerDashboard renders 6-category Total Files grid, rounded quick pills, and interactive storage card', () => {
   const dash = read('app/src/main/java/com/example/ui/filemanager/FileManagerDashboard.kt');
 
-  assert.match(dash, /testTag\("fm_categories_orange_box"\)/);
+  assert.match(dash, /testTag\("fm_categories_grid"\)/);
   assert.match(dash, /FileManagerCategory\.PHOTOS/);
   assert.match(dash, /FileManagerCategory\.VIDEOS/);
   assert.match(dash, /FileManagerCategory\.AUDIO/);
@@ -60,11 +60,12 @@ test('FileManagerDashboard wraps 6 categories in orange box, shows rounded quick
   assert.match(dash, /\.testTag\(item\.testTag\)/);
 });
 
-test('FileManagerSubHeader centers title, shows Select All only when selected, and puts options inside 3-dot menu', () => {
+test('FileManagerSubHeader centers title, shows Select All in selection mode, and puts options inside 3-dot menu', () => {
   const views = read('app/src/main/java/com/example/ui/filemanager/FileManagerBrowserViews.kt');
   const folderViews = read('app/src/main/java/com/example/ui/filemanager/FileManagerFolderAndMediaViews.kt');
 
-  assert.match(views, /val showSelectionHeader = isSelectionMode && selectedCount > 0/);
+  assert.match(views, /val showSelectionHeader = isSelectionMode/);
+  assert.match(views, /if \(selectedCount > 0\) "\$selectedCount selected" else "Select items"/);
   assert.match(views, /Alignment\.CenterStart/);
   assert.match(views, /Alignment\.Center\)/);
   assert.match(views, /Alignment\.CenterEnd/);
@@ -79,7 +80,7 @@ test('FileManagerWorkspace shows search bar only on Dashboard, supports Tags rou
   const views = read('app/src/main/java/com/example/ui/filemanager/FileManagerBrowserViews.kt');
 
   assert.match(ws, /if \(currentRoute is FileManagerRoute\.Dashboard\)[\s\S]*FileManagerTopBar\(/);
-  assert.match(ws, /Search files, photos\.\.\./);
+  assert.match(ws, /Search files, photos…/);
   assert.match(views, /Icons\.Outlined\.OpenInFull/);
   assert.match(views, /Icons\.Outlined\.CloseFullscreen/);
   assert.match(ws, /fun selectAll\(/);
@@ -100,11 +101,11 @@ test('FileManagerWorkspace shows search bar only on Dashboard, supports Tags rou
   assert.match(ws, /AddToSafePickerDialog\(/);
 });
 
-test('Maximize dashboard lays out WhatsApp, Tags, Download, Trash vertically and styles 6 boxes with Library framing', () => {
+test('Maximize dashboard lays out WhatsApp, Tags, Download, Trash vertically and styles 6 boxes with Total Files header', () => {
   const dash = read('app/src/main/java/com/example/ui/filemanager/FileManagerDashboard.kt');
 
-  assert.match(dash, /text = "Library"/);
-  assert.match(dash, /FontFamily\.Serif/);
+  assert.match(dash, /text = "Total Files"/);
+  assert.match(dash, /testTag\("fm_categories_grid"\)/);
   assert.match(dash, /if \(isMaximized\)/);
   assert.match(dash, /testTag\("fm_vertical_quick_list"\)/);
   assert.match(dash, /VerticalQuickOptionRow/);
@@ -134,13 +135,15 @@ test('Private Safe enforces PIN authentication and AES-256-GCM encrypted file co
 test('Enhanced Search supports type filters, sort order, recent searches, and Show in folder actions', () => {
   const folderViews = read('app/src/main/java/com/example/ui/filemanager/FileManagerFolderAndMediaViews.kt');
   const repo = read('app/src/main/java/com/example/core/filemanager/FileManagerRepository.kt');
+  const searchEngine = read('app/src/main/java/com/example/core/search/FileSearchEngine.kt');
   const ws = read('app/src/main/java/com/example/ui/filemanager/FileManagerWorkspace.kt');
 
   assert.match(folderViews, /SearchTypeFilter\.entries/);
   assert.match(folderViews, /SearchSortOption\.entries/);
-  assert.match(folderViews, /FileSearchRanker\.firstMatchRange/);
+  assert.match(folderViews, /FileSearchEngine\.findTokenHighlightRanges/);
   assert.match(folderViews, /Icons\.Default\.ChevronRight/);
-  assert.match(repo, /isProtectedInternal/);
+  assert.match(searchEngine, /PathGuard\.isRestrictedAndroidSubtree/);
+  assert.match(searchEngine, /TrashVaultPolicy\.isTrashPath/);
   assert.match(repo, /fun loadRecentSearchQueries\(/);
   assert.match(ws, /testTag\("fm_search_filter_button"\)/);
   assert.match(ws, /showHiddenFiles/);
@@ -161,6 +164,7 @@ test('Google Files icons, centered maximized 6-card alignment, and scrollable de
 test('DashboardSnapshot caching avoids full recalculation on every open', () => {
   const models = read('app/src/main/java/com/example/ui/filemanager/FileManagerModels.kt');
   const repo = read('app/src/main/java/com/example/core/filemanager/FileManagerRepository.kt');
+  const session = read('app/src/main/java/com/example/ui/filemanager/FileManagerSession.kt');
   const ws = read('app/src/main/java/com/example/ui/filemanager/FileManagerWorkspace.kt');
 
   assert.match(models, /data class DashboardSnapshot/);
@@ -168,8 +172,8 @@ test('DashboardSnapshot caching avoids full recalculation on every open', () => 
   assert.match(repo, /StorageStatsManager/);
   assert.match(repo, /fun getCachedDashboardSnapshot\(/);
   assert.match(repo, /suspend fun refreshDashboardSnapshot\(forceRefresh: Boolean = false\)/);
-  assert.match(repo, /queryOtherCategoriesStatsMediaStore/);
-  assert.match(ws, /repository\.getCachedDashboardSnapshot\(\)/);
+  assert.match(repo, /categoryEngine\.refreshIfNeeded\(/);
+  assert.match(session, /repository\.getCachedDashboardSnapshot\(\)/);
   assert.match(ws, /repository\.refreshDashboardSnapshot\(/);
 });
 
@@ -184,18 +188,19 @@ test('Private Safe handles PIN hashing off main thread and avoids illegal Compos
   assert.match(vaultSec, /val wrappedNewKey = runCatching \{[\s\S]*wrapCipher/);
 });
 
-test('Properties panel slides from bottom with 5 fields and stays inside minimized sidebar drawer', () => {
+test('Properties panel slides from bottom with grouped metadata fields and stays inside minimized sidebar drawer', () => {
   const props = read('app/src/main/java/com/example/ui/component/FilePropertiesBottomSheet.kt');
   const ws = read('app/src/main/java/com/example/ui/filemanager/FileManagerWorkspace.kt');
 
   assert.match(props, /fun FilePropertiesOverlayPanel\(/);
   assert.match(props, /Alignment\.BottomCenter/);
   assert.match(props, /initialOffsetY = \{ it \}/);
-  assert.match(props, /text = "File name"/);
+  assert.match(props, /text = fileEntity\.name/);
+  assert.match(props, /PropertiesSectionBox\(title = "General"\)/);
   assert.match(props, /label = "Type"/);
   assert.match(props, /label = "Size"/);
   assert.match(props, /label = "Modified"/);
-  assert.match(props, /text = "Location"/);
+  assert.match(props, /PropertiesSectionBox\(title = "Location"\)/);
   assert.doesNotMatch(props, /factLabel = "Pages"/);
   assert.match(ws, /FilePropertiesOverlayPanel\(/);
 });
@@ -270,26 +275,28 @@ test('Selection ribbon has Share, Tag, Move, Delete, conditional More menu, Edit
   assert.match(home, /viewModel\.homeDrawerTab\.collectAsState\(\)/);
 });
 
-test('Selection ribbon is pure white with black icons/text and tooltips, sort defaults A-Z and persists, MS Office/Adobe icons and media thumbnails are wired', () => {
+test('Selection ribbon adapts light/dark surface with high-contrast icons/text and tooltips, sort defaults A-Z and persists, MS Office/Adobe icons and media thumbnails are wired', () => {
   const dialogs = read('app/src/main/java/com/example/ui/filemanager/FileManagerDialogs.kt');
   const repo = read('app/src/main/java/com/example/core/filemanager/FileManagerRepository.kt');
+  const session = read('app/src/main/java/com/example/ui/filemanager/FileManagerSession.kt');
   const ws = read('app/src/main/java/com/example/ui/filemanager/FileManagerWorkspace.kt');
   const iconFile = read('app/src/main/java/com/example/ui/component/RealisticFileIcon.kt');
   const thumbFile = read('app/src/main/java/com/example/ui/component/MediaThumbnailOrIcon.kt');
+  const fetchers = read('app/src/main/java/com/example/utils/CoilThumbnailFetchers.kt');
   const folderViews = read('app/src/main/java/com/example/ui/filemanager/FileManagerFolderAndMediaViews.kt');
   const home = read('app/src/main/java/com/example/ui/screens/HomeScreen.kt');
   const allFiles = read('app/src/main/java/com/example/ui/screens/AllFilesScreen.kt');
   const search = read('app/src/main/java/com/example/ui/screens/SearchScreen.kt');
 
-  assert.match(dialogs, /color = Color\.White/);
-  assert.match(dialogs, /val activeBlack = Color\(0xFF141413\)/);
+  assert.match(dialogs, /val barBg = if \(isDark\) ClaudeDarkSurface else Color\.White/);
+  assert.match(dialogs, /val activeTint = if \(isDark\) ClaudeDarkText else Color\(0xFF1C1B1F\)/);
   assert.match(dialogs, /TooltipBox\(/);
   assert.match(dialogs, /PlainTooltip\(/);
 
   assert.match(repo, /fun loadSortOption\(\): FileSortOption/);
   assert.match(repo, /fun saveSortOption\(sort: FileSortOption\)/);
   assert.match(repo, /FileSortOption\.NAME_ASC/);
-  assert.match(ws, /repository\.loadSortOption\(\)/);
+  assert.match(session, /repository\.loadSortOption\(\)/);
   assert.match(ws, /repository\.saveSortOption\(/);
 
   assert.match(iconFile, /ADOBE_PDF/);
@@ -302,7 +309,8 @@ test('Selection ribbon is pure white with black icons/text and tooltips, sort de
 
   assert.match(thumbFile, /fun MediaThumbnailOrIcon\(/);
   assert.match(thumbFile, /MediaThumbKind\.AUDIO/);
-  assert.match(thumbFile, /embeddedPicture/);
+  assert.match(thumbFile, /ThumbnailFallbackPolicy/);
+  assert.match(fetchers, /embeddedPicture/);
   assert.match(folderViews, /MediaThumbnailOrIcon\(/);
   assert.match(home, /MediaThumbnailOrIcon\(/);
   assert.match(allFiles, /MediaThumbnailOrIcon\(/);

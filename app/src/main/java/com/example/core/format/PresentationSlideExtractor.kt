@@ -69,9 +69,17 @@ object PresentationSlideExtractor {
         val textAlign: SlideTextAlign = if (alignCenter) SlideTextAlign.CENTER else SlideTextAlign.START
     )
 
+    data class TableCellSpan(
+        val rowSpan: Int = 1,
+        val colSpan: Int = 1,
+        val isMergedContinuation: Boolean = false
+    )
+
     data class SlideTable(
         val bounds: NormalizedRect,
-        val rows: List<List<String>>
+        val rows: List<List<String>>,
+        val columnWidthFractions: List<Float> = emptyList(),
+        val cellSpans: List<List<TableCellSpan>> = emptyList()
     )
 
     data class SlideChartPlaceholder(
@@ -259,6 +267,58 @@ object PresentationSlideExtractor {
                     zip.getInputStream(entry).use { parsePresentationXml(BoundedInputStream(it, 512 * 1024)) }
                 }
 
+                val themeColors = HashMap<String, String>().apply {
+                    put("dk1", "#0F172A")
+                    put("lt1", "#FFFFFF")
+                    put("dk2", "#1E293B")
+                    put("lt2", "#F8FAFC")
+                    put("accent1", "#2563EB")
+                    put("accent2", "#2E7D5B")
+                    put("accent3", "#475569")
+                    put("accent4", "#60A5FA")
+                    put("accent5", "#4ADE80")
+                    put("accent6", "#64748B")
+                    val themePath = entryMap.keys.firstOrNull {
+                        it.startsWith("ppt/theme/theme") && it.endsWith(".xml")
+                    }
+                    if (themePath != null) {
+                        entryMap[themePath]?.let { tEntry ->
+                            zip.getInputStream(tEntry).use { tStream ->
+                                putAll(parseThemeColors(BoundedInputStream(tStream, 256 * 1024)))
+                            }
+                        }
+                    }
+                    this["tx1"] = this["dk1"] ?: "#0F172A"
+                    this["bg1"] = this["lt1"] ?: "#FFFFFF"
+                    this["tx2"] = this["dk2"] ?: "#1E293B"
+                    this["bg2"] = this["lt2"] ?: "#F8FAFC"
+                }
+
+                val layoutCache = HashMap<String, LayoutDefaults>()
+                fun loadLayoutDefaults(xmlPath: String, resolveMaster: Boolean): LayoutDefaults {
+                    val key = xmlPath.lowercase()
+                    layoutCache[key]?.let { return it }
+                    val entry = entryMap[key] ?: return LayoutDefaults()
+                    val rels = entryMap[buildRelsPathFor(xmlPath).lowercase()]?.let { rEntry ->
+                        zip.getInputStream(rEntry).use { parseRelationships(BoundedInputStream(it, 256 * 1024), xmlPath) }
+                    }.orEmpty()
+                    val masterDefaults = if (resolveMaster) {
+                        rels.values.firstOrNull { it.contains("slideMasters/", ignoreCase = true) }
+                            ?.let { loadLayoutDefaults(it, resolveMaster = false) }
+                    } else null
+                    val parsed = zip.getInputStream(entry).use { lStream ->
+                        parseLayoutOrMasterDefaults(
+                            input = BoundedInputStream(lStream, 512 * 1024),
+                            rels = rels,
+                            validEntryPaths = entryMap.keys,
+                            themeColors = themeColors
+                        )
+                    }
+                    val merged = if (masterDefaults != null) masterDefaults.mergeWith(parsed) else parsed
+                    layoutCache[key] = merged
+                    return merged
+                }
+
                 val slideWidthEmu = presMeta?.slideWidthEmu?.takeIf { it > 0L }
                     ?: PptxPreviewPolicy.DEFAULT_SLIDE_WIDTH_EMU
                 val slideHeightEmu = presMeta?.slideHeightEmu?.takeIf { it > 0L }
@@ -308,6 +368,11 @@ object PresentationSlideExtractor {
                         }
                     }.orEmpty()
 
+                    val layoutDefaults = slideRels.values
+                        .firstOrNull { it.contains("slideLayouts/", ignoreCase = true) }
+                        ?.let { loadLayoutDefaults(it, resolveMaster = true) }
+                        ?: LayoutDefaults()
+
                     val parsedSlide = zip.getInputStream(entry).use { stream ->
                         parseOoxmlSlideXml(
                             input = BoundedInputStream(stream, minOf(remainingBytes, 2 * 1024 * 1024)),
@@ -315,6 +380,8 @@ object PresentationSlideExtractor {
                             validEntryPaths = entryMap.keys,
                             slideWidthEmu = slideWidthEmu,
                             slideHeightEmu = slideHeightEmu,
+                            themeColors = themeColors,
+                            layoutDefaults = layoutDefaults,
                             chartMetadataResolver = { chartPath ->
                                 val cEntry = entryMap[chartPath.lowercase()]
                                 if (cEntry != null && remainingBytes > 8_192) {
@@ -577,22 +644,282 @@ object PresentationSlideExtractor {
         }.getOrNull()
     }
 
+    private data class PlaceholderStyle(
+        val xfrm: EmuTransform? = null,
+        val fillHex: String? = null,
+        val textColorHex: String? = null,
+        val fontSizePt: Float? = null,
+        val textAlign: SlideTextAlign? = null
+    )
+
+    private data class LayoutDefaults(
+        val byTypeAndIdx: Map<Pair<String, String?>, PlaceholderStyle> = emptyMap(),
+        val byTypeOnly: Map<String, PlaceholderStyle> = emptyMap(),
+        val byIdxOnly: Map<String, PlaceholderStyle> = emptyMap(),
+        val backgroundHex: String? = null,
+        val backgroundImageEntry: String? = null
+    ) {
+        fun find(phType: String, phIdx: String?): PlaceholderStyle? {
+            val typeKey = phType.trim().lowercase()
+            val idxKey = phIdx?.trim()?.takeIf { it.isNotEmpty() }
+            if (typeKey.isNotEmpty() && idxKey != null) {
+                byTypeAndIdx[typeKey to idxKey]?.let { return it }
+            }
+            if (typeKey.isNotEmpty()) {
+                byTypeOnly[typeKey]?.let { return it }
+            }
+            if (idxKey != null) {
+                byIdxOnly[idxKey]?.let { return it }
+            }
+            return null
+        }
+
+        fun mergeWith(child: LayoutDefaults): LayoutDefaults {
+            val mergedTypeIdx = LinkedHashMap(byTypeAndIdx).apply { putAll(child.byTypeAndIdx) }
+            val mergedType = LinkedHashMap(byTypeOnly).apply { putAll(child.byTypeOnly) }
+            val mergedIdx = LinkedHashMap(byIdxOnly).apply { putAll(child.byIdxOnly) }
+            return LayoutDefaults(
+                byTypeAndIdx = mergedTypeIdx,
+                byTypeOnly = mergedType,
+                byIdxOnly = mergedIdx,
+                backgroundHex = child.backgroundHex ?: backgroundHex,
+                backgroundImageEntry = child.backgroundImageEntry ?: backgroundImageEntry
+            )
+        }
+    }
+
+    private fun parseThemeColors(input: InputStream): Map<String, String> {
+        val out = HashMap<String, String>()
+        var inClrScheme = false
+        var activeSlot: String? = null
+        val handler = object : DefaultHandler() {
+            override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes?) {
+                val local = qName.substringAfterLast(':')
+                when {
+                    local == "clrScheme" -> inClrScheme = true
+                    inClrScheme && activeSlot == null && local in setOf(
+                        "dk1", "lt1", "dk2", "lt2", "accent1", "accent2", "accent3", "accent4", "accent5", "accent6", "hlink", "folHlink"
+                    ) -> activeSlot = local
+                    inClrScheme && activeSlot != null && local == "srgbClr" -> {
+                        normalizeHexOrNull(attributes?.getValue("val"))?.let { hex ->
+                            out.putIfAbsent(activeSlot!!, hex)
+                        }
+                    }
+                    inClrScheme && activeSlot != null && local == "sysClr" -> {
+                        normalizeHexOrNull(attributes?.getValue("lastClr"))?.let { hex ->
+                            out.putIfAbsent(activeSlot!!, hex)
+                        }
+                    }
+                }
+            }
+
+            override fun endElement(uri: String?, localName: String?, qName: String) {
+                val local = qName.substringAfterLast(':')
+                when (local) {
+                    "clrScheme" -> {
+                        inClrScheme = false
+                        activeSlot = null
+                    }
+                    activeSlot -> activeSlot = null
+                }
+            }
+        }
+        runCatching { createSafeSaxParser().parse(input, handler) }
+        return out
+    }
+
+    private fun parseLayoutOrMasterDefaults(
+        input: InputStream,
+        rels: Map<String, String>,
+        validEntryPaths: Set<String>,
+        themeColors: Map<String, String>
+    ): LayoutDefaults {
+        val byTypeAndIdx = LinkedHashMap<Pair<String, String?>, PlaceholderStyle>()
+        val byTypeOnly = LinkedHashMap<String, PlaceholderStyle>()
+        val byIdxOnly = LinkedHashMap<String, PlaceholderStyle>()
+        var backgroundHex: String? = null
+        var backgroundImageEntry: String? = null
+
+        var inBg = false
+        var inBgPr = false
+        var inBgRef = false
+        var inGradFill = false
+        var inSp = false
+        var inSpPr = false
+        var inTxBody = false
+        var spPlaceholderType = ""
+        var spPlaceholderIdx: String? = null
+        var spXfrm: EmuTransform? = null
+        var spFillHex: String? = null
+        var spTextColorHex: String? = null
+        var spFontPt: Float? = null
+        var spTextAlign: SlideTextAlign? = null
+
+        val handler = object : DefaultHandler() {
+            override fun startElement(uri: String?, localName: String?, qName: String, attributes: Attributes?) {
+                val local = qName.substringAfterLast(':')
+                when (local) {
+                    "bg" -> if (!inSp) inBg = true
+                    "bgPr" -> if (inBg) inBgPr = true
+                    "bgRef" -> if (inBg) inBgRef = true
+                    "gradFill" -> if (inBgPr) inGradFill = true
+                    "sp" -> {
+                        inSp = true
+                        inSpPr = false
+                        inTxBody = false
+                        spPlaceholderType = ""
+                        spPlaceholderIdx = null
+                        spXfrm = null
+                        spFillHex = null
+                        spTextColorHex = null
+                        spFontPt = null
+                        spTextAlign = null
+                    }
+                    "ph" -> if (inSp) {
+                        spPlaceholderType = attributes?.getValue("type")?.trim()?.lowercase().orEmpty()
+                        spPlaceholderIdx = attributes?.getValue("idx")?.trim()?.takeIf { it.isNotEmpty() }
+                    }
+                    "spPr" -> if (inSp) inSpPr = true
+                    "txBody" -> if (inSp) inTxBody = true
+                    "xfrm" -> if (inSp && inSpPr && spXfrm == null) spXfrm = EmuTransform()
+                    "off" -> if (inSp && inSpPr) {
+                        spXfrm?.apply {
+                            offX = attributes?.getValue("x")?.toLongOrNull() ?: 0L
+                            offY = attributes?.getValue("y")?.toLongOrNull() ?: 0L
+                            hasOff = true
+                        }
+                    }
+                    "ext" -> if (inSp && inSpPr) {
+                        spXfrm?.apply {
+                            extCx = attributes?.getValue("cx")?.toLongOrNull() ?: 0L
+                            extCy = attributes?.getValue("cy")?.toLongOrNull() ?: 0L
+                            hasExt = true
+                        }
+                    }
+                    "blip" -> if (inBgPr && backgroundImageEntry == null) {
+                        val embed = attributes?.getValue("r:embed")?.trim() ?: attributes?.getValue("embed")?.trim()
+                        if (!embed.isNullOrBlank()) {
+                            val resolved = rels[embed]
+                            if (resolved != null && validEntryPaths.contains(resolved.lowercase())) {
+                                backgroundImageEntry = resolved
+                            }
+                        }
+                    }
+                    "srgbClr", "schemeClr" -> {
+                        val hex = if (local == "srgbClr") {
+                            normalizeHexOrNull(attributes?.getValue("val"))
+                        } else {
+                            themeColors[attributes?.getValue("val")?.trim().orEmpty()]
+                        }
+                        if (hex != null) {
+                            when {
+                                (inBgPr || inGradFill || inBgRef) && backgroundHex == null -> backgroundHex = hex
+                                inSp && inSpPr && spFillHex == null -> spFillHex = hex
+                                inSp && inTxBody && spTextColorHex == null -> spTextColorHex = hex
+                            }
+                        }
+                    }
+                    "pPr", "defRPr", "rPr" -> if (inSp && inTxBody) {
+                        if (local == "pPr" && spTextAlign == null) {
+                            spTextAlign = when (attributes?.getValue("algn")?.trim()?.lowercase()) {
+                                "ctr" -> SlideTextAlign.CENTER
+                                "r" -> SlideTextAlign.END
+                                "just" -> SlideTextAlign.JUSTIFY
+                                "l" -> SlideTextAlign.START
+                                else -> null
+                            }
+                        }
+                        val sz = attributes?.getValue("sz")?.toFloatOrNull()?.div(100f)
+                        if (sz != null && sz > 4f) {
+                            spFontPt = maxOf(spFontPt ?: 0f, sz)
+                        }
+                    }
+                }
+            }
+
+            override fun endElement(uri: String?, localName: String?, qName: String) {
+                when (qName.substringAfterLast(':')) {
+                    "spPr" -> inSpPr = false
+                    "txBody" -> inTxBody = false
+                    "gradFill" -> inGradFill = false
+                    "bgPr" -> inBgPr = false
+                    "bgRef" -> inBgRef = false
+                    "bg" -> inBg = false
+                    "sp" -> {
+                        val hasType = spPlaceholderType.isNotEmpty()
+                        val hasIdx = spPlaceholderIdx != null
+                        if (hasType || hasIdx) {
+                            val style = PlaceholderStyle(
+                                xfrm = spXfrm?.takeIf { it.hasExt },
+                                fillHex = spFillHex,
+                                textColorHex = spTextColorHex,
+                                fontSizePt = spFontPt,
+                                textAlign = spTextAlign
+                            )
+                            if (hasType && hasIdx) {
+                                byTypeAndIdx.putIfAbsent(spPlaceholderType to spPlaceholderIdx, style)
+                            }
+                            if (hasType) {
+                                byTypeOnly.putIfAbsent(spPlaceholderType, style)
+                            }
+                            if (hasIdx) {
+                                byIdxOnly.putIfAbsent(spPlaceholderIdx!!, style)
+                            }
+                        }
+                        inSp = false
+                    }
+                }
+            }
+        }
+        runCatching { createSafeSaxParser().parse(input, handler) }
+        return LayoutDefaults(
+            byTypeAndIdx = byTypeAndIdx,
+            byTypeOnly = byTypeOnly,
+            byIdxOnly = byIdxOnly,
+            backgroundHex = backgroundHex,
+            backgroundImageEntry = backgroundImageEntry
+        )
+    }
+
     private fun normalizeHexOrNull(raw: String?): String? {
         val clean = raw?.trim()?.removePrefix("#").orEmpty()
         return if (HEX_COLOR_REGEX.matches(clean)) "#${clean.uppercase()}" else null
     }
 
     private fun parseImageCropRect(attributes: Attributes?): ImageCropRect {
-        val l = (attributes?.getValue("l")?.toFloatOrNull() ?: 0f) / 100_000f
-        val t = (attributes?.getValue("t")?.toFloatOrNull() ?: 0f) / 100_000f
-        val r = (attributes?.getValue("r")?.toFloatOrNull() ?: 0f) / 100_000f
-        val b = (attributes?.getValue("b")?.toFloatOrNull() ?: 0f) / 100_000f
-        return ImageCropRect(
-            left = l.coerceIn(0f, 0.45f),
-            top = t.coerceIn(0f, 0.45f),
-            right = r.coerceIn(0f, 0.45f),
-            bottom = b.coerceIn(0f, 0.45f)
-        )
+        val rawL = ((attributes?.getValue("l")?.toFloatOrNull() ?: 0f) / 100_000f).coerceIn(0f, 0.90f)
+        val rawT = ((attributes?.getValue("t")?.toFloatOrNull() ?: 0f) / 100_000f).coerceIn(0f, 0.90f)
+        val rawR = ((attributes?.getValue("r")?.toFloatOrNull() ?: 0f) / 100_000f).coerceIn(0f, 0.90f)
+        val rawB = ((attributes?.getValue("b")?.toFloatOrNull() ?: 0f) / 100_000f).coerceIn(0f, 0.90f)
+        val l = rawL.coerceAtMost(0.45f)
+        val r = rawR.coerceAtMost(0.90f - l).coerceAtMost(0.45f)
+        val t = rawT.coerceAtMost(0.45f)
+        val b = rawB.coerceAtMost(0.90f - t).coerceAtMost(0.45f)
+        return ImageCropRect(left = l, top = t, right = r, bottom = b)
+    }
+
+    private fun synthesizeFallbackPlaceholderBox(
+        placeholderType: String,
+        slideWidthEmu: Long,
+        slideHeightEmu: Long,
+        fallbackSlotIndex: Int
+    ): NormalizedRect {
+        val lower = placeholderType.lowercase()
+        val rect = when {
+            lower == "title" || lower == "ctrtitle" -> NormalizedRect(0.06f, 0.06f, 0.88f, 0.16f)
+            lower == "subtitle" -> NormalizedRect(0.08f, 0.24f, 0.84f, 0.14f)
+            lower == "dt" || lower == "ftr" || lower == "sldnum" -> NormalizedRect(0.06f, 0.90f, 0.88f, 0.06f)
+            else -> {
+                val top = (0.24f + (fallbackSlotIndex.coerceAtMost(3) * 0.16f)).coerceAtMost(0.72f)
+                NormalizedRect(0.06f, top, 0.88f, (0.90f - top).coerceAtLeast(0.16f))
+            }
+        }
+        return EmuBox(
+            x = rect.left * slideWidthEmu.toDouble(),
+            y = rect.top * slideHeightEmu.toDouble(),
+            cx = rect.width * slideWidthEmu.toDouble(),
+            cy = rect.height * slideHeightEmu.toDouble()
+        ).toNormalizedRect(slideWidthEmu, slideHeightEmu) ?: rect
     }
 
     private fun parseOoxmlSlideXml(
@@ -601,6 +928,8 @@ object PresentationSlideExtractor {
         validEntryPaths: Set<String>,
         slideWidthEmu: Long,
         slideHeightEmu: Long,
+        themeColors: Map<String, String> = emptyMap(),
+        layoutDefaults: LayoutDefaults = LayoutDefaults(),
         chartMetadataResolver: (String) -> ChartMeta? = { null }
     ): ParsedOoxmlSlide {
         val allParagraphs = mutableListOf<String>()
@@ -624,6 +953,7 @@ object PresentationSlideExtractor {
 
         var inBg = false
         var inBgPr = false
+        var inBgRef = false
         var inGradFill = false
 
         var inPic = false
@@ -637,6 +967,7 @@ object PresentationSlideExtractor {
         var inSp = false
         var spDesc = ""
         var spPlaceholderType = ""
+        var spPlaceholderIdx: String? = null
         var spXfrm: EmuTransform? = null
         var spInSpPr = false
         var spInBlipFill = false
@@ -650,14 +981,22 @@ object PresentationSlideExtractor {
         var spAnyItalic = false
         var spTextColorHex: String? = null
         var spTextAlign: SlideTextAlign? = null
+        var fallbackBodySlot = 0
 
         var inGraphicFrame = false
         var gfDesc = ""
         var gfXfrm: EmuTransform? = null
         var inTbl = false
+        var tblGridWidths = mutableListOf<Long>()
         var tblRows = mutableListOf<List<String>>()
+        var tblSpans = mutableListOf<MutableList<TableCellSpan>>()
         var currentTblRow: MutableList<String>? = null
+        var currentSpanRow: MutableList<TableCellSpan>? = null
         var inTc = false
+        var tcGridSpan = 1
+        var tcRowSpan = 1
+        var tcVMerge = false
+        var tcHMerge = false
         var tcParagraphs = mutableListOf<String>()
         var inChart = false
         var chartRelId: String? = null
@@ -700,6 +1039,7 @@ object PresentationSlideExtractor {
                 when (local) {
                     "bg" -> if (!inSp && !inPic && !inGraphicFrame) inBg = true
                     "bgPr" -> if (inBg) inBgPr = true
+                    "bgRef" -> if (inBg) inBgRef = true
                     "gradFill" -> if (inBgPr) inGradFill = true
                     "grpSp" -> if (!inPic && !inSp && !inGraphicFrame) {
                         groupStack.add(EmuTransform())
@@ -723,6 +1063,7 @@ object PresentationSlideExtractor {
                         inSp = true
                         spDesc = ""
                         spPlaceholderType = ""
+                        spPlaceholderIdx = null
                         spXfrm = null
                         spInSpPr = false
                         spInBlipFill = false
@@ -742,8 +1083,11 @@ object PresentationSlideExtractor {
                         gfDesc = ""
                         gfXfrm = null
                         inTbl = false
+                        tblGridWidths = mutableListOf()
                         tblRows = mutableListOf()
+                        tblSpans = mutableListOf()
                         currentTblRow = null
+                        currentSpanRow = null
                         inTc = false
                         tcParagraphs = mutableListOf()
                         inChart = false
@@ -762,6 +1106,7 @@ object PresentationSlideExtractor {
                     "ph" -> {
                         if (inSp) {
                             spPlaceholderType = attributes?.getValue("type")?.trim().orEmpty()
+                            spPlaceholderIdx = attributes?.getValue("idx")?.trim()?.takeIf { it.isNotEmpty() }
                         }
                     }
                     "blipFill" -> {
@@ -847,12 +1192,15 @@ object PresentationSlideExtractor {
                             currentGroupXfrm?.chExtCy = attributes?.getValue("cy")?.toLongOrNull() ?: 0L
                         }
                     }
-                    "srgbClr" -> {
-                        val hex = normalizeHexOrNull(attributes?.getValue("val"))
+                    "srgbClr", "schemeClr" -> {
+                        val hex = if (local == "srgbClr") {
+                            normalizeHexOrNull(attributes?.getValue("val"))
+                        } else {
+                            themeColors[attributes?.getValue("val")?.trim().orEmpty()]
+                        }
                         if (hex != null) {
                             when {
-                                inBgPr && backgroundHex == null -> backgroundHex = hex
-                                inGradFill && backgroundHex == null -> backgroundHex = hex
+                                (inBgPr || inGradFill || inBgRef) && backgroundHex == null -> backgroundHex = hex
                                 inSp && spInSpPr && spFillHex == null -> spFillHex = hex
                                 inSp && spInTxBody && spTextColorHex == null -> spTextColorHex = hex
                             }
@@ -860,13 +1208,26 @@ object PresentationSlideExtractor {
                     }
                     "tbl" -> if (inGraphicFrame) {
                         inTbl = true
+                        tblGridWidths = mutableListOf()
                         tblRows = mutableListOf()
+                        tblSpans = mutableListOf()
+                    }
+                    "gridCol" -> if (inGraphicFrame && inTbl) {
+                        val w = attributes?.getValue("w")?.toLongOrNull()?.coerceAtLeast(1L)
+                        if (w != null) tblGridWidths.add(w)
                     }
                     "tr" -> if (inGraphicFrame && inTbl) {
                         currentTblRow = mutableListOf()
+                        currentSpanRow = mutableListOf()
                     }
                     "tc" -> if (inGraphicFrame && inTbl && currentTblRow != null) {
                         inTc = true
+                        tcGridSpan = (attributes?.getValue("gridSpan")?.toIntOrNull() ?: 1).coerceAtLeast(1)
+                        tcRowSpan = (attributes?.getValue("rowSpan")?.toIntOrNull() ?: 1).coerceAtLeast(1)
+                        val vm = attributes?.getValue("vMerge")?.trim()?.lowercase()
+                        tcVMerge = vm == "1" || vm == "true"
+                        val hm = attributes?.getValue("hMerge")?.trim()?.lowercase()
+                        tcHMerge = hm == "1" || hm == "true"
                         tcParagraphs = mutableListOf()
                     }
                     "chart" -> if (inGraphicFrame) {
@@ -958,7 +1319,38 @@ object PresentationSlideExtractor {
                     }
                     "tc" -> {
                         if (inGraphicFrame && inTbl && inTc) {
-                            currentTblRow?.add(tcParagraphs.joinToString(" ").trim())
+                            val rowCells = currentTblRow
+                            val spanCells = currentSpanRow
+                            if (rowCells != null && spanCells != null) {
+                                val colIdx = rowCells.size
+                                val text = if (tcHMerge || tcVMerge) "" else tcParagraphs.joinToString(" ").trim()
+                                rowCells.add(text)
+                                if (tcHMerge) {
+                                    spanCells.add(TableCellSpan(rowSpan = 1, colSpan = 1, isMergedContinuation = true))
+                                    // If preceding cell didn't set gridSpan explicitly, expand its colSpan
+                                    var k = colIdx - 1
+                                    while (k >= 0 && spanCells[k].isMergedContinuation) k--
+                                    if (k >= 0 && spanCells[k].colSpan <= colIdx - k) {
+                                        spanCells[k] = spanCells[k].copy(colSpan = colIdx - k + 1)
+                                    }
+                                } else if (tcVMerge) {
+                                    spanCells.add(TableCellSpan(rowSpan = 1, colSpan = 1, isMergedContinuation = true))
+                                    var rAbove = tblSpans.lastIndex
+                                    while (rAbove >= 0) {
+                                        val aboveRow = tblSpans[rAbove]
+                                        if (colIdx < aboveRow.size && !aboveRow[colIdx].isMergedContinuation) {
+                                            val needed = (tblSpans.size - rAbove) + 1
+                                            if (aboveRow[colIdx].rowSpan < needed) {
+                                                aboveRow[colIdx] = aboveRow[colIdx].copy(rowSpan = needed)
+                                            }
+                                            break
+                                        }
+                                        rAbove--
+                                    }
+                                } else {
+                                    spanCells.add(TableCellSpan(rowSpan = tcRowSpan, colSpan = tcGridSpan, isMergedContinuation = false))
+                                }
+                            }
                             inTc = false
                             tcParagraphs = mutableListOf()
                         }
@@ -966,9 +1358,13 @@ object PresentationSlideExtractor {
                     "tr" -> {
                         if (inGraphicFrame && inTbl) {
                             currentTblRow?.let { row ->
-                                if (row.isNotEmpty()) tblRows.add(row.toList())
+                                if (row.isNotEmpty()) {
+                                    tblRows.add(row.toList())
+                                    tblSpans.add(currentSpanRow?.toMutableList() ?: mutableListOf())
+                                }
                             }
                             currentTblRow = null
+                            currentSpanRow = null
                         }
                     }
                     "tbl" -> if (inGraphicFrame) inTbl = false
@@ -984,6 +1380,7 @@ object PresentationSlideExtractor {
                     }
                     "gradFill" -> inGradFill = false
                     "bgPr" -> inBgPr = false
+                    "bgRef" -> inBgRef = false
                     "bg" -> inBg = false
                     "grpSpPr" -> {
                         if (grpSpPrDepth > 0) grpSpPrDepth--
@@ -1014,50 +1411,58 @@ object PresentationSlideExtractor {
                         inPic = false
                     }
                     "sp" -> {
+                        val inherited = layoutDefaults.find(spPlaceholderType, spPlaceholderIdx)
                         val isTitleShape = spPlaceholderType.equals("title", ignoreCase = true) ||
                             spPlaceholderType.equals("ctrTitle", ignoreCase = true)
                         if (isTitleShape && titleParagraph == null && spParagraphs.isNotEmpty()) {
                             titleParagraph = spParagraphs.first()
                         }
-                        val xfrm = spXfrm
-                        if (xfrm != null && xfrm.hasExt) {
-                            val box = xfrm.resolveInSlide(groupStack)
-                            box.toNormalizedRect(slideWidthEmu, slideHeightEmu)?.let { rect ->
-                                val shapeEmbed = spEmbedId
-                                if (shapeEmbed != null) {
-                                    val resolved = slideRels[shapeEmbed]
-                                    if (resolved != null && validEntryPaths.contains(resolved.lowercase())) {
-                                        images.add(
-                                            SlideImageElement(
-                                                mediaEntryPath = resolved,
-                                                bounds = rect,
-                                                crop = spCrop,
-                                                description = spDesc
-                                            )
+                        val resolvedXfrm = spXfrm?.takeIf { it.hasExt } ?: inherited?.xfrm?.takeIf { it.hasExt }
+                        val resolvedRect = resolvedXfrm
+                            ?.resolveInSlide(groupStack)
+                            ?.toNormalizedRect(slideWidthEmu, slideHeightEmu)
+                            ?: if (spParagraphs.isNotEmpty() || spEmbedId != null) {
+                                val slot = if (isTitleShape || spPlaceholderType.equals("subTitle", true)) 0 else fallbackBodySlot++
+                                synthesizeFallbackPlaceholderBox(spPlaceholderType, slideWidthEmu, slideHeightEmu, slot)
+                            } else null
+
+                        resolvedRect?.let { rect ->
+                            val shapeEmbed = spEmbedId
+                            if (shapeEmbed != null) {
+                                val resolved = slideRels[shapeEmbed]
+                                if (resolved != null && validEntryPaths.contains(resolved.lowercase())) {
+                                    images.add(
+                                        SlideImageElement(
+                                            mediaEntryPath = resolved,
+                                            bounds = rect,
+                                            crop = spCrop,
+                                            description = spDesc
                                         )
-                                    }
+                                    )
                                 }
-                                if (spParagraphs.isNotEmpty()) {
-                                    val effectiveAlign = spTextAlign ?: if (spPlaceholderType.equals("ctrTitle", ignoreCase = true)) {
+                            }
+                            if (spParagraphs.isNotEmpty()) {
+                                val effectiveAlign = spTextAlign
+                                    ?: inherited?.textAlign
+                                    ?: if (spPlaceholderType.equals("ctrTitle", ignoreCase = true)) {
                                         SlideTextAlign.CENTER
                                     } else {
                                         SlideTextAlign.START
                                     }
-                                    textBoxes.add(
-                                        SlideTextBox(
-                                            bounds = rect,
-                                            paragraphs = spParagraphs.toList(),
-                                            isTitle = isTitleShape || ((spMaxFontPt ?: 0f) >= 24f && textBoxes.none { it.isTitle }),
-                                            fontSizeSpHint = spMaxFontPt,
-                                            isBoldHint = spAnyBold || isTitleShape,
-                                            isItalicHint = spAnyItalic,
-                                            fillHex = spFillHex,
-                                            textColorHex = spTextColorHex,
-                                            alignCenter = effectiveAlign == SlideTextAlign.CENTER,
-                                            textAlign = effectiveAlign
-                                        )
+                                textBoxes.add(
+                                    SlideTextBox(
+                                        bounds = rect,
+                                        paragraphs = spParagraphs.toList(),
+                                        isTitle = isTitleShape || ((spMaxFontPt ?: inherited?.fontSizePt ?: 0f) >= 24f && textBoxes.none { it.isTitle }),
+                                        fontSizeSpHint = spMaxFontPt ?: inherited?.fontSizePt,
+                                        isBoldHint = spAnyBold || isTitleShape,
+                                        isItalicHint = spAnyItalic,
+                                        fillHex = spFillHex ?: inherited?.fillHex,
+                                        textColorHex = spTextColorHex ?: inherited?.textColorHex,
+                                        alignCenter = effectiveAlign == SlideTextAlign.CENTER,
+                                        textAlign = effectiveAlign
                                     )
-                                }
+                                )
                             }
                         }
                         inSp = false
@@ -1068,7 +1473,20 @@ object PresentationSlideExtractor {
                             val box = xfrm.resolveInSlide(groupStack)
                             box.toNormalizedRect(slideWidthEmu, slideHeightEmu)?.let { rect ->
                                 if (tblRows.isNotEmpty()) {
-                                    tables.add(SlideTable(bounds = rect, rows = tblRows.toList()))
+                                    val totalGrid = tblGridWidths.sum().toFloat()
+                                    val colFractions = if (tblGridWidths.isNotEmpty() && totalGrid > 0f) {
+                                        tblGridWidths.map { it.toFloat() / totalGrid }
+                                    } else {
+                                        emptyList()
+                                    }
+                                    tables.add(
+                                        SlideTable(
+                                            bounds = rect,
+                                            rows = tblRows.toList(),
+                                            columnWidthFractions = colFractions,
+                                            cellSpans = tblSpans.map { it.toList() }
+                                        )
+                                    )
                                 } else if (inChart) {
                                     val resolvedChart = chartRelId?.let { slideRels[it] }
                                     val meta = resolvedChart?.let(chartMetadataResolver)
@@ -1102,8 +1520,8 @@ object PresentationSlideExtractor {
         return ParsedOoxmlSlide(
             allParagraphs = allParagraphs,
             titleParagraph = titleParagraph,
-            backgroundHex = backgroundHex,
-            backgroundImageEntry = backgroundImageEntry,
+            backgroundHex = backgroundHex ?: layoutDefaults.backgroundHex,
+            backgroundImageEntry = backgroundImageEntry ?: layoutDefaults.backgroundImageEntry,
             images = images,
             textBoxes = textBoxes,
             tables = tables,

@@ -10,6 +10,7 @@ import android.graphics.drawable.Drawable
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.util.Log
 import android.util.Size
 import coil.ImageLoader
 import coil.decode.DataSource
@@ -18,6 +19,7 @@ import coil.fetch.FetchResult
 import coil.fetch.Fetcher
 import coil.key.Keyer
 import coil.request.Options
+import com.example.BuildConfig
 
 data class AudioAlbumArtModel(
     val path: String,
@@ -51,7 +53,12 @@ class AudioAlbumArtFetcher(
 
     override suspend fun fetch(): FetchResult {
         val bitmap = decodeBoundedAudioArt()
-            ?: throw IllegalStateException("No embedded audio art for ${model.path}")
+            ?: run {
+                if (BuildConfig.DEBUG) {
+                    Log.d("THUMB_DEBUG", "audio art miss path=${model.path} uri=${model.contentUri}")
+                }
+                throw IllegalStateException("No embedded audio art for ${model.path}")
+            }
         return DrawableResult(
             drawable = BitmapDrawable(context.resources, bitmap),
             isSampled = true,
@@ -60,21 +67,31 @@ class AudioAlbumArtFetcher(
     }
 
     private fun decodeBoundedAudioArt(): Bitmap? {
-        val embedded = runCatching {
-            val retriever = MediaMetadataRetriever()
-            try {
-                when {
-                    model.path.isNotBlank() -> retriever.setDataSource(model.path)
-                    !model.contentUri.isNullOrBlank() -> retriever.setDataSource(context, Uri.parse(model.contentUri))
-                    else -> return@runCatching null
+        if (model.path.isNotBlank()) {
+            val fromPath = runCatching {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(model.path)
+                    retriever.embeddedPicture?.let { decodeBoundedBitmap(it, MAX_THUMB_DIM_PX) }
+                } finally {
+                    runCatching { retriever.release() }
                 }
-                val artBytes = retriever.embeddedPicture ?: return@runCatching null
-                decodeBoundedBitmap(artBytes, MAX_THUMB_DIM_PX)
-            } finally {
-                runCatching { retriever.release() }
-            }
-        }.getOrNull()
-        if (embedded != null) return embedded
+            }.getOrNull()
+            if (fromPath != null) return fromPath
+        }
+
+        if (!model.contentUri.isNullOrBlank()) {
+            val fromUri = runCatching {
+                val retriever = MediaMetadataRetriever()
+                try {
+                    retriever.setDataSource(context, Uri.parse(model.contentUri))
+                    retriever.embeddedPicture?.let { decodeBoundedBitmap(it, MAX_THUMB_DIM_PX) }
+                } finally {
+                    runCatching { retriever.release() }
+                }
+            }.getOrNull()
+            if (fromUri != null) return fromUri
+        }
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && !model.contentUri.isNullOrBlank()) {
             return runCatching {

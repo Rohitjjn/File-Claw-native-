@@ -131,16 +131,22 @@ test('DOCX stays light in dark mode with visible status bar icons, dark transiti
   assert.match(realisticIcon, /buildDogEarPagePath/);
 });
 
-test('ZIP preview disables 1-tap focus toggle and renders top summary and item cards in filled orange with white text', () => {
+test('ZIP preview disables 1-tap focus toggle and renders Cobalt summary and neutral item cards', () => {
   const surface = read('app/src/main/java/com/example/ui/preview/viewers/PreviewScreenSurface.kt');
   const zip = read('app/src/main/java/com/example/ui/preview/viewers/ArchiveAndImagePreviews.kt');
+  const textViewers = read('app/src/main/java/com/example/ui/preview/viewers/TextDocumentPreviews.kt');
+  const support = read('app/src/main/java/com/example/ui/screens/DocumentPreviewSupport.kt');
 
   assert.match(surface, /val isArchivePreview =/);
   assert.match(surface, /if \(!usesReaderGestures\)[\s\S]*?!isArchivePreview/);
-  assert.match(zip, /val claudeOrange = MaterialTheme\.colorScheme\.primary/);
+  assert.match(zip, /val accent = MaterialTheme\.colorScheme\.primary/);
   assert.match(zip, /testTag\("zip_summary_card"\)/);
-  assert.match(zip, /color = claudeOrange/);
-  assert.match(zip, /color = if \(node\.isDirectory\) cardOrange else cardOrange\.copy\(alpha = 0\.94f\)/);
-  assert.match(zip, /color = Color\.White/);
-});
+  assert.match(zip, /testTag\("zip_extract_all_button"\)/);
+  assert.match(zip, /color = if \(node\.isDirectory\) \{\s*MaterialTheme\.colorScheme\.surfaceVariant\.copy\(alpha = 0\.50f\)\s*\} else \{\s*MaterialTheme\.colorScheme\.surface\s*\}/);
+  assert.doesNotMatch(zip, /claudeOrange|cardOrange|#FF8C00|#CC785C/i);
 
+  // Round 18 TXT/MD WebViewAssetLoader offline serving & visible-render watchdog invariants
+  assert.match(textViewers, /WebViewAssetLoader\.Builder\(\)/);
+  assert.match(textViewers, /testTag\("txt_preview_retry_button"\)/);
+  assert.match(support, /function notifyContentRendered\(/);
+});

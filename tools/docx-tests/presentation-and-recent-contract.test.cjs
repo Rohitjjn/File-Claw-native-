@@ -61,25 +61,32 @@ test('Presentation viewer unifies on native NATIVE_DECK engine with compact chro
   assert.doesNotMatch(printHelper, /#CC785C|#cc785c/);
 });
 
-test('Low-end device optimizations eliminate sync listFiles in Compose rows and bound thumbnail caches by KiB', () => {
+test('Low-end device optimizations eliminate sync listFiles in Compose rows and bound thumbnail caches via Coil', () => {
   const folderViews = read('app/src/main/java/com/example/ui/filemanager/FileManagerFolderAndMediaViews.kt');
   const browserViews = read('app/src/main/java/com/example/ui/filemanager/FileManagerBrowserViews.kt');
+  const fsBrowser = read('app/src/main/java/com/example/data/filemanager/FileSystemBrowser.kt');
   const thumbFile = read('app/src/main/java/com/example/ui/component/MediaThumbnailOrIcon.kt');
+  const cacheMgr = read('app/src/main/java/com/example/utils/CacheManager.kt');
   const repo = read('app/src/main/java/com/example/core/filemanager/FileManagerRepository.kt');
 
-  // Ensure sync item.listFiles() is no longer inside LazyColumn composition of FolderBrowserView
+  // Ensure sync item.listFiles() is not inside LazyColumn/LazyVerticalGrid composition of FolderBrowserView
   const folderBrowserSlice = folderViews.slice(folderViews.indexOf('fun FolderBrowserView('), folderViews.indexOf('fun TrashVaultView('));
-  assert.match(folderBrowserSlice, /folderChildCounts/);
-  assert.match(folderBrowserSlice, /withContext\(Dispatchers\.IO\)/);
+  assert.match(fsBrowser, /withContext\(Dispatchers\.IO\)/);
+  assert.match(folderBrowserSlice, /FileSystemBrowser\.nextVisibleChunkLimit/);
+  assert.doesNotMatch(folderBrowserSlice.slice(folderBrowserSlice.indexOf('LazyVerticalGrid(')), /item\.listFiles\(\)/);
   assert.doesNotMatch(folderBrowserSlice.slice(folderBrowserSlice.indexOf('LazyColumn(')), /item\.listFiles\(\)/);
 
-  // Ensure Coil grid thumbnails are size-bounded
-  assert.match(browserViews, /\.size\(280\)/);
-  assert.match(browserViews, /\.size\(260\)/);
+  // Ensure Coil grid thumbnails use bounded target sizes and ordered contentUri -> File(path) fallback
+  assert.match(browserViews, /FallbackPhotoAsyncImage\(/);
+  assert.match(browserViews, /targetSizePx = 384/);
+  assert.match(browserViews, /targetSizePx = 256/);
+  assert.match(browserViews, /targetSizePx = 160/);
+  assert.match(thumbFile, /object ThumbnailFallbackPolicy/);
+  assert.match(thumbFile, /ThumbnailAttemptStage\.CONTENT_URI/);
+  assert.match(thumbFile, /ThumbnailAttemptStage\.FILE_PATH/);
 
-  // Ensure LruCaches measure allocationByteCount in KiB instead of unconstrained item count
-  assert.match(thumbFile, /allocationByteCount \/ 1024/);
-  assert.match(thumbFile, /getScaledFrameAtTime/);
-  assert.match(repo, /allocationByteCount \/ 1024/);
+  // Ensure Coil MemoryCache & DiskCache are byte/percent-bounded and repo traversal checks ensureActive()
+  assert.match(cacheMgr, /MemoryCache\.Builder\(context\)\.maxSizePercent\(0\.25\)/);
+  assert.match(cacheMgr, /maxSizeBytes\(IMG_MB \* 1024L \* 1024L\)/);
   assert.match(repo, /ensureActive\(\)/);
 });
