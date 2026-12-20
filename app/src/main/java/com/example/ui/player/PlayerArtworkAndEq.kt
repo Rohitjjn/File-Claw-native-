@@ -90,14 +90,19 @@ fun EditorialArtworkFrame(
             withFrameNanos { frameNanos ->
                 if (lastFrameNanos != 0L) {
                     val deltaSec = (frameNanos - lastFrameNanos) / 1_000_000_000f
-                    rotationDeg = (rotationDeg + deltaSec * (360f / 26f)) % 360f
+                    rotationDeg = (rotationDeg + deltaSec * (360f / 12f)) % 360f
                 }
                 lastFrameNanos = frameNanos
             }
         }
     }
 
-    val glowColor = if (isPlaying) colors.terracottaGlow else Color.Transparent
+    val dynamicColors = LocalPlayerDynamicColors.current
+    val glowColor = if (isPlaying) {
+        if (dynamicColors.isFromArtwork) dynamicColors.dominant.copy(alpha = 0.28f) else colors.terracottaGlow
+    } else {
+        Color.Transparent
+    }
 
     Surface(
         shape = frameShape,
@@ -106,15 +111,20 @@ fun EditorialArtworkFrame(
         modifier = modifier
             .aspectRatio(1f)
             .shadow(
-                elevation = if (isPlaying) 14.dp else 4.dp,
+                elevation = if (isPlaying) 16.dp else 4.dp,
                 shape = frameShape,
                 ambientColor = glowColor,
                 spotColor = if (isPlaying) glowColor else colors.ink.copy(alpha = 0.08f)
             )
     ) {
-        if (artworkBitmap != null && !artworkBitmap.isRecycled) {
+        androidx.compose.animation.Crossfade(
+            targetState = artworkBitmap,
+            animationSpec = tween(durationMillis = 180),
+            label = "artwork_frame_crossfade"
+        ) { bmp ->
+        if (bmp != null && !bmp.isRecycled) {
             Image(
-                bitmap = artworkBitmap.asImageBitmap(),
+                bitmap = bmp.asImageBitmap(),
                 contentDescription = contentDescription,
                 contentScale = ContentScale.Crop,
                 modifier = Modifier
@@ -239,6 +249,7 @@ fun EditorialArtworkFrame(
                     }
                 }
             }
+        }
         }
     }
 }

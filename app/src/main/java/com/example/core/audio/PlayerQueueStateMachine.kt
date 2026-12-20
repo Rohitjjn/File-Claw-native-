@@ -38,16 +38,22 @@ object PlayerQueueStateMachine {
     const val RESTART_THRESHOLD_MS = 4_000L
     const val MAX_CONSECUTIVE_ERRORS_BEFORE_SKIP = 2
 
-    /** Loads a folder playlist centered on [initialTrackId]. */
+    /** Loads a folder or library playlist centered on [initialTrackId]. */
     fun loadQueue(
         tracks: List<AudioTrack>,
         initialTrackId: String,
         folderName: String,
-        autoPlay: Boolean = true
+        autoPlay: Boolean = true,
+        initialShuffle: Boolean = false,
+        initialRepeat: RepeatMode = RepeatMode.ALL
     ): QueueTransition {
         if (tracks.isEmpty()) {
             return QueueTransition(
-                state = PlayerQueueState(folderName = folderName),
+                state = PlayerQueueState(
+                    shuffle = initialShuffle,
+                    repeat = initialRepeat,
+                    folderName = folderName
+                ),
                 shouldPause = true
             )
         }
@@ -57,8 +63,8 @@ object PlayerQueueStateMachine {
             currentIndex = index,
             isPlaying = autoPlay,
             elapsedMs = 0L,
-            shuffle = false,
-            repeat = RepeatMode.ALL,
+            shuffle = initialShuffle,
+            repeat = initialRepeat,
             upNextQueue = emptyList(),
             errorMessage = null,
             consecutiveErrors = 0,

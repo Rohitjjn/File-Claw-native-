@@ -2,23 +2,31 @@ package com.example.services
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.os.Bundle
 import android.util.Log
+import androidx.annotation.OptIn
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.Player
+import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
+import androidx.media3.session.SessionCommand
+import androidx.media3.session.SessionResult
 import com.example.FileClawApp
 import com.example.MainActivity
 import com.example.core.audio.PlayerController
+import com.google.common.util.concurrent.Futures
+import com.google.common.util.concurrent.ListenableFuture
 
 /**
- * Media3 [MediaSessionService] backing true background playback, MediaStyle notification,
- * and lock-screen transport controls.
+ * Media3 [MediaSessionService] backing live media notifications, lock-screen transport
+ * controls, and true background playback when enabled by the user.
  *
  * Runs in the same process as [FileClawApp] and wraps the single shared [ExoPlayer]
  * owned by [PlayerController]. Releases **only** the [MediaSession] on destroy so the
  * shared player survives service stop/restart cleanly.
  */
+@OptIn(UnstableApi::class)
 class PlayerPlaybackService : MediaSessionService() {
 
     companion object {
@@ -31,9 +39,18 @@ class PlayerPlaybackService : MediaSessionService() {
     private val playerController: PlayerController
         get() = (application as FileClawApp).playerController
 
+    private val notificationProvider: PlaybackNotificationProvider by lazy {
+        PlaybackNotificationProvider(
+            context = this,
+            isBackgroundPlayEnabled = { playerController.isBackgroundPlayEnabled() },
+            onCloseCommand = { handleCloseCommand() }
+        )
+    }
+
     override fun onCreate() {
         super.onCreate()
         Log.i(TAG, "PlayerPlaybackService.onCreate")
+        setMediaNotificationProvider(notificationProvider)
         ensureSession()
     }
 
@@ -43,6 +60,14 @@ class PlayerPlaybackService : MediaSessionService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // Guard: if restarted with no queue and background play OFF, stop cleanly.
+        if (playerController.uiState.value.queue.tracks.isEmpty() &&
+            !playerController.isBackgroundPlayEnabled()
+        ) {
+            Log.d(TAG, "onStartCommand: empty queue with background play OFF -> stopSelf()")
+            stopSelf(startId)
+            return START_NOT_STICKY
+        }
         ensureSession()
         return super.onStartCommand(intent, flags, startId)
     }
@@ -67,6 +92,12 @@ class PlayerPlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
+    private fun handleCloseCommand() {
+        Log.i(TAG, "notification close action received: pausing & clearing queue")
+        playerController.stopAndClearFromNotification()
+        stopSelf()
+    }
+
     private fun ensureSession(): MediaSession {
         mediaSession?.let { return it }
 
@@ -87,8 +118,37 @@ class PlayerPlaybackService : MediaSessionService() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
+        val closeSessionCommand = SessionCommand(PlaybackNotificationProvider.ACTION_CLOSE, Bundle.EMPTY)
+
         return MediaSession.Builder(this, queueAwarePlayer)
             .setSessionActivity(sessionActivity)
+            .setCallback(object : MediaSession.Callback {
+                override fun onConnect(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo
+                ): MediaSession.ConnectionResult {
+                    val sessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS
+                        .buildUpon()
+                        .add(closeSessionCommand)
+                        .build()
+                    return MediaSession.ConnectionResult.AcceptedResultBuilder(session)
+                        .setAvailableSessionCommands(sessionCommands)
+                        .build()
+                }
+
+                override fun onCustomCommand(
+                    session: MediaSession,
+                    controller: MediaSession.ControllerInfo,
+                    customCommand: SessionCommand,
+                    args: Bundle
+                ): ListenableFuture<SessionResult> {
+                    if (customCommand.customAction == PlaybackNotificationProvider.ACTION_CLOSE) {
+                        handleCloseCommand()
+                        return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
+                    }
+                    return super.onCustomCommand(session, controller, customCommand, args)
+                }
+            })
             .build()
             .also {
                 mediaSession = it
@@ -98,7 +158,7 @@ class PlayerPlaybackService : MediaSessionService() {
 
     /**
      * Routes lock-screen / notification Next and Previous commands through
-     * [PlayerController]'s parent-folder queue state machine while keeping the
+     * [PlayerController]'s smart library queue state machine while keeping the
      * single underlying `ExoPlayer` instance intact.
      */
     private class QueueAwareForwardingPlayer(

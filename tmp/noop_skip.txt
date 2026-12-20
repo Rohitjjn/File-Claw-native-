@@ -1,0 +1,27 @@
+
+@androidx.compose.runtime.Composable
+fun EditorialCircleIconButton(
+    onClick: () -> Unit,
+    contentDescription: String,
+    testTag: String,
+    content: @androidx.compose.runtime.Composable () -> Unit
+) {
+    val colors = LocalEditorialColors.current
+    androidx.compose.material3.IconButton(
+        onClick = onClick,
+        modifier = Modifier
+            .androidx.compose.ui.semantics.semantics { this.contentDescription = contentDescription }
+            .testTag(testTag)
+    ) {
+        Box(
+            contentAlignment = Alignment.Center,
+            modifier = Modifier
+                .androidx.compose.foundation.layout.size(40.dp)
+                .clip(CircleShape)
+                .background(colors.elevated)
+                .androidx.compose.foundation.border(1.dp, colors.hairline, CircleShape)
+        ) {
+            content()
+        }
+    }
+}

@@ -259,6 +259,7 @@ class MainActivity : ComponentActivity() {
                                         if (com.example.core.audio.AudioFilePolicy.isAudioEntity(lastFile)) {
                                             activePlayerTrackPath.value = lastFile.path
                                             playerViewModel.openTrack(lastFile.path)
+                                            activePlayerTrackPath.value = null
                                             navController.navigate("player") {
                                                 launchSingleTop = true
                                             }
@@ -350,6 +351,7 @@ class MainActivity : ComponentActivity() {
                                 is MainViewModel.NavigationEvent.NavigateToPlayer -> {
                                     activePlayerTrackPath.value = event.trackPath
                                     playerViewModel.openTrack(event.trackPath)
+                                    activePlayerTrackPath.value = null
                                     val currentRoute = navController.currentBackStackEntry?.destination?.route
                                     if (currentRoute != "player") {
                                         navController.navigate("player") {
@@ -497,6 +499,7 @@ class MainActivity : ComponentActivity() {
                                 initialTrackPath = activePlayerTrackPath.value,
                                 isDarkTheme = isDark,
                                 onBackClick = {
+                                    playerViewModel.onPlayerScreenExit()
                                     if (!navController.popBackStack()) {
                                         navController.navigate("home") {
                                             popUpTo(navController.graph.id) { inclusive = true }

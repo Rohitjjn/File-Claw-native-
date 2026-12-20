@@ -242,6 +242,14 @@ object BackgroundPlaybackPolicy {
     fun shouldPauseWhenAppHidden(backgroundPlayEnabled: Boolean): Boolean =
         !backgroundPlayEnabled
 
+    /**
+     * When the user navigates back out of the player screen:
+     * - Background play ON -> keep playing (return false).
+     * - Background play OFF -> pause while keeping queue and position (return true).
+     */
+    fun shouldPauseOnPlayerExit(backgroundPlayEnabled: Boolean): Boolean =
+        !backgroundPlayEnabled
+
     fun toastFor(backgroundPlayEnabled: Boolean): String =
         if (backgroundPlayEnabled) TOAST_ON else TOAST_OFF
 
@@ -261,4 +269,29 @@ object BackgroundPlaybackPolicy {
         ),
         toastMessage = toastFor(targetEnabled)
     )
+}
+
+/**
+ * Pure-Kotlin policy governing whether the MediaSession foreground service should run.
+ * Round 21: active playback ALWAYS exposes a live media notification regardless of the
+ * background-play toggle; the toggle controls survival on leaving the screen/app.
+ */
+object PlaybackForegroundPolicy {
+    fun shouldRunForeground(isPlaying: Boolean): Boolean = isPlaying
+}
+
+/** Pure-Kotlin defaults & parsing for persisted shuffle/repeat settings (`player_session_prefs`). */
+object PlayerSessionPrefsPolicy {
+    const val PREFS_NAME = "player_session_prefs"
+    const val KEY_SHUFFLE_ENABLED = "shuffle_enabled"
+    const val KEY_REPEAT_MODE = "repeat_mode"
+
+    fun parseRepeatMode(raw: String?): RepeatMode = when (raw?.trim()?.uppercase(java.util.Locale.US)) {
+        "OFF" -> RepeatMode.OFF
+        "ONE" -> RepeatMode.ONE
+        "ALL" -> RepeatMode.ALL
+        else -> RepeatMode.ALL
+    }
+
+    fun encodeRepeatMode(mode: RepeatMode): String = mode.name
 }

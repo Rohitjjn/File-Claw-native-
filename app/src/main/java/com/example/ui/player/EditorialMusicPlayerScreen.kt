@@ -9,6 +9,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -133,8 +134,9 @@ fun EditorialMusicPlayerScreen(
     }
 
     LaunchedEffect(initialTrackPath) {
-        if (!initialTrackPath.isNullOrBlank()) {
+        if (!initialTrackPath.isNullOrBlank() && playerViewModel.shouldOpenEntry(initialTrackPath)) {
             playerViewModel.openTrack(initialTrackPath)
+            playerViewModel.consumeEntryRequest()
         }
     }
 
@@ -153,10 +155,22 @@ fun EditorialMusicPlayerScreen(
     var selectedSongForMenu by remember { mutableStateOf<AudioTrack?>(null) }
     var propertiesTrack by remember { mutableStateOf<AudioTrack?>(null) }
     var currentArtwork by remember(state.currentTrack?.artworkCacheKey) { mutableStateOf<Bitmap?>(null) }
+    val defaultDynamicColors = if (isDarkTheme) DefaultDarkPlayerDynamicColors else DefaultLightPlayerDynamicColors
+    var dynamicColors by remember(state.currentTrack?.artworkCacheKey, isDarkTheme) {
+        mutableStateOf(defaultDynamicColors)
+    }
 
-    LaunchedEffect(state.currentTrack?.artworkCacheKey) {
+    LaunchedEffect(state.currentTrack?.artworkCacheKey, isDarkTheme) {
         val track = state.currentTrack
-        currentArtwork = if (track != null) AudioArtworkLoader.loadArtwork(track) else null
+        val bmp = if (track != null) AudioArtworkLoader.loadArtwork(track) else null
+        currentArtwork = bmp
+        dynamicColors = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            PlayerArtworkPaletteExtractor.extractComposeColors(
+                cacheKey = track?.artworkCacheKey,
+                bitmap = bmp,
+                fallback = defaultDynamicColors
+            )
+        }
     }
 
     // Auto-dismiss transient toast banner after ~2.2 seconds.
@@ -191,7 +205,10 @@ fun EditorialMusicPlayerScreen(
     }
     val hasOverlayOpen = activeOverlay != ActivePlayerOverlay.NONE
 
-    CompositionLocalProvider(LocalEditorialColors provides editorialColors) {
+    CompositionLocalProvider(
+        LocalEditorialColors provides editorialColors,
+        LocalPlayerDynamicColors provides dynamicColors
+    ) {
         Box(
             contentAlignment = Alignment.Center,
             modifier = modifier
@@ -199,6 +216,14 @@ fun EditorialMusicPlayerScreen(
                 .editorialPaperTexture(editorialColors.paper, editorialColors.dotGrid)
                 .testTag("editorial_player_screen")
         ) {
+            // Artwork-driven dynamic gradient & subtle blurred wash behind the card
+            PlayerDynamicBackdrop(
+                trackKey = currentTrack?.artworkCacheKey,
+                artworkBitmap = currentArtwork,
+                paperColor = editorialColors.paper,
+                dynamicColors = dynamicColors
+            )
+
             // Centered non-scrollable single-screen shell (max width 440.dp)
             Column(
                 verticalArrangement = Arrangement.SpaceBetween,
@@ -318,38 +343,56 @@ fun EditorialMusicPlayerScreen(
                             }
                         }
 
-                        // Title & Artist
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(top = 18.dp, bottom = 14.dp, start = 4.dp, end = 4.dp)
-                        ) {
-                            Text(
-                                text = currentTrack?.title ?: "No Tracks Available",
-                                fontFamily = EditorialFonts.Serif,
-                                fontWeight = FontWeight.Medium,
-                                fontSize = 25.sp,
-                                lineHeight = 30.sp,
-                                letterSpacing = (-0.3).sp,
-                                color = editorialColors.ink,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth()
-                            )
-                            Spacer(modifier = Modifier.height(4.dp))
-                            Text(
-                                text = currentTrack?.artist ?: "Playlist is empty",
-                                fontFamily = EditorialFonts.Sans,
-                                fontWeight = FontWeight.Normal,
-                                fontSize = 13.5.sp,
-                                color = editorialColors.secondary,
-                                textAlign = TextAlign.Center,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.fillMaxWidth()
-                            )
+                        // Title & Artist with Crossfade + decorative 4-bar indicator
+                        Crossfade(
+                            targetState = currentTrack?.id,
+                            animationSpec = tween(durationMillis = 180),
+                            label = "track_meta_crossfade"
+                        ) { _ ->
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 18.dp, bottom = 14.dp, start = 4.dp, end = 4.dp)
+                            ) {
+                                Text(
+                                    text = currentTrack?.title ?: "No Tracks Available",
+                                    fontFamily = EditorialFonts.Serif,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 25.sp,
+                                    lineHeight = 30.sp,
+                                    letterSpacing = (-0.3).sp,
+                                    color = editorialColors.ink,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(modifier = Modifier.height(5.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    NowPlayingBars(
+                                        isPlaying = state.queue.isPlaying && currentTrack != null,
+                                        barColor = editorialColors.terracottaText,
+                                        withTestTag = true
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = currentTrack?.artist ?: "Playlist is empty",
+                                        fontFamily = EditorialFonts.Sans,
+                                        fontWeight = FontWeight.Normal,
+                                        fontSize = 13.5.sp,
+                                        color = editorialColors.secondary,
+                                        textAlign = TextAlign.Center,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                }
+                            }
                         }
 
                         // Progress line & tabular monospace timestamps
@@ -406,7 +449,12 @@ fun EditorialMusicPlayerScreen(
                                 )
                             }
 
-                            // 3. Play / Pause primary circular button (62.dp terracotta)
+                            // 3. Play / Pause primary circular button (62.dp terracotta with subtle scale pulse)
+                            val playIconScale by animateFloatAsState(
+                                targetValue = if (state.queue.isPlaying) 1.06f else 1.0f,
+                                animationSpec = tween(durationMillis = 220),
+                                label = "play_icon_pulse"
+                            )
                             Surface(
                                 onClick = { playerViewModel.togglePlayPause() },
                                 shape = CircleShape,
@@ -434,7 +482,9 @@ fun EditorialMusicPlayerScreen(
                                         },
                                         contentDescription = null,
                                         tint = editorialColors.onAccent,
-                                        modifier = Modifier.size(28.dp)
+                                        modifier = Modifier
+                                            .size(28.dp)
+                                            .scale(playIconScale)
                                     )
                                 }
                             }
@@ -503,7 +553,7 @@ fun EditorialMusicPlayerScreen(
                 onDismiss = closeOverlays
             )
 
-            // Bottom Sheet 1: Playlist drawer
+            // Bottom Sheet 1: Device-wide library / playlist drawer
             PlaylistBottomSheet(
                 visible = activeOverlay == ActivePlayerOverlay.PLAYLIST ||
                     activeOverlay == ActivePlayerOverlay.SONG_MENU,
@@ -512,6 +562,7 @@ fun EditorialMusicPlayerScreen(
                 currentIndex = state.queue.currentIndex,
                 isPlaying = state.queue.isPlaying,
                 upNextQueue = state.queue.upNextQueue,
+                libraryMode = state.libraryMode,
                 onSelectTrack = { idx ->
                     playerViewModel.playTrackAtIndex(idx)
                 },
@@ -689,190 +740,6 @@ fun EditorialMusicPlayerScreen(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun EditorialCircleIconButton(
-    onClick: () -> Unit,
-    contentDescription: String,
-    testTag: String,
-    content: @Composable () -> Unit
-) {
-    val colors = LocalEditorialColors.current
-    IconButton(
-        onClick = onClick,
-        modifier = Modifier
-            .semantics { this.contentDescription = contentDescription }
-            .testTag(testTag)
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(colors.elevated)
-                .border(1.dp, colors.hairline, CircleShape)
-        ) {
-            content()
-        }
-    }
-}
-
-@Composable
-private fun EditorialControlButton(
-    active: Boolean,
-    visualSizeDp: Int,
-    onClick: () -> Unit,
-    contentDescription: String,
-    testTag: String,
-    content: @Composable (tint: Color) -> Unit
-) {
-    val colors = LocalEditorialColors.current
-    val tint = if (active) colors.terracotta else colors.secondary
-    val bg = if (active) colors.terracottaTint else Color.Transparent
-
-    IconButton(
-        onClick = onClick,
-        modifier = Modifier
-            .semantics { this.contentDescription = contentDescription }
-            .testTag(testTag)
-    ) {
-        Box(
-            contentAlignment = Alignment.Center,
-            modifier = Modifier
-                .size(visualSizeDp.dp)
-                .clip(CircleShape)
-                .background(bg)
-        ) {
-            content(tint)
-        }
-    }
-}
-
-@Composable
-private fun EditorialSeekBar(
-    positionMs: Long,
-    durationMs: Long,
-    isDragging: Boolean,
-    enabled: Boolean,
-    onScrubStart: (Long) -> Unit,
-    onScrubChange: (Long) -> Unit,
-    onScrubEnd: (Long) -> Unit,
-    modifier: Modifier = Modifier
-) {
-    val colors = LocalEditorialColors.current
-    var trackWidthPx by remember { mutableFloatStateOf(1f) }
-    val thumbScale by animateFloatAsState(
-        targetValue = if (isDragging) 1.22f else 1f,
-        animationSpec = tween(150),
-        label = "thumb_scale"
-    )
-    val fraction = if (durationMs > 0L) {
-        (positionMs.toFloat() / durationMs.toFloat()).coerceIn(0f, 1f)
-    } else {
-        0f
-    }
-
-    var localDragX by remember { mutableFloatStateOf(0f) }
-
-    Column(modifier = modifier) {
-        Box(
-            contentAlignment = Alignment.CenterStart,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .onSizeChanged { trackWidthPx = it.width.toFloat().coerceAtLeast(1f) }
-                .pointerInput(enabled, durationMs) {
-                    if (!enabled) return@pointerInput
-                    detectTapGestures { offset ->
-                        val ratio = (offset.x / trackWidthPx).coerceIn(0f, 1f)
-                        val target = (ratio * durationMs).toLong()
-                        onScrubEnd(target)
-                    }
-                }
-                .pointerInput(enabled, durationMs) {
-                    if (!enabled) return@pointerInput
-                    detectHorizontalDragGestures(
-                        onDragStart = { offset ->
-                            localDragX = offset.x.coerceIn(0f, trackWidthPx)
-                            val target = ((localDragX / trackWidthPx) * durationMs).toLong()
-                            onScrubStart(target)
-                        },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume()
-                            localDragX = (localDragX + dragAmount).coerceIn(0f, trackWidthPx)
-                            val target = ((localDragX / trackWidthPx) * durationMs).toLong()
-                            onScrubChange(target)
-                        },
-                        onDragEnd = {
-                            val target = ((localDragX / trackWidthPx) * durationMs).toLong()
-                            onScrubEnd(target)
-                        },
-                        onDragCancel = {
-                            val target = ((localDragX / trackWidthPx) * durationMs).toLong()
-                            onScrubEnd(target)
-                        }
-                    )
-                }
-                .testTag("player_progress_track")
-        ) {
-            // 5.dp background track
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(5.dp)
-                    .clip(CircleShape)
-                    .background(colors.hairline)
-            ) {
-                // Active terracotta fill
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(fraction)
-                        .height(5.dp)
-                        .clip(CircleShape)
-                        .background(colors.terracotta)
-                )
-            }
-
-            // 14.dp white thumb with 2.5.dp terracotta border, scaling 1.22x while dragging
-            val thumbRadiusPx = with(androidx.compose.ui.platform.LocalDensity.current) { 7.dp.toPx() }
-            val minThumbX = thumbRadiusPx
-            val maxThumbX = (trackWidthPx - thumbRadiusPx).coerceAtLeast(minThumbX)
-            val thumbOffsetX = (fraction * trackWidthPx).coerceIn(minThumbX, maxThumbX).roundToInt()
-            Box(
-                modifier = Modifier
-                    .offset { IntOffset(x = thumbOffsetX, y = 0) }
-                    .offset(x = (-7).dp)
-                    .scale(thumbScale)
-                    .size(14.dp)
-                    .shadow(3.dp, CircleShape)
-                    .clip(CircleShape)
-                    .background(colors.surface)
-                    .border(2.5.dp, colors.terracotta, CircleShape)
-            )
-        }
-
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.SpaceBetween,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text(
-                text = AudioFilePolicy.formatTimestamp(positionMs),
-                fontFamily = EditorialFonts.Mono,
-                fontSize = 11.sp,
-                color = colors.secondary,
-                modifier = Modifier.testTag("player_elapsed_time")
-            )
-            Text(
-                text = AudioFilePolicy.formatTimestamp(durationMs),
-                fontFamily = EditorialFonts.Mono,
-                fontSize = 11.sp,
-                color = colors.secondary,
-                modifier = Modifier.testTag("player_total_time")
-            )
         }
     }
 }

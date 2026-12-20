@@ -47,6 +47,7 @@ import androidx.compose.material.icons.outlined.Headphones
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.NotificationsNone
+import androidx.compose.material.icons.outlined.Search
 import androidx.compose.material.icons.outlined.Share
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -54,6 +55,8 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -177,7 +180,7 @@ fun EditorialBottomSheetContainer(
     }
 }
 
-/** Bottom Sheet 1: Parent-folder playlist queue drawer (`LazyColumn` for 500+ tracks). */
+/** Bottom Sheet 1: Device-wide library / folder playlist queue drawer (`LazyColumn` for 1000+ tracks). */
 @Composable
 fun PlaylistBottomSheet(
     visible: Boolean,
@@ -186,16 +189,32 @@ fun PlaylistBottomSheet(
     currentIndex: Int,
     isPlaying: Boolean,
     upNextQueue: List<String>,
+    libraryMode: Boolean = false,
     onSelectTrack: (Int) -> Unit,
     onOpenSongMenu: (AudioTrack) -> Unit,
     onClose: () -> Unit
 ) {
     val colors = LocalEditorialColors.current
     val queuedIds = remember(upNextQueue) { upNextQueue.toSet() }
+    var searchQuery by remember { mutableStateOf("") }
+
+    val filteredEntries = remember(tracks, searchQuery) {
+        val q = searchQuery.trim().lowercase(Locale.ROOT)
+        if (q.isEmpty()) {
+            tracks.mapIndexed { idx, track -> idx to track }
+        } else {
+            tracks.mapIndexedNotNull { idx, track ->
+                val matches = track.title.lowercase(Locale.ROOT).contains(q) ||
+                    track.artist.lowercase(Locale.ROOT).contains(q) ||
+                    track.fileName.lowercase(Locale.ROOT).contains(q)
+                if (matches) idx to track else null
+            }
+        }
+    }
 
     EditorialBottomSheetContainer(
         visible = visible,
-        maxHeightFraction = 0.78f,
+        maxHeightFraction = 0.84f,
         testTag = "playlist_sheet"
     ) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
@@ -204,11 +223,11 @@ fun PlaylistBottomSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 12.dp)
+                    .padding(bottom = 8.dp)
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Playlist",
+                        text = if (libraryMode) "Library" else "Playlist",
                         fontFamily = EditorialFonts.Serif,
                         fontWeight = FontWeight.Medium,
                         fontSize = 22.sp,
@@ -216,12 +235,17 @@ fun PlaylistBottomSheet(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = AudioFilePolicy.trackCountSubtitle(tracks.size, folderName),
+                        text = if (libraryMode) {
+                            "${tracks.size} ${if (tracks.size == 1) "track" else "tracks"} on device"
+                        } else {
+                            AudioFilePolicy.trackCountSubtitle(tracks.size, folderName)
+                        },
                         fontFamily = EditorialFonts.Mono,
                         fontSize = 11.sp,
                         color = colors.secondary,
                         maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.testTag("playlist_count_label")
                     )
                 }
                 IconButton(
@@ -246,9 +270,78 @@ fun PlaylistBottomSheet(
                 }
             }
 
+            if (libraryMode && folderName.isNotBlank()) {
+                Surface(
+                    shape = CircleShape,
+                    color = colors.elevated,
+                    border = BorderStroke(1.dp, colors.hairline),
+                    modifier = Modifier
+                        .padding(bottom = 10.dp)
+                        .testTag("playlist_source_chip")
+                ) {
+                    Text(
+                        text = "Playing from: $folderName",
+                        fontFamily = EditorialFonts.Mono,
+                        fontSize = 11.sp,
+                        color = colors.secondary,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
+            }
+
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it },
+                placeholder = {
+                    Text(
+                        text = "Search title, artist, or file",
+                        fontFamily = EditorialFonts.Sans,
+                        fontSize = 13.sp,
+                        color = colors.mutedText
+                    )
+                },
+                leadingIcon = {
+                    Icon(
+                        imageVector = Icons.Outlined.Search,
+                        contentDescription = null,
+                        tint = colors.secondary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                },
+                trailingIcon = {
+                    if (searchQuery.isNotEmpty()) {
+                        IconButton(onClick = { searchQuery = "" }) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Clear search",
+                                tint = colors.secondary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
+                    }
+                },
+                singleLine = true,
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedContainerColor = colors.elevated,
+                    unfocusedContainerColor = colors.elevated,
+                    focusedBorderColor = colors.terracottaText,
+                    unfocusedBorderColor = colors.hairline,
+                    focusedTextColor = colors.ink,
+                    unfocusedTextColor = colors.ink,
+                    cursorColor = colors.terracotta
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(bottom = 10.dp)
+                    .testTag("playlist_search_field")
+            )
+
             HorizontalDivider(color = colors.hairline)
 
-            if (tracks.isEmpty()) {
+            if (filteredEntries.isEmpty()) {
                 Box(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
@@ -256,7 +349,11 @@ fun PlaylistBottomSheet(
                         .padding(vertical = 40.dp)
                 ) {
                     Text(
-                        text = "No audio tracks in this folder",
+                        text = if (tracks.isEmpty()) {
+                            "No audio tracks found"
+                        } else {
+                            "No tracks match \"$searchQuery\""
+                        },
                         fontFamily = EditorialFonts.Sans,
                         fontSize = 14.sp,
                         color = colors.secondary
@@ -266,25 +363,25 @@ fun PlaylistBottomSheet(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 430.dp)
+                        .heightIn(max = 390.dp)
                         .padding(top = 6.dp)
                 ) {
                     itemsIndexed(
-                        items = tracks,
-                        key = { _, track -> track.id }
-                    ) { index, track ->
-                        val isCurrent = index == currentIndex
+                        items = filteredEntries,
+                        key = { _, entry -> entry.second.id }
+                    ) { pos, (originalIndex, track) ->
+                        val isCurrent = originalIndex == currentIndex
                         val isQueued = track.id in queuedIds
                         PlaylistRowItem(
-                            index = index,
+                            index = originalIndex,
                             track = track,
                             isCurrent = isCurrent,
                             isPlaying = isPlaying && isCurrent,
                             isQueued = isQueued,
-                            onClick = { onSelectTrack(index) },
+                            onClick = { onSelectTrack(originalIndex) },
                             onMoreClick = { onOpenSongMenu(track) }
                         )
-                        if (index < tracks.lastIndex) {
+                        if (pos < filteredEntries.lastIndex) {
                             HorizontalDivider(
                                 color = colors.hairline.copy(alpha = 0.7f),
                                 modifier = Modifier.padding(horizontal = 4.dp)
@@ -389,6 +486,13 @@ private fun PlaylistRowItem(
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
                 )
+                if (isCurrent) {
+                    NowPlayingBars(
+                        isPlaying = isPlaying,
+                        barColor = colors.terracottaText,
+                        withTestTag = false
+                    )
+                }
                 if (isQueued) {
                     Box(
                         modifier = Modifier

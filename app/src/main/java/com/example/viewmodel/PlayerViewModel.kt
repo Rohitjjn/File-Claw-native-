@@ -49,6 +49,9 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun applyEqualizerPreset(presetName: String) = controller.applyEqualizerPreset(presetName)
     fun resetEqualizer() = controller.resetEqualizer()
 
+    fun consumeEntryRequest() = controller.consumeEntryRequest()
+    fun shouldOpenEntry(path: String?): Boolean = controller.shouldOpenEntry(path)
+    fun onPlayerScreenExit() = controller.onPlayerScreenExit()
     fun setBackgroundPlayEnabled(enabled: Boolean, notificationBlocked: Boolean = false) =
         controller.setBackgroundPlayEnabled(enabled, notificationBlocked)
     fun onAppHidden(isChangingConfigurations: Boolean) =

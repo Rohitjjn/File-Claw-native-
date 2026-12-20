@@ -751,3 +751,113 @@ EQ Dark ink/surface                    -> rc=0 #F5F4F1 on #232220: 14.45:1  AA b
 4. On Android 13+, toggle `Background play` ON without notification permission granted: verify pre-permission dialog appears; test both **Allow** (MediaStyle notification + lock-screen Next/Prev/Play/Pause controls) and **Not now** / deny (exact toast `"Notification blocked — playback continues but without controls"` while background play stays ON).
 5. With `Background play` ON, press Home and lock screen: confirm audio continues, Next/Prev cycle the folder queue, and tapping the notification reopens the player screen (`adb logcat -s PLAYER_BG`).
 6. With `Background play` OFF, press Home (not rotation): confirm playback pauses; rotate device and confirm playback does **not** pause (`PLAYER_BG` logs config-change skip).
+
+---
+
+## Round 21 — Final Audio: Playback Continuity, True Media Notification, Device-Wide Library Queue & Player UI Enhancement
+
+### Design Brief (Claude Warm Editorial Identity Continued)
+- **Subject:** Artwork-driven polish for `EditorialMusicPlayerScreen`, custom Media3 playback notification (`PlaybackNotificationProvider`), and upgraded device-wide `PlaylistBottomSheet`.
+- **Audience:** Offline File Claw Native listeners who expect uninterrupted playback continuity (EQ round-trips, exit semantics, persisted shuffle/repeat), Spotify-style notification controls with album art, and a single smart library queue across all device folders.
+- **One Idea:** Keep the calm paper-and-ink editorial player (`Newsreader` / `Inter` / `JetBrains Mono`, `LocalEditorialColors`) and enrich it gently with artwork-tinted ambient gradients, a smooth `12s/turn` spinning vinyl glow, a `180ms` artwork/metadata crossfade, and a purely time-driven 4-bar `NowPlayingBars` indicator—zero audio sampling, zero microphone permission, zero Focus Mode.
+- **Palette & Contrast Reuse:** Reuses `LocalEditorialColors` and confines terracotta/warm tokens strictly to `ui/player/`, `core/audio/`, and `services/`. Runtime artwork palette tints are extracted off-main via a zero-dependency quantized RGB/HSV extractor (`PlayerArtworkPaletteExtractor` in `ui/player/PlayerDynamicTheme.kt`) and blended conservatively to preserve readability.
+
+### Key Architecture Decisions
+1. **Zero-dependency Artwork Palette Extraction:** `androidx.palette` is not in the project dependencies and no new third-party dependencies were added. `PlayerArtworkPaletteExtractor` quantizes a `24x24` sampled bitmap (cached via `BoundedArtworkLru<IntArray>`) with warm editorial fallbacks when artwork is missing.
+2. **True Media3 Media Notification (`1.3.1`):** `PlaybackNotificationProvider` (`com.example.services`) is registered in `PlayerPlaybackService.onCreate()` via `setMediaNotificationProvider(...)` using notification channel `fileclaw_playback`, `MediaStyleNotificationHelper.MediaStyle(mediaSession)`, Prev / Play-Pause / Next / Close actions, vinyl fallback bitmap, runtime palette accent, and JPEG artwork embedded asynchronously via `setArtworkData` (`<= 512px`).
+3. **Foreground Service & Exit Contract:** Playback starts via `ContextCompat.startForegroundService(...)` whenever playing starts regardless of the Background play toggle (`PlaybackForegroundPolicy.shouldRunForeground(isPlaying)`). The Background play toggle governs whether playback and the media card survive leaving the player screen (`onPlayerScreenExit()`) or app (`onAppHidden(isChangingConfigurations)`). `ACTION_CLOSE` stops playback cleanly and dismisses the service.
+4. **Consume-Once Entry Requests:** `PlayerEntryPolicy` + `PlayerController.consumeEntryRequest()` prevent returning from Equalizer or rotating the screen from re-triggering track reload/reset. `MainActivity` clears `activePlayerTrackPath.value = null` at both `openTrack` call sites.
+5. **Session Persistence vs Sleep Timer:** `player_session_prefs` persists `shuffle_enabled` and `repeat_mode` (`OFF`/`ALL`/`ONE`). Sleep timer remains **transient by design**.
+6. **Device-Wide Smart Library Queue:** `AudioQueueRepository.loadDeviceLibraryQueue` performs a single MediaStore query with no `fileParent != parentPath` filter, ordered via `DeviceQueueOrderPolicy.sort(...)` (`FolderAudioQueue.libraryMode = true`).
+7. **Shared `ExoPlayer` Ownership Unchanged:** `FileClawApp.playerController` remains sole owner; `PlayerPlaybackService.onDestroy()` releases only `mediaSession`.
+8. **Coordinator Budget:** Extracted `EditorialCircleIconButton`, `EditorialControlButton`, and `EditorialSeekBar` into `ui/player/PlayerTransportControls.kt`; `EditorialMusicPlayerScreen.kt` is **745 lines** (`< 850`).
+9. **KDoc Cleanup:** Reworded a KDoc comment in `PlayerDynamicVisuals.kt` (removing banned identifier words so source-text contract checks report `0`).
+
+### Behavior Contract Table
+
+| Scenario | Expected Behavior | Enforcing Component |
+|---|---|---|
+| Open EQ from player, press Back | Track continues from current timestamp without reloading or resetting to `00:00` | `PlayerEntryPolicy`, `consumeEntryRequest()` |
+| Press Back from player with Background play **OFF** | Playback pauses and foreground service / media card are removed | `shouldPauseOnPlayerExit`, `onPlayerScreenExit()`, `stopPlaybackService()` |
+| Press Back from player with Background play **ON** | Playback continues and media card persists with controls & artwork | `PlayerPlaybackService`, `PlaybackForegroundPolicy` |
+| Cold-start app after changing Shuffle / Repeat | `shuffle_enabled` and `repeat_mode` restored from `player_session_prefs`; sleep timer starts OFF (transient) | `PlayerSessionPrefsPolicy`, `PlayerQueueStateMachine.loadQueue(...)` |
+| Track is actively playing (BG toggle ON or OFF) | `fileclaw_playback` MediaStyle notification shows artwork (or vinyl fallback) + Prev/Play-Pause/Next/Close | `PlaybackNotificationProvider`, `ContextCompat.startForegroundService` |
+| Tap audio file from any folder | Device-wide Library queue loads in a single MediaStore query with tapped track first in smart order (e.g. tapped track -> same folder tracks in natural order -> remaining device folders) | `AudioQueueRepository.loadDeviceLibraryQueue`, `DeviceQueueOrderPolicy` |
+
+### Files Created (Round 21)
+- `app/src/main/java/com/example/core/audio/PlayerEntryPolicy.kt`
+- `app/src/main/java/com/example/core/audio/DeviceQueueOrderPolicy.kt`
+- `app/src/main/java/com/example/core/audio/PlaybackNotificationPolicy.kt`
+- `app/src/main/java/com/example/services/PlaybackNotificationProvider.kt`
+- `app/src/main/java/com/example/ui/player/PlayerDynamicTheme.kt`
+- `app/src/main/java/com/example/ui/player/PlayerDynamicVisuals.kt`
+- `app/src/main/java/com/example/ui/player/PlayerTransportControls.kt`
+- `app/src/test/java/com/example/core/audio/PlayerEntryPolicyTest.kt` (8 tests)
+- `app/src/test/java/com/example/core/audio/BackgroundPauseAndSessionPrefsTest.kt` (4 tests)
+- `app/src/test/java/com/example/core/audio/PlaybackNotificationMetadataTest.kt` (4 tests)
+- `app/src/test/java/com/example/core/audio/DeviceQueueOrderPolicyTest.kt` (9 tests)
+- `tools/docx-tests/audio-round3-contract.test.cjs` (8 tests)
+
+### Files Updated (Round 21)
+- `app/src/main/java/com/example/core/audio/EqualizerModels.kt`
+- `app/src/main/java/com/example/core/audio/PlayerQueueStateMachine.kt`
+- `app/src/main/java/com/example/core/audio/AudioQueueRepository.kt`
+- `app/src/main/java/com/example/services/PlayerPlaybackService.kt`
+- `app/src/main/java/com/example/core/audio/PlayerController.kt`
+- `app/src/main/java/com/example/viewmodel/PlayerViewModel.kt`
+- `app/src/main/java/com/example/MainActivity.kt`
+- `app/src/main/java/com/example/ui/player/PlayerArtworkAndEq.kt`
+- `app/src/main/java/com/example/ui/player/PlayerSheetsAndModals.kt`
+- `app/src/main/java/com/example/ui/player/EditorialMusicPlayerScreen.kt`
+- `docs/BUG_BACKLOG.md` (added row 6 only; rows 1–5 untouched)
+- `TASK_NOTES.md` (append-only)
+
+### Verification Results (Verbatim)
+- **Gradle (`./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain`):**
+  - `BUILD SUCCESSFUL in 22s`
+  - `48 actionable tasks: 19 executed, 29 up-to-date`
+  - JUnit XML summary: `suites=86 tests=522 failures=0 errors=0 skipped=0` (baseline Round 20 was `82` suites / `497` tests; `+4` suites, `+25` tests)
+    - `com.example.core.audio.BackgroundPauseAndSessionPrefsTest: tests=4`
+    - `com.example.core.audio.DeviceQueueOrderPolicyTest: tests=9`
+    - `com.example.core.audio.PlaybackNotificationMetadataTest: tests=4`
+    - `com.example.core.audio.PlayerEntryPolicyTest: tests=8`
+- **Node Contract Tests (`node --test tools/docx-tests/*.test.cjs`):**
+  - `files=18` (`ls -1 tools/docx-tests/*.test.cjs | wc -l` -> `18`)
+  - `# tests 82 / # suites 0 / # pass 82 / # fail 0 / # cancelled 0 / # skipped 0 / # todo 0 / # duration_ms 1317.762048` (baseline Round 20 was `17` files / `74` subtests; `+1` file, `+8` subtests)
+- **Self-Check Greps (Verbatim):**
+  - `1) consumeEntryRequest`: `139:            playerViewModel.consumeEntryRequest()`
+  - `2) activePlayerTrackPath.value = null`: `262:                                            activePlayerTrackPath.value = null` and `354:                                    activePlayerTrackPath.value = null`
+  - `3) setMediaNotificationProvider count`: `1`
+  - `4a) startForegroundService`:
+    - `app/src/main/java/com/example/core/audio/PlayerController.kt:618:            ContextCompat.startForegroundService(context, intent)`
+    - `app/src/main/java/com/example/core/audio/PlayerController.kt:619:            Log.d(TAG_BG, "requested PlayerPlaybackService startForegroundService")`
+  - `4b) context.startService( count`: `0`
+  - `5) fileParent != parentPath count`: `0`
+  - `6) Visualizer|RECORD_AUDIO count`: `0`
+  - `7) focusMode|FocusMode count`: `0`
+  - `8) Regression tags`:
+    - `app/src/main/java/com/example/ui/player/EditorialEqualizerScreen.kt:251:                            modifier = Modifier.testTag("equalizer_toggle")`
+    - `app/src/main/java/com/example/ui/player/EditorialMusicPlayerScreen.kt:217:                .testTag("editorial_player_screen")`
+    - `app/src/main/java/com/example/ui/player/EditorialMusicPlayerScreen.kt:474:                                    .testTag("player_play_pause")`
+    - `app/src/main/java/com/example/ui/player/PlayerSheetsAndModals.kt:654:                testTag = "player_menu_background_toggle"`
+  - `9) Coordinator line count`: `745 app/src/main/java/com/example/ui/player/EditorialMusicPlayerScreen.kt`
+  - `10) AudioPlayer( count`: `0`
+  - `11) three.module.min.js SHA256`: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6  app/src/main/assets/mascot3d/three.module.min.js`
+  - **Orange/terracotta hex check:** Only allowed files under `core/audio/` and `ui/player/` (`AudioTrackModels.kt`, `PlaybackNotificationPolicy.kt`, `PlayerDynamicTheme.kt`, `PlayerThemeTokens.kt`) plus pre-existing `0xFFCC785C` allowlist (`FileManagerRepository.kt`, `AppearanceBottomSheet.kt`, `FileManagerDashboard.kt`, `FileManagerModels.kt`, `Color.kt`). Zero new leaks.
+
+### Git Note (Non-Git Container)
+This workspace is not a git repository (`fatal: not a git repository`), so no git commits were created. Suggested commits by package:
+- `feat(audio): consume-once player entry requests to prevent EQ-back reset`
+- `feat(audio): pause on player exit when background play is off and persist shuffle/repeat`
+- `feat(audio): custom Media3 playback notification with artwork and close action`
+- `feat(audio): artwork-driven player backdrop, crossfade, and decorative now-playing bars`
+- `feat(audio): device-wide smart library queue with search and pinned playing row`
+- `test(audio): add Round 21 audio contract test and update backlog/notes`
+
+### Honest On-Device QA Checklist (Not Executed in Container — No Emulator/ADB)
+1. Start a track, open Equalizer, adjust bands, press Back -> verify playback keeps advancing with no reset to `00:00`.
+2. Toggle Background play OFF, press Back from the player -> verify playback pauses and notification disappears; toggle Background play ON, press Back / Home -> verify playback and notification continue.
+3. Verify `fileclaw_playback` notification renders album artwork (and vinyl fallback for untagged files), dynamic accent tint, Prev/Play-Pause/Next controls, and Close dismissing playback cleanly.
+4. Change Shuffle and Repeat mode, force-stop and cold-launch app -> verify both restore from `player_session_prefs` while sleep timer starts OFF.
+5. Open audio from any nested folder -> verify `PlaylistBottomSheet` displays `"Library"`, track count chip, source chip, working search filter, pinned `NowPlayingBars` on the active row, and smart device-wide ordering.
+6. Next round: execute the deferred stability sprint for `docs/BUG_BACKLOG.md` (items 1–6).

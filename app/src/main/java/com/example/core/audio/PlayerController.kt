@@ -7,6 +7,7 @@ import android.net.Uri
 import android.os.Handler
 import android.os.Looper
 import android.util.Log
+import androidx.core.content.ContextCompat
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -42,7 +43,8 @@ data class PlayerUiState(
     val toastMessage: String? = null,
     val toastId: Long = 0L,
     val pendingRingtoneTrack: AudioTrack? = null,
-    val backgroundPlayEnabled: Boolean = false
+    val backgroundPlayEnabled: Boolean = false,
+    val libraryMode: Boolean = false
 ) {
     val currentTrack: AudioTrack?
         get() = queue.currentTrack
@@ -79,18 +81,28 @@ class PlayerController(appContext: Context) {
     private val fileManagerRepository = FileManagerRepository(context)
     private val bgPrefs: SharedPreferences =
         context.getSharedPreferences(BG_PREFS_NAME, Context.MODE_PRIVATE)
+    private val sessionPrefs: SharedPreferences =
+        context.getSharedPreferences(PlayerSessionPrefsPolicy.PREFS_NAME, Context.MODE_PRIVATE)
 
     private var exoPlayer: ExoPlayer? = null
     private var progressJob: Job? = null
     private var sleepTimerJob: Job? = null
     private var loadQueueJob: Job? = null
     private var metadataJob: Job? = null
+    private var artworkMetaJob: Job? = null
 
     private var activeSessionFolderPath: String? = null
     private var lastLoadedTrackPath: String? = null
+    private var pendingEntryRequest: PlayerEntryRequest? = null
 
     private val _uiState = MutableStateFlow(
         PlayerUiState(
+            queue = PlayerQueueState(
+                shuffle = sessionPrefs.getBoolean(PlayerSessionPrefsPolicy.KEY_SHUFFLE_ENABLED, false),
+                repeat = PlayerSessionPrefsPolicy.parseRepeatMode(
+                    sessionPrefs.getString(PlayerSessionPrefsPolicy.KEY_REPEAT_MODE, null)
+                )
+            ),
             backgroundPlayEnabled = bgPrefs.getBoolean(KEY_BACKGROUND_PLAY_ENABLED, false)
         )
     )
@@ -143,7 +155,7 @@ class PlayerController(appContext: Context) {
             _uiState.update { it.copy(queue = it.queue.copy(isPlaying = isPlaying)) }
             if (isPlaying) {
                 startProgressTicker()
-                if (_uiState.value.backgroundPlayEnabled) {
+                if (PlaybackForegroundPolicy.shouldRunForeground(isPlaying)) {
                     startPlaybackService()
                 }
             } else {
@@ -192,6 +204,20 @@ class PlayerController(appContext: Context) {
             }
     }
 
+    /** Marks the latest navigation entry request as consumed so recompositions never restart playback. */
+    fun consumeEntryRequest() {
+        pendingEntryRequest = PlayerEntryPolicy.consume(pendingEntryRequest)
+    }
+
+    /** Returns true only if [trackPath] represents an unconsumed entry request for a different track. */
+    fun shouldOpenEntry(trackPath: String?): Boolean {
+        if (trackPath.isNullOrBlank()) return false
+        val currentPath = _uiState.value.queue.currentTrack?.path
+        val req = pendingEntryRequest?.takeIf { it.trackPath == trackPath }
+            ?: PlayerEntryRequest(trackPath = trackPath, consumed = false).also { pendingEntryRequest = it }
+        return PlayerEntryPolicy.shouldOpen(req, currentPath)
+    }
+
     /**
      * Single entry point used by ALL app entry points (AUDIO category tiles, folder
      * browser rows, Search results, Recent files).
@@ -204,33 +230,44 @@ class PlayerController(appContext: Context) {
         val currentTrack = _uiState.value.queue.currentTrack
         if (currentTrack != null && currentTrack.path == targetPath) {
             // Re-entering the player screen for the active track preserves elapsed position.
-            val currentPos = exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: currentTrack.durationMs.coerceAtMost(_uiState.value.queue.elapsedMs)
+            val currentPos = exoPlayer?.currentPosition?.coerceAtLeast(0L)
+                ?: currentTrack.durationMs.coerceAtMost(_uiState.value.queue.elapsedMs)
             _uiState.update { it.copy(queue = it.queue.copy(elapsedMs = currentPos)) }
+            pendingEntryRequest = PlayerEntryRequest(trackPath = targetPath, consumed = true)
             return
         }
 
         val existingInQueueIdx = _uiState.value.queue.tracks.indexOfFirst { it.path == targetPath }
         val targetParent = File(targetPath).parent
         if (existingInQueueIdx >= 0 && targetParent != null && targetParent == activeSessionFolderPath) {
+            pendingEntryRequest = PlayerEntryRequest(trackPath = targetPath, consumed = true)
             playTrackAtIndex(existingInQueueIdx)
             return
         }
 
+        pendingEntryRequest = PlayerEntryRequest(trackPath = targetPath, consumed = true)
         loadQueueJob?.cancel()
         _uiState.update { it.copy(isLoadingQueue = true) }
 
         loadQueueJob = scope.launch {
-            val folderQueue = queueRepository.loadParentFolderQueue(targetPath)
-            activeSessionFolderPath = folderQueue.folderPath
+            val libraryQueue = queueRepository.loadDeviceLibraryQueue(targetPath)
+            activeSessionFolderPath = libraryQueue.folderPath
+            val savedShuffle = sessionPrefs.getBoolean(PlayerSessionPrefsPolicy.KEY_SHUFFLE_ENABLED, false)
+            val savedRepeat = PlayerSessionPrefsPolicy.parseRepeatMode(
+                sessionPrefs.getString(PlayerSessionPrefsPolicy.KEY_REPEAT_MODE, null)
+            )
             val transition = PlayerQueueStateMachine.loadQueue(
-                tracks = folderQueue.tracks,
-                initialTrackId = folderQueue.initialTrackId,
-                folderName = folderQueue.folderName,
-                autoPlay = true
+                tracks = libraryQueue.tracks,
+                initialTrackId = libraryQueue.initialTrackId,
+                folderName = libraryQueue.folderName,
+                autoPlay = true,
+                initialShuffle = savedShuffle,
+                initialRepeat = savedRepeat
             )
             _uiState.update {
                 it.copy(
                     isLoadingQueue = false,
+                    libraryMode = libraryQueue.libraryMode,
                     activeDurationMs = transition.state.currentTrack?.durationMs ?: 0L
                 )
             }
@@ -286,11 +323,20 @@ class PlayerController(appContext: Context) {
 
     fun toggleShuffle() {
         val transition = PlayerQueueStateMachine.toggleShuffle(_uiState.value.queue)
+        sessionPrefs.edit()
+            .putBoolean(PlayerSessionPrefsPolicy.KEY_SHUFFLE_ENABLED, transition.state.shuffle)
+            .apply()
         applyTransition(transition)
     }
 
     fun cycleRepeat() {
         val transition = PlayerQueueStateMachine.cycleRepeat(_uiState.value.queue)
+        sessionPrefs.edit()
+            .putString(
+                PlayerSessionPrefsPolicy.KEY_REPEAT_MODE,
+                PlayerSessionPrefsPolicy.encodeRepeatMode(transition.state.repeat)
+            )
+            .apply()
         applyTransition(transition)
     }
 
@@ -497,6 +543,54 @@ class PlayerController(appContext: Context) {
         }
     }
 
+    /**
+     * Called when navigating back out of the player screen.
+     * - Background play ON: no-op (audio and notification persist).
+     * - Background play OFF: pauses playback (preserving queue & position) and stops the service.
+     */
+    fun onPlayerScreenExit() {
+        val bgEnabled = _uiState.value.backgroundPlayEnabled
+        if (BackgroundPlaybackPolicy.shouldPauseOnPlayerExit(bgEnabled)) {
+            val player = exoPlayer
+            if (player != null && player.isPlaying) {
+                Log.i(TAG_BG, "onPlayerScreenExit: pausing playback (backgroundPlayEnabled=false)")
+                player.pause()
+            }
+            stopPlaybackService()
+        } else {
+            Log.d(TAG_BG, "onPlayerScreenExit: keeping playback alive (backgroundPlayEnabled=true)")
+        }
+    }
+
+    /** Called from the notification's Close action to pause playback and clear the queue. */
+    fun stopAndClearFromNotification() {
+        mainHandler.post {
+            stopProgressTicker()
+            sleepTimerJob?.cancel()
+            artworkMetaJob?.cancel()
+            exoPlayer?.pause()
+            exoPlayer?.clearMediaItems()
+            lastLoadedTrackPath = null
+            activeSessionFolderPath = null
+            pendingEntryRequest = null
+            _uiState.update {
+                it.copy(
+                    queue = PlayerQueueState(
+                        shuffle = sessionPrefs.getBoolean(PlayerSessionPrefsPolicy.KEY_SHUFFLE_ENABLED, false),
+                        repeat = PlayerSessionPrefsPolicy.parseRepeatMode(
+                            sessionPrefs.getString(PlayerSessionPrefsPolicy.KEY_REPEAT_MODE, null)
+                        )
+                    ),
+                    activeDurationMs = 0L,
+                    sleepTimerMinutesSelected = 0,
+                    sleepTimerRemainingSeconds = null,
+                    libraryMode = false
+                )
+            }
+            stopPlaybackService()
+        }
+    }
+
     /** Called from `MainActivity.onStop()` to pause playback when background play is OFF. */
     fun onAppHidden(isChangingConfigurations: Boolean) {
         if (isChangingConfigurations) {
@@ -512,6 +606,7 @@ class PlayerController(appContext: Context) {
             } else {
                 Log.d(TAG_BG, "app hidden with backgroundPlayEnabled=false (player not playing)")
             }
+            stopPlaybackService()
         } else {
             Log.d(TAG_BG, "app hidden with backgroundPlayEnabled=true (continuing playback)")
         }
@@ -520,8 +615,8 @@ class PlayerController(appContext: Context) {
     private fun startPlaybackService() {
         runCatching {
             val intent = Intent(context, PlayerPlaybackService::class.java)
-            context.startService(intent)
-            Log.d(TAG_BG, "requested PlayerPlaybackService start")
+            ContextCompat.startForegroundService(context, intent)
+            Log.d(TAG_BG, "requested PlayerPlaybackService startForegroundService")
         }.onFailure { err ->
             Log.w(TAG_BG, "failed to start PlayerPlaybackService: ${err.message}")
         }
@@ -543,6 +638,7 @@ class PlayerController(appContext: Context) {
             sleepTimerJob?.cancel()
             loadQueueJob?.cancel()
             metadataJob?.cancel()
+            artworkMetaJob?.cancel()
             stopPlaybackService()
             EqualizerEngine.detach()
             exoPlayer?.removeListener(playerListener)
@@ -608,10 +704,11 @@ class PlayerController(appContext: Context) {
             ?.takeIf { it.scheme == "content" }
         val uri = contentUri ?: Uri.fromFile(file)
         val albumLabel = _uiState.value.queue.folderName.ifBlank { track.album }
+            .ifBlank { "File Claw" }
         val mediaMetadata = MediaMetadata.Builder()
             .setTitle(track.title)
             .setArtist(track.artist)
-            .setAlbumTitle(albumLabel.takeIf { it.isNotBlank() })
+            .setAlbumTitle(albumLabel)
             .apply {
                 if (contentUri != null) {
                     setArtworkUri(contentUri)
@@ -631,8 +728,28 @@ class PlayerController(appContext: Context) {
         }
         player.playWhenReady = autoPlay
         player.prepare()
-        if (autoPlay && _uiState.value.backgroundPlayEnabled) {
+        if (autoPlay && PlaybackForegroundPolicy.shouldRunForeground(autoPlay)) {
             startPlaybackService()
+        }
+
+        // Resolve embedded artwork off the main thread and attach JPEG bytes for notifications & lock screen.
+        artworkMetaJob?.cancel()
+        val requestedTrackId = track.id
+        artworkMetaJob = scope.launch {
+            val bitmap = AudioArtworkLoader.loadArtwork(track) ?: return@launch
+            val artBytes = kotlinx.coroutines.withContext(Dispatchers.Default) {
+                PlaybackNotificationArtworkPolicy.buildArtworkData(bitmap)
+            } ?: return@launch
+            val activePlayer = exoPlayer ?: return@launch
+            val currentItem = activePlayer.currentMediaItem ?: return@launch
+            if (currentItem.mediaId != requestedTrackId) return@launch
+            val updatedMeta = currentItem.mediaMetadata.buildUpon()
+                .setArtworkData(artBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                .build()
+            val updatedItem = currentItem.buildUpon()
+                .setMediaMetadata(updatedMeta)
+                .build()
+            activePlayer.replaceMediaItem(activePlayer.currentMediaItemIndex, updatedItem)
         }
     }
 
