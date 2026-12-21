@@ -1,0 +1,214 @@
+package com.example.ui.video
+
+import android.media.AudioManager
+import android.view.ViewConfiguration
+import androidx.activity.ComponentActivity
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.IntSize
+import com.example.core.video.VideoGesturePolicy
+import com.example.core.video.VideoSeekDirection
+import com.example.core.video.VideoTouchZone
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.abs
+
+private const val DOUBLE_TAP_WINDOW_MS = 260L
+
+private enum class GestureMode {
+    PENDING,
+    BRIGHTNESS,
+    VOLUME,
+    SPEED_BOOST,
+    IGNORED
+}
+
+/**
+ * Isolated touch-gesture overlay for `EditorialVideoPlayerScreen`:
+ * - Single tap: toggle controls
+ * - Double tap left/right: `-10s` / `+10s` seek ripple
+ * - Vertical drag left/right 45%: brightness / volume
+ * - Long press `400ms`: `2x` speed boost ONLY when actively playing (paused = no-op)
+ */
+@Composable
+internal fun VideoGestureLayer(
+    surfaceSize: IntSize,
+    activity: ComponentActivity?,
+    audioManager: AudioManager?,
+    scope: CoroutineScope,
+    isPlaying: Boolean,
+    isBlocked: Boolean,
+    onSingleTap: () -> Unit,
+    onDoubleTapSeek: (VideoSeekDirection) -> Unit,
+    onStartSpeedBoost: () -> Unit,
+    onStopSpeedBoost: () -> Unit,
+    onBrightnessChange: (Float) -> Unit,
+    onVolumeChange: (Float) -> Unit,
+    onDragEnded: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val touchSlopPx = remember(context) { ViewConfiguration.get(context).scaledTouchSlop.toFloat() }
+    val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestBlocked by rememberUpdatedState(isBlocked)
+    val latestOnSingleTap by rememberUpdatedState(onSingleTap)
+    val latestOnDoubleTapSeek by rememberUpdatedState(onDoubleTapSeek)
+    val latestOnStartBoost by rememberUpdatedState(onStartSpeedBoost)
+    val latestOnStopBoost by rememberUpdatedState(onStopSpeedBoost)
+    val latestOnBrightness by rememberUpdatedState(onBrightnessChange)
+    val latestOnVolume by rememberUpdatedState(onVolumeChange)
+    val latestOnDragEnded by rememberUpdatedState(onDragEnded)
+
+    val tapJobHolder = remember { arrayOfNulls<Job>(1) }
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .pointerInput(surfaceSize, activity, audioManager) {
+                var lastTapTimeMs = 0L
+                var lastTapX = 0f
+
+                awaitEachGesture {
+                    if (latestBlocked) return@awaitEachGesture
+                    val down = awaitFirstDown(requireUnconsumed = false)
+                    val downTime = System.currentTimeMillis()
+                    val zone = VideoGesturePolicy.zoneFor(
+                        x = down.position.x,
+                        y = down.position.y,
+                        width = surfaceSize.width.toFloat(),
+                        height = surfaceSize.height.toFloat()
+                    )
+
+                    var totalDx = 0f
+                    var totalDy = 0f
+                    var gestureMode = GestureMode.PENDING
+                    var boostStarted = false
+                    var accumulatedDragDp = 0f
+                    var startBrightness = (activity?.window?.attributes?.screenBrightness ?: -1f)
+                        .let { if (it < 0f) 0.5f else it }
+                    var startVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
+                    val maxVolume = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 1
+
+                    while (true) {
+                        val elapsed = System.currentTimeMillis() - downTime
+                        val waitMs = if (gestureMode == GestureMode.PENDING) {
+                            (VideoGesturePolicy.LONG_PRESS_BOOST_THRESHOLD_MS - elapsed).coerceAtLeast(1L)
+                        } else {
+                            5_000L
+                        }
+                        val event = withTimeoutOrNull(waitMs) { awaitPointerEvent() }
+                        if (event == null) {
+                            if (gestureMode == GestureMode.PENDING) {
+                                // Only engage 2x speed boost when video is actively playing.
+                                if (latestIsPlaying) {
+                                    gestureMode = GestureMode.SPEED_BOOST
+                                    boostStarted = true
+                                    latestOnStartBoost()
+                                } else {
+                                    gestureMode = GestureMode.IGNORED
+                                }
+                            }
+                            continue
+                        }
+
+                        val change = event.changes.firstOrNull { it.id == down.id }
+                        if (change == null || !change.pressed) break
+
+                        val delta = change.positionChange()
+                        totalDx += delta.x
+                        totalDy += delta.y
+
+                        if (gestureMode == GestureMode.PENDING) {
+                            if (abs(totalDy) > touchSlopPx && abs(totalDy) > abs(totalDx)) {
+                                gestureMode = when (zone) {
+                                    VideoTouchZone.BRIGHTNESS -> GestureMode.BRIGHTNESS
+                                    VideoTouchZone.VOLUME -> GestureMode.VOLUME
+                                    VideoTouchZone.CENTER -> GestureMode.IGNORED
+                                }
+                                if (gestureMode == GestureMode.BRIGHTNESS) {
+                                    startBrightness = (activity?.window?.attributes?.screenBrightness ?: -1f)
+                                        .let { if (it < 0f) 0.5f else it }
+                                    latestOnBrightness(startBrightness)
+                                } else if (gestureMode == GestureMode.VOLUME) {
+                                    startVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
+                                    latestOnVolume(if (maxVolume > 0) startVolume.toFloat() / maxVolume else 0f)
+                                }
+                            } else if (abs(totalDx) > touchSlopPx) {
+                                gestureMode = GestureMode.IGNORED
+                            }
+                        }
+
+                        when (gestureMode) {
+                            GestureMode.BRIGHTNESS -> {
+                                accumulatedDragDp += with(density) { (-delta.y).toDp().value }
+                                val next = VideoGesturePolicy.nextBrightness(startBrightness, accumulatedDragDp)
+                                activity?.window?.let { win ->
+                                    val attrs = win.attributes
+                                    attrs.screenBrightness = next
+                                    win.attributes = attrs
+                                }
+                                latestOnBrightness(next)
+                                change.consume()
+                            }
+                            GestureMode.VOLUME -> {
+                                accumulatedDragDp += with(density) { (-delta.y).toDp().value }
+                                val nextVol = VideoGesturePolicy.nextVolumeStep(
+                                    currentVolume = startVolume,
+                                    maxVolume = maxVolume,
+                                    deltaDp = accumulatedDragDp
+                                )
+                                audioManager?.setStreamVolume(AudioManager.STREAM_MUSIC, nextVol, 0)
+                                latestOnVolume(if (maxVolume > 0) nextVol.toFloat() / maxVolume else 0f)
+                                change.consume()
+                            }
+                            GestureMode.SPEED_BOOST -> change.consume()
+                            else -> Unit
+                        }
+                    }
+
+                    when (gestureMode) {
+                        GestureMode.SPEED_BOOST -> if (boostStarted) latestOnStopBoost()
+                        GestureMode.BRIGHTNESS, GestureMode.VOLUME -> latestOnDragEnded()
+                        GestureMode.PENDING -> {
+                            val upTime = System.currentTimeMillis()
+                            val isDoubleTap = (upTime - lastTapTimeMs) <= DOUBLE_TAP_WINDOW_MS &&
+                                abs(down.position.x - lastTapX) < surfaceSize.width * 0.45f
+                            if (isDoubleTap) {
+                                tapJobHolder[0]?.cancel()
+                                lastTapTimeMs = 0L
+                                latestOnDoubleTapSeek(
+                                    VideoGesturePolicy.doubleTapAction(
+                                        x = down.position.x,
+                                        width = surfaceSize.width.toFloat()
+                                    )
+                                )
+                            } else {
+                                lastTapTimeMs = upTime
+                                lastTapX = down.position.x
+                                tapJobHolder[0]?.cancel()
+                                tapJobHolder[0] = scope.launch {
+                                    delay(DOUBLE_TAP_WINDOW_MS)
+                                    latestOnSingleTap()
+                                }
+                            }
+                        }
+                        GestureMode.IGNORED -> Unit
+                    }
+                }
+            }
+    )
+}

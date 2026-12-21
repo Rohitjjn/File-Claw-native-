@@ -98,9 +98,22 @@ object VideoQueueRepository {
         SubtitleSidecarPolicy.rankSidecars(file.name, candidatePaths)
     }
 
+    private val durationCache = object : LinkedHashMap<String, VideoProbeCachePolicy.CachedProbe>(
+        32, 0.75f, /* accessOrder = */ true
+    ) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, VideoProbeCachePolicy.CachedProbe>?): Boolean =
+            size > VideoProbeCachePolicy.MAX_CACHE_ENTRIES
+    }
+
     suspend fun probeDurationMs(path: String): Long = withContext(Dispatchers.IO) {
+        val mtime = runCatching { File(path).lastModified() }.getOrDefault(0L)
+        val key = VideoProbeCachePolicy.cacheKey(path, mtime)
+        val cached = synchronized(durationCache) { durationCache[key] }
+        if (!VideoProbeCachePolicy.shouldProbe(cached, mtime)) {
+            return@withContext cached!!.durationMs
+        }
         val retriever = MediaMetadataRetriever()
-        try {
+        val duration = try {
             retriever.setDataSource(path)
             retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull()
@@ -111,6 +124,10 @@ object VideoQueueRepository {
         } finally {
             runCatching { retriever.release() }
         }
+        synchronized(durationCache) {
+            durationCache[key] = VideoProbeCachePolicy.CachedProbe(duration, mtime)
+        }
+        duration
     }
 
     private fun isTrashPath(path: String): Boolean {

@@ -25,7 +25,10 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun previousVideo() = controller.previousVideo()
     fun togglePlayPause() = controller.togglePlayPause()
     fun seekTo(positionMs: Long) = controller.seekTo(positionMs)
+    fun finishScrubbing(positionMs: Long) = controller.finishScrubbing(positionMs)
     fun seekBy(deltaMs: Long) = controller.seekBy(deltaMs)
+    fun setAutoPipEnabled(enabled: Boolean) = controller.setAutoPipEnabled(enabled)
+    fun toggleAutoPip() = controller.toggleAutoPip()
     fun setPlaybackSpeed(speed: Float) = controller.setPlaybackSpeed(speed)
     fun startSpeedBoost() = controller.startSpeedBoost()
     fun stopSpeedBoost() = controller.stopSpeedBoost()
@@ -37,6 +40,7 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun consumeResumeToast(id: Long) = controller.consumeResumeToast(id)
     fun showToast(message: String) = controller.showToast(message)
     fun onAppBackgrounded() = controller.onAppBackgrounded()
+    fun pauseForScreenExit() = controller.pauseForScreenExit()
     fun saveCurrentPositionNow() = controller.saveCurrentPositionNow()
 
     override fun onCleared() {

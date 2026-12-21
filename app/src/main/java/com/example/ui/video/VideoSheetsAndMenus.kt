@@ -44,6 +44,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -275,8 +277,10 @@ fun VideoOverflowMenuSheet(
     visible: Boolean,
     userSpeed: Float,
     loopMode: VideoLoopMode,
+    isAutoPipEnabled: Boolean,
     onOpenEqualizer: () -> Unit,
     onPopPlayer: () -> Unit,
+    onToggleAutoPip: () -> Unit,
     onSelectSpeed: (Float) -> Unit,
     onCycleLoopMode: () -> Unit,
     onOpenProperties: () -> Unit,
@@ -307,6 +311,37 @@ fun VideoOverflowMenuSheet(
                 },
                 modifier = Modifier.testTag("video_pop_player")
             )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = onToggleAutoPip)
+                    .padding(horizontal = 20.dp, vertical = 6.dp)
+                    .testTag("video_pip_auto_toggle"),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    imageVector = Icons.Default.PictureInPictureAlt,
+                    contentDescription = null,
+                    tint = SheetInk,
+                    modifier = Modifier.size(20.dp)
+                )
+                Spacer(modifier = Modifier.width(14.dp))
+                Text(
+                    text = "Auto pop-up player",
+                    fontFamily = EditorialFonts.Sans,
+                    fontSize = 15.sp,
+                    color = SheetInk,
+                    modifier = Modifier.weight(1f)
+                )
+                Switch(
+                    checked = isAutoPipEnabled,
+                    onCheckedChange = { onToggleAutoPip() },
+                    colors = SwitchDefaults.colors(
+                        checkedThumbColor = Color.White,
+                        checkedTrackColor = accent
+                    )
+                )
+            }
             MenuActionRow(
                 icon = Icons.Default.Repeat,
                 label = "Loop mode",

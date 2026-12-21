@@ -1039,4 +1039,88 @@ This workspace is not a git repository, so no commits were created.
 4. Video features: test sibling folder playlist A→Z order, audio track picker, subtitle picker (`Off` + embedded + `.srt`/`.vtt`/`.ass` sidecars), playback speed chips (`0.25x..2x`), Loop Off/One/All, resume toast after relaunch (`5s..92%`), orientation rotate lock, Equalizer menu entry + reattach to audio player on exit.
 5. Video PiP: tap **Pop player** -> verify clamped aspect ratio PiP hides overlays and `ON_STOP` does not pause playback while in PiP; test unsupported device fallback toast `"Pop-up player unavailable on this device"`.
 
+## Round 24 — Part 2 of 2: Video Lifecycle Fixes, PiP Background Playback & Video Optimization
+
+### Defect -> Fix -> Evidence Table
+
+| Item | Defect / Requirement | Root Fix | Evidence (`file:line`) |
+|---|---|---|---|
+| V.1 (3.1) | Video audio kept playing after backing out because activity-scoped `VideoPlayerViewModel` was never paused on screen exit | Added `pauseForScreenExit()` saving position + pausing ExoPlayer; exposed on `VideoPlayerViewModel`; invoked in BOTH `handleBack` else-branch AND `DisposableEffect.onDispose` (skipped when `latestInPip`). Re-opening a paused item past `5s` surfaces `"Resumed at mm:ss"` toast | `VideoPlaybackController.kt:423`, `VideoPlayerViewModel.kt:43`, `EditorialVideoPlayerScreen.kt:176,260` |
+| V.2 (3.2) | Double audio-focus ownership (ExoPlayer `handleAudioFocus = true` + manual `AudioFocusRequest`) caused double-ducking (`~0.06x`) | Set `handleAudioFocus = false` in `ExoPlayer` builder; extracted pure `VideoFocusPolicy`; single manual listener applies `0.25f` duck once and auto-resumes only when `wasPlayingBeforeFocusLoss` | `VideoPlaybackController.kt:171`, `VideoFocusPolicy.kt` |
+| V.3 (3.3) | Long-press `2x` speed boost fired even when paused | Extracted `VideoGestureLayer` and gated `startSpeedBoost()` behind `if (latestIsPlaying)` | `VideoGestureLayer.kt` |
+| V.4 (3.4) | Dead consume-once `activeVideoPath` + `LaunchedEffect(initialVideoPath)` path | Removed `activeVideoPath` from `MainActivity` and removed `initialVideoPath` / `LaunchedEffect` from `EditorialVideoPlayerScreen`; eager `openVideo()` stays at both tap sites | `MainActivity.kt`, `EditorialVideoPlayerScreen.kt` |
+| V.5 | Redundant `rebuildTrackLists(latestTracks)` right after `setMediaItem` on sidecar switch | Dropped immediate refresh in sidecar branch (`onTracksChanged` refreshes) | `VideoPlaybackController.kt` |
+| W.1 | Auto-PiP on home swipe while playing with opt-out toggle | Added `VideoPipPolicy` (`video_pip_auto` default `true`), `VideoPipController.enter()`, `MainActivity.onUserLeaveHint()` checking `decideAutoPip`, and 3-dot toggle row (`video_pip_auto_toggle`) | `VideoPipPolicy.kt`, `VideoPipController.kt`, `MainActivity.kt:617`, `VideoSheetsAndMenus.kt` |
+| W.2–W.3 | PiP remote controls & aspect ratio sync | Built `[Previous, Play/Pause, Next]` `RemoteAction` list with `FLAG_IMMUTABLE` broadcasts (`VIDEO_PIP_PREV`/`PLAY_PAUSE`/`NEXT`); registered `RECEIVER_NOT_EXPORTED` receiver in `MainActivity`; synced `setPictureInPictureParams` on PiP entry, play/pause change, and video size change using clamped `0.418f..2.39f` ratio | `VideoPipActionPolicy.kt`, `VideoPipController.kt:92,139`, `EditorialVideoPlayerScreen.kt`, `MainActivity.kt` |
+| W.4 | PiP close / app relaunch behavior | Documented decision: `ON_STOP` pauses+saves when PiP is dismissed while hidden; `MainActivity.onResume()` intentionally does NOT auto-navigate back into `editorial_video_player` | `MainActivity.kt:588` |
+| W.5 | Immersive landscape system bars | Extracted `ImmersivePolicy.shouldHide(isLandscapeLocked, isInPipMode)` and wired `WindowInsetsControllerCompat` (`BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE`) on `video_immersive_container` | `ImmersivePolicy.kt`, `EditorialVideoPlayerScreen.kt:159-164` |
+| X.1 | Repeated `MediaMetadataRetriever` probes on queue loads | Added bounded LRU cache (`MAX_CACHE_ENTRIES = 128`, keyed by `path\|mtime`) guarded by `VideoProbeCachePolicy.shouldProbe` | `VideoQueueRepository.kt`, `VideoOptimizationPolicies.kt` |
+| X.2 | Unbounded ExoPlayer buffer on long MKVs | Added explicit `DefaultLoadControl` (`15s / 50s / 2.5s / 5s`) from `DefaultLoadControlPolicy` | `VideoPlaybackController.kt:159-160`, `VideoOptimizationPolicies.kt` |
+| X.3 | Slider scrub precision vs fast double-tap seek | Added `finishScrubbing()` using `SeekParameters.EXACT` for slider release (then restores `SeekParameters.DEFAULT`) gated by `VideoSeekPolicy` | `VideoPlaybackController.kt`, `VideoPlayerViewModel.kt`, `EditorialVideoPlayerScreen.kt` |
+| X.4 | Redundant progress ticker updates while paused | Guarded `_uiState.update` with `VideoTickerPolicy.shouldEmit(prev, next)` | `VideoPlaybackController.kt`, `VideoOptimizationPolicies.kt` |
+| X.5 | Seamless PiP surface transitions | Enabled `setKeepContentOnPlayerReset(true)` on `PlayerView` while keeping `RESIZE_MODE_FIT` | `EditorialVideoPlayerScreen.kt` |
+
+### Files Created (Round 24)
+- `app/src/main/java/com/example/core/video/VideoFocusPolicy.kt`
+- `app/src/main/java/com/example/core/video/VideoPipPolicy.kt`
+- `app/src/main/java/com/example/core/video/VideoPipActionPolicy.kt`
+- `app/src/main/java/com/example/core/video/ImmersivePolicy.kt`
+- `app/src/main/java/com/example/core/video/VideoOptimizationPolicies.kt`
+- `app/src/main/java/com/example/core/video/VideoPipController.kt`
+- `app/src/main/java/com/example/core/video/VideoTrackHelper.kt`
+- `app/src/main/java/com/example/ui/video/VideoGestureLayer.kt`
+- `app/src/test/java/com/example/core/video/VideoFocusPolicyTest.kt` (6 tests)
+- `app/src/test/java/com/example/core/video/VideoPipActionPolicyTest.kt` (6 tests)
+- `app/src/test/java/com/example/core/video/VideoPipPolicyTest.kt` (5 tests)
+- `app/src/test/java/com/example/core/video/VideoProbeCachePolicyTest.kt` (5 tests)
+- `app/src/test/java/com/example/core/video/DefaultLoadControlPolicyTest.kt` (3 tests)
+- `app/src/test/java/com/example/core/video/VideoSeekPolicyTest.kt` (3 tests)
+- `app/src/test/java/com/example/core/video/VideoTickerPolicyTest.kt` (1 test)
+- `app/src/test/java/com/example/core/video/ImmersivePolicyTest.kt` (1 test)
+- `tools/docx-tests/video-round2-contract.test.cjs` (13 assertions)
+
+### Files Modified (Round 24)
+- `app/src/main/java/com/example/core/video/VideoPlaybackController.kt` (611 lines)
+- `app/src/main/java/com/example/core/video/VideoQueueRepository.kt` (165 lines)
+- `app/src/main/java/com/example/viewmodel/VideoPlayerViewModel.kt` (50 lines)
+- `app/src/main/java/com/example/ui/video/EditorialVideoPlayerScreen.kt` (539 lines)
+- `app/src/main/java/com/example/ui/video/VideoSheetsAndMenus.kt` (582 lines)
+- `app/src/main/java/com/example/MainActivity.kt` (`onUserLeaveHint`, `videoPipReceiver`, `isVideoRouteActive`, removed `activeVideoPath`)
+- `docs/BUG_BACKLOG.md` (updated row 8, added row 9; rows 1–7 untouched)
+- `TASK_NOTES.md` (append-only)
+
+### Verification Results (Verbatim)
+- **Gradle (`./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain`):**
+  - `BUILD SUCCESSFUL in 26s`
+  - `48 actionable tasks: 18 executed, 30 up-to-date`
+  - JUnit XML summary: `suites=102 tests=597 failures=0 errors=0 skipped=0` (Round 23 baseline: `94 / 567`; target: `suites >= 101, tests >= 595, failures = 0`)
+- **Node Contract Tests (`node --test tools/docx-tests/*.test.cjs`):**
+  - `20` files (Round 23 contract files untouched)
+  - `# tests 115 / # suites 0 / # pass 115 / # fail 0 / # cancelled 0 / # skipped 0 / # todo 0 / # duration_ms 2050.994717`
+- **Self-Check Greps (Verbatim):**
+  - `5.1 pauseForScreenExit`: `EditorialVideoPlayerScreen.kt:71,176,260`, `VideoPlaybackController.kt:423`, `VideoPlayerViewModel.kt:43`
+  - `5.2 handleAudioFocus = `: `171: .setAudioAttributes(attrs, /* handleAudioFocus = */ false)` (exactly 1)
+  - `5.3 requestAudioFocus`: `5` (occurrences across call sites + `private fun requestAudioFocus()` + `am.requestAudioFocus` API calls)
+  - `5.4 onUserLeaveHint`: `MainActivity.kt:617-618`
+  - `5.5 setActions(`: `VideoPipController.kt:92`
+  - `5.6 VIDEO_PIP_PLAY_PAUSE`: `VideoPipActionPolicy.kt:24`
+  - `5.7 PiP/Insets/LoadControl`: `VideoPipController.kt:139` (`setPictureInPictureParams`), `EditorialVideoPlayerScreen.kt:43,159,164` (`WindowInsetsControllerCompat`), `VideoPlaybackController.kt:19,159,160` (`DefaultLoadControl`)
+  - `5.8 orange hex`: `0 matches`
+  - `5.9 Node files`: `20`
+  - `5.11 wc -l`: `VideoPlaybackController.kt` `611`, `EditorialVideoPlayerScreen.kt` `539`, `VideoOverlays.kt` `616`, `VideoSheetsAndMenus.kt` `582`, `VideoGestureLayer.kt` `214`, `VideoTrackHelper.kt` `104`, `VideoPipController.kt` `142`, `VideoQueueRepository.kt` `165`, `VideoPlayerViewModel.kt` `50` (all `<= 650`)
+
+### Git Note (Non-Git Container)
+This workspace is not a git repository, so no commits were created.
+
+### On-Device Verification Still Pending (No Emulator/ADB in Container)
+1. Back out of video (header Back and system Back) -> audio stops immediately and position is saved; re-opening the same paused video past `5s` shows `"Resumed at mm:ss"`.
+2. Long-press while **paused** -> no `2x` pill and no speed boost; long-press while **playing** -> `2x` pitch-preserved boost activates and restores on release.
+3. Tap **Pop player** -> PiP window opens with `[Prev, Play/Pause, Next]` actions; tapping Play/Pause inside PiP toggles playback and swaps icon; Prev/Next advance queue.
+4. Home-swipe while **playing** with "Auto pop-up player" ON -> auto-enters PiP; toggling OFF in 3-dot menu disables auto-PiP; home-swipe while **paused** never auto-PiPs.
+5. Closing the PiP window while app is hidden pauses + saves position; relaunching app lands on normal home/last non-video route (no forced jump into video player).
+6. Switching to landscape lock hides system bars (swipe reveals transiently); unlocking or backing out restores bars.
+7. Trigger an incoming call / notification sound during video playback -> video ducks/pauses cleanly once (`0.25f`, no double-ducking) and auto-resumes only if it was playing beforehand.
+8. Scrub slider to a specific timestamp -> lands accurately (exact seek), while double-tap `-10s`/`+10s` stays fast.
+
+
 

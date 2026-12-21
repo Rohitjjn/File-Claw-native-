@@ -64,7 +64,18 @@ class MainActivity : ComponentActivity() {
     private val playerViewModel: PlayerViewModel by viewModels()
     private val videoPlayerViewModel: VideoPlayerViewModel by viewModels()
     private val activePlayerTrackPath = mutableStateOf<String?>(null)
-    private val activeVideoPath = mutableStateOf<String?>(null)
+    @Volatile private var isVideoRouteActive: Boolean = false
+    private var videoPipReceiverRegistered: Boolean = false
+
+    private val videoPipReceiver = object : android.content.BroadcastReceiver() {
+        override fun onReceive(context: android.content.Context?, intent: android.content.Intent?) {
+            when (intent?.action) {
+                com.example.core.video.VideoPipActionPolicy.ACTION_PREV -> videoPlayerViewModel.previousVideo()
+                com.example.core.video.VideoPipActionPolicy.ACTION_PLAY_PAUSE -> videoPlayerViewModel.togglePlayPause()
+                com.example.core.video.VideoPipActionPolicy.ACTION_NEXT -> videoPlayerViewModel.nextVideo()
+            }
+        }
+    }
 
     /**
      * Shortcut intents to act on. Deliberately Compose state that starts null on every (re)creation:
@@ -107,6 +118,19 @@ class MainActivity : ComponentActivity() {
         _permissionCheckState.value = hasRequiredPermissions(this)
         skipPermissionGate.value = savedInstanceState?.getBoolean(STATE_SKIP_GATE, false) == true
         if (savedInstanceState == null) handleIncomingIntent(intent)
+
+        val pipFilter = android.content.IntentFilter().apply {
+            addAction(com.example.core.video.VideoPipActionPolicy.ACTION_PREV)
+            addAction(com.example.core.video.VideoPipActionPolicy.ACTION_PLAY_PAUSE)
+            addAction(com.example.core.video.VideoPipActionPolicy.ACTION_NEXT)
+        }
+        androidx.core.content.ContextCompat.registerReceiver(
+            this,
+            videoPipReceiver,
+            pipFilter,
+            androidx.core.content.ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        videoPipReceiverRegistered = true
 
         val requestPermissionLauncher = registerForActivityResult(
             androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions()
@@ -268,9 +292,7 @@ class MainActivity : ComponentActivity() {
                                                 launchSingleTop = true
                                             }
                                         } else if (lastFile.extension.lowercase(java.util.Locale.US) in com.example.core.video.VideoQueueRepository.VIDEO_EXTENSIONS) {
-                                            activeVideoPath.value = lastFile.path
                                             videoPlayerViewModel.openVideo(lastFile.path)
-                                            activeVideoPath.value = null
                                             navController.navigate("editorial_video_player") {
                                                 launchSingleTop = true
                                             }
@@ -308,6 +330,7 @@ class MainActivity : ComponentActivity() {
                     // Persist current destination route so Recents/process recreation resumes the active screen
                     DisposableEffect(navController) {
                         val listener = androidx.navigation.NavController.OnDestinationChangedListener { _, destination, _ ->
+                            isVideoRouteActive = destination.route == "editorial_video_player"
                             destination.route?.let { route ->
                                 mainViewModel.saveLastAppRoute(route)
                             }
@@ -371,9 +394,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 is MainViewModel.NavigationEvent.NavigateToVideoPlayer -> {
-                                    activeVideoPath.value = event.videoPath
                                     videoPlayerViewModel.openVideo(event.videoPath)
-                                    activeVideoPath.value = null
                                     val currentRoute = navController.currentBackStackEntry?.destination?.route
                                     if (currentRoute != "editorial_video_player") {
                                         navController.navigate("editorial_video_player") {
@@ -540,7 +561,6 @@ class MainActivity : ComponentActivity() {
                         composable("editorial_video_player") {
                             EditorialVideoPlayerScreen(
                                 videoPlayerViewModel = videoPlayerViewModel,
-                                initialVideoPath = activeVideoPath.value,
                                 onBackClick = {
                                     playerViewModel.reattachEqualizerToAudioPlayer()
                                     if (!navController.popBackStack()) {
@@ -591,11 +611,42 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         _permissionCheckState.value = hasRequiredPermissions(this)
+        // Intentionally do NOT auto-navigate to editorial_video_player when relaunching after PiP close.
+    }
+
+    override fun onUserLeaveHint() {
+        super.onUserLeaveHint()
+        val state = videoPlayerViewModel.uiState.value
+        val shouldPip = com.example.core.video.VideoPipPolicy.decideAutoPip(
+            isPlaying = state.isPlaying,
+            enabled = state.isAutoPipEnabled,
+            routeActive = isVideoRouteActive,
+            hasError = state.errorMessage != null,
+            isBufferingOnly = state.isBuffering && !state.isPlaying
+        )
+        if (shouldPip) {
+            com.example.core.video.VideoPipController.enter(
+                activity = this,
+                aspectRatio = state.aspectRatio,
+                isPlaying = state.isPlaying,
+                hasPrev = state.hasPrev,
+                hasNext = state.hasNext,
+                queueEmpty = state.queue.isEmpty()
+            )
+        }
     }
 
     override fun onStop() {
         super.onStop()
         playerViewModel.onAppHidden(isChangingConfigurations)
+    }
+
+    override fun onDestroy() {
+        if (videoPipReceiverRegistered) {
+            runCatching { unregisterReceiver(videoPipReceiver) }
+            videoPipReceiverRegistered = false
+        }
+        super.onDestroy()
     }
 
     private fun hasRequiredPermissions(context: android.content.Context): Boolean {

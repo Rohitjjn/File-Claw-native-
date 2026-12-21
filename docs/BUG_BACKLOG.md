@@ -15,7 +15,8 @@
 | 5 | Contract test debt (failing subtests) | All 3 contract `.cjs` files updated (16/16 files, 67/67 subtests passing) | Fix pushed — keep 100% green |
 | 6 | Audio Round 21 defects (EQ-back reset, exit pause, session prefs, media notification w/ artwork, device-wide smart queue, artwork-driven UI) | Round 21 (`PlayerEntryPolicy`, `PlaybackNotificationProvider`, `DeviceQueueOrderPolicy`, `PlayerDynamicTheme`/`Visuals`) | Round 22 hotfix applied — **on-device verify pending** |
 | 7 | Round 21-defects (POST_NOTIFICATIONS at playback start, FGS stop crash, system-back pause, mid-play replaceMediaItem stutter, tmp junk) | Round 22 (`NotificationPermissionPolicy`, `ACTION_STOP_SERVICE`, unconditional `BackHandler`, pre-prepare artwork attach) | Fix pushed — **on-device verify pending** |
-| 8 | Video Player Part 2 (deep PiP background polish, PiP RemoteAction transport controls, codec/buffer optimization, extended container metadata in Properties) | Round 23 Part 1 shipped `EditorialVideoPlayerScreen` + basic `enterPictureInPictureMode` + lightweight Properties dialog | Deferred to **Round 24 (Part 2 of 2)** |
+| 8 | Video Player Part 2 (deep PiP background polish, PiP RemoteAction transport controls, codec/buffer optimization, extended container metadata in Properties) | Round 23 Part 1 shipped `EditorialVideoPlayerScreen` + basic `enterPictureInPictureMode` + lightweight Properties dialog | Round 24 Part 2 shipped — **on-device verify pending** |
+| 9 | Deferred video enhancements (subtitle charset/encoding fallback selector, live playback stats/codec HUD overlay, PiP double-tap expand tuning) | Intentionally out of Round 24 final video scope | Deferred to future backlog |
 
 ## Re-test Checklist (Stability Round, On-Device QA)
 
