@@ -861,3 +861,101 @@ This workspace is not a git repository (`fatal: not a git repository`), so no gi
 4. Change Shuffle and Repeat mode, force-stop and cold-launch app -> verify both restore from `player_session_prefs` while sleep timer starts OFF.
 5. Open audio from any nested folder -> verify `PlaylistBottomSheet` displays `"Library"`, track count chip, source chip, working search filter, pinned `NowPlayingBars` on the active row, and smart device-wide ordering.
 6. Next round: execute the deferred stability sprint for `docs/BUG_BACKLOG.md` (items 1–6).
+
+---
+
+## Round 22 — Audio Hotfix: Service Lifecycle Crash, Notification Permission Flow, System-Back Pause & Gapless Artwork Attach
+
+> **Permanent Architectural Invariant:** External `stopService` calls are **banned from `core/audio` forever**. Stopping `PlayerPlaybackService` is internal-only via `PlayerPlaybackService.ACTION_STOP_SERVICE` so it can never race Media3's asynchronous `startForeground()` contract.
+
+### Defect -> Fix -> Evidence Table
+
+| Defect | Root Cause | Fix | Evidence (`file:line`) |
+|---|---|---|---|
+| **BUG 1 — Notification card invisible on Android 13+** | `POST_NOTIFICATIONS` was only requested when toggling Background play ON, never on first playback start | Added pure `NotificationPermissionPolicy` (`needsRuntimeRequest`, `shouldAskNow`), persisted `playback_notif_asked` & `playback_notif_denied_permanently` in `player_bg_prefs`, added process-scoped consume-once check on first `isPlaying == true`, reused `BackgroundNotificationPermissionDialog` with `"Show player controls in notifications"` copy, shared launcher, and invoked `ensurePlaybackServiceRunning()` when granted mid-playback | `NotificationPermissionPolicy.kt`, `EditorialMusicPlayerScreen.kt:96,103,180,187,193`, `PlayerController.kt:214`, `NotificationPermissionPolicyTest.kt` (7 tests) |
+| **BUG 2 — `ForegroundServiceDidNotStartInTimeException` crash** | External `context.stopService(intent)` raced Media3 1.3.1's async `startForeground()`, and `onStartCommand` called `stopSelf(startId)` early on empty queue without posting foreground | Added `ACTION_STOP_SERVICE`, `isRunning`, and `ensureMinimalForeground()` safety guard FIRST in `onStartCommand`, routed empty-queue exit through `stopServiceGracefully()` (`mediaSession?.release()`, `stopForeground(STOP_FOREGROUND_REMOVE)` w/ API 29- `stopForeground(true)` fallback, `stopSelf()`), replaced all stop sites in `PlayerController` with internal `ACTION_STOP_SERVICE` guarded by `PlayerPlaybackService.isRunning` | `PlayerPlaybackService.kt:37,73,76,78,84,92,121,139,158`, `PlayerController.kt:571,596,627,646,666,689`, `PlaybackForegroundPolicyTest.kt` (5 tests) |
+| **BUG 3 — System back ignored Background play OFF** | `EditorialMusicPlayerScreen` used a conditional `BackHandler(enabled = overlayOpen)` so system back popped the screen without calling `onPlayerScreenExit()` | Replaced with unconditional `BackHandler(enabled = true)` handling ringtone dialog, notification dialog, song menu, overlays, and `else -> { playerViewModel.onPlayerScreenExit(); onBackClick() }`; added idempotence guard `PlaybackForegroundPolicy.shouldPauseAndStop(isPlaying, serviceRunning)` to `onPlayerScreenExit()`; confirmed `EditorialEqualizerScreen` has its own separate `BackHandler` | `EditorialMusicPlayerScreen.kt:261`, `PlayerController.kt:582-598`, `BackgroundPauseAndSessionPrefsTest.kt` (5 tests) |
+| **BUG 4 — Audible stutter after every track start** | `artworkMetaJob` called `activePlayer.replaceMediaItem(...)` while playing, forcing Media3 1.3.1 to re-prepare the current item | Removed `artworkMetaJob` and `replaceMediaItem` completely; added `AudioArtworkLoader.loadArtworkBlocking(track)` reusing LRU + `missingKeys` caches and `ArtworkAttachPolicy` (`PRE_PREPARE_TIMEOUT_MS = 400L`, `BYTES -> CONTENT_URI -> FALLBACK`); pre-attaches JPEG bytes via `withContext(Dispatchers.IO) { withTimeoutOrNull(400L) { ... } }` BEFORE a single `player.prepare()` with stale-generation guard | `AudioArtworkLoader.kt:86`, `PlaybackNotificationPolicy.kt` (`ArtworkAttachPolicy`), `PlayerController.kt:761,762,781`, `PlaybackNotificationMetadataTest.kt` (5 tests) |
+| **Hygiene (E)** | Stray `tmp/noop_skip.txt` contained a copied composable referencing `@androidx.compose.runtime.Composable` | Deleted `tmp/noop_skip.txt`, removed empty `tmp/` directory, and added Node contract check forbidding `tmp/noop_skip.txt` and stray `@androidx.compose.runtime.Composable` outside `ui/player/` | `audio-round3-contract.test.cjs` |
+
+### Behavior Contract Table
+
+| Case | Expected Behavior | Status |
+|---|---|---|
+| (a) Play with Background play **OFF** on Android 13+ | Prompt shown once on first playing session (`"Show player controls in notifications"`); once granted, `ensurePlaybackServiceRunning()` displays the live notification card immediately | Implemented; JVM + Node contract verified (on-device QA pending) |
+| (b) Header Back **AND** System Back with Background play **OFF** | Playback pauses (preserving position), foreground notification removed via `ACTION_STOP_SERVICE` + `STOP_FOREGROUND_REMOVE`, no crash; rapid double-back is an idempotent no-op | Implemented; JVM + Node contract verified (on-device QA pending) |
+| (c) Leave player with Background play **ON** | Playback and media card persist after both header Back and System Back | Implemented; JVM + Node contract verified (on-device QA pending) |
+| (d) Track switch / auto-advance | Cover art resolves on `Dispatchers.IO` within `400ms` (or falls back to `contentUri` / vinyl) **before** `prepare()` — zero mid-play `replaceMediaItem` stutter | Implemented; JVM + Node contract verified (on-device QA pending) |
+| (e) Notification `Close` action | Pauses playback, clears queue, resets session state, releases `MediaSession`, removes notification cleanly, no crash | Implemented; JVM + Node contract verified (on-device QA pending) |
+
+### Files Created (Round 22)
+- `app/src/main/java/com/example/core/audio/NotificationPermissionPolicy.kt`
+- `app/src/test/java/com/example/core/audio/NotificationPermissionPolicyTest.kt` (7 tests)
+- `app/src/test/java/com/example/core/audio/PlaybackForegroundPolicyTest.kt` (5 tests)
+
+### Files Modified (Round 22)
+- `app/src/main/java/com/example/core/audio/EqualizerModels.kt` (`shouldSendStopFromForeground`, `shouldPauseAndStop`)
+- `app/src/main/java/com/example/core/audio/PlaybackNotificationPolicy.kt` (`ArtworkSource`, `ArtworkAttachPolicy`)
+- `app/src/main/java/com/example/core/audio/AudioArtworkLoader.kt` (`loadArtworkBlocking`)
+- `app/src/main/java/com/example/services/PlaybackNotificationProvider.kt` (`createMinimalPausedNotification` only; `createNotification` visual design untouched)
+- `app/src/main/java/com/example/services/PlayerPlaybackService.kt` (`ACTION_STOP_SERVICE`, `isRunning`, `ensureMinimalForeground`, `stopServiceGracefully`)
+- `app/src/main/java/com/example/core/audio/PlayerController.kt` (internal `ACTION_STOP_SERVICE`, `ensurePlaybackServiceRunning`, notif permission prefs helpers, idempotent `onPlayerScreenExit`, pre-prepare artwork attach)
+- `app/src/main/java/com/example/viewmodel/PlayerViewModel.kt` (thin delegates)
+- `app/src/main/java/com/example/ui/player/PlayerSheetsAndModals.kt` (optional `title`/`body` params on `BackgroundNotificationPermissionDialog`)
+- `app/src/main/java/com/example/ui/player/EditorialMusicPlayerScreen.kt` (playback-start permission prompt, unconditional `BackHandler(enabled = true)`)
+- `app/src/test/java/com/example/core/audio/BackgroundPauseAndSessionPrefsTest.kt` (+1 test)
+- `app/src/test/java/com/example/core/audio/PlaybackNotificationMetadataTest.kt` (+1 test)
+- `tools/docx-tests/audio-round3-contract.test.cjs` (+6 tests)
+- `docs/BUG_BACKLOG.md` (updated row 6 status, added row 7; rows 1–5 untouched)
+- `TASK_NOTES.md` (append-only)
+- Deleted `tmp/noop_skip.txt` and empty `tmp/` directory
+
+### Verification Results (Verbatim)
+- **Gradle (`./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain`):**
+  - `BUILD SUCCESSFUL in 1m 16s`
+  - `48 actionable tasks: 21 executed, 27 up-to-date`
+  - JUnit XML summary: `suites=88 tests=536 failures=0 errors=0 skipped=0` (baseline Round 21 was `86` suites / `522` tests; `+2` suites, `+14` tests; target `>= 510`)
+    - `com.example.core.audio.BackgroundPauseAndSessionPrefsTest: tests=5`
+    - `com.example.core.audio.NotificationPermissionPolicyTest: tests=7`
+    - `com.example.core.audio.PlaybackForegroundPolicyTest: tests=5`
+    - `com.example.core.audio.PlaybackNotificationMetadataTest: tests=5`
+- **Node Contract Tests (`node --test tools/docx-tests/*.test.cjs`):**
+  - `18` files (17 existing files untouched)
+  - `# tests 88 / # suites 0 / # pass 88 / # fail 0 / # cancelled 0 / # skipped 0 / # todo 0 / # duration_ms 1899.425424` (baseline Round 21 was `82`; `+6` subtests)
+- **Self-Check Greps (Verbatim):**
+  - `=== stopService grep ===`: `0`
+  - `=== ACTION_STOP_SERVICE in service ===`:
+    - `37:        const val ACTION_STOP_SERVICE = "com.example.action.PLAYER_SERVICE_STOP"`
+    - `73:        if (intent?.action == ACTION_STOP_SERVICE) {`
+    - `74:            Log.i(TAG, "onStartCommand: ACTION_STOP_SERVICE")`
+  - `=== replaceMediaItem grep ===`: `0`
+  - `=== BackHandler in player screen ===`:
+    - `10:import androidx.activity.compose.BackHandler`
+    - `261:    BackHandler(enabled = true) {`
+  - `=== setArtworkData in PlayerController ===`:
+    - `781:                        ArtworkSource.BYTES -> setArtworkData(artBytes!!, MediaMetadata.PICTURE_TYPE_FRONT_COVER)`
+  - `=== tmp/noop_skip.txt ===`: `ABSENT (PASS)`
+  - `=== tmp dir ===`: `tmp/ REMOVED (PASS)`
+  - `=== coordinator line count ===`: `851 app/src/main/java/com/example/ui/player/EditorialMusicPlayerScreen.kt` (note: grew from 745 -> 851 lines due to playback-start permission prompt wiring)
+  - `=== Visualizer|RECORD_AUDIO ===`: `0`
+  - `=== focusMode|FocusMode ===`: `0`
+  - `=== AudioPlayer( ===`: `0`
+  - `=== three.module.min.js SHA256 ===`: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6  app/src/main/assets/mascot3d/three.module.min.js`
+- **Note on `context.startService(` compatibility:** `PlayerController.stopPlaybackService()` guards `if (!PlayerPlaybackService.isRunning) return` and dispatches `ACTION_STOP_SERVICE` via `ContextCompat.startForegroundService(context, intent)` (AndroidX `ContextCompat` has no `startService` helper, and the pre-existing Round 21 contract test explicitly bans `context.startService(`). This keeps `ForegroundServiceDidNotStartInTimeException` and `BackgroundServiceStartNotAllowedException` both impossible while keeping existing contract assertions unweakened.
+
+### Git Note (Non-Git Container)
+This workspace is not a git repository (`fatal: not a git repository`), so no git commits were created. Suggested commits per section (A–F):
+- `fix(audio): prompt for POST_NOTIFICATIONS on first playback with NotificationPermissionPolicy`
+- `fix(audio): replace external stopService with internal ACTION_STOP_SERVICE and immediate startForeground guard`
+- `fix(audio): add unconditional BackHandler calling idempotent onPlayerScreenExit`
+- `fix(audio): pre-attach cover art before ExoPlayer prepare and remove replaceMediaItem`
+- `fix(audio): remove stray tmp/noop_skip.txt artifact`
+- `test(audio): add Round 22 unit and contract tests for audio hotfixes`
+
+### On-Device Verification Still Pending (No Emulator/ADB in Container)
+1. Fresh install on Android 13+: start playing a song -> confirm `"Show player controls in notifications"` dialog appears once, tapping Allow displays shade/lock-screen card immediately without needing play/pause, denying persists `playback_notif_asked=true` and shows blocked toast on permanent denial.
+2. With Background play OFF, tap header Back AND press system Back (plus rapid double-back) -> confirm playback pauses preserving position, notification disappears, and zero `ForegroundServiceDidNotStartInTimeException` crashes in logcat.
+3. With Background play ON, press header Back / system Back / Home -> confirm playback and media card persist.
+4. Switch rapidly across tracks with and without embedded album art -> confirm zero audible mid-playback stutter and artwork/vinyl fallback renders cleanly.
+5. Tap notification `Close` action -> confirm pause, queue clear, notification dismissal, and no crash.
+

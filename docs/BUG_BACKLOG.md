@@ -13,7 +13,8 @@
 | 3 | Heavy scanned PDF (`CET 1st shift Paper.pdf`) load/scroll slow (target: page paint `< 0.5s`) | `PdfFastPathPolicy.kt` (178 lines), `PdfDiskPageCache.kt` (105 lines), `NativePdfFallbackView` +257 lines | Fix pushed — **on-device speed verify pending** |
 | 4 | Coil thumbnails fail in file lists | `MediaThumbnailOrIcon.kt` +166 lines, `CoilThumbnailFetchers.kt`, `ThumbnailFallbackPolicyTest` (139 lines) | Fix pushed — **on-device verify pending** |
 | 5 | Contract test debt (failing subtests) | All 3 contract `.cjs` files updated (16/16 files, 67/67 subtests passing) | Fix pushed — keep 100% green |
-| 6 | Audio Round 21 defects (EQ-back reset, exit pause, session prefs, media notification w/ artwork, device-wide smart queue, artwork-driven UI) | Round 21 (`PlayerEntryPolicy`, `PlaybackNotificationProvider`, `DeviceQueueOrderPolicy`, `PlayerDynamicTheme`/`Visuals`) | Fix pushed — **on-device verify pending** |
+| 6 | Audio Round 21 defects (EQ-back reset, exit pause, session prefs, media notification w/ artwork, device-wide smart queue, artwork-driven UI) | Round 21 (`PlayerEntryPolicy`, `PlaybackNotificationProvider`, `DeviceQueueOrderPolicy`, `PlayerDynamicTheme`/`Visuals`) | Round 22 hotfix applied — **on-device verify pending** |
+| 7 | Round 21-defects (POST_NOTIFICATIONS at playback start, FGS stop crash, system-back pause, mid-play replaceMediaItem stutter, tmp junk) | Round 22 (`NotificationPermissionPolicy`, `ACTION_STOP_SERVICE`, unconditional `BackHandler`, pre-prepare artwork attach) | Fix pushed — **on-device verify pending** |
 
 ## Re-test Checklist (Stability Round, On-Device QA)
 

@@ -1103,7 +1103,9 @@ fun RingtonePermissionDialog(
 fun BackgroundNotificationPermissionDialog(
     visible: Boolean,
     onAllow: () -> Unit,
-    onContinueWithout: () -> Unit
+    onContinueWithout: () -> Unit,
+    title: String = "Show playback controls",
+    body: String = "Allow notifications so File Claw can display play/pause, skip, and lock-screen controls while music plays in the background."
 ) {
     val colors = LocalEditorialColors.current
     AnimatedVisibility(
@@ -1130,7 +1132,7 @@ fun BackgroundNotificationPermissionDialog(
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     Text(
-                        text = "Show playback controls",
+                        text = title,
                         fontFamily = EditorialFonts.Serif,
                         fontWeight = FontWeight.Medium,
                         fontSize = 20.sp,
@@ -1138,7 +1140,7 @@ fun BackgroundNotificationPermissionDialog(
                     )
                     Spacer(modifier = Modifier.height(8.dp))
                     Text(
-                        text = "Allow notifications so File Claw can display play/pause, skip, and lock-screen controls while music plays in the background.",
+                        text = body,
                         fontFamily = EditorialFonts.Sans,
                         fontSize = 13.5.sp,
                         lineHeight = 20.sp,

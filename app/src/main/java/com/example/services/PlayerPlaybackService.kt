@@ -2,6 +2,8 @@ package com.example.services
 
 import android.app.PendingIntent
 import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
 import android.os.Bundle
 import android.util.Log
 import androidx.annotation.OptIn
@@ -32,9 +34,15 @@ class PlayerPlaybackService : MediaSessionService() {
     companion object {
         const val TAG = "PLAYER_BG"
         const val EXTRA_OPEN_PLAYER = "com.example.extra.OPEN_PLAYER"
+        const val ACTION_STOP_SERVICE = "com.example.action.PLAYER_SERVICE_STOP"
+
+        @Volatile
+        var isRunning: Boolean = false
+            private set
     }
 
     private var mediaSession: MediaSession? = null
+    private var isInForeground: Boolean = false
 
     private val playerController: PlayerController
         get() = (application as FileClawApp).playerController
@@ -49,6 +57,7 @@ class PlayerPlaybackService : MediaSessionService() {
 
     override fun onCreate() {
         super.onCreate()
+        isRunning = true
         Log.i(TAG, "PlayerPlaybackService.onCreate")
         setMediaNotificationProvider(notificationProvider)
         ensureSession()
@@ -60,12 +69,27 @@ class PlayerPlaybackService : MediaSessionService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Guard: if restarted with no queue and background play OFF, stop cleanly.
+        // Explicit internal stop action: release session, remove foreground notification, stop self.
+        if (intent?.action == ACTION_STOP_SERVICE) {
+            Log.i(TAG, "onStartCommand: ACTION_STOP_SERVICE")
+            if (!isInForeground) {
+                ensureMinimalForeground()
+            }
+            stopServiceGracefully()
+            return START_NOT_STICKY
+        }
+
+        // Safety guard FIRST: satisfy startForeground contract before anything else.
+        if (!isInForeground) {
+            ensureMinimalForeground()
+        }
+
+        // If queue is empty and background play is OFF, route through the graceful stop path.
         if (playerController.uiState.value.queue.tracks.isEmpty() &&
             !playerController.isBackgroundPlayEnabled()
         ) {
-            Log.d(TAG, "onStartCommand: empty queue with background play OFF -> stopSelf()")
-            stopSelf(startId)
+            Log.d(TAG, "onStartCommand: empty queue with background play OFF -> graceful stop")
+            stopServiceGracefully()
             return START_NOT_STICKY
         }
         ensureSession()
@@ -85,6 +109,8 @@ class PlayerPlaybackService : MediaSessionService() {
 
     override fun onDestroy() {
         Log.i(TAG, "PlayerPlaybackService.onDestroy (releasing MediaSession only)")
+        isInForeground = false
+        isRunning = false
         mediaSession?.run {
             release()
         }
@@ -92,10 +118,44 @@ class PlayerPlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
+    private fun ensureMinimalForeground() {
+        runCatching {
+            val notification = notificationProvider.createMinimalPausedNotification()
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                startForeground(
+                    PlaybackNotificationProvider.NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
+                )
+            } else {
+                startForeground(PlaybackNotificationProvider.NOTIFICATION_ID, notification)
+            }
+            isInForeground = true
+        }.onFailure { err ->
+            Log.w(TAG, "ensureMinimalForeground failed: ${err.message}")
+        }
+    }
+
+    private fun stopServiceGracefully() {
+        runCatching { mediaSession?.release() }
+        mediaSession = null
+        runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
+                stopForeground(STOP_FOREGROUND_REMOVE)
+            } else {
+                @Suppress("DEPRECATION")
+                stopForeground(true)
+            }
+        }
+        isInForeground = false
+        isRunning = false
+        stopSelf()
+    }
+
     private fun handleCloseCommand() {
         Log.i(TAG, "notification close action received: pausing & clearing queue")
         playerController.stopAndClearFromNotification()
-        stopSelf()
+        stopServiceGracefully()
     }
 
     private fun ensureSession(): MediaSession {

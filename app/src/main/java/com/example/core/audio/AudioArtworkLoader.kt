@@ -79,20 +79,31 @@ object AudioArtworkLoader {
     private val cache = BoundedArtworkLru<Bitmap>(AudioArtworkPolicy.MAX_CACHE_ENTRIES)
     private val missingKeys = BoundedArtworkLru<Boolean>(96)
 
+    /**
+     * Synchronous artwork decode reusing the bounded LRU and missing-key caches.
+     * Call only from a background dispatcher (e.g. `Dispatchers.IO`).
+     */
+    fun loadArtworkBlocking(track: AudioTrack): Bitmap? {
+        val key = track.artworkCacheKey
+        cache.get(key)?.let { return if (!it.isRecycled) it else null }
+        if (missingKeys.get(key) == true) return null
+
+        val decoded = decodeEmbeddedArtwork(track.path)
+        if (decoded != null) {
+            cache.put(key, decoded)
+        } else {
+            missingKeys.put(key, true)
+        }
+        return decoded
+    }
+
     suspend fun loadArtwork(track: AudioTrack): Bitmap? {
         val key = track.artworkCacheKey
         cache.get(key)?.let { return if (!it.isRecycled) it else null }
         if (missingKeys.get(key) == true) return null
 
         return withContext(Dispatchers.IO) {
-            cache.get(key)?.let { return@withContext if (!it.isRecycled) it else null }
-            val decoded = decodeEmbeddedArtwork(track.path)
-            if (decoded != null) {
-                cache.put(key, decoded)
-            } else {
-                missingKeys.put(key, true)
-            }
-            decoded
+            loadArtworkBlocking(track)
         }
     }
 

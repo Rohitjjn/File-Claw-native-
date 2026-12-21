@@ -117,3 +117,72 @@ test('Round 21 JVM test suites and artwork policy exist', () => {
   const controller = read('app/src/main/java/com/example/core/audio/PlayerController.kt');
   assert.match(controller, /PlaybackNotificationArtworkPolicy/);
 });
+
+test('Round 22: PlayerController uses ACTION_STOP_SERVICE and bans external stopService and replaceMediaItem', () => {
+  const controller = read('app/src/main/java/com/example/core/audio/PlayerController.kt');
+  assert.match(controller, /ACTION_STOP_SERVICE/);
+  assert.doesNotMatch(controller, /context\.stopService/);
+  assert.doesNotMatch(controller, /replaceMediaItem/);
+});
+
+test('Round 22: PlayerPlaybackService removes foreground notification gracefully without early stopSelf(startId)', () => {
+  const service = read('app/src/main/java/com/example/services/PlayerPlaybackService.kt');
+  assert.match(service, /ACTION_STOP_SERVICE/);
+  assert.match(service, /STOP_FOREGROUND_REMOVE|stopForeground\(true\)/);
+  assert.doesNotMatch(service, /stopSelf\(startId\)/);
+  assert.doesNotMatch(service, /empty queue with background play OFF -> stopSelf\(\)/);
+});
+
+test('Round 22: EditorialMusicPlayerScreen wires NotificationPermissionPolicy and unconditional exit BackHandler', () => {
+  const screen = read('app/src/main/java/com/example/ui/player/EditorialMusicPlayerScreen.kt');
+  assert.match(screen, /NotificationPermissionPolicy/);
+  assert.match(screen, /BackHandler\(enabled = true\)/);
+  assert.match(screen, /playerViewModel\.onPlayerScreenExit\(\)/);
+});
+
+test('Round 22: Pre-prepare artwork attach uses loadArtworkBlocking and withTimeoutOrNull', () => {
+  const loader = read('app/src/main/java/com/example/core/audio/AudioArtworkLoader.kt');
+  const controller = read('app/src/main/java/com/example/core/audio/PlayerController.kt');
+  assert.match(loader, /fun loadArtworkBlocking\(/);
+  assert.match(controller, /withTimeoutOrNull/);
+  assert.match(controller, /loadArtworkBlocking/);
+});
+
+test('Round 22: NotificationPermissionPolicyTest and PlaybackForegroundPolicyTest exist', () => {
+  assert.ok(exists('app/src/test/java/com/example/core/audio/NotificationPermissionPolicyTest.kt'));
+  assert.ok(exists('app/src/test/java/com/example/core/audio/PlaybackForegroundPolicyTest.kt'));
+});
+
+test('Round 22: Repo hygiene — no tmp/noop_skip.txt and no fully-qualified Composable outside ui/player/', () => {
+  assert.equal(exists('tmp/noop_skip.txt'), false);
+
+  const skipDirs = new Set(['.gradle', 'build', '.git', 'node_modules', '.agents']);
+  function walkAll(dirRel) {
+    const full = path.join(root, dirRel);
+    const out = [];
+    if (!fs.existsSync(full)) return out;
+    for (const entry of fs.readdirSync(full, { withFileTypes: true })) {
+      if (skipDirs.has(entry.name)) continue;
+      const rel = dirRel === '.' ? entry.name : path.join(dirRel, entry.name);
+      if (entry.isDirectory()) {
+        out.push(...walkAll(rel));
+      } else {
+        out.push(rel.replace(/\\/g, '/'));
+      }
+    }
+    return out;
+  }
+
+  const hits = [];
+  for (const rel of walkAll('.')) {
+    if (rel.startsWith('app/src/main/java/com/example/ui/player/')) continue;
+    if (rel === 'tools/docx-tests/audio-round3-contract.test.cjs') continue;
+    if (!/\.(kt|txt|md|java|cjs|js)$/.test(rel)) continue;
+    const text = read(rel);
+    if (text.includes('@androidx.compose.runtime.Composable')) {
+      hits.push(rel);
+    }
+  }
+  assert.deepEqual(hits, []);
+});
+

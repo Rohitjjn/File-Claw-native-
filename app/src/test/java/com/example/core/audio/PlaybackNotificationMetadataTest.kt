@@ -49,4 +49,29 @@ class PlaybackNotificationMetadataTest {
         assertEquals("Audio Playback", PlaybackNotificationMetadataPolicy.CHANNEL_NAME)
         assertEquals("File Claw", PlaybackNotificationMetadataPolicy.SUB_TEXT)
     }
+
+    @Test
+    fun artworkAttachPolicy_enforces400msTimeoutAndSourcePrecedence() {
+        assertEquals(400L, ArtworkAttachPolicy.PRE_PREPARE_TIMEOUT_MS)
+        assertEquals(
+            ArtworkSource.BYTES,
+            ArtworkAttachPolicy.resolveSource(byteArrayOf(1, 2, 3), "content://media/1")
+        )
+        assertEquals(
+            ArtworkSource.CONTENT_URI,
+            ArtworkAttachPolicy.resolveSource(null, "content://media/1")
+        )
+        assertEquals(
+            ArtworkSource.CONTENT_URI,
+            ArtworkAttachPolicy.resolveSource(byteArrayOf(), "content://media/1")
+        )
+        assertEquals(
+            ArtworkSource.FALLBACK,
+            ArtworkAttachPolicy.resolveSource(null, null)
+        )
+        assertEquals(
+            ArtworkSource.FALLBACK,
+            ArtworkAttachPolicy.resolveSource(byteArrayOf(), "   ")
+        )
+    }
 }

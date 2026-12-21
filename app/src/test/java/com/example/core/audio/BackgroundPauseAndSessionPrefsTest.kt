@@ -58,4 +58,12 @@ class BackgroundPauseAndSessionPrefsTest {
         assertTrue(restored.shuffle)
         assertEquals(RepeatMode.ONE, restored.repeat)
     }
+
+    @Test
+    fun shouldPauseAndStop_guardsIdempotentExit() {
+        assertFalse(PlaybackForegroundPolicy.shouldPauseAndStop(isPlaying = false, serviceRunning = false))
+        assertTrue(PlaybackForegroundPolicy.shouldPauseAndStop(isPlaying = true, serviceRunning = false))
+        assertTrue(PlaybackForegroundPolicy.shouldPauseAndStop(isPlaying = false, serviceRunning = true))
+        assertTrue(PlaybackForegroundPolicy.shouldPauseAndStop(isPlaying = true, serviceRunning = true))
+    }
 }

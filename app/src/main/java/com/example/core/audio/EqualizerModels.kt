@@ -278,6 +278,20 @@ object BackgroundPlaybackPolicy {
  */
 object PlaybackForegroundPolicy {
     fun shouldRunForeground(isPlaying: Boolean): Boolean = isPlaying
+
+    /**
+     * Mirrors whether an internal stop request should be dispatched via
+     * `startForegroundService` (app hidden / background-restricted) vs foreground path.
+     */
+    fun shouldSendStopFromForeground(shouldUseStartForegroundService: Boolean): Boolean =
+        shouldUseStartForegroundService
+
+    /**
+     * Idempotence guard for exiting the player screen when background play is OFF:
+     * only pause/stop when playback is active or the service is still running.
+     */
+    fun shouldPauseAndStop(isPlaying: Boolean, serviceRunning: Boolean): Boolean =
+        isPlaying || serviceRunning
 }
 
 /** Pure-Kotlin defaults & parsing for persisted shuffle/repeat settings (`player_session_prefs`). */

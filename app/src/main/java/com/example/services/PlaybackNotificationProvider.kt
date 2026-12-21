@@ -1,5 +1,6 @@
 package com.example.services
 
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
@@ -143,6 +144,27 @@ class PlaybackNotificationProvider(
             return true
         }
         return false
+    }
+
+    /**
+     * Minimal paused notification posted synchronously on `onStartCommand` before
+     * Media3 builds the full MediaStyle card, satisfying the foreground-service contract.
+     */
+    fun createMinimalPausedNotification(): Notification {
+        ensureNotificationChannel()
+        return NotificationCompat.Builder(context, PlaybackNotificationMetadataPolicy.CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setLargeIcon(fallbackVinylBitmap)
+            .setContentTitle(PlaybackNotificationMetadataPolicy.SUB_TEXT)
+            .setContentText("Preparing playback…")
+            .setColor(PlaybackNotificationMetadataPolicy.DEFAULT_ACCENT_COLOR_ARGB)
+            .setShowWhen(false)
+            .setOnlyAlertOnce(true)
+            .setOngoing(false)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .build()
     }
 
     private fun ensureNotificationChannel() {

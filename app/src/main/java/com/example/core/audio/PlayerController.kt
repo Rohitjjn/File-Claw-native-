@@ -28,6 +28,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.io.File
 
 /** Snapshot exposed to `PlayerViewModel` and Compose screens. */
@@ -89,7 +91,8 @@ class PlayerController(appContext: Context) {
     private var sleepTimerJob: Job? = null
     private var loadQueueJob: Job? = null
     private var metadataJob: Job? = null
-    private var artworkMetaJob: Job? = null
+    private var prepareTrackJob: Job? = null
+    private var prepareGeneration: Long = 0L
 
     private var activeSessionFolderPath: String? = null
     private var lastLoadedTrackPath: String? = null
@@ -186,6 +189,33 @@ class PlayerController(appContext: Context) {
     fun getOrCreatePlayerForSession(): ExoPlayer = ensurePlayer()
 
     fun isBackgroundPlayEnabled(): Boolean = _uiState.value.backgroundPlayEnabled
+
+    fun hasAskedPlaybackNotificationPermission(): Boolean =
+        bgPrefs.getBoolean(NotificationPermissionPolicy.KEY_PLAYBACK_NOTIF_ASKED, false)
+
+    fun isPlaybackNotificationDeniedPermanently(): Boolean =
+        bgPrefs.getBoolean(NotificationPermissionPolicy.KEY_PLAYBACK_NOTIF_DENIED_PERMANENTLY, false)
+
+    fun markPlaybackNotificationPermissionResult(granted: Boolean, permanentlyDenied: Boolean) {
+        bgPrefs.edit()
+            .putBoolean(NotificationPermissionPolicy.KEY_PLAYBACK_NOTIF_ASKED, true)
+            .putBoolean(
+                NotificationPermissionPolicy.KEY_PLAYBACK_NOTIF_DENIED_PERMANENTLY,
+                if (granted) false else permanentlyDenied
+            )
+            .apply()
+    }
+
+    fun showNotificationBlockedToast() {
+        showToast(BackgroundPlaybackPolicy.toastForNotificationBlocked())
+    }
+
+    /** Idempotent helper invoked after notification permission is granted mid-playback. */
+    fun ensurePlaybackServiceRunning() {
+        if (_uiState.value.currentTrack != null) {
+            startPlaybackService()
+        }
+    }
 
     private fun ensurePlayer(): ExoPlayer {
         exoPlayer?.let { return it }
@@ -538,7 +568,7 @@ class PlayerController(appContext: Context) {
             }
             showToast(message)
         } else {
-            stopPlaybackService()
+            stopPlaybackService(fromHiddenApp = false)
             showToast(BackgroundPlaybackPolicy.toastFor(false))
         }
     }
@@ -547,16 +577,23 @@ class PlayerController(appContext: Context) {
      * Called when navigating back out of the player screen.
      * - Background play ON: no-op (audio and notification persist).
      * - Background play OFF: pauses playback (preserving queue & position) and stops the service.
+     *   Idempotent so rapid double-back does not dispatch redundant stop intents.
      */
     fun onPlayerScreenExit() {
         val bgEnabled = _uiState.value.backgroundPlayEnabled
         if (BackgroundPlaybackPolicy.shouldPauseOnPlayerExit(bgEnabled)) {
             val player = exoPlayer
-            if (player != null && player.isPlaying) {
-                Log.i(TAG_BG, "onPlayerScreenExit: pausing playback (backgroundPlayEnabled=false)")
-                player.pause()
+            val isPlaying = player?.isPlaying == true
+            val serviceRunning = PlayerPlaybackService.isRunning
+            if (!PlaybackForegroundPolicy.shouldPauseAndStop(isPlaying = isPlaying, serviceRunning = serviceRunning)) {
+                Log.d(TAG_BG, "onPlayerScreenExit: already paused & service stopped (idempotent no-op)")
+                return
             }
-            stopPlaybackService()
+            if (isPlaying) {
+                Log.i(TAG_BG, "onPlayerScreenExit: pausing playback (backgroundPlayEnabled=false)")
+                player?.pause()
+            }
+            stopPlaybackService(fromHiddenApp = false)
         } else {
             Log.d(TAG_BG, "onPlayerScreenExit: keeping playback alive (backgroundPlayEnabled=true)")
         }
@@ -567,7 +604,7 @@ class PlayerController(appContext: Context) {
         mainHandler.post {
             stopProgressTicker()
             sleepTimerJob?.cancel()
-            artworkMetaJob?.cancel()
+            prepareTrackJob?.cancel()
             exoPlayer?.pause()
             exoPlayer?.clearMediaItems()
             lastLoadedTrackPath = null
@@ -587,7 +624,7 @@ class PlayerController(appContext: Context) {
                     libraryMode = false
                 )
             }
-            stopPlaybackService()
+            stopPlaybackService(fromHiddenApp = false)
         }
     }
 
@@ -606,7 +643,7 @@ class PlayerController(appContext: Context) {
             } else {
                 Log.d(TAG_BG, "app hidden with backgroundPlayEnabled=false (player not playing)")
             }
-            stopPlaybackService()
+            stopPlaybackService(fromHiddenApp = true)
         } else {
             Log.d(TAG_BG, "app hidden with backgroundPlayEnabled=true (continuing playback)")
         }
@@ -622,11 +659,21 @@ class PlayerController(appContext: Context) {
         }
     }
 
-    private fun stopPlaybackService() {
+    /**
+     * Internal-only stop helper. External stop-service calls are banned from `core/audio`
+     * to prevent racing Media3's asynchronous `startForeground()` contract.
+     */
+    private fun stopPlaybackService(fromHiddenApp: Boolean) {
+        if (!PlayerPlaybackService.isRunning) {
+            Log.d(TAG_BG, "stopPlaybackService skipped (service not running)")
+            return
+        }
+        val useForegroundDispatch = PlaybackForegroundPolicy.shouldSendStopFromForeground(fromHiddenApp)
         runCatching {
             val intent = Intent(context, PlayerPlaybackService::class.java)
-            context.stopService(intent)
-            Log.d(TAG_BG, "requested PlayerPlaybackService stop")
+                .setAction(PlayerPlaybackService.ACTION_STOP_SERVICE)
+            ContextCompat.startForegroundService(context, intent)
+            Log.d(TAG_BG, "requested PlayerPlaybackService ACTION_STOP_SERVICE (fromHidden=$useForegroundDispatch)")
         }.onFailure { err ->
             Log.w(TAG_BG, "failed to stop PlayerPlaybackService: ${err.message}")
         }
@@ -638,8 +685,8 @@ class PlayerController(appContext: Context) {
             sleepTimerJob?.cancel()
             loadQueueJob?.cancel()
             metadataJob?.cancel()
-            artworkMetaJob?.cancel()
-            stopPlaybackService()
+            prepareTrackJob?.cancel()
+            stopPlaybackService(fromHiddenApp = false)
             EqualizerEngine.detach()
             exoPlayer?.removeListener(playerListener)
             exoPlayer?.release()
@@ -699,57 +746,60 @@ class PlayerController(appContext: Context) {
             return
         }
 
-        val player = ensurePlayer()
-        val contentUri = track.contentUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
-            ?.takeIf { it.scheme == "content" }
-        val uri = contentUri ?: Uri.fromFile(file)
-        val albumLabel = _uiState.value.queue.folderName.ifBlank { track.album }
-            .ifBlank { "File Claw" }
-        val mediaMetadata = MediaMetadata.Builder()
-            .setTitle(track.title)
-            .setArtist(track.artist)
-            .setAlbumTitle(albumLabel)
-            .apply {
-                if (contentUri != null) {
-                    setArtworkUri(contentUri)
+        prepareTrackJob?.cancel()
+        val generation = ++prepareGeneration
+        prepareTrackJob = scope.launch {
+            val contentUri = track.contentUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
+                ?.takeIf { it.scheme == "content" }
+            val uri = contentUri ?: Uri.fromFile(file)
+            val albumLabel = _uiState.value.queue.folderName.ifBlank { track.album }
+                .ifBlank { "File Claw" }
+
+            // Pre-resolve cover art BEFORE prepare() with a bounded 400ms budget so there is
+            // zero mid-playback re-prepare glitch.
+            val artBytes = withContext(Dispatchers.IO) {
+                withTimeoutOrNull(ArtworkAttachPolicy.PRE_PREPARE_TIMEOUT_MS) {
+                    val bitmap = AudioArtworkLoader.loadArtworkBlocking(track) ?: return@withTimeoutOrNull null
+                    PlaybackNotificationArtworkPolicy.buildArtworkData(bitmap)
                 }
             }
-            .build()
-        val mediaItem = MediaItem.Builder()
-            .setUri(uri)
-            .setMediaId(track.id)
-            .setMediaMetadata(mediaMetadata)
-            .build()
 
-        lastLoadedTrackPath = track.path
-        player.setMediaItem(mediaItem)
-        if (seekToZero) {
-            player.seekTo(0L)
-        }
-        player.playWhenReady = autoPlay
-        player.prepare()
-        if (autoPlay && PlaybackForegroundPolicy.shouldRunForeground(autoPlay)) {
-            startPlaybackService()
-        }
+            if (generation != prepareGeneration) return@launch
+            if (!file.exists()) {
+                val removed = PlayerQueueStateMachine.handleDeletedWhilePlaying(_uiState.value.queue, track.id)
+                applyTransition(removed)
+                return@launch
+            }
 
-        // Resolve embedded artwork off the main thread and attach JPEG bytes for notifications & lock screen.
-        artworkMetaJob?.cancel()
-        val requestedTrackId = track.id
-        artworkMetaJob = scope.launch {
-            val bitmap = AudioArtworkLoader.loadArtwork(track) ?: return@launch
-            val artBytes = kotlinx.coroutines.withContext(Dispatchers.Default) {
-                PlaybackNotificationArtworkPolicy.buildArtworkData(bitmap)
-            } ?: return@launch
-            val activePlayer = exoPlayer ?: return@launch
-            val currentItem = activePlayer.currentMediaItem ?: return@launch
-            if (currentItem.mediaId != requestedTrackId) return@launch
-            val updatedMeta = currentItem.mediaMetadata.buildUpon()
-                .setArtworkData(artBytes, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+            val player = ensurePlayer()
+            val mediaMetadata = MediaMetadata.Builder()
+                .setTitle(track.title)
+                .setArtist(track.artist)
+                .setAlbumTitle(albumLabel)
+                .apply {
+                    when (ArtworkAttachPolicy.resolveSource(artBytes, contentUri?.toString())) {
+                        ArtworkSource.BYTES -> setArtworkData(artBytes!!, MediaMetadata.PICTURE_TYPE_FRONT_COVER)
+                        ArtworkSource.CONTENT_URI -> setArtworkUri(contentUri!!)
+                        ArtworkSource.FALLBACK -> Unit
+                    }
+                }
                 .build()
-            val updatedItem = currentItem.buildUpon()
-                .setMediaMetadata(updatedMeta)
+            val mediaItem = MediaItem.Builder()
+                .setUri(uri)
+                .setMediaId(track.id)
+                .setMediaMetadata(mediaMetadata)
                 .build()
-            activePlayer.replaceMediaItem(activePlayer.currentMediaItemIndex, updatedItem)
+
+            lastLoadedTrackPath = track.path
+            player.setMediaItem(mediaItem)
+            if (seekToZero) {
+                player.seekTo(0L)
+            }
+            player.playWhenReady = autoPlay
+            player.prepare()
+            if (autoPlay && PlaybackForegroundPolicy.shouldRunForeground(autoPlay)) {
+                startPlaybackService()
+            }
         }
     }
 

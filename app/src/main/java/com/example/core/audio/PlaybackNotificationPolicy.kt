@@ -73,3 +73,22 @@ object PlaybackNotificationArtworkPolicy {
         }
     }.getOrNull()
 }
+
+/** Precedence for attaching cover art onto a `MediaItem` before `ExoPlayer.prepare()`. */
+enum class ArtworkSource {
+    BYTES,
+    CONTENT_URI,
+    FALLBACK
+}
+
+/** Pure-Kotlin timeout and artwork attachment rules used before preparing a track. */
+object ArtworkAttachPolicy {
+    const val PRE_PREPARE_TIMEOUT_MS = 400L
+
+    fun resolveSource(artBytes: ByteArray?, contentUri: String?): ArtworkSource = when {
+        artBytes != null && artBytes.isNotEmpty() -> ArtworkSource.BYTES
+        !contentUri.isNullOrBlank() -> ArtworkSource.CONTENT_URI
+        else -> ArtworkSource.FALLBACK
+    }
+}
+
