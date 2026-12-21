@@ -156,40 +156,6 @@ import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 
 @Composable
-fun VideoPlayer(
-    fileEntity: RecentFileEntity,
-    modifier: Modifier = Modifier
-) {
-    Column(
-        modifier = modifier.padding(16.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center
-    ) {
-        Text(
-            text = fileEntity.name,
-            fontSize = 16.sp,
-            fontWeight = FontWeight.Bold,
-            color = MaterialTheme.colorScheme.onBackground,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.padding(bottom = 16.dp)
-        )
-
-        AndroidView(
-            factory = { ctx ->
-                android.widget.VideoView(ctx).apply {
-                    setVideoPath(fileEntity.path)
-                    val controller = android.widget.MediaController(ctx)
-                    controller.setAnchorView(this)
-                    setMediaController(controller)
-                    start()
-                }
-            },
-            modifier = Modifier.fillMaxWidth().height(260.dp)
-        )
-    }
-}
-
-@Composable
 fun HexViewer(
     hexRows: List<String>,
     asciiRows: List<String>,

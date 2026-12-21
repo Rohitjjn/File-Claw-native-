@@ -385,12 +385,7 @@ fun PreviewContent(state: PreviewContentState, actions: PreviewContentActions, m
                             )
                         }
                         is MainViewModel.FileContentState.MediaSuccess -> {
-                            if (!routedState.isAudio) {
-                                VideoPlayer(
-                                    fileEntity = routedState.file,
-                                    modifier = Modifier.fillMaxSize()
-                                )
-                            }
+                            // Audio and video files route directly to their dedicated player screens.
                         }
                         is MainViewModel.FileContentState.BinarySuccess -> {
                             Column(modifier = Modifier.fillMaxSize()) {

@@ -12,6 +12,7 @@ import android.graphics.RadialGradient
 import android.graphics.Shader
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
 import androidx.core.graphics.drawable.IconCompat
@@ -131,6 +132,7 @@ class PlaybackNotificationProvider(
             builder.setAutoCancel(false)
         }
 
+        Log.i("PLAYER_BG", "media notification posted")
         return MediaNotification(NOTIFICATION_ID, builder.build())
     }
 

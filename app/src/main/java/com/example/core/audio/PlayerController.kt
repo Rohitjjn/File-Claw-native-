@@ -92,7 +92,11 @@ class PlayerController(appContext: Context) {
     private var loadQueueJob: Job? = null
     private var metadataJob: Job? = null
     private var prepareTrackJob: Job? = null
+    private var fadeJob: Job? = null
     private var prepareGeneration: Long = 0L
+    @Volatile
+    private var playbackSessionEpoch: Long = 0L
+    private var pendingFadeIn: Boolean = false
 
     private var activeSessionFolderPath: String? = null
     private var lastLoadedTrackPath: String? = null
@@ -125,6 +129,10 @@ class PlayerController(appContext: Context) {
                 }
                 Player.STATE_READY -> {
                     EqualizerEngine.attach(context, player.audioSessionId)
+                    if (pendingFadeIn) {
+                        pendingFadeIn = false
+                        startFadeUp(player, prepareGeneration, playbackSessionEpoch)
+                    }
                     val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: 0L
                     _uiState.update { state ->
                         val updatedTracks = state.queue.currentTrack?.let { current ->
@@ -226,12 +234,25 @@ class PlayerController(appContext: Context) {
         return ExoPlayer.Builder(context)
             .setAudioAttributes(audioAttributes, /* handleAudioFocus = */ true)
             .setHandleAudioBecomingNoisy(true)
+            .setSeekBackIncrementMs(10_000L)
+            .setSeekForwardIncrementMs(10_000L)
             .build()
             .also {
                 it.addListener(playerListener)
                 exoPlayer = it
                 EqualizerEngine.attach(context, it.audioSessionId)
             }
+    }
+
+    /** Re-attaches [EqualizerEngine] back to the audio player's session after leaving video playback. */
+    fun reattachEqualizerToAudioPlayer() {
+        val hasTrack = _uiState.value.currentTrack != null
+        val sessionId = exoPlayer?.audioSessionId ?: -1
+        if (hasTrack && sessionId > 0) {
+            EqualizerEngine.attach(context, sessionId)
+        } else {
+            EqualizerEngine.detach()
+        }
     }
 
     /** Marks the latest navigation entry request as consumed so recompositions never restart playback. */
@@ -582,6 +603,13 @@ class PlayerController(appContext: Context) {
     fun onPlayerScreenExit() {
         val bgEnabled = _uiState.value.backgroundPlayEnabled
         if (BackgroundPlaybackPolicy.shouldPauseOnPlayerExit(bgEnabled)) {
+            if (PlaybackForegroundPolicy.shouldForceStopPendingLoad(bgEnabled)) {
+                playbackSessionEpoch++
+                prepareTrackJob?.cancel()
+                fadeJob?.cancel()
+                pendingFadeIn = false
+                exoPlayer?.playWhenReady = false
+            }
             val player = exoPlayer
             val isPlaying = player?.isPlaying == true
             val serviceRunning = PlayerPlaybackService.isRunning
@@ -602,9 +630,13 @@ class PlayerController(appContext: Context) {
     /** Called from the notification's Close action to pause playback and clear the queue. */
     fun stopAndClearFromNotification() {
         mainHandler.post {
+            playbackSessionEpoch++
             stopProgressTicker()
             sleepTimerJob?.cancel()
             prepareTrackJob?.cancel()
+            fadeJob?.cancel()
+            pendingFadeIn = false
+            exoPlayer?.playWhenReady = false
             exoPlayer?.pause()
             exoPlayer?.clearMediaItems()
             lastLoadedTrackPath = null
@@ -747,7 +779,9 @@ class PlayerController(appContext: Context) {
         }
 
         prepareTrackJob?.cancel()
+        fadeJob?.cancel()
         val generation = ++prepareGeneration
+        val epochAtStart = playbackSessionEpoch
         prepareTrackJob = scope.launch {
             val contentUri = track.contentUri?.let { runCatching { Uri.parse(it) }.getOrNull() }
                 ?.takeIf { it.scheme == "content" }
@@ -765,6 +799,10 @@ class PlayerController(appContext: Context) {
             }
 
             if (generation != prepareGeneration) return@launch
+            if (!PlaybackEpochPolicy.compare(epochAtStart, playbackSessionEpoch)) {
+                exoPlayer?.playWhenReady = false
+                return@launch
+            }
             if (!file.exists()) {
                 val removed = PlayerQueueStateMachine.handleDeletedWhilePlaying(_uiState.value.queue, track.id)
                 applyTransition(removed)
@@ -772,6 +810,32 @@ class PlayerController(appContext: Context) {
             }
 
             val player = ensurePlayer()
+            // Gentle fade-down when switching away from an actively playing track (120ms total).
+            if (player.isPlaying) {
+                val downRamp = VolumeFadePolicy.fadeDownSteps()
+                val stepDelay = VolumeFadePolicy.stepDelayMs(
+                    durationMs = VolumeFadePolicy.DEFAULT_FADE_DOWN_MS,
+                    steps = downRamp.size
+                )
+                for (vol in downRamp) {
+                    if (generation != prepareGeneration ||
+                        !PlaybackEpochPolicy.compare(epochAtStart, playbackSessionEpoch)
+                    ) {
+                        player.volume = 1f
+                        player.playWhenReady = false
+                        return@launch
+                    }
+                    player.volume = vol
+                    delay(stepDelay)
+                }
+            }
+
+            if (!PlaybackEpochPolicy.compare(epochAtStart, playbackSessionEpoch)) {
+                player.volume = 1f
+                player.playWhenReady = false
+                return@launch
+            }
+
             val mediaMetadata = MediaMetadata.Builder()
                 .setTitle(track.title)
                 .setArtist(track.artist)
@@ -791,6 +855,8 @@ class PlayerController(appContext: Context) {
                 .build()
 
             lastLoadedTrackPath = track.path
+            pendingFadeIn = autoPlay
+            player.volume = if (autoPlay) 0f else 1f
             player.setMediaItem(mediaItem)
             if (seekToZero) {
                 player.seekTo(0L)
@@ -800,6 +866,27 @@ class PlayerController(appContext: Context) {
             if (autoPlay && PlaybackForegroundPolicy.shouldRunForeground(autoPlay)) {
                 startPlaybackService()
             }
+        }
+    }
+
+    private fun startFadeUp(player: ExoPlayer, generation: Long, epochAtStart: Long) {
+        fadeJob?.cancel()
+        fadeJob = scope.launch {
+            val upRamp = VolumeFadePolicy.fadeUpSteps()
+            val stepDelay = VolumeFadePolicy.stepDelayMs(
+                durationMs = VolumeFadePolicy.DEFAULT_FADE_UP_MS,
+                steps = upRamp.size
+            )
+            for (vol in upRamp) {
+                if (generation != prepareGeneration ||
+                    !PlaybackEpochPolicy.compare(epochAtStart, playbackSessionEpoch)
+                ) {
+                    return@launch
+                }
+                player.volume = vol
+                delay(stepDelay)
+            }
+            player.volume = 1f
         }
     }
 

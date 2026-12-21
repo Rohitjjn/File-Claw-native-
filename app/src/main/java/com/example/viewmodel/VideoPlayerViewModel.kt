@@ -1,0 +1,46 @@
+package com.example.viewmodel
+
+import android.app.Application
+import androidx.lifecycle.AndroidViewModel
+import androidx.media3.exoplayer.ExoPlayer
+import com.example.core.video.VideoPlaybackController
+import com.example.core.video.VideoPlayerUiState
+import com.example.core.video.VideoTrackOption
+import kotlinx.coroutines.flow.StateFlow
+
+/**
+ * Thin ViewModel delegating to a dedicated [VideoPlaybackController] scoped separately
+ * from the audio player singleton.
+ */
+class VideoPlayerViewModel(application: Application) : AndroidViewModel(application) {
+
+    private val controller = VideoPlaybackController(application)
+
+    val uiState: StateFlow<VideoPlayerUiState> = controller.uiState
+
+    fun getPlayer(): ExoPlayer = controller.getPlayer()
+    fun openVideo(path: String) = controller.openVideo(path)
+    fun switchToIndex(index: Int) = controller.switchToIndex(index)
+    fun nextVideo() = controller.nextVideo()
+    fun previousVideo() = controller.previousVideo()
+    fun togglePlayPause() = controller.togglePlayPause()
+    fun seekTo(positionMs: Long) = controller.seekTo(positionMs)
+    fun seekBy(deltaMs: Long) = controller.seekBy(deltaMs)
+    fun setPlaybackSpeed(speed: Float) = controller.setPlaybackSpeed(speed)
+    fun startSpeedBoost() = controller.startSpeedBoost()
+    fun stopSpeedBoost() = controller.stopSpeedBoost()
+    fun cycleLoopMode() = controller.cycleLoopMode()
+    fun setLandscapeLocked(locked: Boolean) = controller.setLandscapeLocked(locked)
+    fun selectAudioTrack(option: VideoTrackOption) = controller.selectAudioTrack(option)
+    fun selectSubtitleOption(option: VideoTrackOption) = controller.selectSubtitleOption(option)
+    fun consumeToast(id: Long) = controller.consumeToast(id)
+    fun consumeResumeToast(id: Long) = controller.consumeResumeToast(id)
+    fun showToast(message: String) = controller.showToast(message)
+    fun onAppBackgrounded() = controller.onAppBackgrounded()
+    fun saveCurrentPositionNow() = controller.saveCurrentPositionNow()
+
+    override fun onCleared() {
+        controller.saveAndRelease()
+        super.onCleared()
+    }
+}

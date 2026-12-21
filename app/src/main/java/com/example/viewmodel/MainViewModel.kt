@@ -228,6 +228,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             openAudioTrack(fileEntity)
             return
         }
+        if (isVideoEntity(fileEntity)) {
+            openVideoFile(fileEntity)
+            return
+        }
         _fileManagerViewerOpen.value = true
         getApplication<Application>()
             .getSharedPreferences("app_prefs", android.content.Context.MODE_PRIVATE)
@@ -242,6 +246,32 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun openAudioTrack(fileEntity: RecentFileEntity) {
         viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
             _navigationEvent.send(NavigationEvent.NavigateToPlayer(fileEntity.path))
+        }
+        viewModelScope.launch(Dispatchers.IO) {
+            runCatching {
+                val existing = repository.getRecentFileByPath(fileEntity.path)
+                val updated = if (existing != null) {
+                    fileEntity.copy(id = existing.id, lastOpened = System.currentTimeMillis())
+                } else {
+                    fileEntity.copy(lastOpened = System.currentTimeMillis())
+                }
+                repository.insertRecentFile(updated)
+                indexFile(fileEntity.path)
+            }
+        }
+    }
+
+    private fun isVideoEntity(fileEntity: RecentFileEntity): Boolean {
+        val ext = fileEntity.extension.ifBlank {
+            fileEntity.name.substringAfterLast('.', missingDelimiterValue = "")
+        }.lowercase(java.util.Locale.US)
+        return ext in com.example.core.video.VideoQueueRepository.VIDEO_EXTENSIONS
+    }
+
+    /** Single entry point for video opened from category tiles, folders, Search, or Recent. */
+    fun openVideoFile(fileEntity: RecentFileEntity) {
+        viewModelScope.launch(start = kotlinx.coroutines.CoroutineStart.UNDISPATCHED) {
+            _navigationEvent.send(NavigationEvent.NavigateToVideoPlayer(fileEntity.path))
         }
         viewModelScope.launch(Dispatchers.IO) {
             runCatching {
@@ -722,6 +752,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     sealed class NavigationEvent {
         data class NavigateToPreview(val fileState: FileContentState) : NavigationEvent()
         data class NavigateToPlayer(val trackPath: String) : NavigationEvent()
+        data class NavigateToVideoPlayer(val videoPath: String) : NavigationEvent()
         data class ShowError(val message: String) : NavigationEvent()
     }
 
@@ -823,6 +854,10 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             openAudioTrack(fileEntity)
             return
         }
+        if (isVideoEntity(fileEntity)) {
+            openVideoFile(fileEntity)
+            return
+        }
         openFileJob?.cancel()
         _isEditMode.value = false
         val loading = FileContentState.Loading(fileEntity)
@@ -880,6 +915,12 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 if (detection.spec.kind == FileKind.AUDIO) {
                     _fileManagerViewerOpen.value = false
                     openAudioTrack(finalEntity)
+                    _currentFileState.value = FileContentState.Idle
+                    return@launch
+                }
+                if (detection.spec.kind == FileKind.VIDEO) {
+                    _fileManagerViewerOpen.value = false
+                    openVideoFile(finalEntity)
                     _currentFileState.value = FileContentState.Idle
                     return@launch
                 }

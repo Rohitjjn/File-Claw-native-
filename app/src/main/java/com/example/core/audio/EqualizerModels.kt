@@ -292,6 +292,10 @@ object PlaybackForegroundPolicy {
      */
     fun shouldPauseAndStop(isPlaying: Boolean, serviceRunning: Boolean): Boolean =
         isPlaying || serviceRunning
+
+    /** Cancels any in-flight track prepare/load when leaving the player with background play OFF. */
+    fun shouldForceStopPendingLoad(backgroundPlayEnabled: Boolean): Boolean =
+        !backgroundPlayEnabled
 }
 
 /** Pure-Kotlin defaults & parsing for persisted shuffle/repeat settings (`player_session_prefs`). */

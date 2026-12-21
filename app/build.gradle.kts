@@ -162,6 +162,7 @@ dependencies {
     implementation("androidx.webkit:webkit:1.12.1")
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)
+    implementation(libs.androidx.media3.ui)
 
     // Archives and Excel (read-only). CSV/TSV is parsed by com.example.core.csv.
     implementation(libs.commons.compress)

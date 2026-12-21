@@ -42,7 +42,6 @@ class PlayerPlaybackService : MediaSessionService() {
     }
 
     private var mediaSession: MediaSession? = null
-    private var isInForeground: Boolean = false
 
     private val playerController: PlayerController
         get() = (application as FileClawApp).playerController
@@ -69,19 +68,15 @@ class PlayerPlaybackService : MediaSessionService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Explicit internal stop action: release session, remove foreground notification, stop self.
+        // Safety guard FIRST: satisfy startForeground contract UNCONDITIONALLY for every intent.
+        ensureMinimalForeground()
+
+        // Explicit internal stop action: remove foreground notification and stop self.
+        // MediaSession is released exclusively in onDestroy().
         if (intent?.action == ACTION_STOP_SERVICE) {
             Log.i(TAG, "onStartCommand: ACTION_STOP_SERVICE")
-            if (!isInForeground) {
-                ensureMinimalForeground()
-            }
             stopServiceGracefully()
             return START_NOT_STICKY
-        }
-
-        // Safety guard FIRST: satisfy startForeground contract before anything else.
-        if (!isInForeground) {
-            ensureMinimalForeground()
         }
 
         // If queue is empty and background play is OFF, route through the graceful stop path.
@@ -103,13 +98,13 @@ class PlayerPlaybackService : MediaSessionService() {
             Log.i(TAG, "onTaskRemoved: keeping service alive (background play ON & playing)")
         } else {
             Log.i(TAG, "onTaskRemoved: stopping service (bgEnabled=${playerController.isBackgroundPlayEnabled()} playing=${player?.isPlaying == true})")
-            stopSelf()
+            ensureMinimalForeground()
+            stopServiceGracefully()
         }
     }
 
     override fun onDestroy() {
         Log.i(TAG, "PlayerPlaybackService.onDestroy (releasing MediaSession only)")
-        isInForeground = false
         isRunning = false
         mediaSession?.run {
             release()
@@ -130,15 +125,12 @@ class PlayerPlaybackService : MediaSessionService() {
             } else {
                 startForeground(PlaybackNotificationProvider.NOTIFICATION_ID, notification)
             }
-            isInForeground = true
         }.onFailure { err ->
             Log.w(TAG, "ensureMinimalForeground failed: ${err.message}")
         }
     }
 
     private fun stopServiceGracefully() {
-        runCatching { mediaSession?.release() }
-        mediaSession = null
         runCatching {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.N) {
                 stopForeground(STOP_FOREGROUND_REMOVE)
@@ -147,7 +139,6 @@ class PlayerPlaybackService : MediaSessionService() {
                 stopForeground(true)
             }
         }
-        isInForeground = false
         isRunning = false
         stopSelf()
     }
@@ -233,7 +224,9 @@ class PlayerPlaybackService : MediaSessionService() {
                     Player.COMMAND_SEEK_TO_NEXT,
                     Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                     Player.COMMAND_SEEK_TO_PREVIOUS,
-                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM
+                    Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
+                    Player.COMMAND_SEEK_BACK,
+                    Player.COMMAND_SEEK_FORWARD
                 )
                 .build()
         }
@@ -244,6 +237,8 @@ class PlayerPlaybackService : MediaSessionService() {
                 Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                 Player.COMMAND_SEEK_TO_PREVIOUS,
                 Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> controller.uiState.value.queue.tracks.isNotEmpty()
+                Player.COMMAND_SEEK_BACK,
+                Player.COMMAND_SEEK_FORWARD -> true
                 else -> super.isCommandAvailable(command)
             }
         }

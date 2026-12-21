@@ -12,12 +12,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -392,106 +395,125 @@ fun EditorialMusicPlayerScreen(
                             .fillMaxSize()
                             .padding(horizontal = 22.dp, vertical = 22.dp)
                     ) {
-                        // Artwork / Loading / Error area
-                        BoxWithConstraints(
-                            contentAlignment = Alignment.Center,
+                        // Artwork + Title/Artist + Position/Duration with smooth track-switch transition
+                        AnimatedContent(
+                            targetState = state.currentTrack?.id ?: "none",
+                            transitionSpec = {
+                                (fadeIn(tween(280)) + slideInVertically(tween(280)) { it / 24 }) togetherWith
+                                    fadeOut(tween(160))
+                            },
+                            label = "track_switch",
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
-                        ) {
-                            val artMaxSize = minOf(maxWidth, maxHeight, 290.dp).coerceAtLeast(120.dp)
-                            when {
-                                state.isLoadingQueue && currentTrack == null -> {
-                                    CircularProgressIndicator(
-                                        color = editorialColors.terracotta,
-                                        strokeWidth = 2.5.dp,
-                                        modifier = Modifier.size(36.dp)
-                                    )
-                                }
-                                state.queue.errorMessage != null -> {
-                                    PlayerErrorCard(
-                                        message = state.queue.errorMessage.orEmpty(),
-                                        canSkip = state.queue.tracks.size > 1,
-                                        onRetry = { playerViewModel.retryCurrentTrack() },
-                                        onSkip = { playerViewModel.skipFromError() }
-                                    )
-                                }
-                                else -> {
-                                    EditorialArtworkFrame(
-                                        variant = variant,
-                                        editionText = AudioFilePolicy.editionLabel(state.queue.currentIndex),
-                                        artworkBitmap = currentArtwork,
-                                        isPlaying = state.queue.isPlaying,
-                                        contentDescription = currentTrack?.title ?: "Audio artwork",
-                                        modifier = Modifier.size(artMaxSize)
-                                    )
-                                }
-                            }
-                        }
-
-                        // Title & Artist with Crossfade + decorative 4-bar indicator
-                        Crossfade(
-                            targetState = currentTrack?.id,
-                            animationSpec = tween(durationMillis = 180),
-                            label = "track_meta_crossfade"
                         ) { _ ->
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(top = 18.dp, bottom = 14.dp, start = 4.dp, end = 4.dp)
+                                verticalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxSize()
                             ) {
-                                Text(
-                                    text = currentTrack?.title ?: "No Tracks Available",
-                                    fontFamily = EditorialFonts.Serif,
-                                    fontWeight = FontWeight.Medium,
-                                    fontSize = 25.sp,
-                                    lineHeight = 30.sp,
-                                    letterSpacing = (-0.3).sp,
-                                    color = editorialColors.ink,
-                                    textAlign = TextAlign.Center,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                // Artwork / Loading / Error area
+                                BoxWithConstraints(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                ) {
+                                    val artMaxSize = minOf(maxWidth, maxHeight, 290.dp).coerceAtLeast(120.dp)
+                                    when {
+                                        state.isLoadingQueue && currentTrack == null -> {
+                                            CircularProgressIndicator(
+                                                color = editorialColors.terracotta,
+                                                strokeWidth = 2.5.dp,
+                                                modifier = Modifier.size(36.dp)
+                                            )
+                                        }
+                                        state.queue.errorMessage != null -> {
+                                            PlayerErrorCard(
+                                                message = state.queue.errorMessage.orEmpty(),
+                                                canSkip = state.queue.tracks.size > 1,
+                                                onRetry = { playerViewModel.retryCurrentTrack() },
+                                                onSkip = { playerViewModel.skipFromError() }
+                                            )
+                                        }
+                                        else -> {
+                                            EditorialArtworkFrame(
+                                                variant = variant,
+                                                editionText = AudioFilePolicy.editionLabel(state.queue.currentIndex),
+                                                artworkBitmap = currentArtwork,
+                                                isPlaying = state.queue.isPlaying,
+                                                contentDescription = currentTrack?.title ?: "Audio artwork",
+                                                modifier = Modifier.size(artMaxSize)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Title & Artist with Crossfade + decorative 4-bar indicator
+                                Crossfade(
+                                    targetState = currentTrack?.id,
+                                    animationSpec = tween(durationMillis = 180),
+                                    label = "track_meta_crossfade"
+                                ) { _ ->
+                                    Column(
+                                        horizontalAlignment = Alignment.CenterHorizontally,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(top = 18.dp, bottom = 14.dp, start = 4.dp, end = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = currentTrack?.title ?: "No Tracks Available",
+                                            fontFamily = EditorialFonts.Serif,
+                                            fontWeight = FontWeight.Medium,
+                                            fontSize = 25.sp,
+                                            lineHeight = 30.sp,
+                                            letterSpacing = (-0.3).sp,
+                                            color = editorialColors.ink,
+                                            textAlign = TextAlign.Center,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                            modifier = Modifier.fillMaxWidth()
+                                        )
+                                        Spacer(modifier = Modifier.height(5.dp))
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.Center,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            NowPlayingBars(
+                                                isPlaying = state.queue.isPlaying && currentTrack != null,
+                                                barColor = editorialColors.terracottaText,
+                                                withTestTag = true
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = currentTrack?.artist ?: "Playlist is empty",
+                                                fontFamily = EditorialFonts.Sans,
+                                                fontWeight = FontWeight.Normal,
+                                                fontSize = 13.5.sp,
+                                                color = editorialColors.secondary,
+                                                textAlign = TextAlign.Center,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // Progress line & tabular monospace timestamps
+                                EditorialSeekBar(
+                                    positionMs = state.displayedPositionMs,
+                                    durationMs = state.displayedDurationMs,
+                                    isDragging = state.isScrubbing,
+                                    enabled = currentTrack != null && state.displayedDurationMs > 0L,
+                                    onScrubStart = { playerViewModel.startScrubbing(it) },
+                                    onScrubChange = { playerViewModel.updateScrubPosition(it) },
+                                    onScrubEnd = { playerViewModel.finishScrubbing(it) },
                                     modifier = Modifier.fillMaxWidth()
                                 )
-                                Spacer(modifier = Modifier.height(5.dp))
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.Center,
-                                    modifier = Modifier.fillMaxWidth()
-                                ) {
-                                    NowPlayingBars(
-                                        isPlaying = state.queue.isPlaying && currentTrack != null,
-                                        barColor = editorialColors.terracottaText,
-                                        withTestTag = true
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
-                                    Text(
-                                        text = currentTrack?.artist ?: "Playlist is empty",
-                                        fontFamily = EditorialFonts.Sans,
-                                        fontWeight = FontWeight.Normal,
-                                        fontSize = 13.5.sp,
-                                        color = editorialColors.secondary,
-                                        textAlign = TextAlign.Center,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                        modifier = Modifier.weight(1f, fill = false)
-                                    )
-                                }
                             }
                         }
-
-                        // Progress line & tabular monospace timestamps
-                        EditorialSeekBar(
-                            positionMs = state.displayedPositionMs,
-                            durationMs = state.displayedDurationMs,
-                            isDragging = state.isScrubbing,
-                            enabled = currentTrack != null && state.displayedDurationMs > 0L,
-                            onScrubStart = { playerViewModel.startScrubbing(it) },
-                            onScrubChange = { playerViewModel.updateScrubPosition(it) },
-                            onScrubEnd = { playerViewModel.finishScrubbing(it) },
-                            modifier = Modifier.fillMaxWidth()
-                        )
 
                         Spacer(modifier = Modifier.height(10.dp))
 

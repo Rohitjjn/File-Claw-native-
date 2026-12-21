@@ -177,6 +177,7 @@ test('Round 22: Repo hygiene — no tmp/noop_skip.txt and no fully-qualified Com
   for (const rel of walkAll('.')) {
     if (rel.startsWith('app/src/main/java/com/example/ui/player/')) continue;
     if (rel === 'tools/docx-tests/audio-round3-contract.test.cjs') continue;
+    if (rel.endsWith('.md')) continue;
     if (!/\.(kt|txt|md|java|cjs|js)$/.test(rel)) continue;
     const text = read(rel);
     if (text.includes('@androidx.compose.runtime.Composable')) {

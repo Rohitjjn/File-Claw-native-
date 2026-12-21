@@ -44,9 +44,11 @@ import com.example.ui.screens.SearchScreen
 import com.example.services.PlayerPlaybackService
 import com.example.ui.player.EditorialEqualizerScreen
 import com.example.ui.player.EditorialMusicPlayerScreen
+import com.example.ui.video.EditorialVideoPlayerScreen
 import com.example.ui.theme.FilesClawTheme
 import com.example.viewmodel.MainViewModel
 import com.example.viewmodel.PlayerViewModel
+import com.example.viewmodel.VideoPlayerViewModel
 import kotlinx.coroutines.flow.first
 
 class MainActivity : ComponentActivity() {
@@ -60,7 +62,9 @@ class MainActivity : ComponentActivity() {
     /** Same instance Compose gets from viewModel(): both are scoped to this Activity. */
     private val mainViewModel: MainViewModel by viewModels()
     private val playerViewModel: PlayerViewModel by viewModels()
+    private val videoPlayerViewModel: VideoPlayerViewModel by viewModels()
     private val activePlayerTrackPath = mutableStateOf<String?>(null)
+    private val activeVideoPath = mutableStateOf<String?>(null)
 
     /**
      * Shortcut intents to act on. Deliberately Compose state that starts null on every (re)creation:
@@ -263,6 +267,13 @@ class MainActivity : ComponentActivity() {
                                             navController.navigate("player") {
                                                 launchSingleTop = true
                                             }
+                                        } else if (lastFile.extension.lowercase(java.util.Locale.US) in com.example.core.video.VideoQueueRepository.VIDEO_EXTENSIONS) {
+                                            activeVideoPath.value = lastFile.path
+                                            videoPlayerViewModel.openVideo(lastFile.path)
+                                            activeVideoPath.value = null
+                                            navController.navigate("editorial_video_player") {
+                                                launchSingleTop = true
+                                            }
                                         } else {
                                             mainViewModel.closeFileManagerViewer()
                                             mainViewModel.openFile(lastFile)
@@ -355,6 +366,17 @@ class MainActivity : ComponentActivity() {
                                     val currentRoute = navController.currentBackStackEntry?.destination?.route
                                     if (currentRoute != "player") {
                                         navController.navigate("player") {
+                                            launchSingleTop = true
+                                        }
+                                    }
+                                }
+                                is MainViewModel.NavigationEvent.NavigateToVideoPlayer -> {
+                                    activeVideoPath.value = event.videoPath
+                                    videoPlayerViewModel.openVideo(event.videoPath)
+                                    activeVideoPath.value = null
+                                    val currentRoute = navController.currentBackStackEntry?.destination?.route
+                                    if (currentRoute != "editorial_video_player") {
+                                        navController.navigate("editorial_video_player") {
                                             launchSingleTop = true
                                         }
                                     }
@@ -500,6 +522,27 @@ class MainActivity : ComponentActivity() {
                                 isDarkTheme = isDark,
                                 onBackClick = {
                                     playerViewModel.onPlayerScreenExit()
+                                    if (!navController.popBackStack()) {
+                                        navController.navigate("home") {
+                                            popUpTo(navController.graph.id) { inclusive = true }
+                                            launchSingleTop = true
+                                        }
+                                    }
+                                },
+                                onOpenEqualizer = {
+                                    navController.navigate("equalizer") {
+                                        launchSingleTop = true
+                                    }
+                                }
+                            )
+                        }
+
+                        composable("editorial_video_player") {
+                            EditorialVideoPlayerScreen(
+                                videoPlayerViewModel = videoPlayerViewModel,
+                                initialVideoPath = activeVideoPath.value,
+                                onBackClick = {
+                                    playerViewModel.reattachEqualizerToAudioPlayer()
                                     if (!navController.popBackStack()) {
                                         navController.navigate("home") {
                                             popUpTo(navController.graph.id) { inclusive = true }

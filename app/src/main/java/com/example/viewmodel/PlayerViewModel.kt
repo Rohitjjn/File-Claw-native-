@@ -64,4 +64,5 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun markPlaybackNotificationPermissionResult(granted: Boolean, permanentlyDenied: Boolean) =
         controller.markPlaybackNotificationPermissionResult(granted, permanentlyDenied)
     fun showNotificationBlockedToast() = controller.showNotificationBlockedToast()
+    fun reattachEqualizerToAudioPlayer() = controller.reattachEqualizerToAudioPlayer()
 }
