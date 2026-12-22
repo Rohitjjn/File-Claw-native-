@@ -173,15 +173,21 @@ fun VideoOverflowMenuPopup(
     onDismiss: () -> Unit
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    DropdownMenu(
-        expanded = expanded,
-        onDismissRequest = onDismiss,
-        modifier = Modifier
-            .width(260.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(SheetElevated, RoundedCornerShape(16.dp))
-            .testTag("video_menu_popup")
+    MaterialTheme(
+        colorScheme = MaterialTheme.colorScheme.copy(
+            surface = SheetElevated,
+            surfaceContainer = SheetElevated
+        ),
+        shapes = MaterialTheme.shapes.copy(extraSmall = RoundedCornerShape(16.dp))
     ) {
+        DropdownMenu(
+            expanded = expanded,
+            onDismissRequest = onDismiss,
+            modifier = Modifier
+                .width(260.dp)
+                .background(SheetElevated)
+                .testTag("video_menu_popup")
+        ) {
         MenuSectionLabel("PLAYBACK")
         MenuActionItem(
             label = "Pop player",
@@ -300,6 +306,7 @@ fun VideoOverflowMenuPopup(
             contentPadding = PaddingValues(horizontal = 16.dp),
             modifier = Modifier.heightIn(min = 48.dp)
         )
+        }
     }
 }
 

@@ -1303,3 +1303,7 @@ This workspace is not a git repository, so no commits were created.
 - 8c. Open Equalizer from Light-theme Music Player (light icons? dark icons on light canvas) and from Video Player (`equalizer?src=video` → dark canvas with light system-bar icons); return to prior screen and verify bar icon contrast restores.
 - 8d. Video Player 3-dot menu: confirm `PLAYBACK` / `SPEED` / `ACTIONS` sections, `PictureInPicture` vs `PictureInPictureAlt`, chip spacing, red `Delete` gap, and dismiss-then-act behavior.
 - 8e. Video Track Picker sheet: confirm drag handle, summary count, `AUDIO TRACKS · N` / `SUBTITLES · N`, `EMBEDDED`/`EXTERNAL`/`OFF` badges, metadata lines, check icon + 12% accent row tint, and empty states.
+
+### Round 26 Re-Check Addendum
+- Wrapped `DropdownMenu` in `VideoOverflowMenuPopup` (`VideoSheetsAndMenus.kt`, now `563` lines, `<= 650`) in a scoped `MaterialTheme` overriding `shapes.extraSmall = RoundedCornerShape(16.dp)` and `surface`/`surfaceContainer = SheetElevated` so Material 3 `1.2.0` (`composeBom = 2024.02.01`) renders true `16.dp` outer popup corners.
+- Re-verified: `compile_applet` succeeded; `./gradlew :app:testDebugUnitTest --console=plain` (`suites=110, tests=641, failures=0, errors=0, skipped=0`); `node --test tools/docx-tests/*.test.cjs` (`23` files, `151/151` pass, `0` fail); `0` first-play prompt refs in `EditorialMusicPlayerScreen.kt`; `createMinimalPausedNotification` used only when `session == null || currentMediaItem == null`.
