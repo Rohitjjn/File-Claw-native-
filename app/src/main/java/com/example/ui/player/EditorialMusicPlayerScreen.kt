@@ -97,20 +97,11 @@ import com.example.core.audio.AudioActionHelper
 import com.example.core.audio.AudioArtworkLoader
 import com.example.core.audio.AudioFilePolicy
 import com.example.core.audio.AudioTrack
-import com.example.core.audio.BackgroundPlaybackPolicy
 import com.example.core.audio.NotificationPermissionPolicy
 import com.example.core.audio.RepeatMode
 import com.example.viewmodel.PlayerViewModel
 import kotlinx.coroutines.delay
-import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.roundToInt
-
-private val playbackNotifPromptEvaluatedThisProcess = AtomicBoolean(false)
-
-private enum class NotificationPromptSource {
-    BACKGROUND_TOGGLE,
-    PLAYBACK_START
-}
 
 private tailrec fun Context.findActivity(): Activity? = when (this) {
     is Activity -> this
@@ -145,15 +136,11 @@ fun EditorialMusicPlayerScreen(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val editorialColors = if (isDarkTheme) DarkEditorialPlayerColors else LightEditorialPlayerColors
-    var showBgNotificationDialog by remember { mutableStateOf(false) }
-    var notificationPromptSource by remember {
-        mutableStateOf(NotificationPromptSource.BACKGROUND_TOGGLE)
-    }
+    SystemBarsAppearanceEffect(isDarkCanvas = isDarkTheme)
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
-        showBgNotificationDialog = false
         val permanentlyDenied = !granted &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             (context.findActivity()?.let { activity ->
@@ -166,46 +153,10 @@ fun EditorialMusicPlayerScreen(
             granted = granted,
             permanentlyDenied = permanentlyDenied
         )
-        if (notificationPromptSource == NotificationPromptSource.BACKGROUND_TOGGLE) {
-            playerViewModel.setBackgroundPlayEnabled(
-                enabled = true,
-                notificationBlocked = !granted
-            )
-        } else {
-            if (granted) {
-                playerViewModel.ensurePlaybackServiceRunning()
-            } else {
-                playerViewModel.showNotificationBlockedToast()
-            }
-        }
-    }
-
-    LaunchedEffect(state.queue.isPlaying) {
-        if (!state.queue.isPlaying) return@LaunchedEffect
-        if (!playbackNotifPromptEvaluatedThisProcess.compareAndSet(false, true)) return@LaunchedEffect
-
-        val hasNotifPermission = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            ContextCompat.checkSelfPermission(
-                context,
-                Manifest.permission.POST_NOTIFICATIONS
-            ) == PackageManager.PERMISSION_GRANTED
-        if (!NotificationPermissionPolicy.needsRuntimeRequest(Build.VERSION.SDK_INT, hasNotifPermission)) {
-            return@LaunchedEffect
-        }
-
-        val hasAskedBefore = playerViewModel.hasAskedPlaybackNotificationPermission()
-        val deniedPermanently = playerViewModel.isPlaybackNotificationDeniedPermanently()
-        if (NotificationPermissionPolicy.shouldAskNow(
-                hasAskedBefore = hasAskedBefore,
-                deniedPermanently = deniedPermanently,
-                isPlaying = true
-            )
-        ) {
-            notificationPromptSource = NotificationPromptSource.PLAYBACK_START
-            showBgNotificationDialog = true
-        } else if (deniedPermanently) {
-            playerViewModel.showNotificationBlockedToast()
-        }
+        playerViewModel.setBackgroundPlayEnabled(
+            enabled = true,
+            notificationBlocked = !granted
+        )
     }
 
     LaunchedEffect(initialTrackPath) {
@@ -266,18 +217,6 @@ fun EditorialMusicPlayerScreen(
     BackHandler(enabled = true) {
         when {
             state.pendingRingtoneTrack != null -> playerViewModel.dismissRingtonePermissionDialog()
-            showBgNotificationDialog -> {
-                showBgNotificationDialog = false
-                playerViewModel.markPlaybackNotificationPermissionResult(
-                    granted = false,
-                    permanentlyDenied = false
-                )
-                if (notificationPromptSource == NotificationPromptSource.BACKGROUND_TOGGLE) {
-                    playerViewModel.setBackgroundPlayEnabled(true, notificationBlocked = true)
-                } else {
-                    playerViewModel.showNotificationBlockedToast()
-                }
-            }
             activeOverlay == ActivePlayerOverlay.SONG_MENU -> {
                 selectedSongForMenu = null
                 activeOverlay = ActivePlayerOverlay.PLAYLIST
@@ -910,15 +849,9 @@ fun EditorialMusicPlayerScreen(
                                 context,
                                 Manifest.permission.POST_NOTIFICATIONS
                             ) == PackageManager.PERMISSION_GRANTED
-                        val needsPrompt = BackgroundPlaybackPolicy.notificationNeeded(
-                            backgroundPlayEnabled = true,
-                            sdkInt = Build.VERSION.SDK_INT,
-                            hasPostNotificationsPermission = hasNotifPermission
-                        )
-                        if (needsPrompt) {
+                        if (NotificationPermissionPolicy.needsRuntimeRequest(Build.VERSION.SDK_INT, hasNotifPermission)) {
                             closeOverlays()
-                            notificationPromptSource = NotificationPromptSource.BACKGROUND_TOGGLE
-                            showBgNotificationDialog = true
+                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
                         } else {
                             playerViewModel.setBackgroundPlayEnabled(true, notificationBlocked = false)
                         }
@@ -1000,42 +933,6 @@ fun EditorialMusicPlayerScreen(
                     }
                 },
                 onDismiss = { playerViewModel.dismissRingtonePermissionDialog() }
-            )
-
-            // Android 13+ notification pre-permission explanation for shade/lock-screen & background controls
-            val isPlaybackStartPrompt = notificationPromptSource == NotificationPromptSource.PLAYBACK_START
-            BackgroundNotificationPermissionDialog(
-                visible = showBgNotificationDialog,
-                title = if (isPlaybackStartPrompt) {
-                    "Show player controls in notifications"
-                } else {
-                    "Show playback controls"
-                },
-                body = if (isPlaybackStartPrompt) {
-                    "Allow notifications so File Claw can show album art, play/pause, skip, and lock-screen controls while your music plays."
-                } else {
-                    "Allow notifications so File Claw can display play/pause, skip, and lock-screen controls while music plays in the background."
-                },
-                onAllow = {
-                    showBgNotificationDialog = false
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                    } else if (isPlaybackStartPrompt) {
-                        playerViewModel.markPlaybackNotificationPermissionResult(granted = true, permanentlyDenied = false)
-                        playerViewModel.ensurePlaybackServiceRunning()
-                    } else {
-                        playerViewModel.setBackgroundPlayEnabled(true, notificationBlocked = false)
-                    }
-                },
-                onContinueWithout = {
-                    showBgNotificationDialog = false
-                    playerViewModel.markPlaybackNotificationPermissionResult(granted = false, permanentlyDenied = false)
-                    if (isPlaybackStartPrompt) {
-                        playerViewModel.showNotificationBlockedToast()
-                    } else {
-                        playerViewModel.setBackgroundPlayEnabled(true, notificationBlocked = true)
-                    }
-                }
             )
 
             // Subtle top-center toast pill (~2.2s)

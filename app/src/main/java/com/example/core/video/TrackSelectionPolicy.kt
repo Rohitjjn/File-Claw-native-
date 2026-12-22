@@ -25,7 +25,10 @@ data class VideoTrackOption(
     val isDefault: Boolean = false,
     val isOffOption: Boolean = false,
     val isSidecar: Boolean = false,
-    val sidecarPath: String? = null
+    val sidecarPath: String? = null,
+    val displayTitle: String = label,
+    val metadata: String = "",
+    val badgeLabel: String = ""
 )
 
 /** Raw metadata extracted from Media3 `Tracks.Group` for pure JVM formatting/testing. */
@@ -46,17 +49,26 @@ data class RawTrackInfo(
  */
 object TrackSelectionPolicy {
     const val SUBTITLE_OFF_ID = "subtitles_off"
+    const val BADGE_EMBEDDED = "EMBEDDED"
+    const val BADGE_EXTERNAL = "EXTERNAL"
+    const val BADGE_OFF = "OFF"
 
     fun buildAudioOptions(rawTracks: List<RawTrackInfo>): List<VideoTrackOption> =
         rawTracks.filter { it.isSupported }.mapIndexed { idx, info ->
             val baseLabel = formatAudioLabel(info, fallbackIndex = idx + 1)
+            val title = displayLanguage(info.language)
+                ?: info.label?.trim()?.takeIf { it.isNotEmpty() }
+                ?: "Track ${idx + 1}"
             VideoTrackOption(
                 id = "audio_${info.groupIndex}_${info.trackIndex}",
                 groupIndex = info.groupIndex,
                 trackIndex = info.trackIndex,
                 label = baseLabel,
                 isSelected = info.isSelected,
-                isDefault = info.isDefault
+                isDefault = info.isDefault,
+                displayTitle = title,
+                metadata = formatAudioMetadata(info),
+                badgeLabel = BADGE_EMBEDDED
             )
         }
 
@@ -79,6 +91,45 @@ object TrackSelectionPolicy {
         return parts.joinToString(" • ")
     }
 
+    /** Second-line metadata for audio rows (e.g. `"English · 2 channels · Default"`). */
+    fun formatAudioMetadata(info: RawTrackInfo): String {
+        val parts = mutableListOf<String>()
+        val lang = displayLanguage(info.language)
+        if (lang != null) {
+            parts.add(lang)
+        }
+        if (info.channelCount > 0) {
+            parts.add(
+                if (info.channelCount == 1) "1 channel" else "${info.channelCount} channels"
+            )
+        }
+        if (info.isDefault) {
+            parts.add("Default")
+        }
+        return parts.joinToString(" · ")
+    }
+
+    fun formatSubtitleBadge(isOffOption: Boolean, isSidecar: Boolean): String = when {
+        isOffOption -> BADGE_OFF
+        isSidecar -> BADGE_EXTERNAL
+        else -> BADGE_EMBEDDED
+    }
+
+    fun formatSubtitleMetadata(
+        isOffOption: Boolean,
+        isSidecar: Boolean,
+        extension: String? = null,
+        isDefault: Boolean = false
+    ): String = when {
+        isOffOption -> "Hide subtitles"
+        isSidecar -> {
+            val cleanExt = extension?.trim()?.trimStart('.')?.lowercase(Locale.ENGLISH)
+            if (!cleanExt.isNullOrEmpty()) "External · .$cleanExt" else "External subtitle"
+        }
+        isDefault -> "Embedded · Default"
+        else -> "Embedded subtitle"
+    }
+
     fun buildSubtitleOptions(
         embeddedTracks: List<RawTrackInfo>,
         sidecars: List<SubtitleSidecarCandidate>,
@@ -97,7 +148,10 @@ object TrackSelectionPolicy {
                 trackIndex = -1,
                 label = "Off",
                 isSelected = offSelected,
-                isOffOption = true
+                isOffOption = true,
+                displayTitle = "Off",
+                metadata = formatSubtitleMetadata(isOffOption = true, isSidecar = false),
+                badgeLabel = formatSubtitleBadge(isOffOption = true, isSidecar = false)
             )
         )
 
@@ -113,7 +167,14 @@ object TrackSelectionPolicy {
                     label = "$base • Embedded",
                     isSelected = !subtitlesDisabled && selectedSidecarPath == null && info.isSelected,
                     isDefault = info.isDefault,
-                    isSidecar = false
+                    isSidecar = false,
+                    displayTitle = base,
+                    metadata = formatSubtitleMetadata(
+                        isOffOption = false,
+                        isSidecar = false,
+                        isDefault = info.isDefault
+                    ),
+                    badgeLabel = formatSubtitleBadge(isOffOption = false, isSidecar = false)
                 )
             )
         }
@@ -127,7 +188,14 @@ object TrackSelectionPolicy {
                     label = "${sc.displayLabel} • Sidecar",
                     isSelected = !subtitlesDisabled && selectedSidecarPath == sc.path,
                     isSidecar = true,
-                    sidecarPath = sc.path
+                    sidecarPath = sc.path,
+                    displayTitle = sc.displayLabel,
+                    metadata = formatSubtitleMetadata(
+                        isOffOption = false,
+                        isSidecar = true,
+                        extension = sc.extension
+                    ),
+                    badgeLabel = formatSubtitleBadge(isOffOption = false, isSidecar = true)
                 )
             )
         }

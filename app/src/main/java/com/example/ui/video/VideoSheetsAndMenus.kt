@@ -15,6 +15,7 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -35,9 +36,12 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Equalizer
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.MusicOff
+import androidx.compose.material.icons.filled.PictureInPicture
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.SubtitlesOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -57,8 +61,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -114,8 +120,20 @@ internal fun VideoBottomSheetContainer(
                         .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
                 ) {
                     Column(modifier = Modifier.navigationBarsPadding().padding(bottom = 14.dp)) {
+                        Box(
+                            modifier = Modifier.fillMaxWidth().padding(top = 10.dp, bottom = 2.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .width(32.dp)
+                                    .height(4.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(SheetHairline)
+                            )
+                        }
                         Row(
-                            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+                            modifier = Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 6.dp, bottom = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
@@ -137,7 +155,7 @@ internal fun VideoBottomSheetContainer(
     }
 }
 
-/** Anchored 3-dot overflow popup menu replacing the full-width bottom sheet. */
+/** Anchored 3-dot overflow popup menu grouped into PLAYBACK, SPEED, and ACTIONS sections. */
 @Composable
 fun VideoOverflowMenuPopup(
     expanded: Boolean,
@@ -159,55 +177,79 @@ fun VideoOverflowMenuPopup(
         expanded = expanded,
         onDismissRequest = onDismiss,
         modifier = Modifier
-            .widthIn(min = 240.dp, max = 300.dp)
-            .background(SheetElevated)
+            .width(260.dp)
+            .clip(RoundedCornerShape(16.dp))
+            .background(SheetElevated, RoundedCornerShape(16.dp))
             .testTag("video_menu_popup")
     ) {
-        DropdownMenuItem(
-            text = { Text("Pop player", color = SheetInk) },
-            leadingIcon = { Icon(Icons.Default.PictureInPictureAlt, null, tint = SheetInk) },
+        MenuSectionLabel("PLAYBACK")
+        MenuActionItem(
+            label = "Pop player",
+            icon = Icons.Default.PictureInPicture,
             onClick = { onDismiss(); onPopPlayer() },
             modifier = Modifier.testTag("video_pop_player")
         )
         DropdownMenuItem(
             text = {
                 Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
-                    Text("Auto pop-up", color = SheetInk, modifier = Modifier.weight(1f))
+                    Text(
+                        text = "Auto pop-up",
+                        fontFamily = EditorialFonts.Sans,
+                        fontSize = 14.sp,
+                        color = SheetInk,
+                        modifier = Modifier.weight(1f),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
                     Switch(
                         checked = isAutoPipEnabled,
                         onCheckedChange = { onToggleAutoPip() },
-                        colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = accent)
+                        colors = SwitchDefaults.colors(
+                            checkedThumbColor = Color.White,
+                            checkedTrackColor = accent,
+                            uncheckedThumbColor = SheetMuted,
+                            uncheckedTrackColor = SheetSurface,
+                            uncheckedBorderColor = SheetHairline
+                        )
                     )
                 }
             },
-            leadingIcon = { Icon(Icons.Default.PictureInPictureAlt, null, tint = SheetInk) },
+            leadingIcon = { Icon(Icons.Default.PictureInPictureAlt, null, tint = SheetInk, modifier = Modifier.size(20.dp)) },
             onClick = onToggleAutoPip,
-            modifier = Modifier.testTag("video_pip_auto_toggle")
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            modifier = Modifier.heightIn(min = 48.dp).testTag("video_pip_auto_toggle")
         )
-        DropdownMenuItem(
-            text = { Text("Equalizer", color = SheetInk) },
-            leadingIcon = { Icon(Icons.Default.Equalizer, null, tint = SheetInk) },
+        MenuActionItem(
+            label = "Equalizer",
+            icon = Icons.Default.Equalizer,
             onClick = { onDismiss(); onOpenEqualizer() },
             modifier = Modifier.testTag("video_menu_equalizer")
         )
         DropdownMenuItem(
             text = {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Loop mode", color = SheetInk)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Loop mode", fontFamily = EditorialFonts.Sans, fontSize = 14.sp, color = SheetInk)
                     Text(loopMode.label, color = accent, fontFamily = EditorialFonts.Mono, fontSize = 12.sp)
                 }
             },
-            leadingIcon = { Icon(Icons.Default.Repeat, null, tint = SheetInk) },
-            onClick = onCycleLoopMode
+            leadingIcon = { Icon(Icons.Default.Repeat, null, tint = SheetInk, modifier = Modifier.size(20.dp)) },
+            onClick = onCycleLoopMode,
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            modifier = Modifier.heightIn(min = 48.dp)
         )
-        HorizontalDivider(color = SheetHairline)
-        Text("Speed", fontFamily = EditorialFonts.Sans, fontSize = 11.sp, color = SheetMuted, modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp))
+        HorizontalDivider(color = SheetHairline, modifier = Modifier.padding(vertical = 4.dp))
+        MenuSectionLabel("SPEED")
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 12.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(horizontal = 16.dp, vertical = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
             PlaybackSpeedPolicy.CHIP_SPEEDS.forEach { speed ->
                 val selected = abs(userSpeed - speed) < 0.01f
@@ -217,37 +259,78 @@ fun VideoOverflowMenuPopup(
                     border = BorderStroke(1.dp, if (selected) accent else SheetHairline),
                     modifier = Modifier
                         .minimumInteractiveComponentSize()
+                        .heightIn(min = 44.dp)
                         .clip(RoundedCornerShape(999.dp))
                         .clickable { onSelectSpeed(speed) }
                         .testTag("video_speed_chip")
                 ) {
-                    Text(
-                        text = PlaybackSpeedPolicy.formatChipLabel(speed),
-                        fontFamily = EditorialFonts.Mono,
-                        fontSize = 12.sp,
-                        color = if (selected) Color.White else SheetInk,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
-                    )
+                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
+                        Text(
+                            text = PlaybackSpeedPolicy.formatChipLabel(speed),
+                            fontFamily = EditorialFonts.Mono,
+                            fontSize = 12.sp,
+                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (selected) Color.White else SheetInk
+                        )
+                    }
                 }
             }
         }
-        HorizontalDivider(color = SheetHairline, modifier = Modifier.padding(top = 6.dp))
+        HorizontalDivider(color = SheetHairline, modifier = Modifier.padding(vertical = 4.dp))
+        MenuSectionLabel("ACTIONS")
         DropdownMenuItem(
-            text = { Text("Share", color = SheetInk) },
-            leadingIcon = { Icon(Icons.Default.Share, null, tint = SheetInk) },
-            onClick = { onDismiss(); onShare() }
+            text = { Text("Share", fontFamily = EditorialFonts.Sans, fontSize = 14.sp, color = SheetInk, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = { Icon(Icons.Default.Share, null, tint = SheetInk, modifier = Modifier.size(20.dp)) },
+            onClick = { onDismiss(); onShare() },
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            modifier = Modifier.heightIn(min = 48.dp)
         )
         DropdownMenuItem(
-            text = { Text("Properties", color = SheetInk) },
-            leadingIcon = { Icon(Icons.Default.Info, null, tint = SheetInk) },
-            onClick = { onDismiss(); onOpenProperties() }
+            text = { Text("Properties", fontFamily = EditorialFonts.Sans, fontSize = 14.sp, color = SheetInk, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = { Icon(Icons.Default.Info, null, tint = SheetInk, modifier = Modifier.size(20.dp)) },
+            onClick = { onDismiss(); onOpenProperties() },
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            modifier = Modifier.heightIn(min = 48.dp)
         )
+        Spacer(modifier = Modifier.height(4.dp))
         DropdownMenuItem(
-            text = { Text("Delete", color = DangerRed) },
-            leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = DangerRed) },
-            onClick = { onDismiss(); onDeleteRequest() }
+            text = { Text("Delete", fontFamily = EditorialFonts.Sans, fontSize = 14.sp, color = DangerRed, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            leadingIcon = { Icon(Icons.Default.DeleteOutline, null, tint = DangerRed, modifier = Modifier.size(20.dp)) },
+            onClick = { onDismiss(); onDeleteRequest() },
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            modifier = Modifier.heightIn(min = 48.dp)
         )
     }
+}
+
+@Composable
+private fun MenuSectionLabel(text: String) {
+    Text(
+        text = text,
+        fontFamily = EditorialFonts.Mono,
+        fontSize = 11.sp,
+        fontWeight = FontWeight.Medium,
+        letterSpacing = 0.8.sp,
+        color = SheetMuted,
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)
+    )
+}
+
+@Composable
+private fun MenuActionItem(
+    label: String,
+    icon: ImageVector,
+    tint: Color = SheetInk,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    DropdownMenuItem(
+        text = { Text(label, fontFamily = EditorialFonts.Sans, fontSize = 14.sp, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        leadingIcon = { Icon(icon, null, tint = tint, modifier = Modifier.size(20.dp)) },
+        onClick = onClick,
+        contentPadding = PaddingValues(horizontal = 16.dp),
+        modifier = modifier.heightIn(min = 48.dp)
+    )
 }
 
 /** Combined track picker sheet: TOP = Audio tracks, BOTTOM = Subtitles (Off, embedded, sidecars). */
@@ -261,24 +344,31 @@ fun VideoTrackPickerSheet(
     onDismiss: () -> Unit
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    val subtitleTrackCount = subtitleOptions.count { !it.isOffOption }
+    val countSummary = "${audioOptions.size} audio · $subtitleTrackCount ${if (subtitleTrackCount == 1) "subtitle" else "subtitles"}"
     VideoBottomSheetContainer(
         visible = visible,
         title = "Audio & Subtitles",
+        subtitle = countSummary,
         onDismiss = onDismiss
     ) {
         LazyColumn(modifier = Modifier.fillMaxWidth()) {
             item {
                 Text(
-                    text = "AUDIO TRACKS",
+                    text = "AUDIO TRACKS · ${audioOptions.size}",
                     fontFamily = EditorialFonts.Mono,
                     fontSize = 11.sp,
+                    letterSpacing = 0.7.sp,
                     color = SheetMuted,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp).testTag("video_audio_pick")
                 )
             }
             if (audioOptions.isEmpty()) {
                 item {
-                    Text("No selectable audio tracks found.", fontFamily = EditorialFonts.Sans, fontSize = 13.sp, color = SheetMuted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                    TrackEmptyState(
+                        icon = Icons.Default.MusicOff,
+                        message = "No selectable audio tracks found."
+                    )
                 }
             } else {
                 items(audioOptions.size, key = { "a_${audioOptions[it].id}" }) { idx ->
@@ -289,16 +379,20 @@ fun VideoTrackPickerSheet(
             item { HorizontalDivider(color = SheetHairline, modifier = Modifier.padding(top = 6.dp)) }
             item {
                 Text(
-                    text = "SUBTITLES",
+                    text = "SUBTITLES · $subtitleTrackCount",
                     fontFamily = EditorialFonts.Mono,
                     fontSize = 11.sp,
+                    letterSpacing = 0.7.sp,
                     color = SheetMuted,
                     modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp).testTag("video_subtitle_pick")
                 )
             }
             if (subtitleOptions.isEmpty()) {
                 item {
-                    Text("No subtitles found.", fontFamily = EditorialFonts.Sans, fontSize = 13.sp, color = SheetMuted, modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
+                    TrackEmptyState(
+                        icon = Icons.Default.SubtitlesOff,
+                        message = "No subtitles found."
+                    )
                 }
             } else {
                 items(subtitleOptions.size, key = { "s_${subtitleOptions[it].id}" }) { idx ->
@@ -311,25 +405,72 @@ fun VideoTrackPickerSheet(
 }
 
 @Composable
+private fun TrackEmptyState(icon: ImageVector, message: String) {
+    Column(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 18.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Icon(icon, contentDescription = null, tint = SheetMuted, modifier = Modifier.size(20.dp))
+        Text(
+            text = message,
+            fontFamily = EditorialFonts.Sans,
+            fontSize = 13.sp,
+            color = SheetMuted,
+            textAlign = TextAlign.Center
+        )
+    }
+}
+
+@Composable
 private fun TrackOptionRow(option: VideoTrackOption, accent: Color, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .background(if (option.isSelected) accent.copy(alpha = 0.14f) else Color.Transparent)
+            .heightIn(min = 56.dp)
+            .background(if (option.isSelected) accent.copy(alpha = 0.12f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 20.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(
-            text = option.label,
-            fontFamily = EditorialFonts.Sans,
-            fontSize = 14.sp,
-            fontWeight = if (option.isSelected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (option.isSelected) accent else SheetInk,
-            modifier = Modifier.weight(1f),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = option.displayTitle,
+                fontFamily = EditorialFonts.Sans,
+                fontSize = 14.sp,
+                fontWeight = if (option.isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                color = if (option.isSelected) accent else SheetInk,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (option.metadata.isNotBlank()) {
+                Text(
+                    text = option.metadata,
+                    fontFamily = EditorialFonts.Sans,
+                    fontSize = 12.sp,
+                    color = SheetMuted,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (option.badgeLabel.isNotBlank()) {
+            Surface(
+                shape = RoundedCornerShape(6.dp),
+                color = if (option.isSelected) accent.copy(alpha = 0.18f) else SheetElevated,
+                border = BorderStroke(1.dp, if (option.isSelected) accent.copy(alpha = 0.45f) else SheetHairline)
+            ) {
+                Text(
+                    text = option.badgeLabel,
+                    fontFamily = EditorialFonts.Mono,
+                    fontSize = 10.sp,
+                    letterSpacing = 0.4.sp,
+                    color = if (option.isSelected) accent else SheetMuted,
+                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
+                )
+            }
+        }
         if (option.isSelected) {
             Icon(Icons.Default.Check, contentDescription = "Selected", tint = accent, modifier = Modifier.size(18.dp))
         }

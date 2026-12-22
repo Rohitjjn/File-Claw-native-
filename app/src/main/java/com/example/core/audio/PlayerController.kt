@@ -198,12 +198,6 @@ class PlayerController(appContext: Context) {
 
     fun isBackgroundPlayEnabled(): Boolean = _uiState.value.backgroundPlayEnabled
 
-    fun hasAskedPlaybackNotificationPermission(): Boolean =
-        bgPrefs.getBoolean(NotificationPermissionPolicy.KEY_PLAYBACK_NOTIF_ASKED, false)
-
-    fun isPlaybackNotificationDeniedPermanently(): Boolean =
-        bgPrefs.getBoolean(NotificationPermissionPolicy.KEY_PLAYBACK_NOTIF_DENIED_PERMANENTLY, false)
-
     fun markPlaybackNotificationPermissionResult(granted: Boolean, permanentlyDenied: Boolean) {
         bgPrefs.edit()
             .putBoolean(NotificationPermissionPolicy.KEY_PLAYBACK_NOTIF_ASKED, true)
@@ -212,10 +206,6 @@ class PlayerController(appContext: Context) {
                 if (granted) false else permanentlyDenied
             )
             .apply()
-    }
-
-    fun showNotificationBlockedToast() {
-        showToast(BackgroundPlaybackPolicy.toastForNotificationBlocked())
     }
 
     /** Idempotent helper invoked after notification permission is granted mid-playback. */
@@ -855,6 +845,12 @@ class PlayerController(appContext: Context) {
                 .setTitle(track.title)
                 .setArtist(track.artist)
                 .setAlbumTitle(albumLabel)
+                .setExtras(android.os.Bundle().apply {
+                    putString(
+                        PlaybackNotificationMetadataPolicy.EXTRA_FOLDER_NAME,
+                        File(track.parentFolder).name
+                    )
+                })
                 .apply {
                     when (ArtworkAttachPolicy.resolveSource(artBytes, contentUri?.toString())) {
                         ArtworkSource.BYTES -> setArtworkData(artBytes!!, MediaMetadata.PICTURE_TYPE_FRONT_COVER)

@@ -57,12 +57,7 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun onAppHidden(isChangingConfigurations: Boolean) =
         controller.onAppHidden(isChangingConfigurations)
     fun ensurePlaybackServiceRunning() = controller.ensurePlaybackServiceRunning()
-    fun hasAskedPlaybackNotificationPermission(): Boolean =
-        controller.hasAskedPlaybackNotificationPermission()
-    fun isPlaybackNotificationDeniedPermanently(): Boolean =
-        controller.isPlaybackNotificationDeniedPermanently()
     fun markPlaybackNotificationPermissionResult(granted: Boolean, permanentlyDenied: Boolean) =
         controller.markPlaybackNotificationPermissionResult(granted, permanentlyDenied)
-    fun showNotificationBlockedToast() = controller.showNotificationBlockedToast()
     fun reattachEqualizerToAudioPlayer() = controller.reattachEqualizerToAudioPlayer()
 }

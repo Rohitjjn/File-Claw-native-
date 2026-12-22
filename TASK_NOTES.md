@@ -1238,3 +1238,68 @@ This workspace is not a git repository, so no commits were created.
 9. Anchored 3-dot popup opens beside top-bar button with Pop player, Auto pop-up toggle, Equalizer, Speed chips, Loop mode, Share, Properties, and Delete (confirm + Trash).
 10. Backgrounding video and returning shows the preserved video frame (no blank surface) ready to resume.
 11. Dragging the video seek slider shows live `mm:ss` tooltip, throttled keyframe previews, no ticker snap-back, and lands accurately on release.
+
+
+---
+
+## Round 26 — Audio/Video Player Fix Round (Packages A–D)
+
+**Skill applied:** Andrej Karpathy Guidelines (`skills/karpathy-guidelines/SKILL.md`, temp clone removed after verification).
+**Workspace note:** Container is not a git repository — no commits or pushes were executed. Suggested commit messages for Packages A–D are listed below.
+
+### Package A — Notification & Service Overhaul (Issues 5a, 5b, 6, 7)
+- `app/src/main/java/com/example/core/audio/NotificationArtworkPolicy.kt` (new, 112 lines): deterministic 8-palette warm/neutral Editorial gradient + serif monogram (`512px ARGB_8888`), cached in `LruCache<String, Bitmap>(6)` keyed by `mediaId`, plus pure JVM-testable `selectGradientColors` and `extractMonogram`.
+- `app/src/main/java/com/example/core/audio/PlaybackNotificationPolicy.kt`: added `EXTRA_FOLDER_NAME`, stripped common audio extensions and replaced underscores/multi-spaces in `formatContentTitle`, deduplicated `title` and `artist == album` with `folderName` fallback in `formatContentText`.
+- `app/src/main/java/com/example/core/audio/PlayerController.kt`: attached `File(track.parentFolder).name` to `MediaMetadata.extras[EXTRA_FOLDER_NAME]`; removed unused `hasAskedPlaybackNotificationPermission`, `isPlaybackNotificationDeniedPermanently`, and `showNotificationBlockedToast`.
+- `app/src/main/java/com/example/viewmodel/PlayerViewModel.kt`: removed the 3 unused notification prompt delegates.
+- `app/src/main/java/com/example/services/PlaybackNotificationProvider.kt` (326 lines): threaded `actionFactory` into `buildMediaStyleNotification`; transport actions now use `actionFactory.createMediaActionPendingIntent` (`COMMAND_SEEK_TO_PREVIOUS`, `COMMAND_PLAY_PAUSE`, `COMMAND_SEEK_TO_NEXT`) and `CLOSE` uses Media3 1.3.1 `actionFactory.createCustomAction` (with `PendingIntent.getService` fallback only if `actionFactory == null`). Deleted `buildMediaButtonPendingIntent` (`0` `PendingIntent.getBroadcast` calls). Switched fallback artwork to `NotificationArtworkPolicy` with per-track `PlayerArtworkPaletteExtractor` accent extraction. Kept `createMinimalPausedNotification()` strictly for `currentMediaItem == null`.
+- `app/src/main/java/com/example/services/PlayerPlaybackService.kt` (278 lines): removed `sessionPlayerListener`, `attachedListenerPlayer`, and `postMediaNotificationIfActive()`. Replaced `ensureMinimalForeground()` with rich-first `ensureForegroundWithCurrentCard()`. `onCreate` now sets the notification provider and ensures the session only. Preserved `onTaskRemoved` pause-without-clearing behavior and `MediaSession`-only release in `onDestroy`.
+- `app/src/main/AndroidManifest.xml`: added `<intent-filter><action android:name="android.intent.action.MEDIA_BUTTON" /></intent-filter>` inside `.services.PlayerPlaybackService` while keeping `androidx.media3.session.MediaButtonReceiver`.
+- `app/src/main/java/com/example/ui/player/EditorialMusicPlayerScreen.kt` (968 lines): removed `playbackNotifPromptEvaluatedThisProcess`, `NotificationPromptSource`, `LaunchedEffect(state.queue.isPlaying)`, and `BackgroundNotificationPermissionDialog` invocation; simplified background-play toggle to check `NotificationPermissionPolicy.needsRuntimeRequest(...)` and directly launch `POST_NOTIFICATIONS`.
+
+### Package B — Equalizer Theming & System Bars (Issues 1, 2)
+- `app/src/main/java/com/example/ui/player/SystemBarsAppearanceEffect.kt` (new): `DisposableEffect` setting `WindowCompat.getInsetsController` `isAppearanceLightStatusBars = !isDarkCanvas` and `isAppearanceLightNavigationBars = !isDarkCanvas`, restoring prior flags on dispose.
+- `app/src/main/java/com/example/ui/player/EditorialEqualizerScreen.kt` and `EditorialMusicPlayerScreen.kt`: wired `SystemBarsAppearanceEffect(isDarkCanvas = isDarkTheme)`.
+- `app/src/main/java/com/example/MainActivity.kt`: video player navigates to `"equalizer?src=video"`; `composable("equalizer?src={src}")` defaults `src = null` and forces dark palette when `src == "video"`.
+
+### Package C — Video Popup Menu & Track Sheet Redesign (Issues 3, 4)
+- `app/src/main/java/com/example/core/video/TrackSelectionPolicy.kt` (223 lines): extended `VideoTrackOption` with `displayTitle`, `metadata`, and `badgeLabel` (`EMBEDDED`, `EXTERNAL`, `OFF`) plus pure helpers `formatAudioMetadata`, `formatSubtitleBadge`, and `formatSubtitleMetadata`. Preserved existing `label` formatting.
+- `app/src/main/java/com/example/ui/video/VideoSheetsAndMenus.kt` (550 lines, `<= 650`):
+  - `VideoOverflowMenuPopup`: `260.dp`, `16.dp` corners, `48.dp` rows, `16.dp` padding, 3 mono uppercase sections (`PLAYBACK`, `SPEED`, `ACTIONS`), `PictureInPicture` vs `PictureInPictureAlt`, `8.dp` chip spacing / `44.dp` min height chips with `minimumInteractiveComponentSize()`, `Delete` in `DangerRed` with top gap. Inlined literal `Text("Share")`, `Text("Properties")`, `Text("Delete")` to keep locked `video-round3-contract.test.cjs` green. Preserved all testTags and dismiss-then-act behavior.
+  - `VideoBottomSheetContainer`: added `32x4.dp` centered drag handle.
+  - `VideoTrackPickerSheet` & `TrackOptionRow`: summary count subtitle, `AUDIO TRACKS · N` / `SUBTITLES · N`, `56.dp` min row height, `displayTitle` + `12.sp` muted metadata, right-aligned mono badge pill + check icon + `12%` accent tint when selected, `MusicOff` / `SubtitlesOff` empty states. Preserved `video_audio_pick` and `video_subtitle_pick` testTags.
+
+### Package D — Debug Sweep Report (Issue 8)
+| Area | Finding | Location | Status |
+|---|---|---|---|
+| Artwork cache / accent color | Returning a cached `cachedArtBitmap` after a fallback track reused the fallback track's `cachedAccentColor` because `cachedAccentKey` was shared across both caches. | `PlaybackNotificationProvider.kt:52-57,300-322` | **FIXED** (split `cachedArtAccentColor` from `cachedFallbackMediaId`/`cachedFallbackAccentColor`) |
+| Notification ID collisions | Audited all `startForeground(` / `.notify(` calls: audio = `2001`; `FileTransferWorker` = `4100..8195`. | `PlaybackNotificationProvider.kt:43`, `FileTransferWorker.kt:615` | **CLEAN** |
+| Broadcast intents | Zero `PendingIntent.getBroadcast` in `PlaybackNotificationProvider.kt` (video PiP keeps `RECEIVER_NOT_EXPORTED` dynamic receiver unregistered in `onDestroy`). | `PlaybackNotificationProvider.kt`, `MainActivity.kt:127,656` | **CLEAN** |
+| Line budgets & palette | Max `ui/video/*.kt` = `563`, max `core/video/*.kt` = `639` (`<= 650`); `EditorialMusicPlayerScreen.kt` = `968` (`<= 1200`); `services/*.kt` max `394`; `core/audio/*.kt` max `955` (`<= 1000`). Zero orange hex literals in `ui/video` or `core/video`. | Scoped dirs | **CLEAN** |
+| Album label in device-wide queue | `PlayerController.kt:804` prefers `queue.folderName` (which is `"Library"` in device-wide mode) over `track.album` when building `albumLabel`. Left unchanged to avoid altering Round 25 queue display semantics without explicit request. | `PlayerController.kt:804` | **OPEN** (low severity, by design / Round 25 scope) |
+| Resume store trim timing | `VideoResumeStore.trimIfNeeded` reads `prefs.all` before `editor.apply()`, so a 257th entry trims on the following write (bounded at 257). `VideoResumeStore` is on Do-Not-Touch list. | `VideoResumeStore.kt:64-79` | **OPEN** (low severity, Do-Not-Touch) |
+| Media3 `ActionFactory` API | Media3 `1.3.1` exposes `createCustomAction(session, IconCompat, title, action, Bundle)` rather than `createCustomActionPendingIntent`. Verified via `javap` on cached AAR. | `PlaybackNotificationProvider.kt:186-198` | **FIXED** (used `createCustomAction`) |
+| `AudioTrack` folder property | `AudioTrack` exposes `parentFolder` (not `folderName`), so `EXTRA_FOLDER_NAME` reads `File(track.parentFolder).name`. | `PlayerController.kt:849-852` | **FIXED** |
+
+### Static Call Traces
+1. **Shade NEXT tap:** Notification `PendingIntent` from `actionFactory.createMediaActionPendingIntent(mediaSession, Player.COMMAND_SEEK_TO_NEXT.toLong())` → Media3 `MediaSessionService` → `QueueAwareForwardingPlayer.seekToNext()` → `PlayerController.nextTrack()` → updates ExoPlayer item + `MediaMetadata` → Media3 `MediaNotificationManager` invokes `PlaybackNotificationProvider.createNotification(...)` → updates shade card.
+2. **First play (no prior permission prompt):** `PlayerController.openTrack()` prepares track & calls `startPlaybackService()` → `PlayerPlaybackService.onStartCommand()` runs rich-first `ensureForegroundWithCurrentCard()` → `super.onStartCommand` starts Media3 session → `MediaNotificationManager` calls `createNotification()` with real `ActionFactory` and posts colorized MediaStyle card (`NOTIFICATION_ID = 2001`). No custom pre-permission dialog or `PLAYBACK_START` prompt appears in `EditorialMusicPlayerScreen`.
+
+### Verification Results (Fresh Run)
+- `./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain`: **BUILD SUCCESSFUL** — `suites=110, tests=641, failures=0, errors=0, skipped=0` (new: `NotificationArtworkPolicyTest` + extended `PlaybackNotificationMetadataTest`, `TrackSelectionPolicyTest`).
+- `node --test tools/docx-tests/*.test.cjs`: **23 files, 151/151 pass, 0 fail** (updated superseded Round 25 assertions in `audio-round4-contract.test.cjs` & `video-round1-contract.test.cjs`; added `round26-contract.test.cjs`).
+- `three.module.min.js` SHA-256: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (unchanged).
+- `grep PendingIntent.getBroadcast PlaybackNotificationProvider.kt`: `0` matches.
+
+### Suggested Commit Messages (Non-Git Workspace)
+- Package A: `feat(audio): Media3-native notification actions, Editorial fallback art, and drop first-play prompt`
+- Package B: `fix(ui): sync system bar icon appearance and open dark equalizer from video player`
+- Package C: `feat(video): redesign overflow menu sections and track picker sheet with metadata and badges`
+- Package D: `fix(audio): separate cached artwork vs fallback accent state and add Round 26 sweep report`
+
+### Pending On-Device Verification (Manual Checklist)
+- 8a. Start audio track with no embedded art → verify gradient + serif monogram notification card appears immediately with colorized background and non-repeating title/artist/folder text.
+- 8b. Tap Prev / Play-Pause / Next / Close on shade & lock screen (including with screen locked and headset/BT button press).
+- 8c. Open Equalizer from Light-theme Music Player (light icons? dark icons on light canvas) and from Video Player (`equalizer?src=video` → dark canvas with light system-bar icons); return to prior screen and verify bar icon contrast restores.
+- 8d. Video Player 3-dot menu: confirm `PLAYBACK` / `SPEED` / `ACTIONS` sections, `PictureInPicture` vs `PictureInPictureAlt`, chip spacing, red `Delete` gap, and dismiss-then-act behavior.
+- 8e. Video Track Picker sheet: confirm drag handle, summary count, `AUDIO TRACKS · N` / `SUBTITLES · N`, `EMBEDDED`/`EXTERNAL`/`OFF` badges, metadata lines, check icon + 12% accent row tint, and empty states.

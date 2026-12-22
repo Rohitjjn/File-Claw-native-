@@ -13,18 +13,45 @@ object PlaybackNotificationMetadataPolicy {
     const val CHANNEL_ID = "fileclaw_playback"
     const val CHANNEL_NAME = "Audio Playback"
     const val SUB_TEXT = "File Claw"
+    const val EXTRA_FOLDER_NAME = "com.example.extra.FOLDER_NAME"
     const val DEFAULT_ACCENT_COLOR_ARGB = 0xFFD97757.toInt()
 
-    fun formatContentTitle(title: String?): String =
-        title?.trim()?.takeIf { it.isNotEmpty() } ?: "Unknown Track"
+    private val AUDIO_EXT_REGEX = Regex(
+        "\\.(mp3|m4a|flac|wav|ogg|opus|aac|wma|alac|aiff|amr|mid|midi)$",
+        RegexOption.IGNORE_CASE
+    )
+    private val MULTI_SPACE_REGEX = Regex("\\s+")
 
-    fun formatContentText(artist: String?, album: String?): String {
-        val cleanArtist = artist?.trim()?.takeIf { it.isNotEmpty() }
-        val cleanAlbum = album?.trim()?.takeIf { it.isNotEmpty() }
+    fun formatContentTitle(title: String?): String {
+        val raw = title?.trim()?.takeIf { it.isNotEmpty() } ?: return "Unknown Track"
+        val stripped = raw
+            .replace(AUDIO_EXT_REGEX, "")
+            .replace('_', ' ')
+            .replace(MULTI_SPACE_REGEX, " ")
+            .trim()
+        return stripped.takeIf { it.isNotEmpty() } ?: "Unknown Track"
+    }
+
+    fun formatContentText(
+        artist: String?,
+        album: String?,
+        folderName: String? = null,
+        title: String? = null
+    ): String {
+        val cleanTitle = title?.let { formatContentTitle(it) }?.takeUnless { it == "Unknown Track" }
+        fun normalize(value: String?): String? =
+            value?.trim()?.takeIf { it.isNotEmpty() }
+                ?.takeUnless { cleanTitle != null && it.equals(cleanTitle, ignoreCase = true) }
+
+        val cleanArtist = normalize(artist)
+        val cleanAlbum = normalize(album)
+        val cleanFolder = normalize(folderName)
         return when {
-            cleanArtist != null && cleanAlbum != null -> "$cleanArtist • $cleanAlbum"
+            cleanArtist != null && cleanAlbum != null &&
+                !cleanArtist.equals(cleanAlbum, ignoreCase = true) -> "$cleanArtist • $cleanAlbum"
             cleanArtist != null -> cleanArtist
             cleanAlbum != null -> cleanAlbum
+            cleanFolder != null -> cleanFolder
             else -> "File Claw Audio"
         }
     }

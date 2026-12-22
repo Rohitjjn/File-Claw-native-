@@ -86,6 +86,7 @@ fun EditorialEqualizerScreen(
     val eqState by playerViewModel.equalizerState.collectAsState()
     val editorialColors = if (isDarkTheme) DarkEditorialPlayerColors else LightEditorialPlayerColors
 
+    SystemBarsAppearanceEffect(isDarkCanvas = isDarkTheme)
     BackHandler { onBackClick() }
 
     CompositionLocalProvider(LocalEditorialColors provides editorialColors) {

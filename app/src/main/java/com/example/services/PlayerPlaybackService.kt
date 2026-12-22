@@ -8,8 +8,6 @@ import android.os.Bundle
 import android.util.Log
 import androidx.annotation.OptIn
 import androidx.media3.common.ForwardingPlayer
-import androidx.media3.common.MediaItem
-import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.MediaSession
@@ -18,7 +16,6 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.example.FileClawApp
 import com.example.MainActivity
-import com.example.core.audio.PlaybackNotificationPostPolicy
 import com.example.core.audio.PlayerController
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
@@ -27,9 +24,10 @@ import com.google.common.util.concurrent.ListenableFuture
  * Media3 [MediaSessionService] backing live media notifications, lock-screen transport
  * controls, and true background playback when enabled by the user.
  *
- * Runs in the same process as [FileClawApp] and wraps the single shared [ExoPlayer]
- * owned by [PlayerController]. Releases **only** the [MediaSession] on destroy so the
- * shared player survives service stop/restart cleanly.
+ * Delegates continuous notification updates to Media3's internal `MediaNotificationManager`
+ * via [PlaybackNotificationProvider], keeping only a single rich-first foreground guard
+ * for plain service starts. Releases **only** the [MediaSession] on destroy so the shared
+ * [ExoPlayer] survives service stop/restart cleanly.
  */
 @OptIn(UnstableApi::class)
 class PlayerPlaybackService : MediaSessionService() {
@@ -45,7 +43,6 @@ class PlayerPlaybackService : MediaSessionService() {
     }
 
     private var mediaSession: MediaSession? = null
-    private var attachedListenerPlayer: Player? = null
 
     private val playerController: PlayerController
         get() = (application as FileClawApp).playerController
@@ -58,31 +55,12 @@ class PlayerPlaybackService : MediaSessionService() {
         )
     }
 
-    private val sessionPlayerListener = object : Player.Listener {
-        override fun onIsPlayingChanged(isPlaying: Boolean) {
-            postMediaNotificationIfActive()
-        }
-
-        override fun onPlaybackStateChanged(playbackState: Int) {
-            postMediaNotificationIfActive()
-        }
-
-        override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
-            postMediaNotificationIfActive()
-        }
-
-        override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-            postMediaNotificationIfActive()
-        }
-    }
-
     override fun onCreate() {
         super.onCreate()
         isRunning = true
         Log.i(TAG, "PlayerPlaybackService.onCreate")
         setMediaNotificationProvider(notificationProvider)
         ensureSession()
-        postMediaNotificationIfActive()
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
@@ -91,8 +69,8 @@ class PlayerPlaybackService : MediaSessionService() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        // Safety guard FIRST: satisfy startForeground contract UNCONDITIONALLY for every intent.
-        ensureMinimalForeground()
+        // Rich-first foreground guard satisfies Android's 5s startForeground contract immediately.
+        ensureForegroundWithCurrentCard()
 
         // Explicit notification close button: pause, clear queue, and stop service.
         if (intent?.action == PlaybackNotificationProvider.ACTION_NOTIFICATION_CLOSE) {
@@ -118,13 +96,12 @@ class PlayerPlaybackService : MediaSessionService() {
             return START_NOT_STICKY
         }
         ensureSession()
-        postMediaNotificationIfActive()
         return super.onStartCommand(intent, flags, startId)
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
         Log.i(TAG, "onTaskRemoved: pausing without clearing queue and stopping service")
-        ensureMinimalForeground()
+        ensureForegroundWithCurrentCard()
         playerController.pauseFromTaskRemoved()
         stopServiceGracefully()
     }
@@ -132,8 +109,7 @@ class PlayerPlaybackService : MediaSessionService() {
     override fun onDestroy() {
         Log.i(TAG, "PlayerPlaybackService.onDestroy (releasing MediaSession only)")
         isRunning = false
-        attachedListenerPlayer?.removeListener(sessionPlayerListener)
-        attachedListenerPlayer = null
+        notificationProvider.clearCachedState()
         mediaSession?.run {
             release()
         }
@@ -141,18 +117,21 @@ class PlayerPlaybackService : MediaSessionService() {
         super.onDestroy()
     }
 
-    private fun postMediaNotificationIfActive() {
-        val session = mediaSession ?: return
-        val player = session.player
-        val shouldPost = PlaybackNotificationPostPolicy.decidePostMediaCard(
-            hasActiveItem = player.currentMediaItem != null,
-            isPlaying = player.isPlaying,
-            isBuffering = player.playbackState == Player.STATE_BUFFERING,
-            backgroundPlayEnabled = playerController.isBackgroundPlayEnabled()
-        )
-        if (!shouldPost) return
+    /**
+     * Posts the rich MediaStyle card immediately whenever an active track exists, falling
+     * back to the minimal placeholder ONLY when `currentMediaItem == null`.
+     */
+    private fun ensureForegroundWithCurrentCard() {
         runCatching {
-            val notification = notificationProvider.buildMediaStyleNotification(session)
+            val session = mediaSession
+            val notification = if (session != null && session.player.currentMediaItem != null) {
+                notificationProvider.buildMediaStyleNotification(
+                    mediaSession = session,
+                    actionFactory = notificationProvider.lastActionFactory
+                )
+            } else {
+                notificationProvider.createMinimalPausedNotification()
+            }
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
                 startForeground(
                     PlaybackNotificationProvider.NOTIFICATION_ID,
@@ -163,24 +142,7 @@ class PlayerPlaybackService : MediaSessionService() {
                 startForeground(PlaybackNotificationProvider.NOTIFICATION_ID, notification)
             }
         }.onFailure { err ->
-            Log.w(TAG, "postMediaNotificationIfActive failed: ${err.message}")
-        }
-    }
-
-    private fun ensureMinimalForeground() {
-        runCatching {
-            val notification = notificationProvider.createMinimalPausedNotification()
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-                startForeground(
-                    PlaybackNotificationProvider.NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
-                )
-            } else {
-                startForeground(PlaybackNotificationProvider.NOTIFICATION_ID, notification)
-            }
-        }.onFailure { err ->
-            Log.w(TAG, "ensureMinimalForeground failed: ${err.message}")
+            Log.w(TAG, "ensureForegroundWithCurrentCard failed: ${err.message}")
         }
     }
 
@@ -257,9 +219,6 @@ class PlayerPlaybackService : MediaSessionService() {
             .build()
             .also {
                 mediaSession = it
-                attachedListenerPlayer?.removeListener(sessionPlayerListener)
-                attachedListenerPlayer = queueAwarePlayer
-                queueAwarePlayer.addListener(sessionPlayerListener)
                 Log.i(TAG, "MediaSession created for shared ExoPlayer session=${sharedPlayer.audioSessionId}")
             }
     }

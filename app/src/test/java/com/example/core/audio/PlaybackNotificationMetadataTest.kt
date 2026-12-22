@@ -9,9 +9,13 @@ class PlaybackNotificationMetadataTest {
     fun formatContentTitle_fallsBackGracefully() {
         assertEquals("Nocturne", PlaybackNotificationMetadataPolicy.formatContentTitle("Nocturne"))
         assertEquals("Nocturne", PlaybackNotificationMetadataPolicy.formatContentTitle("  Nocturne  "))
+        assertEquals("Midnight Rain", PlaybackNotificationMetadataPolicy.formatContentTitle("Midnight_Rain.mp3"))
+        assertEquals("Track 04", PlaybackNotificationMetadataPolicy.formatContentTitle("Track__04.FLAC"))
+        assertEquals("Demo Song", PlaybackNotificationMetadataPolicy.formatContentTitle("Demo_Song.m4a"))
         assertEquals("Unknown Track", PlaybackNotificationMetadataPolicy.formatContentTitle(""))
         assertEquals("Unknown Track", PlaybackNotificationMetadataPolicy.formatContentTitle("   "))
         assertEquals("Unknown Track", PlaybackNotificationMetadataPolicy.formatContentTitle(null))
+        assertEquals("Unknown Track", PlaybackNotificationMetadataPolicy.formatContentTitle(".mp3"))
     }
 
     @Test
@@ -22,6 +26,10 @@ class PlaybackNotificationMetadataTest {
         )
         assertEquals(
             "Chopin",
+            PlaybackNotificationMetadataPolicy.formatContentText("Chopin", "Chopin")
+        )
+        assertEquals(
+            "Chopin",
             PlaybackNotificationMetadataPolicy.formatContentText("Chopin", "")
         )
         assertEquals(
@@ -29,8 +37,26 @@ class PlaybackNotificationMetadataTest {
             PlaybackNotificationMetadataPolicy.formatContentText(null, "Downloads")
         )
         assertEquals(
+            "Podcasts",
+            PlaybackNotificationMetadataPolicy.formatContentText(
+                artist = "Nocturne",
+                album = "nocturne",
+                folderName = "Podcasts",
+                title = "Nocturne.mp3"
+            )
+        )
+        assertEquals(
             "File Claw Audio",
             PlaybackNotificationMetadataPolicy.formatContentText(" ", null)
+        )
+        assertEquals(
+            "File Claw Audio",
+            PlaybackNotificationMetadataPolicy.formatContentText(
+                artist = "My Track",
+                album = null,
+                folderName = "My Track",
+                title = "My_Track.mp3"
+            )
         )
     }
 

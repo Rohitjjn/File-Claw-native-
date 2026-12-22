@@ -49,5 +49,25 @@ class TrackSelectionPolicyTest {
         assertFalse(sidecarActive[1].isSelected)
         assertTrue(sidecarActive[2].isSidecar && sidecarActive[2].isSelected)
         assertEquals("Hindi (SRT) • Sidecar", sidecarActive[2].label)
+        assertEquals("OFF", sidecarActive[0].badgeLabel)
+        assertEquals("EMBEDDED", sidecarActive[1].badgeLabel)
+        assertEquals("EXTERNAL", sidecarActive[2].badgeLabel)
+        assertEquals("Hindi (SRT)", sidecarActive[2].displayTitle)
+        assertEquals("External · .srt", sidecarActive[2].metadata)
+        assertEquals("Embedded subtitle", sidecarActive[1].metadata)
+        assertEquals("Hide subtitles", sidecarActive[0].metadata)
+    }
+
+    @Test
+    fun formatAudioMetadata_andSubtitleHelpers_returnCleanStrings() {
+        val stereoDefault = RawTrackInfo(0, 0, "en", null, channelCount = 2, isDefault = true)
+        assertEquals("English · 2 channels · Default", TrackSelectionPolicy.formatAudioMetadata(stereoDefault))
+        val monoOnly = RawTrackInfo(1, 0, "und", "Voice", channelCount = 1, isDefault = false)
+        assertEquals("1 channel", TrackSelectionPolicy.formatAudioMetadata(monoOnly))
+        assertEquals("OFF", TrackSelectionPolicy.formatSubtitleBadge(isOffOption = true, isSidecar = false))
+        assertEquals("EXTERNAL", TrackSelectionPolicy.formatSubtitleBadge(isOffOption = false, isSidecar = true))
+        assertEquals("EMBEDDED", TrackSelectionPolicy.formatSubtitleBadge(isOffOption = false, isSidecar = false))
+        assertEquals("External · .vtt", TrackSelectionPolicy.formatSubtitleMetadata(false, true, "VTT"))
+        assertEquals("Embedded · Default", TrackSelectionPolicy.formatSubtitleMetadata(false, false, isDefault = true))
     }
 }

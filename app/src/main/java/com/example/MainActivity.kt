@@ -571,15 +571,25 @@ class MainActivity : ComponentActivity() {
                                     }
                                 },
                                 onOpenEqualizer = {
-                                    navController.navigate("equalizer") {
+                                    navController.navigate("equalizer?src=video") {
                                         launchSingleTop = true
                                     }
                                 }
                             )
                         }
 
-                        composable("equalizer") {
-                            val isDark = when (settings.theme) {
+                        composable(
+                            route = "equalizer?src={src}",
+                            arguments = listOf(
+                                androidx.navigation.navArgument("src") {
+                                    type = androidx.navigation.NavType.StringType
+                                    nullable = true
+                                    defaultValue = null
+                                }
+                            )
+                        ) { backStackEntry ->
+                            val src = backStackEntry.arguments?.getString("src")
+                            val isDark = src == "video" || when (settings.theme) {
                                 "Dark" -> true
                                 "Light" -> false
                                 else -> androidx.compose.foundation.isSystemInDarkTheme()

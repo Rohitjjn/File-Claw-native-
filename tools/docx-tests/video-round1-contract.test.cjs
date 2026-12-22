@@ -51,7 +51,8 @@ test('deprecated VideoView and platform media controller strings are completely 
 test('PlayerPlaybackService removes isInForeground and keeps session alive in stopServiceGracefully', () => {
   const svc = read('app/src/main/java/com/example/services/PlayerPlaybackService.kt');
   assert.equal(svc.includes('isInForeground'), false, 'isInForeground must be deleted');
-  assert.match(svc, /override fun onStartCommand[\s\S]{0,160}ensureMinimalForeground\(\)/);
+  // Round 26 Issue 5a replaced ensureMinimalForeground() with rich-first ensureForegroundWithCurrentCard().
+  assert.match(svc, /override fun onStartCommand[\s\S]{0,200}ensureForegroundWithCurrentCard\(\)/);
   assert.match(svc, /COMMAND_SEEK_BACK/);
   assert.match(svc, /COMMAND_SEEK_FORWARD/);
   const stopIdx = svc.indexOf('fun stopServiceGracefully()');

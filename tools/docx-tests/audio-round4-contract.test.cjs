@@ -15,14 +15,16 @@ test('PlaybackNotificationPostPolicy exists with decidePostMediaCard and decideT
   assert.match(src, /fun shouldPauseOnTaskRemoved\(/);
 });
 
-test('PlaybackNotificationProvider exposes buildMediaStyleNotification with MediaButtonReceiver intents', () => {
+test('PlaybackNotificationProvider exposes buildMediaStyleNotification with Media3 ActionFactory intents', () => {
+  // Round 26 Issue 6 supersedes Round 25 MediaButtonReceiver broadcast PendingIntents.
   const src = read('app/src/main/java/com/example/services/PlaybackNotificationProvider.kt');
   assert.match(src, /fun buildMediaStyleNotification\(/);
   assert.match(src, /ACTION_NOTIFICATION_CLOSE/);
-  assert.match(src, /MediaButtonReceiver::class\.java/);
-  assert.match(src, /KEYCODE_MEDIA_PREVIOUS/);
-  assert.match(src, /KEYCODE_MEDIA_PLAY_PAUSE/);
-  assert.match(src, /KEYCODE_MEDIA_NEXT/);
+  assert.match(src, /createMediaActionPendingIntent\(/);
+  assert.match(src, /COMMAND_SEEK_TO_PREVIOUS/);
+  assert.match(src, /COMMAND_PLAY_PAUSE/);
+  assert.match(src, /COMMAND_SEEK_TO_NEXT/);
+  assert.equal(src.includes('PendingIntent.getBroadcast'), false);
 });
 
 test('PlaybackNotificationProvider keeps setMediaNotificationProvider compatibility and createMinimalPausedNotification', () => {
@@ -32,12 +34,14 @@ test('PlaybackNotificationProvider keeps setMediaNotificationProvider compatibil
   assert.match(service, /setMediaNotificationProvider\(notificationProvider\)/);
 });
 
-test('PlayerPlaybackService attaches Player.Listener and directly calls startForeground with buildMediaStyleNotification', () => {
+test('PlayerPlaybackService delegates updates to Media3 with rich-first ensureForegroundWithCurrentCard', () => {
+  // Round 26 Issue 6 removes manual sessionPlayerListener duplicate notification posting.
   const src = read('app/src/main/java/com/example/services/PlayerPlaybackService.kt');
-  assert.match(src, /private val sessionPlayerListener = object : Player\.Listener/);
-  assert.match(src, /queueAwarePlayer\.addListener\(sessionPlayerListener\)/);
-  assert.match(src, /notificationProvider\.buildMediaStyleNotification\(session\)/);
+  assert.match(src, /setMediaNotificationProvider\(notificationProvider\)/);
+  assert.match(src, /private fun ensureForegroundWithCurrentCard\(/);
+  assert.match(src, /notificationProvider\.buildMediaStyleNotification\(/);
   assert.match(src, /FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK/);
+  assert.equal(src.includes('sessionPlayerListener'), false);
 });
 
 test('PlayerPlaybackService handles ACTION_NOTIFICATION_CLOSE in onStartCommand', () => {

@@ -4,28 +4,24 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
-import android.graphics.Canvas
-import android.graphics.Paint
-import android.graphics.RadialGradient
-import android.graphics.Shader
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
-import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
+import androidx.core.graphics.drawable.IconCompat
+import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
-import androidx.media3.session.MediaButtonReceiver
 import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaStyleNotificationHelper
 import com.example.R
+import com.example.core.audio.NotificationArtworkPolicy
 import com.example.core.audio.PlaybackNotificationMetadataPolicy
 import com.example.core.audio.PlaybackNotificationPostPolicy
 import com.example.ui.player.PlayerArtworkPaletteExtractor
@@ -33,9 +29,9 @@ import com.google.common.collect.ImmutableList
 
 /**
  * Custom Media3 [MediaNotification.Provider] rendering a rich `MediaStyle` notification
- * for the shade and lock screen with embedded artwork (or branded vinyl fallback),
- * previous/play-pause/next controls routed through [MediaButtonReceiver], and a close
- * action that pauses and clears the queue.
+ * for the shade and lock screen with embedded artwork (or per-track Editorial gradient +
+ * monogram fallback), Media3-native [MediaNotification.ActionFactory] transport actions,
+ * and a close action that pauses and clears the queue.
  */
 @OptIn(UnstableApi::class)
 class PlaybackNotificationProvider(
@@ -48,16 +44,18 @@ class PlaybackNotificationProvider(
         const val NOTIFICATION_ID = 2001
         const val ACTION_CLOSE = "com.example.action.PLAYER_NOTIFICATION_CLOSE"
         const val ACTION_NOTIFICATION_CLOSE = ACTION_CLOSE
-        private const val REQ_CODE_PREV = 2011
-        private const val REQ_CODE_PLAY_PAUSE = 2012
-        private const val REQ_CODE_NEXT = 2013
         private const val REQ_CODE_CLOSE = 2014
     }
 
+    @Volatile
+    var lastActionFactory: MediaNotification.ActionFactory? = null
+        private set
+
     private var cachedArtBytesHash: Int = 0
     private var cachedArtBitmap: Bitmap? = null
-    private var cachedAccentColor: Int = PlaybackNotificationMetadataPolicy.DEFAULT_ACCENT_COLOR_ARGB
-    private val fallbackVinylBitmap: Bitmap by lazy { createBrandedVinylFallbackBitmap() }
+    private var cachedArtAccentColor: Int = PlaybackNotificationMetadataPolicy.DEFAULT_ACCENT_COLOR_ARGB
+    private var cachedFallbackMediaId: String = ""
+    private var cachedFallbackAccentColor: Int = PlaybackNotificationMetadataPolicy.DEFAULT_ACCENT_COLOR_ARGB
 
     override fun createNotification(
         mediaSession: MediaSession,
@@ -65,29 +63,39 @@ class PlaybackNotificationProvider(
         actionFactory: MediaNotification.ActionFactory,
         onNotificationChangedCallback: MediaNotification.Provider.Callback
     ): MediaNotification {
-        val notification = buildMediaStyleNotification(mediaSession)
+        lastActionFactory = actionFactory
+        val notification = buildMediaStyleNotification(mediaSession, actionFactory)
         return MediaNotification(NOTIFICATION_ID, notification)
     }
 
     /**
      * Builds the full rich `MediaStyle` notification directly from [mediaSession].
-     * Shared by both Media3's [createNotification] callback and direct `Player.Listener`
-     * foreground posting so shade & lock-screen controls always stay visible and interactive.
+     * Uses Media3's [actionFactory] for transport buttons so every tap routes natively
+     * through [MediaSession] / `QueueAwareForwardingPlayer` without manual broadcast intents.
      */
-    fun buildMediaStyleNotification(mediaSession: MediaSession): Notification {
+    fun buildMediaStyleNotification(
+        mediaSession: MediaSession,
+        actionFactory: MediaNotification.ActionFactory? = lastActionFactory
+    ): Notification {
         ensureNotificationChannel()
 
         val player = mediaSession.player
         val metadata = player.mediaMetadata
-        val title = PlaybackNotificationMetadataPolicy.formatContentTitle(metadata.title?.toString())
+        val rawTitle = metadata.title?.toString()
+        val mediaId = player.currentMediaItem?.mediaId.orEmpty()
+        val folderName = metadata.extras?.getString(PlaybackNotificationMetadataPolicy.EXTRA_FOLDER_NAME)
+
+        val title = PlaybackNotificationMetadataPolicy.formatContentTitle(rawTitle)
         val contentText = PlaybackNotificationMetadataPolicy.formatContentText(
             artist = metadata.artist?.toString(),
-            album = metadata.albumTitle?.toString()
+            album = metadata.albumTitle?.toString(),
+            folderName = folderName,
+            title = rawTitle
         )
 
         val artBytes = metadata.artworkData
-        val largeIcon = resolveLargeIconBitmap(artBytes)
-        val accentColor = resolveAccentColor(artBytes, largeIcon)
+        val largeIcon = resolveLargeIconBitmap(artBytes, mediaId, title)
+        val accentColor = resolveAccentColor(artBytes, mediaId, largeIcon)
 
         val isPlaying = player.isPlaying
         val hasActiveItem = player.currentMediaItem != null
@@ -100,11 +108,6 @@ class PlaybackNotificationProvider(
             isPlaying = isPlaying,
             hasQueue = hasActiveItem
         )
-
-        val mediaStyle = MediaStyleNotificationHelper.MediaStyle(mediaSession)
-        if (actions.size >= 3) {
-            mediaStyle.setShowActionsInCompactView(0, 1, 2)
-        }
 
         val builder = NotificationCompat.Builder(context, PlaybackNotificationMetadataPolicy.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
@@ -121,47 +124,88 @@ class PlaybackNotificationProvider(
             .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(mediaSession.sessionActivity)
-            .setStyle(mediaStyle)
 
+        var addedTransportCount = 0
         for (action in actions) {
             when (action) {
-                PlaybackNotificationPostPolicy.TransportAction.PREVIOUS -> builder.addAction(
-                    NotificationCompat.Action.Builder(
-                        android.R.drawable.ic_media_previous,
-                        "Previous",
-                        buildMediaButtonPendingIntent(REQ_CODE_PREV, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
-                    ).build()
-                )
-                PlaybackNotificationPostPolicy.TransportAction.PLAY -> builder.addAction(
-                    NotificationCompat.Action.Builder(
-                        android.R.drawable.ic_media_play,
-                        "Play",
-                        buildMediaButtonPendingIntent(REQ_CODE_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-                    ).build()
-                )
-                PlaybackNotificationPostPolicy.TransportAction.PAUSE -> builder.addAction(
-                    NotificationCompat.Action.Builder(
-                        android.R.drawable.ic_media_pause,
-                        "Pause",
-                        buildMediaButtonPendingIntent(REQ_CODE_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
-                    ).build()
-                )
-                PlaybackNotificationPostPolicy.TransportAction.NEXT -> builder.addAction(
-                    NotificationCompat.Action.Builder(
-                        android.R.drawable.ic_media_next,
-                        "Next",
-                        buildMediaButtonPendingIntent(REQ_CODE_NEXT, KeyEvent.KEYCODE_MEDIA_NEXT)
-                    ).build()
-                )
-                PlaybackNotificationPostPolicy.TransportAction.CLOSE -> builder.addAction(
-                    NotificationCompat.Action.Builder(
+                PlaybackNotificationPostPolicy.TransportAction.PREVIOUS -> {
+                    val intent = actionFactory?.createMediaActionPendingIntent(
+                        mediaSession,
+                        Player.COMMAND_SEEK_TO_PREVIOUS.toLong()
+                    ) ?: continue
+                    builder.addAction(
+                        NotificationCompat.Action.Builder(
+                            android.R.drawable.ic_media_previous,
+                            "Previous",
+                            intent
+                        ).build()
+                    )
+                    addedTransportCount++
+                }
+                PlaybackNotificationPostPolicy.TransportAction.PLAY -> {
+                    val intent = actionFactory?.createMediaActionPendingIntent(
+                        mediaSession,
+                        Player.COMMAND_PLAY_PAUSE.toLong()
+                    ) ?: continue
+                    builder.addAction(
+                        NotificationCompat.Action.Builder(
+                            android.R.drawable.ic_media_play,
+                            "Play",
+                            intent
+                        ).build()
+                    )
+                    addedTransportCount++
+                }
+                PlaybackNotificationPostPolicy.TransportAction.PAUSE -> {
+                    val intent = actionFactory?.createMediaActionPendingIntent(
+                        mediaSession,
+                        Player.COMMAND_PLAY_PAUSE.toLong()
+                    ) ?: continue
+                    builder.addAction(
+                        NotificationCompat.Action.Builder(
+                            android.R.drawable.ic_media_pause,
+                            "Pause",
+                            intent
+                        ).build()
+                    )
+                    addedTransportCount++
+                }
+                PlaybackNotificationPostPolicy.TransportAction.NEXT -> {
+                    val intent = actionFactory?.createMediaActionPendingIntent(
+                        mediaSession,
+                        Player.COMMAND_SEEK_TO_NEXT.toLong()
+                    ) ?: continue
+                    builder.addAction(
+                        NotificationCompat.Action.Builder(
+                            android.R.drawable.ic_media_next,
+                            "Next",
+                            intent
+                        ).build()
+                    )
+                    addedTransportCount++
+                }
+                PlaybackNotificationPostPolicy.TransportAction.CLOSE -> {
+                    val closeAction = actionFactory?.createCustomAction(
+                        mediaSession,
+                        IconCompat.createWithResource(context, android.R.drawable.ic_menu_close_clear_cancel),
+                        "Close",
+                        ACTION_CLOSE,
+                        Bundle.EMPTY
+                    ) ?: NotificationCompat.Action.Builder(
                         android.R.drawable.ic_menu_close_clear_cancel,
                         "Close",
                         buildClosePendingIntent()
                     ).build()
-                )
+                    builder.addAction(closeAction)
+                }
             }
         }
+
+        val mediaStyle = MediaStyleNotificationHelper.MediaStyle(mediaSession)
+        if (addedTransportCount >= 3) {
+            mediaStyle.setShowActionsInCompactView(0, 1, 2)
+        }
+        builder.setStyle(mediaStyle)
 
         if (!ongoing) {
             builder.setAutoCancel(false)
@@ -169,19 +213,6 @@ class PlaybackNotificationProvider(
 
         Log.i("PLAYER_BG", "media notification posted")
         return builder.build()
-    }
-
-    private fun buildMediaButtonPendingIntent(requestCode: Int, keyCode: Int): PendingIntent {
-        val intent = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
-            component = ComponentName(context, MediaButtonReceiver::class.java)
-            putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
-        }
-        return PendingIntent.getBroadcast(
-            context,
-            requestCode,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
     }
 
     private fun buildClosePendingIntent(): PendingIntent {
@@ -208,15 +239,26 @@ class PlaybackNotificationProvider(
         return false
     }
 
+    /** Clears transient [MediaNotification.ActionFactory] and decoded artwork references on service destroy. */
+    fun clearCachedState() {
+        lastActionFactory = null
+        cachedArtBytesHash = 0
+        cachedArtBitmap = null
+        cachedArtAccentColor = PlaybackNotificationMetadataPolicy.DEFAULT_ACCENT_COLOR_ARGB
+        cachedFallbackMediaId = ""
+        cachedFallbackAccentColor = PlaybackNotificationMetadataPolicy.DEFAULT_ACCENT_COLOR_ARGB
+    }
+
     /**
-     * Minimal paused notification posted synchronously on `onStartCommand` before
-     * Media3 builds the full MediaStyle card, satisfying the foreground-service contract.
+     * Minimal placeholder notification used ONLY when `player.currentMediaItem == null`,
+     * satisfying Android's `startForeground()` contract until a track loads.
      */
     fun createMinimalPausedNotification(): Notification {
         ensureNotificationChannel()
+        val placeholderIcon = NotificationArtworkPolicy.getOrCreateFallbackBitmap("fileclaw_idle", "F")
         return NotificationCompat.Builder(context, PlaybackNotificationMetadataPolicy.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
-            .setLargeIcon(fallbackVinylBitmap)
+            .setLargeIcon(placeholderIcon)
             .setContentTitle(PlaybackNotificationMetadataPolicy.SUB_TEXT)
             .setContentText("Preparing playback…")
             .setColor(PlaybackNotificationMetadataPolicy.DEFAULT_ACCENT_COLOR_ARGB)
@@ -245,82 +287,38 @@ class PlaybackNotificationProvider(
         nm.createNotificationChannel(channel)
     }
 
-    private fun resolveLargeIconBitmap(artBytes: ByteArray?): Bitmap {
-        if (artBytes == null || artBytes.isEmpty()) {
-            cachedArtBytesHash = 0
-            cachedArtBitmap = null
-            cachedAccentColor = PlaybackNotificationMetadataPolicy.DEFAULT_ACCENT_COLOR_ARGB
-            return fallbackVinylBitmap
-        }
-        val hash = artBytes.contentHashCode()
-        if (hash == cachedArtBytesHash) {
-            cachedArtBitmap?.takeIf { !it.isRecycled }?.let { return it }
-        }
-        val decoded = runCatching {
-            BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size)
-        }.getOrNull()
-        if (decoded != null) {
-            cachedArtBytesHash = hash
-            cachedArtBitmap = decoded
-            val triplet = PlayerArtworkPaletteExtractor.extractArgbTriplet(hash.toString(), decoded)
-            cachedAccentColor = triplet.getOrElse(0) {
-                PlaybackNotificationMetadataPolicy.DEFAULT_ACCENT_COLOR_ARGB
+    private fun resolveLargeIconBitmap(artBytes: ByteArray?, mediaId: String, title: String): Bitmap {
+        if (artBytes != null && artBytes.isNotEmpty()) {
+            val hash = artBytes.contentHashCode()
+            if (hash == cachedArtBytesHash) {
+                cachedArtBitmap?.takeIf { !it.isRecycled }?.let { return it }
             }
-            return decoded
+            val decoded = runCatching {
+                BitmapFactory.decodeByteArray(artBytes, 0, artBytes.size)
+            }.getOrNull()
+            if (decoded != null) {
+                cachedArtBytesHash = hash
+                cachedArtBitmap = decoded
+                val triplet = PlayerArtworkPaletteExtractor.extractArgbTriplet(hash.toString(), decoded)
+                cachedArtAccentColor = triplet.getOrElse(0) {
+                    PlaybackNotificationMetadataPolicy.DEFAULT_ACCENT_COLOR_ARGB
+                }
+                return decoded
+            }
         }
-        return fallbackVinylBitmap
+        return NotificationArtworkPolicy.getOrCreateFallbackBitmap(mediaId, title)
     }
 
-    private fun resolveAccentColor(artBytes: ByteArray?, largeIcon: Bitmap): Int {
-        if (artBytes == null || artBytes.isEmpty() || largeIcon === fallbackVinylBitmap) {
-            return PlaybackNotificationMetadataPolicy.DEFAULT_ACCENT_COLOR_ARGB
+    private fun resolveAccentColor(artBytes: ByteArray?, mediaId: String, largeIcon: Bitmap): Int {
+        if (artBytes != null && artBytes.isNotEmpty() && largeIcon === cachedArtBitmap) {
+            return cachedArtAccentColor
         }
-        return cachedAccentColor
-    }
-
-    /** Draws a branded editorial vinyl disc bitmap when the active track has no embedded cover art. */
-    private fun createBrandedVinylFallbackBitmap(): Bitmap {
-        val size = 256
-        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(bmp)
-        val center = size / 2f
-
-        // Warm paper background
-        canvas.drawColor(0xFFEDE7DC.toInt())
-
-        // Vinyl disc radial body
-        val discPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            shader = RadialGradient(
-                center,
-                center,
-                size * 0.44f,
-                intArrayOf(0xFF292725.toInt(), 0xFF171615.toInt(), 0xFF2E2C29.toInt(), 0xFF141312.toInt()),
-                floatArrayOf(0f, 0.58f, 0.60f, 1f),
-                Shader.TileMode.CLAMP
-            )
+        if (cachedFallbackMediaId != mediaId) {
+            val fallbackSeed = NotificationArtworkPolicy.selectGradientColors(mediaId).second
+            val triplet = PlayerArtworkPaletteExtractor.extractArgbTriplet("fallback_$mediaId", largeIcon)
+            cachedFallbackAccentColor = triplet.getOrElse(0) { fallbackSeed }
+            cachedFallbackMediaId = mediaId
         }
-        canvas.drawCircle(center, center, size * 0.44f, discPaint)
-
-        // Concentric groove hints
-        val groovePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            style = Paint.Style.STROKE
-            strokeWidth = 2f
-            color = 0x18FFFFFF
-        }
-        canvas.drawCircle(center, center, size * 0.36f, groovePaint)
-        canvas.drawCircle(center, center, size * 0.30f, groovePaint)
-
-        // Editorial terracotta center label
-        val labelPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = PlaybackNotificationMetadataPolicy.DEFAULT_ACCENT_COLOR_ARGB
-        }
-        canvas.drawCircle(center, center, size * 0.17f, labelPaint)
-
-        // Spindle dot
-        val spindlePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-            color = 0xFF1A1918.toInt()
-        }
-        canvas.drawCircle(center, center, size * 0.035f, spindlePaint)
-        return bmp
+        return cachedFallbackAccentColor
     }
 }
