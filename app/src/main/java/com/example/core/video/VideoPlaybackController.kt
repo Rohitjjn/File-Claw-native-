@@ -48,13 +48,14 @@ class VideoPlaybackController(appContext: Context) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val resumeStore = VideoResumeStore(context)
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-
     private val trackSelector = DefaultTrackSelector(context)
     private var exoPlayer: ExoPlayer? = null
     private var progressJob: Job? = null
     private var loadJob: Job? = null
     private var boostReleaseJob: Job? = null
     private var lastSavedAtMs: Long = 0L
+    private var lastPreviewAtMs: Long = 0L
+    private var lastPreviewPositionMs: Long = -1L
     private var pendingResumeCheckPath: String? = null
     private var pendingResumeSavedMs: Long = 0L
     private var wasPlayingBeforeFocusLoss: Boolean = false
@@ -62,7 +63,10 @@ class VideoPlaybackController(appContext: Context) {
     private var focusRequest: AudioFocusRequest? = null
 
     private val _uiState = MutableStateFlow(
-        VideoPlayerUiState(isAutoPipEnabled = VideoPipController.isAutoPipEnabled(context))
+        VideoPlayerUiState(
+            isAutoPipEnabled = VideoPipController.isAutoPipEnabled(context),
+            savedPositions = resumeStore.loadAllPositions()
+        )
     )
     val uiState: StateFlow<VideoPlayerUiState> = _uiState.asStateFlow()
 
@@ -72,13 +76,9 @@ class VideoPlaybackController(appContext: Context) {
         when (action) {
             FocusAction.PAUSE -> {
                 wasPlayingBeforeFocusLoss = player?.isPlaying == true
-                if (wasPlayingBeforeFocusLoss) {
-                    player?.pause()
-                }
+                if (wasPlayingBeforeFocusLoss) player?.pause()
             }
-            FocusAction.DUCK -> {
-                player?.volume = VideoFocusPolicy.DUCK_VOLUME
-            }
+            FocusAction.DUCK -> player?.volume = VideoFocusPolicy.DUCK_VOLUME
             FocusAction.RESUME -> {
                 player?.volume = VideoFocusPolicy.FULL_VOLUME
                 if (VideoFocusPolicy.shouldAutoResume(wasPlayingBeforeFocusLoss, action)) {
@@ -124,9 +124,7 @@ class VideoPlaybackController(appContext: Context) {
 
         override fun onVideoSizeChanged(videoSize: VideoSize) {
             if (videoSize.width > 0 && videoSize.height > 0) {
-                _uiState.update {
-                    it.copy(videoWidth = videoSize.width, videoHeight = videoSize.height)
-                }
+                _uiState.update { it.copy(videoWidth = videoSize.width, videoHeight = videoSize.height) }
             }
         }
 
@@ -156,14 +154,9 @@ class VideoPlaybackController(appContext: Context) {
             .setUsage(C.USAGE_MEDIA)
             .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
             .build()
-        val loadParams = DefaultLoadControlPolicy.params()
+        val p = DefaultLoadControlPolicy.params()
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(
-                loadParams.minBufferMs,
-                loadParams.maxBufferMs,
-                loadParams.bufferForPlaybackMs,
-                loadParams.bufferForPlaybackAfterRebufferMs
-            )
+            .setBufferDurationsMs(p.minBufferMs, p.maxBufferMs, p.bufferForPlaybackMs, p.bufferForPlaybackAfterRebufferMs)
             .build()
         return ExoPlayer.Builder(context)
             .setTrackSelector(trackSelector)
@@ -195,16 +188,19 @@ class VideoPlaybackController(appContext: Context) {
             }
             return
         }
+        // Deterministically save previous video's position before switching to a different video.
+        if (existing != null && existing.path != path) saveCurrentPositionNow()
         loadJob?.cancel()
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         loadJob = scope.launch {
-            val queueData = VideoQueueRepository.loadSiblingQueue(path)
+            val queueData = VideoQueueRepository.loadDeviceVideoQueue(context, path)
             _uiState.update {
                 it.copy(
                     queue = queueData.items,
                     folderName = queueData.folderName,
                     currentIndex = queueData.initialIndex,
-                    isLoading = false
+                    isLoading = false,
+                    savedPositions = resumeStore.loadAllPositions()
                 )
             }
             val initial = queueData.items.getOrNull(queueData.initialIndex) ?: return@launch
@@ -216,15 +212,14 @@ class VideoPlaybackController(appContext: Context) {
         val items = _uiState.value.queue
         if (index !in items.indices) return
         saveCurrentPositionNow()
-        _uiState.update { it.copy(currentIndex = index, errorMessage = null) }
+        _uiState.update { it.copy(currentIndex = index, errorMessage = null, savedPositions = resumeStore.loadAllPositions()) }
         loadItem(items[index], checkResume = true)
     }
 
     fun nextVideo() {
         val state = _uiState.value
         if (state.queue.isEmpty()) return
-        val next = (state.currentIndex + 1) % state.queue.size
-        switchToIndex(next)
+        switchToIndex((state.currentIndex + 1) % state.queue.size)
     }
 
     fun previousVideo() {
@@ -240,14 +235,65 @@ class VideoPlaybackController(appContext: Context) {
         switchToIndex(prev)
     }
 
+    fun playNextInQueue(itemId: String) {
+        val state = _uiState.value
+        val result = VideoQueueMutationPolicy.playNext(state.queue, state.currentIndex, itemId)
+        _uiState.update { it.copy(queue = result.items, currentIndex = result.currentIndex) }
+        showToast("Will play next")
+    }
+
+    fun addToQueueEnd(itemId: String) {
+        val state = _uiState.value
+        val result = VideoQueueMutationPolicy.addToQueueEnd(state.queue, state.currentIndex, itemId)
+        _uiState.update { it.copy(queue = result.items, currentIndex = result.currentIndex) }
+        showToast("Added to queue")
+    }
+
+    fun moveVideoToTrash(item: VideoQueueItem, onCurrentDeleted: () -> Unit) {
+        scope.launch {
+            val moved = VideoFileActionsHelper.moveToTrash(context, item.path)
+            if (!moved) {
+                showToast("Could not move \"${item.title}\" to trash")
+                return@launch
+            }
+            resumeStore.clearPosition(item.path)
+            val state = _uiState.value
+            val result = VideoQueueMutationPolicy.removeItem(state.queue, state.currentIndex, item.id)
+            _uiState.update {
+                it.copy(
+                    queue = result.items,
+                    currentIndex = result.currentIndex,
+                    savedPositions = resumeStore.loadAllPositions()
+                )
+            }
+            showToast("Moved to trash")
+            if (result.shouldExitPlayer) onCurrentDeleted()
+        }
+    }
+
+    /** Restores a paused media item if the player surface lost its mediaItem after backgrounding. */
+    fun restorePlaybackIfNeeded(isInPip: Boolean) {
+        val current = _uiState.value.currentItem ?: return
+        val existingPlayer = exoPlayer
+        val matches = existingPlayer?.currentMediaItem?.mediaId == current.id
+        if (!VideoRestorePolicy.needsRestore(existingPlayer != null, matches, true, isInPip)) return
+        val savedPos = resumeStore.loadPosition(current.path).coerceAtLeast(_uiState.value.positionMs)
+        val player = ensurePlayer()
+        val file = File(current.path)
+        if (!file.exists()) return
+        val item = MediaItem.Builder().setUri(Uri.fromFile(file)).setMediaId(current.id).build()
+        player.setMediaItem(item, savedPos)
+        player.playWhenReady = false
+        player.prepare()
+        _uiState.update { it.copy(positionMs = savedPos, isPlaying = false) }
+    }
+
     fun togglePlayPause() {
         val player = ensurePlayer()
         if (player.isPlaying) {
             player.pause()
         } else {
-            if (player.playbackState == Player.STATE_ENDED) {
-                player.seekTo(0L)
-            }
+            if (player.playbackState == Player.STATE_ENDED) player.seekTo(0L)
             requestAudioFocus()
             player.play()
         }
@@ -261,7 +307,29 @@ class VideoPlaybackController(appContext: Context) {
         _uiState.update { it.copy(positionMs = clamped) }
     }
 
-    /** Exact seek used exclusively when finishing a slider scrub; restores default sync-frame seek afterwards. */
+    fun setScrubbing(scrubbing: Boolean) {
+        if (scrubbing && !_uiState.value.isScrubbing) {
+            lastPreviewAtMs = 0L
+            lastPreviewPositionMs = _uiState.value.positionMs
+        }
+        _uiState.update { it.copy(isScrubbing = scrubbing) }
+    }
+
+    /** Throttled keyframe preview seek while dragging the seek slider. */
+    fun seekPreview(positionMs: Long) {
+        val player = exoPlayer ?: return
+        val duration = _uiState.value.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
+        val clamped = positionMs.coerceIn(0L, duration)
+        val now = System.currentTimeMillis()
+        if (VideoScrubPolicy.shouldPreviewSeek(now, lastPreviewAtMs, clamped, lastPreviewPositionMs)) {
+            lastPreviewAtMs = now
+            lastPreviewPositionMs = clamped
+            player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
+            player.seekTo(clamped)
+        }
+    }
+
+    /** Exact seek used exclusively when finishing a slider scrub; restores default seek parameters afterwards. */
     fun finishScrubbing(positionMs: Long) {
         val player = exoPlayer ?: return
         val duration = _uiState.value.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
@@ -272,8 +340,9 @@ class VideoPlaybackController(appContext: Context) {
             player.setSeekParameters(SeekParameters.DEFAULT)
         } else {
             player.seekTo(clamped)
+            player.setSeekParameters(SeekParameters.DEFAULT)
         }
-        _uiState.update { it.copy(positionMs = clamped) }
+        _uiState.update { it.copy(positionMs = clamped, isScrubbing = false) }
     }
 
     fun seekBy(deltaMs: Long) {
@@ -291,13 +360,7 @@ class VideoPlaybackController(appContext: Context) {
 
     fun setPlaybackSpeed(speed: Float) {
         val spec = PlaybackSpeedPolicy.restoreSpec(speed)
-        _uiState.update {
-            it.copy(
-                userSpeed = spec.speed,
-                activeSpeed = spec.speed,
-                isSpeedBoosted = false
-            )
-        }
+        _uiState.update { it.copy(userSpeed = spec.speed, activeSpeed = spec.speed, isSpeedBoosted = false) }
         exoPlayer?.playbackParameters = PlaybackParameters(spec.speed, spec.pitch)
         showToast("Speed ${PlaybackSpeedPolicy.formatChipLabel(spec.speed)}")
     }
@@ -305,12 +368,7 @@ class VideoPlaybackController(appContext: Context) {
     fun startSpeedBoost() {
         boostReleaseJob?.cancel()
         val spec = PlaybackSpeedPolicy.boostSpec()
-        _uiState.update {
-            it.copy(
-                activeSpeed = spec.speed,
-                isSpeedBoosted = true
-            )
-        }
+        _uiState.update { it.copy(activeSpeed = spec.speed, isSpeedBoosted = true) }
         exoPlayer?.playbackParameters = PlaybackParameters(spec.speed, spec.pitch)
     }
 
@@ -319,12 +377,7 @@ class VideoPlaybackController(appContext: Context) {
         boostReleaseJob = scope.launch {
             delay(PlaybackSpeedPolicy.BOOST_RELEASE_DEBOUNCE_MS)
             val restore = PlaybackSpeedPolicy.restoreSpec(_uiState.value.userSpeed)
-            _uiState.update {
-                it.copy(
-                    activeSpeed = restore.speed,
-                    isSpeedBoosted = false
-                )
-            }
+            _uiState.update { it.copy(activeSpeed = restore.speed, isSpeedBoosted = false) }
             exoPlayer?.playbackParameters = PlaybackParameters(restore.speed, restore.pitch)
         }
     }
@@ -362,7 +415,6 @@ class VideoPlaybackController(appContext: Context) {
             showToast("Subtitles off")
             return
         }
-
         if (option.isSidecar && option.sidecarPath != null) {
             val current = _uiState.value.currentItem ?: return
             val player = ensurePlayer()
@@ -388,7 +440,6 @@ class VideoPlaybackController(appContext: Context) {
             showToast("Subtitle: ${candidate.displayLabel}")
             return
         }
-
         val group = latestTracks.groups.getOrNull(option.groupIndex) ?: return
         trackSelector.setParameters(
             trackSelector.buildUponParameters()
@@ -443,6 +494,7 @@ class VideoPlaybackController(appContext: Context) {
         val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: _uiState.value.durationMs
         resumeStore.savePosition(item.path, pos, dur)
         lastSavedAtMs = System.currentTimeMillis()
+        _uiState.update { it.copy(savedPositions = resumeStore.loadAllPositions()) }
     }
 
     private fun loadItem(item: VideoQueueItem, checkResume: Boolean) {
@@ -453,7 +505,6 @@ class VideoPlaybackController(appContext: Context) {
         }
         pendingResumeCheckPath = if (checkResume) item.path else null
         pendingResumeSavedMs = if (checkResume) resumeStore.loadPosition(item.path) else 0L
-
         val player = ensurePlayer()
         val spec = PlaybackSpeedPolicy.restoreSpec(_uiState.value.userSpeed)
         _uiState.update {
@@ -464,20 +515,16 @@ class VideoPlaybackController(appContext: Context) {
                 selectedSidecarPath = null,
                 subtitlesDisabled = true,
                 activeSpeed = spec.speed,
-                isSpeedBoosted = false
+                isSpeedBoosted = false,
+                isScrubbing = false
             )
         }
-
         scope.launch {
             val sidecars = VideoQueueRepository.findSidecars(item.path)
             _uiState.update { it.copy(sidecars = sidecars) }
             rebuildTrackLists(latestTracks)
         }
-
-        val mediaItem = MediaItem.Builder()
-            .setUri(Uri.fromFile(file))
-            .setMediaId(item.id)
-            .build()
+        val mediaItem = MediaItem.Builder().setUri(Uri.fromFile(file)).setMediaId(item.id).build()
         trackSelector.setParameters(
             trackSelector.buildUponParameters()
                 .clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -497,7 +544,6 @@ class VideoPlaybackController(appContext: Context) {
         pendingResumeCheckPath = null
         pendingResumeSavedMs = 0L
         if (_uiState.value.currentItem?.path != targetPath) return
-
         when (VideoResumePolicy.decideResume(savedMs, durationMs)) {
             VideoResumeAction.RESUME -> {
                 player.seekTo(savedMs)
@@ -509,41 +555,30 @@ class VideoPlaybackController(appContext: Context) {
                     )
                 }
             }
-            VideoResumeAction.END_NEAR -> resumeStore.clearPosition(targetPath)
+            VideoResumeAction.END_NEAR -> {
+                resumeStore.clearPosition(targetPath)
+                _uiState.update { it.copy(savedPositions = resumeStore.loadAllPositions()) }
+            }
             VideoResumeAction.START_OVER -> Unit
         }
     }
 
     private fun handleTrackEnded() {
         val state = _uiState.value
-        val current = state.currentItem
-        if (current != null) {
-            resumeStore.clearPosition(current.path)
+        state.currentItem?.let {
+            resumeStore.clearPosition(it.path)
+            _uiState.update { st -> st.copy(savedPositions = resumeStore.loadAllPositions()) }
         }
         when (state.loopMode) {
-            VideoLoopMode.ONE -> {
-                exoPlayer?.seekTo(0L)
-                exoPlayer?.play()
-            }
+            VideoLoopMode.ONE -> { exoPlayer?.seekTo(0L); exoPlayer?.play() }
             VideoLoopMode.ALL -> nextVideo()
-            VideoLoopMode.OFF -> {
-                if (state.currentIndex < state.queue.lastIndex) {
-                    nextVideo()
-                } else {
-                    _uiState.update { it.copy(isPlaying = false) }
-                }
-            }
+            VideoLoopMode.OFF -> if (state.currentIndex < state.queue.lastIndex) nextVideo() else _uiState.update { it.copy(isPlaying = false) }
         }
     }
 
     private fun rebuildTrackLists(tracks: Tracks) {
         val state = _uiState.value
-        val (audio, subs) = VideoTrackHelper.buildTrackOptions(
-            tracks = tracks,
-            sidecars = state.sidecars,
-            selectedSidecarPath = state.selectedSidecarPath,
-            subtitlesDisabled = state.subtitlesDisabled
-        )
+        val (audio, subs) = VideoTrackHelper.buildTrackOptions(tracks, state.sidecars, state.selectedSidecarPath, state.subtitlesDisabled)
         _uiState.update { it.copy(audioTracks = audio, subtitleTracks = subs) }
     }
 
@@ -559,25 +594,18 @@ class VideoPlaybackController(appContext: Context) {
                     val cur = _uiState.value
                     val prevSnap = VideoTickerPolicy.Snapshot(cur.positionMs, cur.durationMs, cur.bufferedMs)
                     val nextSnap = VideoTickerPolicy.Snapshot(pos, dur, buf)
-                    if (VideoTickerPolicy.shouldEmit(prevSnap, nextSnap)) {
-                        _uiState.update {
-                            it.copy(positionMs = pos, durationMs = dur, bufferedMs = buf)
-                        }
+                    if (VideoTickerPolicy.shouldEmit(prevSnap, nextSnap, isScrubbing = cur.isScrubbing)) {
+                        _uiState.update { it.copy(positionMs = pos, durationMs = dur, bufferedMs = buf) }
                     }
                     val now = System.currentTimeMillis()
-                    if (VideoResumePolicy.shouldSavePeriodic(lastSavedAtMs, now, player.isPlaying)) {
-                        saveCurrentPositionNow()
-                    }
+                    if (VideoResumePolicy.shouldSavePeriodic(lastSavedAtMs, now, player.isPlaying)) saveCurrentPositionNow()
                 }
                 delay(250L)
             }
         }
     }
 
-    private fun stopProgressTicker() {
-        progressJob?.cancel()
-        progressJob = null
-    }
+    private fun stopProgressTicker() { progressJob?.cancel(); progressJob = null }
 
     private fun requestAudioFocus() {
         val am = audioManager ?: return

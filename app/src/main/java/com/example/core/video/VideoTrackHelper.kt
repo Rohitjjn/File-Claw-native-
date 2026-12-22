@@ -35,7 +35,9 @@ data class VideoPlayerUiState(
     val resumeToastId: Long = 0L,
     val errorMessage: String? = null,
     val isLandscapeLocked: Boolean = false,
-    val isAutoPipEnabled: Boolean = VideoPipPolicy.DEFAULT_AUTO_PIP
+    val isAutoPipEnabled: Boolean = VideoPipPolicy.DEFAULT_AUTO_PIP,
+    val savedPositions: Map<String, Long> = emptyMap(),
+    val isScrubbing: Boolean = false
 ) {
     val currentItem: VideoQueueItem?
         get() = queue.getOrNull(currentIndex)

@@ -45,13 +45,18 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
+import com.example.core.video.HiddenSystemInsets
 import com.example.core.video.ImmersivePolicy
+import com.example.core.video.VideoGestureRailPolicy
 import com.example.core.video.VideoPipController
+import com.example.core.video.VideoQueueItem
 import com.example.core.video.VideoSeekDirection
+import com.example.ui.preview.viewers.shareFile
 import com.example.viewmodel.VideoPlayerViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.io.File
 
 private const val CONTROLS_AUTO_HIDE_MS = 3_000L
 private const val SEEK_RIPPLE_VISIBLE_MS = 750L
@@ -59,9 +64,7 @@ private const val SEEK_RIPPLE_VISIBLE_MS = 750L
 private enum class ActiveVideoSheet {
     NONE,
     PLAYLIST,
-    MENU,
-    AUDIO_TRACKS,
-    SUBTITLES,
+    TRACKS,
     PROPERTIES
 }
 
@@ -81,38 +84,36 @@ fun EditorialVideoPlayerScreen(
     val activity = context as? ComponentActivity
     val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
-
-    val audioManager = remember(context) {
-        context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
-    }
+    val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
 
     var controlsVisible by remember { mutableStateOf(true) }
     var interactionNonce by remember { mutableStateOf(0) }
     var activeSheet by remember { mutableStateOf(ActiveVideoSheet.NONE) }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var propertiesItem by remember { mutableStateOf<VideoQueueItem?>(null) }
+    var deleteTargetItem by remember { mutableStateOf<VideoQueueItem?>(null) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableStateOf(0L) }
     var surfaceSize by remember { mutableStateOf(IntSize.Zero) }
     var isInPipMode by remember { mutableStateOf(false) }
 
-    var showBrightnessPill by remember { mutableStateOf(false) }
+    var showBrightnessRail by remember { mutableStateOf(false) }
     var brightnessFraction by remember { mutableFloatStateOf(0.5f) }
-    var showVolumePill by remember { mutableStateOf(false) }
+    var showVolumeRail by remember { mutableStateOf(false) }
     var volumeFraction by remember { mutableFloatStateOf(0.5f) }
     var seekRippleDirection by remember { mutableStateOf<VideoSeekDirection?>(null) }
+    var seekRippleLabel by remember { mutableStateOf("") }
     var centerFlashVisible by remember { mutableStateOf(false) }
     var centerFlashPlaying by remember { mutableStateOf(false) }
 
     var seekRippleJob by remember { mutableStateOf<Job?>(null) }
     var centerFlashJob by remember { mutableStateOf<Job?>(null) }
-    var pillHideJob by remember { mutableStateOf<Job?>(null) }
+    var railHideJob by remember { mutableStateOf<Job?>(null) }
 
     val latestControlsVisible by rememberUpdatedState(controlsVisible)
     val latestInPip by rememberUpdatedState(isInPipMode)
     val latestIsPlaying by rememberUpdatedState(state.isPlaying)
-
-    val initialBrightness = remember(activity) {
-        activity?.window?.attributes?.screenBrightness ?: -1f
-    }
+    val initialBrightness = remember(activity) { activity?.window?.attributes?.screenBrightness ?: -1f }
 
     // Track PiP mode changes via ComponentActivity listener (PiP keeps composition alive).
     DisposableEffect(activity) {
@@ -122,65 +123,47 @@ fun EditorialVideoPlayerScreen(
                 isInPipMode = info.isInPictureInPictureMode
                 if (info.isInPictureInPictureMode) {
                     activeSheet = ActiveVideoSheet.NONE
+                    menuExpanded = false
                     controlsVisible = false
                 }
             }
             activity.addOnPictureInPictureModeChangedListener(pipListener)
-            onDispose {
-                activity.removeOnPictureInPictureModeChangedListener(pipListener)
-            }
+            onDispose { activity.removeOnPictureInPictureModeChangedListener(pipListener) }
         } else {
             onDispose {}
         }
     }
 
-    // Keep PiP RemoteActions (play/pause icon, prev/next) and aspect ratio in sync while in PiP.
-    LaunchedEffect(
-        isInPipMode,
-        state.isPlaying,
-        state.hasPrev,
-        state.hasNext,
-        state.queue.size,
-        state.videoWidth,
-        state.videoHeight
-    ) {
+    LaunchedEffect(isInPipMode, state.isPlaying, state.hasPrev, state.hasNext, state.queue.size, state.videoWidth, state.videoHeight) {
         if (isInPipMode) {
-            VideoPipController.updateParams(
-                activity = activity,
-                aspectRatio = state.aspectRatio,
-                isPlaying = state.isPlaying,
-                hasPrev = state.hasPrev,
-                hasNext = state.hasNext,
-                queueEmpty = state.queue.isEmpty()
-            )
+            VideoPipController.updateParams(activity, state.aspectRatio, state.isPlaying, state.hasPrev, state.hasNext, state.queue.isEmpty())
         }
     }
 
-    // Immersive landscape bars via WindowInsetsControllerCompat (restored on unlock or exit).
+    // Status bar icons ALWAYS visible; hide navigation bars only when landscape-locked outside PiP.
     LaunchedEffect(state.isLandscapeLocked, isInPipMode, activity) {
         val window = activity?.window ?: return@LaunchedEffect
         val controller = WindowCompat.getInsetsController(window, window.decorView)
-        controller.systemBarsBehavior =
-            WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-        if (ImmersivePolicy.shouldHide(state.isLandscapeLocked, isInPipMode)) {
-            controller.hide(WindowInsetsCompat.Type.systemBars())
-        } else {
-            controller.show(WindowInsetsCompat.Type.systemBars())
+        controller.isAppearanceLightStatusBars = false
+        controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+        when (ImmersivePolicy.decideHiddenInsets(state.isLandscapeLocked, isInPipMode)) {
+            HiddenSystemInsets.NAVIGATION_BARS_ONLY -> {
+                controller.hide(WindowInsetsCompat.Type.navigationBars())
+                controller.show(WindowInsetsCompat.Type.statusBars())
+            }
+            HiddenSystemInsets.NONE -> controller.show(WindowInsetsCompat.Type.systemBars())
         }
     }
 
     // Idempotent exit guard: restore brightness/orientation/bars and stop video on route pop.
     DisposableEffect(videoPlayerViewModel, activity) {
         onDispose {
-            if (!latestInPip) {
-                videoPlayerViewModel.pauseForScreenExit()
-            }
+            if (!latestInPip) videoPlayerViewModel.pauseForScreenExit()
             activity?.window?.let { win ->
                 val attrs = win.attributes
                 attrs.screenBrightness = initialBrightness
                 win.attributes = attrs
-                WindowCompat.getInsetsController(win, win.decorView)
-                    .show(WindowInsetsCompat.Type.systemBars())
+                WindowCompat.getInsetsController(win, win.decorView).show(WindowInsetsCompat.Type.systemBars())
             }
             activity?.requestedOrientation = ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
             videoPlayerViewModel.setLandscapeLocked(false)
@@ -195,24 +178,22 @@ fun EditorialVideoPlayerScreen(
         }
     }
 
-    // Pause and persist position on ON_STOP unless currently in PiP.
+    // Save/pause on ON_STOP (unless PiP) and restore surface/mediaItem on ON_RESUME.
     DisposableEffect(lifecycleOwner, activity) {
         val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                val currentlyPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
-                    activity?.isInPictureInPictureMode == true
-                if (!currentlyPip) {
-                    videoPlayerViewModel.onAppBackgrounded()
-                }
+            val currentlyPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity?.isInPictureInPictureMode == true
+            when (event) {
+                Lifecycle.Event.ON_STOP -> if (!currentlyPip) videoPlayerViewModel.onAppBackgrounded()
+                Lifecycle.Event.ON_RESUME -> videoPlayerViewModel.restorePlaybackIfNeeded(currentlyPip)
+                else -> Unit
             }
         }
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Auto-hide controls after 3s of inactivity while playing.
-    LaunchedEffect(controlsVisible, state.isPlaying, activeSheet, isScrubbing, interactionNonce, isInPipMode) {
-        if (controlsVisible && state.isPlaying && activeSheet == ActiveVideoSheet.NONE && !isScrubbing && !isInPipMode) {
+    LaunchedEffect(controlsVisible, state.isPlaying, activeSheet, menuExpanded, isScrubbing, interactionNonce, isInPipMode) {
+        if (controlsVisible && state.isPlaying && activeSheet == ActiveVideoSheet.NONE && !menuExpanded && !isScrubbing && !isInPipMode) {
             delay(CONTROLS_AUTO_HIDE_MS)
             controlsVisible = false
         }
@@ -233,44 +214,30 @@ fun EditorialVideoPlayerScreen(
         }
     }
 
-    val bumpControls = {
-        controlsVisible = true
-        interactionNonce++
+    val bumpControls = { controlsVisible = true; interactionNonce++ }
+    val shareItem: (VideoQueueItem) -> Unit = { item ->
+        shareFile(context, File(item.path), item.fileName.substringAfterLast('.', "mp4"))
     }
-
     val enterPip = {
-        val entered = VideoPipController.enter(
-            activity = activity,
-            aspectRatio = state.aspectRatio,
-            isPlaying = state.isPlaying,
-            hasPrev = state.hasPrev,
-            hasNext = state.hasNext,
-            queueEmpty = state.queue.isEmpty()
-        )
-        if (!entered) {
-            videoPlayerViewModel.showToast("Pop-up player unavailable on this device")
-        }
+        val entered = VideoPipController.enter(activity, state.aspectRatio, state.isPlaying, state.hasPrev, state.hasNext, state.queue.isEmpty())
+        if (!entered) videoPlayerViewModel.showToast("Pop-up player unavailable on this device")
     }
-
+    val exitPlayer: () -> Unit = {
+        videoPlayerViewModel.pauseForScreenExit()
+        onBackClick()
+    }
     val handleBack: () -> Unit = {
         when {
-            activeSheet != ActiveVideoSheet.NONE -> activeSheet = ActiveVideoSheet.NONE
+            deleteTargetItem != null -> deleteTargetItem = null
+            menuExpanded -> menuExpanded = false
+            activeSheet != ActiveVideoSheet.NONE -> { activeSheet = ActiveVideoSheet.NONE; propertiesItem = null }
             state.isLandscapeLocked -> videoPlayerViewModel.setLandscapeLocked(false)
-            else -> {
-                videoPlayerViewModel.pauseForScreenExit()
-                onBackClick()
-            }
+            else -> exitPlayer()
         }
     }
-
     BackHandler(onBack = handleBack)
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color.Black)
-            .testTag("video_immersive_container")
-    ) {
+    Box(modifier = Modifier.fillMaxSize().background(Color.Black).testTag("video_immersive_container")) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -288,33 +255,33 @@ fun EditorialVideoPlayerScreen(
                     }
                 },
                 update = { view ->
+                    videoPlayerViewModel.restorePlaybackIfNeeded(latestInPip)
                     val target = videoPlayerViewModel.getPlayer()
-                    if (view.player !== target) {
-                        view.player = target
-                    }
+                    if (view.player !== target) view.player = target
                     view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                 },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("video_surface")
+                modifier = Modifier.fillMaxSize().testTag("video_surface")
             )
 
-            if (!isInPipMode && activeSheet == ActiveVideoSheet.NONE) {
+            if (!isInPipMode && activeSheet == ActiveVideoSheet.NONE && !menuExpanded) {
                 VideoGestureLayer(
                     surfaceSize = surfaceSize,
                     activity = activity,
                     audioManager = audioManager,
                     scope = scope,
                     isPlaying = latestIsPlaying,
-                    isBlocked = isInPipMode || activeSheet != ActiveVideoSheet.NONE,
+                    currentPositionMs = state.positionMs,
+                    durationMs = state.durationMs,
+                    isBlocked = isInPipMode || activeSheet != ActiveVideoSheet.NONE || menuExpanded,
                     onSingleTap = {
                         val showNext = !latestControlsVisible
                         controlsVisible = showNext
                         if (showNext) interactionNonce++
                     },
-                    onDoubleTapSeek = { dir ->
-                        videoPlayerViewModel.seekBy(dir.deltaMs)
+                    onMultiTapSeek = { dir, targetPos, label ->
+                        videoPlayerViewModel.seekTo(targetPos)
                         seekRippleDirection = dir
+                        seekRippleLabel = label
                         seekRippleJob?.cancel()
                         seekRippleJob = scope.launch {
                             delay(SEEK_RIPPLE_VISIBLE_MS)
@@ -325,20 +292,20 @@ fun EditorialVideoPlayerScreen(
                     onStopSpeedBoost = { videoPlayerViewModel.stopSpeedBoost() },
                     onBrightnessChange = { next ->
                         brightnessFraction = next
-                        showBrightnessPill = true
-                        showVolumePill = false
+                        showBrightnessRail = true
+                        showVolumeRail = false
                     },
                     onVolumeChange = { next ->
                         volumeFraction = next
-                        showVolumePill = true
-                        showBrightnessPill = false
+                        showVolumeRail = true
+                        showBrightnessRail = false
                     },
                     onDragEnded = {
-                        pillHideJob?.cancel()
-                        pillHideJob = scope.launch {
-                            delay(900L)
-                            showBrightnessPill = false
-                            showVolumePill = false
+                        railHideJob?.cancel()
+                        railHideJob = scope.launch {
+                            delay(VideoGestureRailPolicy.HIDE_DELAY_MS)
+                            showBrightnessRail = false
+                            showVolumeRail = false
                         }
                     }
                 )
@@ -355,13 +322,27 @@ fun EditorialVideoPlayerScreen(
                         title = state.currentItem?.title ?: "",
                         folderName = state.folderName,
                         onBackClick = handleBack,
-                        onPlaylistClick = {
-                            bumpControls()
-                            activeSheet = ActiveVideoSheet.PLAYLIST
-                        },
-                        onMenuClick = {
-                            bumpControls()
-                            activeSheet = ActiveVideoSheet.MENU
+                        onPlaylistClick = { bumpControls(); activeSheet = ActiveVideoSheet.PLAYLIST },
+                        onMenuClick = { bumpControls(); menuExpanded = true },
+                        overflowMenu = {
+                            VideoOverflowMenuPopup(
+                                expanded = menuExpanded,
+                                userSpeed = state.userSpeed,
+                                loopMode = state.loopMode,
+                                isAutoPipEnabled = state.isAutoPipEnabled,
+                                onOpenEqualizer = onOpenEqualizer,
+                                onPopPlayer = enterPip,
+                                onToggleAutoPip = { videoPlayerViewModel.toggleAutoPip() },
+                                onSelectSpeed = { videoPlayerViewModel.setPlaybackSpeed(it) },
+                                onCycleLoopMode = { videoPlayerViewModel.cycleLoopMode() },
+                                onShare = { state.currentItem?.let(shareItem) },
+                                onOpenProperties = {
+                                    propertiesItem = state.currentItem
+                                    activeSheet = ActiveVideoSheet.PROPERTIES
+                                },
+                                onDeleteRequest = { deleteTargetItem = state.currentItem },
+                                onDismiss = { menuExpanded = false }
+                            )
                         }
                     )
                 }
@@ -376,32 +357,29 @@ fun EditorialVideoPlayerScreen(
                         positionMs = if (isScrubbing) scrubPositionMs else state.positionMs,
                         durationMs = state.durationMs,
                         bufferedMs = state.bufferedMs,
+                        isScrubbing = isScrubbing,
                         isPlaying = state.isPlaying,
                         isLandscapeLocked = state.isLandscapeLocked,
-                        hasActiveSubtitle = !state.subtitlesDisabled,
-                        hasMultipleAudioTracks = state.audioTracks.size > 1,
+                        hasActiveTrackCustomization = !state.subtitlesDisabled || state.audioTracks.size > 1,
                         onSeekStart = {
-                            isScrubbing = true
+                            if (!isScrubbing) {
+                                isScrubbing = true
+                                scrubPositionMs = state.positionMs
+                                videoPlayerViewModel.setScrubbing(true)
+                            }
                             interactionNonce++
                         },
-                        onSeekChange = { pos -> scrubPositionMs = pos },
+                        onSeekChange = { pos ->
+                            scrubPositionMs = pos
+                            videoPlayerViewModel.seekPreview(pos)
+                        },
                         onSeekFinish = { pos ->
                             isScrubbing = false
                             videoPlayerViewModel.finishScrubbing(pos)
                             bumpControls()
                         },
-                        onOpenSubtitles = {
-                            bumpControls()
-                            activeSheet = ActiveVideoSheet.SUBTITLES
-                        },
-                        onOpenAudioTracks = {
-                            bumpControls()
-                            activeSheet = ActiveVideoSheet.AUDIO_TRACKS
-                        },
-                        onPreviousClick = {
-                            bumpControls()
-                            videoPlayerViewModel.previousVideo()
-                        },
+                        onOpenTracks = { bumpControls(); activeSheet = ActiveVideoSheet.TRACKS },
+                        onPreviousClick = { bumpControls(); videoPlayerViewModel.previousVideo() },
                         onPlayPauseClick = {
                             val willPlay = !latestIsPlaying
                             videoPlayerViewModel.togglePlayPause()
@@ -414,10 +392,8 @@ fun EditorialVideoPlayerScreen(
                             }
                             bumpControls()
                         },
-                        onToggleOrientation = {
-                            bumpControls()
-                            videoPlayerViewModel.setLandscapeLocked(!state.isLandscapeLocked)
-                        }
+                        onNextClick = { bumpControls(); videoPlayerViewModel.nextVideo() },
+                        onToggleOrientation = { bumpControls(); videoPlayerViewModel.setLandscapeLocked(!state.isLandscapeLocked) }
                     )
                 }
 
@@ -425,10 +401,7 @@ fun EditorialVideoPlayerScreen(
                     visible = state.isSpeedBoosted,
                     enter = fadeIn(tween(100)),
                     exit = fadeOut(tween(120)),
-                    modifier = Modifier
-                        .align(Alignment.TopCenter)
-                        .statusBarsPadding()
-                        .padding(top = 62.dp)
+                    modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 62.dp)
                 ) {
                     VideoSpeedBoostPill()
                 }
@@ -436,37 +409,28 @@ fun EditorialVideoPlayerScreen(
                 seekRippleDirection?.let { dir ->
                     VideoSeekRipple(
                         direction = dir,
+                        label = seekRippleLabel,
                         modifier = Modifier
                             .align(if (dir == VideoSeekDirection.SEEK_BACK) Alignment.CenterStart else Alignment.CenterEnd)
                             .padding(horizontal = 36.dp)
                     )
                 }
 
-                if (showBrightnessPill) {
-                    VideoGesturePill(
+                if (showBrightnessRail) {
+                    VideoGestureRail(
                         isBrightness = true,
                         fraction = brightnessFraction,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .statusBarsPadding()
-                            .padding(top = 68.dp)
+                        modifier = Modifier.align(Alignment.CenterEnd).padding(end = 20.dp)
                     )
-                } else if (showVolumePill) {
-                    VideoGesturePill(
+                } else if (showVolumeRail) {
+                    VideoGestureRail(
                         isBrightness = false,
                         fraction = volumeFraction,
-                        modifier = Modifier
-                            .align(Alignment.TopCenter)
-                            .statusBarsPadding()
-                            .padding(top = 68.dp)
+                        modifier = Modifier.align(Alignment.CenterStart).padding(start = 20.dp)
                     )
                 }
 
-                VideoCenterPlayFlash(
-                    visible = centerFlashVisible,
-                    isPlaying = centerFlashPlaying,
-                    modifier = Modifier.align(Alignment.Center)
-                )
+                VideoCenterPlayFlash(visible = centerFlashVisible, isPlaying = centerFlashPlaying, modifier = Modifier.align(Alignment.Center))
 
                 VideoStateOverlay(
                     isBuffering = state.isBuffering && !state.isLoading,
@@ -480,57 +444,50 @@ fun EditorialVideoPlayerScreen(
                     VideoResumeToast(
                         message = activeToast,
                         isResume = state.resumeToastMessage != null,
-                        modifier = Modifier
-                            .align(Alignment.BottomCenter)
-                            .padding(bottom = if (controlsVisible) 136.dp else 44.dp)
+                        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = if (controlsVisible) 136.dp else 44.dp)
                     )
                 }
 
                 VideoPlaylistSheet(
                     visible = activeSheet == ActiveVideoSheet.PLAYLIST,
-                    folderName = state.folderName,
                     items = state.queue,
                     currentIndex = state.currentIndex,
+                    savedPositions = state.savedPositions,
                     onSelectIndex = { videoPlayerViewModel.switchToIndex(it) },
-                    onDismiss = { activeSheet = ActiveVideoSheet.NONE }
-                )
-
-                VideoOverflowMenuSheet(
-                    visible = activeSheet == ActiveVideoSheet.MENU,
-                    userSpeed = state.userSpeed,
-                    loopMode = state.loopMode,
-                    isAutoPipEnabled = state.isAutoPipEnabled,
-                    onOpenEqualizer = onOpenEqualizer,
-                    onPopPlayer = enterPip,
-                    onToggleAutoPip = { videoPlayerViewModel.toggleAutoPip() },
-                    onSelectSpeed = { videoPlayerViewModel.setPlaybackSpeed(it) },
-                    onCycleLoopMode = { videoPlayerViewModel.cycleLoopMode() },
-                    onOpenProperties = { activeSheet = ActiveVideoSheet.PROPERTIES },
+                    onPlayNext = { videoPlayerViewModel.playNextInQueue(it.id) },
+                    onAddToQueueEnd = { videoPlayerViewModel.addToQueueEnd(it.id) },
+                    onShare = shareItem,
+                    onProperties = { propertiesItem = it; activeSheet = ActiveVideoSheet.PROPERTIES },
+                    onDeleteRequest = { deleteTargetItem = it },
                     onDismiss = { activeSheet = ActiveVideoSheet.NONE }
                 )
 
                 VideoTrackPickerSheet(
-                    visible = activeSheet == ActiveVideoSheet.AUDIO_TRACKS,
-                    title = "Audio track",
-                    emptyMessage = "No selectable audio tracks found.",
-                    options = state.audioTracks,
-                    onSelect = { videoPlayerViewModel.selectAudioTrack(it) },
+                    visible = activeSheet == ActiveVideoSheet.TRACKS,
+                    audioOptions = state.audioTracks,
+                    subtitleOptions = state.subtitleTracks,
+                    onSelectAudio = { videoPlayerViewModel.selectAudioTrack(it) },
+                    onSelectSubtitle = { videoPlayerViewModel.selectSubtitleOption(it) },
                     onDismiss = { activeSheet = ActiveVideoSheet.NONE }
                 )
 
-                VideoTrackPickerSheet(
-                    visible = activeSheet == ActiveVideoSheet.SUBTITLES,
-                    title = "Subtitles",
-                    emptyMessage = "No subtitles found.",
-                    options = state.subtitleTracks,
-                    onSelect = { videoPlayerViewModel.selectSubtitleOption(it) },
-                    onDismiss = { activeSheet = ActiveVideoSheet.NONE }
-                )
-
-                if (activeSheet == ActiveVideoSheet.PROPERTIES) {
+                val propTarget = propertiesItem ?: state.currentItem
+                if (activeSheet == ActiveVideoSheet.PROPERTIES && propTarget != null) {
                     VideoPropertiesDialog(
+                        item = propTarget,
                         state = state,
-                        onDismiss = { activeSheet = ActiveVideoSheet.NONE }
+                        onDismiss = { activeSheet = ActiveVideoSheet.NONE; propertiesItem = null }
+                    )
+                }
+
+                deleteTargetItem?.let { target ->
+                    VideoDeleteConfirmDialog(
+                        item = target,
+                        onConfirm = {
+                            deleteTargetItem = null
+                            videoPlayerViewModel.moveVideoToTrash(target, onCurrentDeleted = exitPlayer)
+                        },
+                        onDismiss = { deleteTargetItem = null }
                     )
                 }
             }

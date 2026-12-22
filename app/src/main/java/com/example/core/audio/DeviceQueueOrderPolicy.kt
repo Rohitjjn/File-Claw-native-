@@ -1,19 +1,17 @@
 package com.example.core.audio
 
 import java.io.File
-import java.util.Locale
 
 /**
  * Pure-Kotlin ordering policy for device-wide audio playback queues.
  *
- * Smart order:
- * 1. Tapped track first.
- * 2. Remaining tracks from its immediate parent folder in natural file order.
- * 3. Remaining device tracks grouped by folder name A→Z (case-insensitive),
- *    natural file order within each folder.
+ * Uses a **stable device-wide order** matching the Audio category screen
+ * (`lastModifiedMs` descending, tie-broken by natural file name ascending,
+ * then path ascending). Tapping a track never reorders the list — callers
+ * select the tapped track's index in the returned list as `initialIndex`.
  *
- * Excludes trash paths, deduplicates by absolute path, and guarantees the tapped
- * track is present even if MediaStore had not indexed it yet.
+ * Excludes trash paths, deduplicates by absolute path, and guarantees the
+ * tapped track is present even if MediaStore had not indexed it yet.
  */
 object DeviceQueueOrderPolicy {
 
@@ -48,48 +46,13 @@ object DeviceQueueOrderPolicy {
         val all = deduped.values.toList()
         if (all.isEmpty()) return emptyList()
 
-        val targetTrack = all.firstOrNull { it.path == normalizedTarget }
-        val targetParent = if (normalizedTarget.isNotEmpty()) {
-            File(normalizedTarget).parent.orEmpty()
-        } else {
-            targetTrack?.parentFolder.orEmpty()
+        return all.sortedWith { a, b ->
+            val modCmp = b.lastModifiedMs.compareTo(a.lastModifiedMs)
+            if (modCmp != 0) return@sortedWith modCmp
+            val nameCmp = AudioFilePolicy.compareNatural(a.fileName, b.fileName)
+            if (nameCmp != 0) return@sortedWith nameCmp
+            a.path.compareTo(b.path, ignoreCase = true)
         }
-
-        val sameFolderRest = ArrayList<AudioTrack>()
-        val otherFolders = LinkedHashMap<String, MutableList<AudioTrack>>()
-
-        for (track in all) {
-            if (targetTrack != null && track.path == targetTrack.path) continue
-            val parent = track.parentFolder
-            if (targetParent.isNotEmpty() && parent == targetParent) {
-                sameFolderRest.add(track)
-            } else {
-                otherFolders.getOrPut(parent) { ArrayList() }.add(track)
-            }
-        }
-
-        sameFolderRest.sortWith { a, b ->
-            AudioFilePolicy.compareNatural(a.fileName, b.fileName)
-        }
-
-        val sortedOtherFolderKeys = otherFolders.keys.sortedWith { pathA, pathB ->
-            val nameA = folderDisplayName(pathA).lowercase(Locale.ROOT)
-            val nameB = folderDisplayName(pathB).lowercase(Locale.ROOT)
-            val nameCmp = AudioFilePolicy.compareNatural(nameA, nameB)
-            if (nameCmp != 0) nameCmp else pathA.compareTo(pathB, ignoreCase = true)
-        }
-
-        val ordered = ArrayList<AudioTrack>(all.size)
-        if (targetTrack != null) {
-            ordered.add(targetTrack)
-        }
-        ordered.addAll(sameFolderRest)
-        for (key in sortedOtherFolderKeys) {
-            val list = otherFolders[key] ?: continue
-            list.sortWith { a, b -> AudioFilePolicy.compareNatural(a.fileName, b.fileName) }
-            ordered.addAll(list)
-        }
-        return ordered
     }
 
     fun folderDisplayName(parentPath: String): String {

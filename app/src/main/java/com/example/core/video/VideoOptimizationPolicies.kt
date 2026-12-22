@@ -48,5 +48,6 @@ object VideoTickerPolicy {
         val bufferedMs: Long
     )
 
-    fun shouldEmit(prev: Snapshot, next: Snapshot): Boolean = prev != next
+    fun shouldEmit(prev: Snapshot, next: Snapshot, isScrubbing: Boolean = false): Boolean =
+        !isScrubbing && prev != next
 }

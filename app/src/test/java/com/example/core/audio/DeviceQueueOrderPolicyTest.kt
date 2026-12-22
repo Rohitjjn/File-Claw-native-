@@ -6,95 +6,58 @@ import org.junit.Test
 
 class DeviceQueueOrderPolicyTest {
 
-    private fun track(path: String): AudioTrack {
+    private fun track(path: String, modifiedMs: Long = 1000L): AudioTrack {
         val name = path.substringAfterLast('/')
         return AudioTrack(
             id = path,
             path = path,
             fileName = name,
             title = AudioFilePolicy.cleanTitleFromFileName(name),
-            artist = "Artist"
+            artist = "Artist",
+            lastModifiedMs = modifiedMs
         )
     }
 
     @Test
-    fun sort_placesTappedTrackFirstThenSameFolderThenOtherFoldersAlphabetically() {
+    fun sort_orderIsStableRegardlessOfTappedTrack() {
         val candidates = listOf(
-            track("/storage/Music/Zebra/z1.mp3"),
-            track("/storage/Music/Rock/track10.mp3"),
-            track("/storage/Music/Ambient/a2.mp3"),
-            track("/storage/Music/Rock/track2.mp3"),
-            track("/storage/Music/Rock/track1.mp3"),
-            track("/storage/Music/Ambient/a1.mp3")
+            track("/storage/Music/Zebra/z1.mp3", modifiedMs = 3000L),
+            track("/storage/Music/Rock/track10.mp3", modifiedMs = 2000L),
+            track("/storage/Music/Ambient/a2.mp3", modifiedMs = 5000L),
+            track("/storage/Music/Rock/track2.mp3", modifiedMs = 2000L),
+            track("/storage/Music/Rock/track1.mp3", modifiedMs = 2000L),
+            track("/storage/Music/Ambient/a1.mp3", modifiedMs = 1000L)
         )
 
-        val ordered = DeviceQueueOrderPolicy.sort(
-            candidates = candidates,
-            targetPath = "/storage/Music/Rock/track2.mp3"
-        )
+        val fromFirst = DeviceQueueOrderPolicy.sort(candidates, "/storage/Music/Rock/track2.mp3")
+        val fromSecond = DeviceQueueOrderPolicy.sort(candidates, "/storage/Music/Ambient/a1.mp3")
+        val fromThird = DeviceQueueOrderPolicy.sort(candidates, "/storage/Music/Zebra/z1.mp3")
 
+        assertEquals(fromFirst.map { it.path }, fromSecond.map { it.path })
+        assertEquals(fromFirst.map { it.path }, fromThird.map { it.path })
         assertEquals(
             listOf(
-                "/storage/Music/Rock/track2.mp3",
-                "/storage/Music/Rock/track1.mp3",
-                "/storage/Music/Rock/track10.mp3",
-                "/storage/Music/Ambient/a1.mp3",
                 "/storage/Music/Ambient/a2.mp3",
-                "/storage/Music/Zebra/z1.mp3"
+                "/storage/Music/Zebra/z1.mp3",
+                "/storage/Music/Rock/track1.mp3",
+                "/storage/Music/Rock/track2.mp3",
+                "/storage/Music/Rock/track10.mp3",
+                "/storage/Music/Ambient/a1.mp3"
             ),
-            ordered.map { it.path }
+            fromFirst.map { it.path }
         )
     }
 
     @Test
-    fun sort_keepsSameFolderBlockAdjacentBeforeAnyOtherFolder() {
+    fun sort_usesNaturalOrderTieBreakerForSameTimestamp() {
         val candidates = listOf(
-            track("/storage/AAA/alpha.mp3"),
-            track("/storage/Mid/m3.mp3"),
-            track("/storage/Mid/m1.mp3"),
-            track("/storage/Mid/m2.mp3")
+            track("/storage/Books/ch12.mp3", modifiedMs = 5000L),
+            track("/storage/Books/ch2.mp3", modifiedMs = 5000L),
+            track("/storage/Books/ch1.mp3", modifiedMs = 5000L),
+            track("/storage/Books/ch10.mp3", modifiedMs = 5000L)
         )
 
-        val ordered = DeviceQueueOrderPolicy.sort(candidates, "/storage/Mid/m2.mp3")
-        assertEquals(
-            listOf("/storage/Mid/m2.mp3", "/storage/Mid/m1.mp3", "/storage/Mid/m3.mp3", "/storage/AAA/alpha.mp3"),
-            ordered.map { it.path }
-        )
-    }
-
-    @Test
-    fun sort_groupsOtherFoldersAlphabeticallyCaseInsensitive() {
-        val candidates = listOf(
-            track("/storage/target/start.mp3"),
-            track("/storage/delta/d.mp3"),
-            track("/storage/Beta/b.mp3"),
-            track("/storage/alpha/a.mp3"),
-            track("/storage/Charlie/c.mp3")
-        )
-
-        val ordered = DeviceQueueOrderPolicy.sort(candidates, "/storage/target/start.mp3")
-        assertEquals(
-            listOf(
-                "/storage/target/start.mp3",
-                "/storage/alpha/a.mp3",
-                "/storage/Beta/b.mp3",
-                "/storage/Charlie/c.mp3",
-                "/storage/delta/d.mp3"
-            ),
-            ordered.map { it.path }
-        )
-    }
-
-    @Test
-    fun sort_usesNaturalOrderInsideFolders() {
-        val candidates = listOf(
-            track("/storage/Books/ch12.mp3"),
-            track("/storage/Books/ch2.mp3"),
-            track("/storage/Books/ch1.mp3"),
-            track("/storage/Books/ch10.mp3")
-        )
-
-        val ordered = DeviceQueueOrderPolicy.sort(candidates, "/storage/Books/ch1.mp3")
+        val ordered = DeviceQueueOrderPolicy.sort(candidates, "/storage/Books/ch10.mp3")
         assertEquals(
             listOf("ch1.mp3", "ch2.mp3", "ch10.mp3", "ch12.mp3"),
             ordered.map { it.fileName }
@@ -104,22 +67,22 @@ class DeviceQueueOrderPolicyTest {
     @Test
     fun sort_deduplicatesByAbsolutePath() {
         val candidates = listOf(
-            track("/storage/Music/a.mp3"),
-            track("/storage/Music/a.mp3"),
-            track("/storage/Music/b.mp3"),
-            track("/storage/Music/b.mp3")
+            track("/storage/Music/a.mp3", modifiedMs = 2000L),
+            track("/storage/Music/a.mp3", modifiedMs = 2000L),
+            track("/storage/Music/b.mp3", modifiedMs = 1000L),
+            track("/storage/Music/b.mp3", modifiedMs = 1000L)
         )
 
-        val ordered = DeviceQueueOrderPolicy.sort(candidates, "/storage/Music/a.mp3")
+        val ordered = DeviceQueueOrderPolicy.sort(candidates, "/storage/Music/b.mp3")
         assertEquals(listOf("/storage/Music/a.mp3", "/storage/Music/b.mp3"), ordered.map { it.path })
     }
 
     @Test
     fun sort_excludesTrashPaths() {
         val candidates = listOf(
-            track("/storage/Music/keep.mp3"),
-            track("/storage/.trash/deleted.mp3"),
-            track("/storage/Downloads/other.mp3")
+            track("/storage/Music/keep.mp3", modifiedMs = 2000L),
+            track("/storage/.trash/deleted.mp3", modifiedMs = 9000L),
+            track("/storage/Downloads/other.mp3", modifiedMs = 1000L)
         )
 
         val ordered = DeviceQueueOrderPolicy.sort(
@@ -134,20 +97,26 @@ class DeviceQueueOrderPolicyTest {
     }
 
     @Test
-    fun sort_includesUnindexedTargetTrackFirst() {
+    fun sort_includesUnindexedTargetTrackInStablePosition() {
         val candidates = listOf(
-            track("/storage/Music/a.mp3"),
-            track("/storage/Music/b.mp3")
+            track("/storage/Music/newer.mp3", modifiedMs = 9000L),
+            track("/storage/Music/older.mp3", modifiedMs = 1000L)
         )
-        val unindexed = track("/storage/Downloads/voice_note.flac")
+        val unindexed = track("/storage/Downloads/voice_note.flac", modifiedMs = 5000L)
 
         val ordered = DeviceQueueOrderPolicy.sort(
             candidates = candidates,
             targetPath = unindexed.path,
             targetFallback = unindexed
         )
-        assertEquals(unindexed.path, ordered.first().path)
-        assertEquals(3, ordered.size)
+        assertEquals(
+            listOf(
+                "/storage/Music/newer.mp3",
+                "/storage/Downloads/voice_note.flac",
+                "/storage/Music/older.mp3"
+            ),
+            ordered.map { it.path }
+        )
     }
 
     @Test

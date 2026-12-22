@@ -21,6 +21,18 @@ class VideoResumeStore(context: Context) {
         return prefs.getLong(path, 0L).coerceAtLeast(0L)
     }
 
+    /** Returns a snapshot of all saved video resume positions (path -> positionMs). */
+    fun loadAllPositions(): Map<String, Long> {
+        val result = HashMap<String, Long>()
+        for ((key, value) in prefs.all) {
+            if (key.startsWith(KEY_ORDER_PREFIX)) continue
+            if (value is Long && value >= VideoResumePolicy.MIN_RESUME_MS) {
+                result[key] = value
+            }
+        }
+        return result
+    }
+
     fun savePosition(path: String, positionMs: Long, durationMs: Long = 0L) {
         if (path.isBlank()) return
         val clamped = positionMs.coerceAtLeast(0L)

@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import com.example.core.video.VideoGesturePolicy
+import com.example.core.video.VideoMultiTapSeekPolicy
 import com.example.core.video.VideoSeekDirection
 import com.example.core.video.VideoTouchZone
 import kotlinx.coroutines.CoroutineScope
@@ -25,8 +26,6 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
-
-private const val DOUBLE_TAP_WINDOW_MS = 260L
 
 private enum class GestureMode {
     PENDING,
@@ -38,9 +37,9 @@ private enum class GestureMode {
 
 /**
  * Isolated touch-gesture overlay for `EditorialVideoPlayerScreen`:
- * - Single tap: toggle controls
- * - Double tap left/right: `-10s` / `+10s` seek ripple
- * - Vertical drag left/right 45%: brightness / volume
+ * - Single tap: toggle controls after [VideoMultiTapSeekPolicy.TAP_WINDOW_MS] expires
+ * - Cumulative same-side multi-tap left/right: `-10s/-20s/-30s…` or `+10s/+20s…` (60s cap)
+ * - Vertical drag left/right 45%: brightness / volume (feedback rails are mirrored)
  * - Long press `400ms`: `2x` speed boost ONLY when actively playing (paused = no-op)
  */
 @Composable
@@ -50,9 +49,11 @@ internal fun VideoGestureLayer(
     audioManager: AudioManager?,
     scope: CoroutineScope,
     isPlaying: Boolean,
+    currentPositionMs: Long,
+    durationMs: Long,
     isBlocked: Boolean,
     onSingleTap: () -> Unit,
-    onDoubleTapSeek: (VideoSeekDirection) -> Unit,
+    onMultiTapSeek: (VideoSeekDirection, Long, String) -> Unit,
     onStartSpeedBoost: () -> Unit,
     onStopSpeedBoost: () -> Unit,
     onBrightnessChange: (Float) -> Unit,
@@ -64,9 +65,11 @@ internal fun VideoGestureLayer(
     val density = LocalDensity.current
     val touchSlopPx = remember(context) { ViewConfiguration.get(context).scaledTouchSlop.toFloat() }
     val latestIsPlaying by rememberUpdatedState(isPlaying)
+    val latestPosMs by rememberUpdatedState(currentPositionMs)
+    val latestDurationMs by rememberUpdatedState(durationMs)
     val latestBlocked by rememberUpdatedState(isBlocked)
     val latestOnSingleTap by rememberUpdatedState(onSingleTap)
-    val latestOnDoubleTapSeek by rememberUpdatedState(onDoubleTapSeek)
+    val latestOnMultiTapSeek by rememberUpdatedState(onMultiTapSeek)
     val latestOnStartBoost by rememberUpdatedState(onStartSpeedBoost)
     val latestOnStopBoost by rememberUpdatedState(onStopSpeedBoost)
     val latestOnBrightness by rememberUpdatedState(onBrightnessChange)
@@ -79,8 +82,7 @@ internal fun VideoGestureLayer(
         modifier = modifier
             .fillMaxSize()
             .pointerInput(surfaceSize, activity, audioManager) {
-                var lastTapTimeMs = 0L
-                var lastTapX = 0f
+                var tapState = VideoMultiTapSeekPolicy.reset()
 
                 awaitEachGesture {
                     if (latestBlocked) return@awaitEachGesture
@@ -184,25 +186,33 @@ internal fun VideoGestureLayer(
                         GestureMode.SPEED_BOOST -> if (boostStarted) latestOnStopBoost()
                         GestureMode.BRIGHTNESS, GestureMode.VOLUME -> latestOnDragEnded()
                         GestureMode.PENDING -> {
-                            val upTime = System.currentTimeMillis()
-                            val isDoubleTap = (upTime - lastTapTimeMs) <= DOUBLE_TAP_WINDOW_MS &&
-                                abs(down.position.x - lastTapX) < surfaceSize.width * 0.45f
-                            if (isDoubleTap) {
-                                tapJobHolder[0]?.cancel()
-                                lastTapTimeMs = 0L
-                                latestOnDoubleTapSeek(
-                                    VideoGesturePolicy.doubleTapAction(
-                                        x = down.position.x,
-                                        width = surfaceSize.width.toFloat()
-                                    )
-                                )
-                            } else {
-                                lastTapTimeMs = upTime
-                                lastTapX = down.position.x
-                                tapJobHolder[0]?.cancel()
+                            val now = System.currentTimeMillis()
+                            val side = VideoGesturePolicy.doubleTapAction(
+                                x = down.position.x,
+                                width = surfaceSize.width.toFloat()
+                            )
+                            val result = VideoMultiTapSeekPolicy.onTap(
+                                state = tapState,
+                                direction = side,
+                                currentPositionMs = latestPosMs,
+                                nowMs = now,
+                                durationMs = latestDurationMs
+                            )
+                            tapState = result.nextState
+                            tapJobHolder[0]?.cancel()
+                            if (result.isMultiTapSeek) {
+                                latestOnMultiTapSeek(result.direction, result.targetPositionMs, result.label)
                                 tapJobHolder[0] = scope.launch {
-                                    delay(DOUBLE_TAP_WINDOW_MS)
-                                    latestOnSingleTap()
+                                    delay(VideoMultiTapSeekPolicy.TAP_WINDOW_MS)
+                                    tapState = VideoMultiTapSeekPolicy.reset()
+                                }
+                            } else {
+                                tapJobHolder[0] = scope.launch {
+                                    delay(VideoMultiTapSeekPolicy.TAP_WINDOW_MS)
+                                    if (VideoMultiTapSeekPolicy.shouldToggleControlsOnTimeout(tapState)) {
+                                        tapState = VideoMultiTapSeekPolicy.reset()
+                                        latestOnSingleTap()
+                                    }
                                 }
                             }
                         }

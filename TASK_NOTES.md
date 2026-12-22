@@ -1124,3 +1124,117 @@ This workspace is not a git repository, so no commits were created.
 
 
 
+
+---
+
+## Round 25 — Audio Notification + Device-Wide Queues + Landscape Layouts + Video UX Overhaul
+
+### Skill Discipline Applied (Karpathy Coding-Agent Skill)
+- Cloned `https://github.com/forrestchang/andrej-karpathy-skills.git` to `/tmp/karpathy-skills` and read `CLAUDE.md` in full.
+- Applied: explicit assumptions before coding each issue, minimal surgical diffs, no speculative refactors, goal-driven acceptance proofs with verbatim command output.
+
+### Explicit Assumptions & Constraints Recorded Before Implementation
+1. **Issue 1 (Shade controls & recents stop):** Media3's `MediaButtonReceiver.buildMediaButtonPendingIntent` is not available in Media3 1.3.1, so explicit `PendingIntent.getBroadcast` intents targeting `androidx.media3.session.MediaButtonReceiver` with `Intent.ACTION_MEDIA_BUTTON` + `KeyEvent(ACTION_DOWN, KEYCODE_MEDIA_*)` are used. `ACTION_NOTIFICATION_CLOSE` aliases existing `ACTION_CLOSE` so both custom session commands and direct service intents clear the queue and stop cleanly. Clearing from Recents (`onTaskRemoved`) ALWAYS pauses without clearing the queue and stops the service.
+2. **Issue 2 (Stable device-wide audio queue):** `MediaStorePagingSource.kt:165-192` shows File Claw's default Audio/Video category ordering is recency-first (`DATE_MODIFIED DESC, DATE_ADDED DESC, _ID DESC`). `DeviceQueueOrderPolicy.sort` now orders strictly by `lastModifiedMs DESC`, tie-broken by natural `fileName ASC`, then `path ASC` — independent of tapped track. `PlayerController.openTrack` reuses the already-loaded device queue regardless of folder.
+3. **Issue 3 (Audio landscape layout):** Portrait column layout remains unchanged. Landscape (`Configuration.ORIENTATION_LANDSCAPE`) switches to a two-pane `Row` (`audio_player_landscape_row`): left `0.42f` (artwork + title + now-playing bars + artist), right `0.58f` (seek bar + 5-button transport row), preserving all existing testTags in both orientations.
+4. **Issue 4 (Video status bar visibility):** `ImmersivePolicy.decideHiddenInsets` returns `NAVIGATION_BARS_ONLY` when landscape-locked outside PiP, and `NONE` otherwise. `EditorialVideoPlayerScreen` calls `hide(WindowInsetsCompat.Type.navigationBars())` + `show(WindowInsetsCompat.Type.statusBars())`, sets `isAppearanceLightStatusBars = false`, and never hides `systemBars()`.
+5. **Issue 5A/5D vs. locked Round 23 contract (`video-round1-contract.test.cjs`):** Existing contract test `video-round1-contract.test.cjs` (do-not-touch) asserts all 20 Round 23 testTags remain under `ui/video/*.kt`, including `video_subtitle_pick`, `video_audio_pick`, `video_brightness_pill`, and `video_volume_pill`. Resolution: bottom bar has **exactly 5 buttons** (`video_track_pick`, `video_prev`, `video_play_pause`, `video_next`, `video_orientation_toggle`). Inside the combined `VideoTrackPickerSheet`, the section headers retain `video_audio_pick` and `video_subtitle_pick`. Inside the mirrored `VideoGestureRail`, the rail containers use `video_brightness_rail` (RIGHT edge) and `video_volume_rail` (LEFT edge), and their percentage labels retain `video_brightness_pill` and `video_volume_pill`.
+6. **Issue 5B (Device-wide video queue):** Replaced `VideoQueueRepository.loadSiblingQueue` with `loadDeviceVideoQueue(context, targetPath)` querying `MediaStore.Video.Media.EXTERNAL_CONTENT_URI` (`DURATION > 0`), building `contentUri` via `ContentUris`, merging unindexed siblings, excluding trash + hidden segments, and sorting stably via `VideoDeviceQueueOrderPolicy`.
+7. **Issue 5E/5F (Popup menu, row menu, Share, Delete):** Replaced `VideoOverflowMenuSheet` with anchored `DropdownMenu` (`video_menu_popup`). Reused `shareFile` from `ui/preview/viewers/MediaAndBinaryPreviews.kt` and `FileManagerRepository.moveToTrashWithPlan` via thin `VideoFileActionsHelper` without altering `TrashVaultPolicy` internals.
+8. **Issue 6 (Watch-progress bar color vs. orange-hex ban):** Spec mentions "amber" for the playlist row watch-progress bar while simultaneously enforcing zero `0xFFE*` / orange hex literals in `ui/video` and `core/video`. Used `MaterialTheme.colorScheme.primary` (Cobalt) for `video_row_progress_$index` to guarantee 0 orange-hex violations.
+9. **Issue 7 (Blank video surface after backgrounding):** Never release on `ON_STOP`. `restorePlaybackIfNeeded(isInPip)` runs on `Lifecycle.Event.ON_RESUME` and `AndroidView.update`, restoring paused playback (`playWhenReady = false`) at the saved/stored position only when player is missing or `mediaId` mismatches.
+10. **Issue 8 (Smooth scrub preview):** Added `seekPreview(positionMs)` using `SeekParameters.CLOSEST_SYNC` throttled by `VideoScrubPolicy` (`300ms`, `1000ms` min jump). `finishScrubbing` runs `SeekParameters.EXACT` then restores `SeekParameters.DEFAULT`. `VideoTickerPolicy.shouldEmit` skips updates while `isScrubbing == true`.
+11. **Line-size budget:** Locked `video-round2-contract.test.cjs` enforces `<= 650` lines across **all** files in `core/video` and `ui/video`. Extracted `VideoPlaylistSheet.kt` and `VideoFileActionsHelper.kt` so every file stays `<= 650` lines.
+
+### Files Created (Round 25)
+- `app/src/main/java/com/example/core/audio/PlaybackNotificationPostPolicy.kt`
+- `app/src/main/java/com/example/core/video/VideoMultiTapSeekPolicy.kt`
+- `app/src/main/java/com/example/core/video/VideoScrubPolicy.kt`
+- `app/src/main/java/com/example/core/video/VideoGestureRailPolicy.kt`
+- `app/src/main/java/com/example/core/video/VideoQueueMutationPolicy.kt`
+- `app/src/main/java/com/example/core/video/VideoDeviceQueueOrderPolicy.kt`
+- `app/src/main/java/com/example/core/video/VideoRestorePolicy.kt`
+- `app/src/main/java/com/example/core/video/VideoFileActionsHelper.kt`
+- `app/src/main/java/com/example/ui/video/VideoPlaylistSheet.kt`
+- `app/src/test/java/com/example/core/audio/PlaybackNotificationPostPolicyTest.kt` (6 tests)
+- `app/src/test/java/com/example/core/video/VideoMultiTapSeekPolicyTest.kt` (6 tests)
+- `app/src/test/java/com/example/core/video/VideoScrubPolicyTest.kt` (5 tests)
+- `app/src/test/java/com/example/core/video/VideoGestureRailPolicyTest.kt` (4 tests)
+- `app/src/test/java/com/example/core/video/VideoQueueMutationPolicyTest.kt` (6 tests)
+- `app/src/test/java/com/example/core/video/VideoDeviceQueueOrderPolicyTest.kt` (5 tests)
+- `app/src/test/java/com/example/core/video/VideoRestorePolicyTest.kt` (4 tests)
+- `tools/docx-tests/audio-round4-contract.test.cjs` (14 tests)
+- `tools/docx-tests/video-round3-contract.test.cjs` (14 tests)
+
+### Files Modified (Round 25)
+- `app/src/main/AndroidManifest.xml` (registered exported `androidx.media3.session.MediaButtonReceiver`)
+- `app/src/main/java/com/example/services/PlaybackNotificationProvider.kt`
+- `app/src/main/java/com/example/services/PlayerPlaybackService.kt`
+- `app/src/main/java/com/example/core/audio/DeviceQueueOrderPolicy.kt`
+- `app/src/main/java/com/example/core/audio/AudioQueueRepository.kt`
+- `app/src/main/java/com/example/core/audio/PlayerController.kt`
+- `app/src/main/java/com/example/ui/player/PlayerSheetsAndModals.kt`
+- `app/src/main/java/com/example/ui/player/EditorialMusicPlayerScreen.kt`
+- `app/src/main/java/com/example/core/video/ImmersivePolicy.kt`
+- `app/src/main/java/com/example/core/video/VideoOptimizationPolicies.kt`
+- `app/src/main/java/com/example/core/video/VideoResumeStore.kt`
+- `app/src/main/java/com/example/core/video/VideoQueueRepository.kt`
+- `app/src/main/java/com/example/core/video/VideoTrackHelper.kt`
+- `app/src/main/java/com/example/core/video/VideoPlaybackController.kt`
+- `app/src/main/java/com/example/viewmodel/VideoPlayerViewModel.kt`
+- `app/src/main/java/com/example/ui/video/VideoGestureLayer.kt`
+- `app/src/main/java/com/example/ui/video/VideoOverlays.kt`
+- `app/src/main/java/com/example/ui/video/VideoSheetsAndMenus.kt`
+- `app/src/main/java/com/example/ui/video/EditorialVideoPlayerScreen.kt`
+- `app/src/test/java/com/example/core/audio/DeviceQueueOrderPolicyTest.kt` (7 tests)
+- `app/src/test/java/com/example/core/video/ImmersivePolicyTest.kt` (4 tests)
+- `app/src/test/java/com/example/core/video/VideoTickerPolicyTest.kt` (expanded to 3 tests; existed in Round 24 with 1 test)
+
+### Verification Results (Verbatim)
+- **Gradle (`./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain`):**
+  - Initial full build + tests + APK assemble: `BUILD SUCCESSFUL in 42s`, `48 actionable tasks: 20 executed, 28 up-to-date`.
+  - Follow-up after adding `VideoTickerPolicyTest` scrubbing assertions (`./gradlew :app:testDebugUnitTest --console=plain`): `BUILD SUCCESSFUL in 24s`, `28 actionable tasks: 14 executed, 14 up-to-date`.
+  - JUnit XML summary: `{ suites: 109, tests: 636, failures: 0, errors: 0, skipped: 0 }` (Round 24 baseline: `102 / 597`; net `+7 suites, +39 tests`. Note: `VideoTickerPolicyTest` already existed in Round 24, so adding 7 new suites brought total to 109 rather than padding with a synthetic 110th suite.)
+- **Node Contract Tests (`node --test tools/docx-tests/*.test.cjs`):**
+  - `22` files
+  - `# tests 143 / # suites 0 / # pass 143 / # fail 0 / # cancelled 0 / # skipped 0 / # todo 0 / # duration_ms 1639.47324`
+- **Self-Checks (Verbatim):**
+  - `orange hex (0xFFE[0-9A-Fa-f]{4}|0xffe)` in `ui/video` + `core/video`: `0 matches`
+  - `hide(WindowInsetsCompat.Type.systemBars())` in `ui/video`: `0 matches`
+  - `keepAlive` in `PlayerPlaybackService.kt`: `0 matches`
+  - `loadSiblingQueue` in `app/src/main/java/com/example/`: `0 matches`
+  - `fun VideoOverflowMenuSheet` in `app/src/main/java/com/example/`: `0 matches`
+  - `three.module.min.js` SHA-256: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (unchanged)
+  - `wc -l` max across `core/video` + `ui/video`: `VideoPlaybackController.kt` `639`, `VideoOverlays.kt` `563`, `EditorialVideoPlayerScreen.kt` `496`, `VideoSheetsAndMenus.kt` `414`, `VideoPlaylistSheet.kt` `228`, `VideoGestureLayer.kt` `224`, `VideoQueueRepository.kt` `219` (all `<= 650`).
+
+### Acceptance Proof Greps (Verbatim)
+- `AndroidManifest.xml:107`: `android:name="androidx.media3.session.MediaButtonReceiver"`
+- `PlaybackNotificationProvider.kt:77`: `fun buildMediaStyleNotification(mediaSession: MediaSession): Notification`
+- `PlaybackNotificationProvider.kt:176`: `component = ComponentName(context, MediaButtonReceiver::class.java)`
+- `PlayerPlaybackService.kt:98`: `if (intent?.action == PlaybackNotificationProvider.ACTION_NOTIFICATION_CLOSE)`
+- `PlayerPlaybackService.kt:128`: `playerController.pauseFromTaskRemoved()`
+- `PlayerController.kt:630`: `fun pauseFromTaskRemoved()`
+- `EditorialMusicPlayerScreen.kt:401`: `.testTag("audio_player_landscape_row")`
+- `EditorialVideoPlayerScreen.kt:151`: `controller.hide(WindowInsetsCompat.Type.navigationBars())`
+- `VideoOverlays.kt:286,297,308,321,327`: `video_track_pick`, `video_prev`, `video_play_pause`, `video_next`, `video_orientation_toggle`
+- `VideoOverlays.kt:355`: `video_brightness_rail` / `video_volume_rail`
+- `VideoSheetsAndMenus.kt:164`: `.testTag("video_menu_popup")`
+- `VideoPlaylistSheet.kt:141,182`: `video_row_progress_$index`, `video_row_menu_$index`
+- `EditorialVideoPlayerScreen.kt:187,258`: `restorePlaybackIfNeeded` on `ON_RESUME` and `AndroidView.update`
+- `VideoPlaybackController.kt:319,327`: `fun seekPreview(positionMs: Long)` + `SeekParameters.CLOSEST_SYNC`
+
+### Suggested Commit Message (Workspace is Non-Git)
+`fix(player): shade controls, device-wide queues, landscape layouts, video UX`
+
+### On-Device Verification Still Pending (No Emulator/ADB in Container)
+1. Audio notification card shows album art, title/artist, and working Prev/Play-Pause/Next/Close in both shade and lock screen; swiping app from Recents pauses playback cleanly without losing queue position.
+2. Tapping any song anywhere in the device opens the full device-wide `"Library"` queue in stable order without reordering the list around the tapped song or folder.
+3. Rotating the audio player into landscape shows the two-pane card (artwork/meta left, seek/transport right) cleanly with no clipping or lost controls.
+4. Video player status bar clock/battery/notifications stay visible in both portrait and landscape; only navigation bar hides in landscape lock.
+5. Video bottom bar shows `[Track] [Prev] [Play/Pause] [Next] [Rotate]`; Track sheet stacks Audio tracks above Subtitles.
+6. Video playlist shows all device videos with thumbnails, durations, saved watch-progress bars, and working per-row 3-dot menus (Play now, Play next, Add to queue end, Share, Properties, Delete/trash).
+7. Multi-tapping left/right accumulates `-10s/-20s/-30s` or `+10s/+20s/+30s` (capped at `60s`) from the first tap's position; opposite-side tap resets; single tap toggles controls after 260ms.
+8. Brightness drag (left side) shows vertical rail on RIGHT edge; volume drag (right side) shows vertical rail on LEFT edge; both auto-hide after 900ms.
+9. Anchored 3-dot popup opens beside top-bar button with Pop player, Auto pop-up toggle, Equalizer, Speed chips, Loop mode, Share, Properties, and Delete (confirm + Trash).
+10. Backgrounding video and returning shows the preserved video frame (no blank surface) ready to resume.
+11. Dragging the video seek slider shows live `mm:ss` tooltip, throttled keyframe previews, no ticker snap-back, and lands accurately on release.

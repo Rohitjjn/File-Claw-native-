@@ -1,12 +1,16 @@
 package com.example.core.video
 
+import android.content.ContentUris
+import android.content.Context
 import android.media.MediaMetadataRetriever
+import android.provider.MediaStore
+import com.example.data.filemanager.TrashVaultPolicy
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.Locale
 
-/** Lightweight entry inside a sibling-folder video playlist queue. */
+/** Lightweight entry inside the device-wide video playlist queue. */
 data class VideoQueueItem(
     val id: String,
     val path: String,
@@ -15,10 +19,11 @@ data class VideoQueueItem(
     val folderName: String,
     val sizeBytes: Long,
     val lastModifiedMs: Long,
-    val durationMs: Long = 0L
+    val durationMs: Long = 0L,
+    val contentUri: String = ""
 )
 
-/** Loaded folder playlist containing the tapped video and its natural-sorted siblings. */
+/** Loaded device-wide video queue preserving the Videos category order. */
 data class VideoFolderQueue(
     val folderPath: String,
     val folderName: String,
@@ -27,8 +32,9 @@ data class VideoFolderQueue(
 )
 
 /**
- * Loads sibling videos from the tapped file's folder in natural A->Z order, excluding hidden
- * and Trash entries, and discovers matching subtitle sidecars in the same directory.
+ * Loads the device-wide video queue via `MediaStore.Video.Media.EXTERNAL_CONTENT_URI`
+ * merged with non-indexed sibling files in the target folder, ordered stably via
+ * [VideoDeviceQueueOrderPolicy], and discovers matching subtitle sidecars.
  */
 object VideoQueueRepository {
 
@@ -36,57 +42,129 @@ object VideoQueueRepository {
         "mp4", "mkv", "webm", "avi", "mov", "3gp", "m4v", "ts"
     )
 
-    private val naturalComparator = Comparator<String> { a, b ->
-        compareNatural(a, b)
-    }
+    /**
+     * Queries all device videos (`DURATION > 0`), excludes hidden and trash entries,
+     * merges any unindexed videos in [targetPath]'s folder, and sorts stably to match
+     * the Videos category screen.
+     */
+    suspend fun loadDeviceVideoQueue(context: Context, targetPath: String): VideoFolderQueue =
+        withContext(Dispatchers.IO) {
+            val targetFile = File(targetPath)
+            val parentDir = targetFile.parentFile
+            val folderPath = parentDir?.absolutePath.orEmpty()
+            val folderName = parentDir?.name?.takeIf { it.isNotBlank() } ?: "Videos"
 
-    suspend fun loadSiblingQueue(targetPath: String): VideoFolderQueue = withContext(Dispatchers.IO) {
-        val targetFile = File(targetPath)
-        val parentDir = targetFile.parentFile
-        val folderPath = parentDir?.absolutePath ?: ""
-        val folderName = parentDir?.name?.takeIf { it.isNotBlank() } ?: "Videos"
+            val candidates = ArrayList<VideoQueueItem>(queryDeviceVideosViaMediaStore(context))
 
-        val siblingFiles = parentDir
-            ?.listFiles()
-            ?.filter { file ->
-                file.isFile &&
-                    !file.isHidden &&
-                    !isTrashPath(file.absolutePath) &&
-                    file.extension.lowercase(Locale.US) in VIDEO_EXTENSIONS
+            // Merge non-indexed sibling videos in the tapped folder so newly downloaded clips appear.
+            if (parentDir != null && parentDir.exists() && parentDir.isDirectory) {
+                parentDir.listFiles().orEmpty()
+                    .filter { file ->
+                        file.isFile &&
+                            !file.isHidden &&
+                            !file.name.startsWith(".") &&
+                            !isTrashPath(file.absolutePath) &&
+                            file.extension.lowercase(Locale.US) in VIDEO_EXTENSIONS
+                    }
+                    .forEach { file ->
+                        candidates.add(buildItemFromFile(file, folderName))
+                    }
             }
-            ?.sortedWith(compareBy(naturalComparator) { it.name })
-            .orEmpty()
 
-        val resolvedFiles = when {
-            siblingFiles.any { it.absolutePath == targetFile.absolutePath } -> siblingFiles
-            targetFile.exists() -> (siblingFiles + targetFile)
-                .distinctBy { it.absolutePath }
-                .sortedWith(compareBy(naturalComparator) { it.name })
-            else -> siblingFiles
-        }
+            val fallback = if (targetFile.exists()) buildItemFromFile(targetFile, folderName) else null
+            val ordered = VideoDeviceQueueOrderPolicy.sort(
+                candidates = candidates,
+                targetPath = targetFile.absolutePath,
+                targetFallback = fallback,
+                isTrashPath = { isTrashPath(it) },
+                isHiddenPath = { isHiddenSegmentPath(it) }
+            )
 
-        val items = resolvedFiles.map { file ->
-            VideoQueueItem(
-                id = file.absolutePath,
-                path = file.absolutePath,
-                fileName = file.name,
-                title = file.nameWithoutExtension.ifBlank { file.name },
+            val initialIndex = ordered.indexOfFirst { it.path == targetFile.absolutePath }
+                .coerceAtLeast(0)
+
+            VideoFolderQueue(
+                folderPath = folderPath,
                 folderName = folderName,
-                sizeBytes = file.length().coerceAtLeast(0L),
-                lastModifiedMs = file.lastModified().coerceAtLeast(0L)
+                items = ordered,
+                initialIndex = initialIndex
             )
         }
 
-        val initialIndex = items.indexOfFirst { it.path == targetFile.absolutePath }
-            .coerceAtLeast(0)
-
-        VideoFolderQueue(
-            folderPath = folderPath,
-            folderName = folderName,
-            items = items,
-            initialIndex = initialIndex
+    private fun queryDeviceVideosViaMediaStore(context: Context): List<VideoQueueItem> {
+        val result = ArrayList<VideoQueueItem>()
+        val projection = arrayOf(
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.DATA,
+            MediaStore.Video.Media.DISPLAY_NAME,
+            MediaStore.Video.Media.DURATION,
+            MediaStore.Video.Media.SIZE,
+            MediaStore.Video.Media.DATE_MODIFIED
         )
+        val selection = "${MediaStore.Video.Media.DURATION} > 0"
+        val sortOrder =
+            "${MediaStore.Video.Media.DATE_MODIFIED} DESC, ${MediaStore.Video.Media.DATE_ADDED} DESC, ${MediaStore.Video.Media._ID} DESC"
+
+        runCatching {
+            context.contentResolver.query(
+                MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                null,
+                sortOrder
+            )?.use { cursor ->
+                val idIdx = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)
+                val dataIdx = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATA)
+                val nameIdx = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DISPLAY_NAME)
+                val durIdx = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DURATION)
+                val sizeIdx = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.SIZE)
+                val modIdx = cursor.getColumnIndexOrThrow(MediaStore.Video.Media.DATE_MODIFIED)
+
+                while (cursor.moveToNext()) {
+                    val path = cursor.getString(dataIdx) ?: continue
+                    if (isTrashPath(path) || isHiddenSegmentPath(path)) continue
+                    val id = cursor.getLong(idIdx)
+                    val file = File(path)
+                    val fileName = cursor.getString(nameIdx)?.takeIf { it.isNotBlank() } ?: file.name
+                    val title = fileName.substringBeforeLast('.').ifBlank { fileName }
+                    val folder = file.parentFile?.name?.takeIf { it.isNotBlank() } ?: "Videos"
+                    val durationMs = cursor.getLong(durIdx).coerceAtLeast(0L)
+                    val sizeBytes = cursor.getLong(sizeIdx).coerceAtLeast(0L)
+                    val modifiedMs = cursor.getLong(modIdx).coerceAtLeast(0L) * 1_000L
+                    val contentUri = ContentUris.withAppendedId(
+                        MediaStore.Video.Media.EXTERNAL_CONTENT_URI,
+                        id
+                    ).toString()
+
+                    result.add(
+                        VideoQueueItem(
+                            id = path,
+                            path = path,
+                            fileName = fileName,
+                            title = title,
+                            folderName = folder,
+                            sizeBytes = sizeBytes,
+                            lastModifiedMs = modifiedMs,
+                            durationMs = durationMs,
+                            contentUri = contentUri
+                        )
+                    )
+                }
+            }
+        }
+        return result
     }
+
+    private fun buildItemFromFile(file: File, fallbackFolderName: String): VideoQueueItem =
+        VideoQueueItem(
+            id = file.absolutePath,
+            path = file.absolutePath,
+            fileName = file.name,
+            title = file.nameWithoutExtension.ifBlank { file.name },
+            folderName = file.parentFile?.name?.takeIf { it.isNotBlank() } ?: fallbackFolderName,
+            sizeBytes = file.length().coerceAtLeast(0L),
+            lastModifiedMs = file.lastModified().coerceAtLeast(0L)
+        )
 
     suspend fun findSidecars(videoPath: String): List<SubtitleSidecarCandidate> = withContext(Dispatchers.IO) {
         val file = File(videoPath)
@@ -131,35 +209,11 @@ object VideoQueueRepository {
     }
 
     private fun isTrashPath(path: String): Boolean {
+        if (TrashVaultPolicy.isTrashPath(path)) return true
         val lower = path.lowercase(Locale.US)
         return lower.contains("/.trash") || lower.contains("/recently_deleted") || lower.contains("/fileclaw_trash")
     }
 
-    private fun compareNatural(a: String, b: String): Int {
-        var i = 0
-        var j = 0
-        val la = a.length
-        val lb = b.length
-        while (i < la && j < lb) {
-            val ca = a[i]
-            val cb = b[j]
-            if (ca.isDigit() && cb.isDigit()) {
-                val startA = i
-                while (i < la && a[i].isDigit()) i++
-                val startB = j
-                while (j < lb && b[j].isDigit()) j++
-                val numA = a.substring(startA, i).trimStart('0').ifEmpty { "0" }
-                val numB = b.substring(startB, j).trimStart('0').ifEmpty { "0" }
-                if (numA.length != numB.length) return numA.length.compareTo(numB.length)
-                val cmp = numA.compareTo(numB)
-                if (cmp != 0) return cmp
-            } else {
-                val cmp = ca.lowercaseChar().compareTo(cb.lowercaseChar())
-                if (cmp != 0) return cmp
-                i++
-                j++
-            }
-        }
-        return la.compareTo(lb)
-    }
+    private fun isHiddenSegmentPath(path: String): Boolean =
+        path.split('/').any { segment -> segment.startsWith(".") && segment != "." && segment != ".." }
 }

@@ -7,11 +7,22 @@ import org.junit.Test
 class VideoTickerPolicyTest {
 
     @Test
-    fun shouldEmit_skipsIdenticalSnapshotsAndEmitsOnAnyChange() {
-        val base = VideoTickerPolicy.Snapshot(positionMs = 1_000L, durationMs = 10_000L, bufferedMs = 4_000L)
-        assertFalse(VideoTickerPolicy.shouldEmit(base, base.copy()))
-        assertTrue(VideoTickerPolicy.shouldEmit(base, base.copy(positionMs = 1_250L)))
-        assertTrue(VideoTickerPolicy.shouldEmit(base, base.copy(durationMs = 12_000L)))
-        assertTrue(VideoTickerPolicy.shouldEmit(base, base.copy(bufferedMs = 4_500L)))
+    fun shouldEmit_falseWhenSnapshotUnchanged() {
+        val snap = VideoTickerPolicy.Snapshot(positionMs = 5_000L, durationMs = 60_000L, bufferedMs = 15_000L)
+        assertFalse(VideoTickerPolicy.shouldEmit(snap, snap))
+    }
+
+    @Test
+    fun shouldEmit_trueWhenPositionDurationOrBufferChangesAndNotScrubbing() {
+        val base = VideoTickerPolicy.Snapshot(positionMs = 5_000L, durationMs = 60_000L, bufferedMs = 15_000L)
+        assertTrue(VideoTickerPolicy.shouldEmit(base, base.copy(positionMs = 5_250L)))
+        assertTrue(VideoTickerPolicy.shouldEmit(base, base.copy(durationMs = 61_000L)))
+        assertTrue(VideoTickerPolicy.shouldEmit(base, base.copy(bufferedMs = 20_000L)))
+    }
+
+    @Test
+    fun shouldEmit_falseWhenScrubbingEvenIfChanged() {
+        val base = VideoTickerPolicy.Snapshot(positionMs = 5_000L, durationMs = 60_000L, bufferedMs = 15_000L)
+        assertFalse(VideoTickerPolicy.shouldEmit(base, base.copy(positionMs = 10_000L), isScrubbing = true))
     }
 }

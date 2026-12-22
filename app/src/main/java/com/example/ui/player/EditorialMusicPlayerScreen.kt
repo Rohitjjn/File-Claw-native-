@@ -5,6 +5,7 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.os.Build
 import androidx.activity.compose.BackHandler
@@ -78,6 +79,7 @@ import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
@@ -313,15 +315,16 @@ fun EditorialMusicPlayerScreen(
                 dynamicColors = dynamicColors
             )
 
-            // Centered non-scrollable single-screen shell (max width 440.dp)
+            val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+            // Centered non-scrollable single-screen shell (max width 440.dp portrait, 960.dp landscape)
             Column(
                 verticalArrangement = Arrangement.SpaceBetween,
                 modifier = Modifier
                     .fillMaxSize()
-                    .widthIn(max = 440.dp)
+                    .widthIn(max = if (isLandscape) 960.dp else 440.dp)
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 14.dp)
+                    .padding(horizontal = 20.dp, vertical = if (isLandscape) 10.dp else 14.dp)
             ) {
                 // 1. Header bar: Back circle left | Playlist + 3-dot circles right
                 Row(
@@ -377,7 +380,7 @@ fun EditorialMusicPlayerScreen(
                     }
                 }
 
-                // 2. Main centered editorial player card
+                // 2. Main centered editorial player card (portrait: single column; landscape: two-pane row)
                 Surface(
                     shape = RoundedCornerShape(28.dp),
                     color = editorialColors.elevated,
@@ -386,8 +389,202 @@ fun EditorialMusicPlayerScreen(
                     modifier = Modifier
                         .fillMaxWidth()
                         .weight(1f)
-                        .padding(vertical = 14.dp)
+                        .padding(vertical = if (isLandscape) 8.dp else 14.dp)
                 ) {
+                    if (isLandscape) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(24.dp),
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .padding(horizontal = 24.dp, vertical = 16.dp)
+                                .testTag("audio_player_landscape_row")
+                        ) {
+                            // LEFT (~42%): Artwork + title + artist
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.Center,
+                                modifier = Modifier
+                                    .weight(0.42f)
+                                    .fillMaxSize()
+                            ) {
+                                BoxWithConstraints(
+                                    contentAlignment = Alignment.Center,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .weight(1f)
+                                ) {
+                                    val artMaxSize = minOf(maxWidth, maxHeight, 220.dp).coerceAtLeast(96.dp)
+                                    when {
+                                        state.isLoadingQueue && currentTrack == null -> {
+                                            CircularProgressIndicator(
+                                                color = editorialColors.terracotta,
+                                                strokeWidth = 2.5.dp,
+                                                modifier = Modifier.size(32.dp)
+                                            )
+                                        }
+                                        state.queue.errorMessage != null -> {
+                                            PlayerErrorCard(
+                                                message = state.queue.errorMessage.orEmpty(),
+                                                canSkip = state.queue.tracks.size > 1,
+                                                onRetry = { playerViewModel.retryCurrentTrack() },
+                                                onSkip = { playerViewModel.skipFromError() }
+                                            )
+                                        }
+                                        else -> {
+                                            EditorialArtworkFrame(
+                                                variant = variant,
+                                                editionText = AudioFilePolicy.editionLabel(state.queue.currentIndex),
+                                                artworkBitmap = currentArtwork,
+                                                isPlaying = state.queue.isPlaying,
+                                                contentDescription = currentTrack?.title ?: "Audio artwork",
+                                                modifier = Modifier.size(artMaxSize)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(10.dp))
+                                Text(
+                                    text = currentTrack?.title ?: "No Tracks Available",
+                                    fontFamily = EditorialFonts.Serif,
+                                    fontWeight = FontWeight.Medium,
+                                    fontSize = 20.sp,
+                                    lineHeight = 24.sp,
+                                    color = editorialColors.ink,
+                                    textAlign = TextAlign.Center,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(modifier = Modifier.height(4.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    NowPlayingBars(
+                                        isPlaying = state.queue.isPlaying && currentTrack != null,
+                                        barColor = editorialColors.terracottaText,
+                                        withTestTag = true
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = currentTrack?.artist ?: "Playlist is empty",
+                                        fontFamily = EditorialFonts.Sans,
+                                        fontSize = 13.sp,
+                                        color = editorialColors.secondary,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false)
+                                    )
+                                }
+                            }
+
+                            // RIGHT (~58%): Progress bar + transport controls
+                            Column(
+                                verticalArrangement = Arrangement.Center,
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .weight(0.58f)
+                                    .fillMaxSize()
+                                    .padding(horizontal = 8.dp)
+                            ) {
+                                EditorialSeekBar(
+                                    positionMs = state.displayedPositionMs,
+                                    durationMs = state.displayedDurationMs,
+                                    isDragging = state.isScrubbing,
+                                    enabled = currentTrack != null && state.displayedDurationMs > 0L,
+                                    onScrubStart = { playerViewModel.startScrubbing(it) },
+                                    onScrubChange = { playerViewModel.updateScrubPosition(it) },
+                                    onScrubEnd = { playerViewModel.finishScrubbing(it) },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Spacer(modifier = Modifier.height(20.dp))
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    EditorialControlButton(
+                                        active = state.queue.shuffle,
+                                        visualSizeDp = 40,
+                                        onClick = { playerViewModel.toggleShuffle() },
+                                        contentDescription = if (state.queue.shuffle) "Shuffle on" else "Shuffle off",
+                                        testTag = "player_shuffle"
+                                    ) { tint ->
+                                        Icon(Icons.Outlined.Shuffle, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+                                    }
+                                    EditorialControlButton(
+                                        active = false,
+                                        visualSizeDp = 44,
+                                        onClick = { playerViewModel.previousTrack() },
+                                        contentDescription = "Previous",
+                                        testTag = "player_prev"
+                                    ) { tint ->
+                                        Icon(Icons.Outlined.SkipPrevious, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+                                    }
+                                    val playIconScale by animateFloatAsState(
+                                        targetValue = if (state.queue.isPlaying) 1.06f else 1.0f,
+                                        animationSpec = tween(durationMillis = 220),
+                                        label = "play_icon_pulse_land"
+                                    )
+                                    Surface(
+                                        onClick = { playerViewModel.togglePlayPause() },
+                                        shape = CircleShape,
+                                        color = editorialColors.terracotta,
+                                        shadowElevation = 8.dp,
+                                        modifier = Modifier
+                                            .size(62.dp)
+                                            .shadow(10.dp, CircleShape, ambientColor = editorialColors.terracottaGlow, spotColor = editorialColors.terracottaGlow)
+                                            .semantics { contentDescription = if (state.queue.isPlaying) "Pause" else "Play" }
+                                            .testTag("player_play_pause")
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Icon(
+                                                imageVector = if (state.queue.isPlaying) Icons.Outlined.Pause else Icons.Outlined.PlayArrow,
+                                                contentDescription = null,
+                                                tint = editorialColors.onAccent,
+                                                modifier = Modifier.size(28.dp).scale(playIconScale)
+                                            )
+                                        }
+                                    }
+                                    EditorialControlButton(
+                                        active = false,
+                                        visualSizeDp = 44,
+                                        onClick = { playerViewModel.nextTrack() },
+                                        contentDescription = "Next",
+                                        testTag = "player_next"
+                                    ) { tint ->
+                                        Icon(Icons.Outlined.SkipNext, contentDescription = null, tint = tint, modifier = Modifier.size(22.dp))
+                                    }
+                                    Box(contentAlignment = Alignment.Center) {
+                                        EditorialControlButton(
+                                            active = state.queue.repeat != RepeatMode.OFF,
+                                            visualSizeDp = 40,
+                                            onClick = { playerViewModel.cycleRepeat() },
+                                            contentDescription = state.queue.repeat.toastLabel,
+                                            testTag = "player_repeat"
+                                        ) { tint ->
+                                            Icon(Icons.Outlined.Repeat, contentDescription = null, tint = tint, modifier = Modifier.size(18.dp))
+                                        }
+                                        if (state.queue.repeat == RepeatMode.ONE) {
+                                            Box(
+                                                contentAlignment = Alignment.Center,
+                                                modifier = Modifier
+                                                    .align(Alignment.TopEnd)
+                                                    .padding(top = 5.dp, end = 5.dp)
+                                                    .size(14.dp)
+                                                    .clip(CircleShape)
+                                                    .background(editorialColors.terracotta)
+                                            ) {
+                                                Text("1", fontFamily = EditorialFonts.Mono, fontSize = 8.sp, fontWeight = FontWeight.Medium, color = Color.White, lineHeight = 9.sp)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
                     Column(
                         verticalArrangement = Arrangement.SpaceBetween,
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -651,6 +848,7 @@ fun EditorialMusicPlayerScreen(
                                 }
                             }
                         }
+                    }
                     }
                 }
             }

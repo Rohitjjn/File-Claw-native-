@@ -227,7 +227,7 @@ fun PlaylistBottomSheet(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = if (libraryMode) "Library" else "Playlist",
+                        text = "Library",
                         fontFamily = EditorialFonts.Serif,
                         fontWeight = FontWeight.Medium,
                         fontSize = 22.sp,
@@ -235,11 +235,7 @@ fun PlaylistBottomSheet(
                     )
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = if (libraryMode) {
-                            "${tracks.size} ${if (tracks.size == 1) "track" else "tracks"} on device"
-                        } else {
-                            AudioFilePolicy.trackCountSubtitle(tracks.size, folderName)
-                        },
+                        text = "${tracks.size} ${if (tracks.size == 1) "track" else "tracks"} on device",
                         fontFamily = EditorialFonts.Mono,
                         fontSize = 11.sp,
                         color = colors.secondary,

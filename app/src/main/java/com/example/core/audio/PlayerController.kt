@@ -289,8 +289,7 @@ class PlayerController(appContext: Context) {
         }
 
         val existingInQueueIdx = _uiState.value.queue.tracks.indexOfFirst { it.path == targetPath }
-        val targetParent = File(targetPath).parent
-        if (existingInQueueIdx >= 0 && targetParent != null && targetParent == activeSessionFolderPath) {
+        if (existingInQueueIdx >= 0 && _uiState.value.libraryMode) {
             pendingEntryRequest = PlayerEntryRequest(trackPath = targetPath, consumed = true)
             playTrackAtIndex(existingInQueueIdx)
             return
@@ -624,6 +623,22 @@ class PlayerController(appContext: Context) {
             stopPlaybackService(fromHiddenApp = false)
         } else {
             Log.d(TAG_BG, "onPlayerScreenExit: keeping playback alive (backgroundPlayEnabled=true)")
+        }
+    }
+
+    /** Pauses playback when the task is cleared from Recents without clearing the active queue. */
+    fun pauseFromTaskRemoved() {
+        mainHandler.post {
+            stopProgressTicker()
+            fadeJob?.cancel()
+            pendingFadeIn = false
+            val player = exoPlayer
+            if (player != null) {
+                val pos = player.currentPosition.coerceAtLeast(0L)
+                player.playWhenReady = false
+                player.pause()
+                _uiState.update { it.copy(queue = it.queue.copy(isPlaying = false, elapsedMs = pos)) }
+            }
         }
     }
 

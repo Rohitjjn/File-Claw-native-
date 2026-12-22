@@ -6,6 +6,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -14,12 +15,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
@@ -28,16 +30,16 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.BrightnessMedium
+import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
-import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.PlaylistPlay
 import androidx.compose.material.icons.filled.ScreenRotation
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.material.icons.filled.SkipPrevious
-import androidx.compose.material.icons.filled.Subtitles
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -66,6 +68,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.video.VideoGesturePolicy
+import com.example.core.video.VideoGestureRailPolicy
 import com.example.core.video.VideoResumePolicy
 import com.example.core.video.VideoSeekDirection
 import com.example.ui.player.EditorialFonts
@@ -77,7 +80,7 @@ private val VideoPillBg = Color(0xCC141923)
 private val VideoSubtleBorder = Color(0x33FFFFFF)
 private val VideoSlateMuted = Color(0xFFCBD5E1)
 
-/** Top editorial bar with circular back, title/folder subtitle, playlist, and overflow actions. */
+/** Top editorial bar with circular back, title/folder subtitle, playlist, and anchored overflow slot. */
 @Composable
 fun VideoTopBar(
     title: String,
@@ -85,16 +88,13 @@ fun VideoTopBar(
     onBackClick: () -> Unit,
     onPlaylistClick: () -> Unit,
     onMenuClick: () -> Unit,
+    overflowMenu: @Composable () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(VideoScrimTop, Color.Transparent)
-                )
-            )
+            .background(Brush.verticalGradient(colors = listOf(VideoScrimTop, Color.Transparent)))
             .statusBarsPadding()
             .padding(horizontal = 12.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically
@@ -104,12 +104,7 @@ fun VideoTopBar(
             contentDescription = "Back",
             modifier = Modifier.testTag("video_back_button")
         ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(22.dp)
-            )
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
         }
 
         Column(
@@ -143,69 +138,79 @@ fun VideoTopBar(
             contentDescription = "Open playlist",
             modifier = Modifier.testTag("video_playlist_open")
         ) {
-            Icon(
-                imageVector = Icons.Default.PlaylistPlay,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(24.dp)
-            )
+            Icon(Icons.Default.PlaylistPlay, contentDescription = null, tint = Color.White, modifier = Modifier.size(24.dp))
         }
 
         Spacer(modifier = Modifier.width(6.dp))
 
-        VideoCircleIconButton(
-            onClick = onMenuClick,
-            contentDescription = "More options",
-            modifier = Modifier.testTag("video_menu_open")
-        ) {
-            Icon(
-                imageVector = Icons.Default.MoreVert,
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(22.dp)
-            )
+        Box {
+            VideoCircleIconButton(
+                onClick = onMenuClick,
+                contentDescription = "More options",
+                modifier = Modifier.testTag("video_menu_open")
+            ) {
+                Icon(Icons.Default.MoreVert, contentDescription = null, tint = Color.White, modifier = Modifier.size(22.dp))
+            }
+            overflowMenu()
         }
     }
 }
 
-/** Bottom scrubber + monospace timestamps + editorial control row placed below the slider. */
+/**
+ * Bottom scrubber with drag tooltip + buffered bar + EXACTLY 5 transport buttons:
+ * `[Track] [Previous] [Play/Pause] [Next] [Rotate]`.
+ */
 @Composable
 fun VideoBottomControls(
     positionMs: Long,
     durationMs: Long,
     bufferedMs: Long,
+    isScrubbing: Boolean,
     isPlaying: Boolean,
     isLandscapeLocked: Boolean,
-    hasActiveSubtitle: Boolean,
-    hasMultipleAudioTracks: Boolean,
+    hasActiveTrackCustomization: Boolean,
     onSeekStart: () -> Unit,
     onSeekChange: (Long) -> Unit,
     onSeekFinish: (Long) -> Unit,
-    onOpenSubtitles: () -> Unit,
-    onOpenAudioTracks: () -> Unit,
+    onOpenTracks: () -> Unit,
     onPreviousClick: () -> Unit,
     onPlayPauseClick: () -> Unit,
+    onNextClick: () -> Unit,
     onToggleOrientation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val safeDuration = durationMs.coerceAtLeast(1L)
     val clampedPos = positionMs.coerceIn(0L, safeDuration)
-    val bufferedFraction = (bufferedMs.coerceIn(0L, safeDuration).toFloat() / safeDuration.toFloat())
-        .coerceIn(0f, 1f)
+    val bufferedFraction = (bufferedMs.coerceIn(0L, safeDuration).toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
 
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .background(
-                Brush.verticalGradient(
-                    colors = listOf(Color.Transparent, VideoScrimBottom)
-                )
-            )
+            .background(Brush.verticalGradient(colors = listOf(Color.Transparent, VideoScrimBottom)))
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        // Time labels flanking the scrubber
+        if (isScrubbing) {
+            Box(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp), contentAlignment = Alignment.Center) {
+                Surface(
+                    shape = RoundedCornerShape(999.dp),
+                    color = VideoPillBg,
+                    border = BorderStroke(1.dp, VideoSubtleBorder),
+                    modifier = Modifier.testTag("video_scrub_tooltip")
+                ) {
+                    Text(
+                        text = VideoResumePolicy.formatTimestamp(clampedPos),
+                        fontFamily = EditorialFonts.Mono,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Medium,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceBetween
@@ -226,27 +231,23 @@ fun VideoBottomControls(
             )
         }
 
-        // Buffered track painted behind M3 Slider
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(36.dp),
+                .height(40.dp),
             contentAlignment = Alignment.Center
         ) {
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(4.dp)
+                    .height(5.dp)
                     .padding(horizontal = 10.dp)
             ) {
                 val trackRadius = CornerRadius(size.height / 2f, size.height / 2f)
-                drawRoundRect(
-                    color = Color.White.copy(alpha = 0.20f),
-                    cornerRadius = trackRadius
-                )
+                drawRoundRect(color = Color.White.copy(alpha = 0.22f), cornerRadius = trackRadius)
                 if (bufferedFraction > 0f) {
                     drawRoundRect(
-                        color = Color.White.copy(alpha = 0.44f),
+                        color = Color.White.copy(alpha = 0.48f),
                         topLeft = Offset.Zero,
                         size = Size(size.width * bufferedFraction, size.height),
                         cornerRadius = trackRadius
@@ -259,9 +260,7 @@ fun VideoBottomControls(
                     onSeekStart()
                     onSeekChange(raw.toLong())
                 },
-                onValueChangeFinished = {
-                    onSeekFinish(clampedPos)
-                },
+                onValueChangeFinished = { onSeekFinish(clampedPos) },
                 valueRange = 0f..safeDuration.toFloat(),
                 colors = SliderDefaults.colors(
                     thumbColor = Color.White,
@@ -276,153 +275,134 @@ fun VideoBottomControls(
 
         Spacer(modifier = Modifier.height(6.dp))
 
-        // Control row strictly BELOW slider: left pickers, centered transport, right rotate
-        Box(
-            modifier = Modifier.fillMaxWidth()
+        // Exactly 5 transport buttons: Track | Previous | Play/Pause | Next | Rotate
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceEvenly
         ) {
-            Row(
-                modifier = Modifier.align(Alignment.CenterStart),
-                verticalAlignment = Alignment.CenterVertically
+            IconButton(
+                onClick = onOpenTracks,
+                modifier = Modifier.testTag("video_track_pick")
             ) {
-                IconButton(
-                    onClick = onOpenSubtitles,
-                    modifier = Modifier.testTag("video_subtitle_pick")
-                ) {
+                Icon(
+                    imageVector = Icons.Default.ClosedCaption,
+                    contentDescription = "Audio and subtitles",
+                    tint = if (hasActiveTrackCustomization) accent else Color.White,
+                    modifier = Modifier.size(24.dp)
+                )
+            }
+            IconButton(
+                onClick = onPreviousClick,
+                modifier = Modifier.testTag("video_prev")
+            ) {
+                Icon(Icons.Default.SkipPrevious, contentDescription = "Previous video", tint = Color.White, modifier = Modifier.size(28.dp))
+            }
+            Surface(
+                shape = CircleShape,
+                color = accent,
+                modifier = Modifier
+                    .size(54.dp)
+                    .clip(CircleShape)
+                    .clickable(onClick = onPlayPauseClick)
+                    .testTag("video_play_pause")
+            ) {
+                Box(contentAlignment = Alignment.Center) {
                     Icon(
-                        imageVector = Icons.Default.Subtitles,
-                        contentDescription = "Subtitles",
-                        tint = if (hasActiveSubtitle) accent else Color.White,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-                IconButton(
-                    onClick = onOpenAudioTracks,
-                    modifier = Modifier.testTag("video_audio_pick")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.GraphicEq,
-                        contentDescription = "Audio track",
-                        tint = if (hasMultipleAudioTracks) accent else Color.White,
-                        modifier = Modifier.size(22.dp)
+                        imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
+                        contentDescription = if (isPlaying) "Pause" else "Play",
+                        tint = Color.White,
+                        modifier = Modifier.size(30.dp)
                     )
                 }
             }
-
-            Row(
-                modifier = Modifier.align(Alignment.Center),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            IconButton(
+                onClick = onNextClick,
+                modifier = Modifier.testTag("video_next")
             ) {
-                IconButton(
-                    onClick = onPreviousClick,
-                    modifier = Modifier.testTag("video_prev")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.SkipPrevious,
-                        contentDescription = "Previous video",
-                        tint = Color.White,
-                        modifier = Modifier.size(28.dp)
-                    )
-                }
-
-                Surface(
-                    shape = CircleShape,
-                    color = accent,
-                    modifier = Modifier
-                        .size(52.dp)
-                        .clip(CircleShape)
-                        .clickable(onClick = onPlayPauseClick)
-                        .testTag("video_play_pause")
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = Color.White,
-                            modifier = Modifier.size(30.dp)
-                        )
-                    }
-                }
-
-                IconButton(
-                    onClick = onToggleOrientation,
-                    modifier = Modifier.testTag("video_orientation_toggle")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.ScreenRotation,
-                        contentDescription = if (isLandscapeLocked) "Rotate to portrait" else "Rotate to landscape",
-                        tint = if (isLandscapeLocked) accent else Color.White,
-                        modifier = Modifier.size(23.dp)
-                    )
-                }
+                Icon(Icons.Default.SkipNext, contentDescription = "Next video", tint = Color.White, modifier = Modifier.size(28.dp))
+            }
+            IconButton(
+                onClick = onToggleOrientation,
+                modifier = Modifier.testTag("video_orientation_toggle")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.ScreenRotation,
+                    contentDescription = if (isLandscapeLocked) "Rotate to portrait" else "Rotate to landscape",
+                    tint = if (isLandscapeLocked) accent else Color.White,
+                    modifier = Modifier.size(23.dp)
+                )
             }
         }
     }
 }
 
-/** Compact brightness or volume pill driven by vertical side-zone drags. */
+/**
+ * Vertical mirrored edge rail shown during brightness (right edge) or volume (left edge) drags.
+ */
 @Composable
-fun VideoGesturePill(
+fun VideoGestureRail(
     isBrightness: Boolean,
     fraction: Float,
     modifier: Modifier = Modifier
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    val safeFraction = fraction.coerceIn(0f, 1f)
+    val safeFraction = VideoGestureRailPolicy.clampFraction(fraction)
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(18.dp),
         color = VideoPillBg,
-        border = androidx.compose.foundation.BorderStroke(1.dp, VideoSubtleBorder),
-        modifier = modifier.testTag(if (isBrightness) "video_brightness_pill" else "video_volume_pill")
+        border = BorderStroke(1.dp, VideoSubtleBorder),
+        modifier = modifier.testTag(if (isBrightness) "video_brightness_rail" else "video_volume_rail")
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+        Column(
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 12.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
+            Text(
+                text = VideoGesturePolicy.formatPercent(safeFraction),
+                fontFamily = EditorialFonts.Mono,
+                fontSize = 11.sp,
+                color = Color.White,
+                modifier = Modifier.testTag(if (isBrightness) "video_brightness_pill" else "video_volume_pill")
+            )
+            Box(
+                modifier = Modifier
+                    .width(VideoGestureRailPolicy.RAIL_WIDTH_DP.dp)
+                    .height(VideoGestureRailPolicy.RAIL_HEIGHT_DP.dp)
+                    .clip(RoundedCornerShape(999.dp))
+                    .background(Color.White.copy(alpha = 0.22f)),
+                contentAlignment = Alignment.BottomCenter
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight(safeFraction)
+                        .clip(RoundedCornerShape(999.dp))
+                        .background(accent)
+                )
+            }
             Icon(
                 imageVector = if (isBrightness) Icons.Default.BrightnessMedium else Icons.AutoMirrored.Filled.VolumeUp,
                 contentDescription = if (isBrightness) "Brightness" else "Volume",
                 tint = Color.White,
                 modifier = Modifier.size(18.dp)
             )
-            Box(
-                modifier = Modifier
-                    .width(92.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(Color.White.copy(alpha = 0.22f))
-            ) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth(safeFraction)
-                        .height(4.dp)
-                        .clip(RoundedCornerShape(2.dp))
-                        .background(accent)
-                )
-            }
-            Text(
-                text = VideoGesturePolicy.formatPercent(safeFraction),
-                fontFamily = EditorialFonts.Mono,
-                fontSize = 12.sp,
-                color = Color.White,
-                modifier = Modifier.widthIn(min = 36.dp),
-                textAlign = TextAlign.End
-            )
         }
     }
 }
 
-/** Brief translucent indicator shown on double-tap `-10s` / `+10s`. */
+/** Translucent indicator shown during cumulative multi-tap seeks (e.g. `-20s`, `+30s`). */
 @Composable
 fun VideoSeekRipple(
     direction: VideoSeekDirection,
+    label: String,
     modifier: Modifier = Modifier
 ) {
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = VideoPillBg,
-        border = androidx.compose.foundation.BorderStroke(1.dp, VideoSubtleBorder),
+        border = BorderStroke(1.dp, VideoSubtleBorder),
         modifier = modifier.testTag("video_seek_ripple")
     ) {
         Row(
@@ -431,17 +411,13 @@ fun VideoSeekRipple(
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             Icon(
-                imageVector = if (direction == VideoSeekDirection.SEEK_BACK) {
-                    Icons.Default.FastRewind
-                } else {
-                    Icons.Default.FastForward
-                },
+                imageVector = if (direction == VideoSeekDirection.SEEK_BACK) Icons.Default.FastRewind else Icons.Default.FastForward,
                 contentDescription = null,
                 tint = Color.White,
                 modifier = Modifier.size(20.dp)
             )
             Text(
-                text = direction.label,
+                text = label.ifBlank { direction.label },
                 fontFamily = EditorialFonts.Mono,
                 fontSize = 14.sp,
                 fontWeight = FontWeight.Medium,
@@ -458,7 +434,7 @@ fun VideoSpeedBoostPill(modifier: Modifier = Modifier) {
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = VideoPillBg,
-        border = androidx.compose.foundation.BorderStroke(1.dp, accent.copy(alpha = 0.7f)),
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.7f)),
         modifier = modifier.testTag("video_speed_pill")
     ) {
         Row(
@@ -466,19 +442,8 @@ fun VideoSpeedBoostPill(modifier: Modifier = Modifier) {
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Text(
-                text = "2x",
-                fontFamily = EditorialFonts.Mono,
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = Color.White
-            )
-            Icon(
-                imageVector = Icons.Default.FastForward,
-                contentDescription = "2x speed active",
-                tint = accent,
-                modifier = Modifier.size(16.dp)
-            )
+            Text("2x", fontFamily = EditorialFonts.Mono, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color.White)
+            Icon(Icons.Default.FastForward, contentDescription = "2x speed active", tint = accent, modifier = Modifier.size(16.dp))
         }
     }
 }
@@ -493,10 +458,8 @@ fun VideoResumeToast(
     Surface(
         shape = RoundedCornerShape(999.dp),
         color = VideoPillBg,
-        border = androidx.compose.foundation.BorderStroke(1.dp, VideoSubtleBorder),
-        modifier = modifier.then(
-            if (isResume) Modifier.testTag("video_resume_toast") else Modifier
-        )
+        border = BorderStroke(1.dp, VideoSubtleBorder),
+        modifier = modifier.then(if (isResume) Modifier.testTag("video_resume_toast") else Modifier)
     ) {
         Text(
             text = message,
@@ -524,7 +487,7 @@ fun VideoCenterPlayFlash(
         Surface(
             shape = CircleShape,
             color = VideoCircleBg,
-            border = androidx.compose.foundation.BorderStroke(1.dp, VideoSubtleBorder),
+            border = BorderStroke(1.dp, VideoSubtleBorder),
             modifier = Modifier.size(68.dp)
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -552,33 +515,17 @@ fun VideoStateOverlay(
         Surface(
             shape = RoundedCornerShape(16.dp),
             color = VideoPillBg,
-            border = androidx.compose.foundation.BorderStroke(1.dp, VideoSubtleBorder),
-            modifier = modifier
-                .padding(24.dp)
-                .widthIn(max = 360.dp)
+            border = BorderStroke(1.dp, VideoSubtleBorder),
+            modifier = modifier.padding(24.dp).widthIn(max = 360.dp)
         ) {
             Column(
                 modifier = Modifier.padding(20.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
-                Text(
-                    text = "Playback unavailable",
-                    fontFamily = EditorialFonts.Serif,
-                    fontSize = 18.sp,
-                    color = Color.White
-                )
-                Text(
-                    text = errorMessage,
-                    fontFamily = EditorialFonts.Sans,
-                    fontSize = 13.sp,
-                    color = VideoSlateMuted,
-                    textAlign = TextAlign.Center
-                )
-                Button(
-                    onClick = onBackClick,
-                    colors = ButtonDefaults.buttonColors(containerColor = accent)
-                ) {
+                Text("Playback unavailable", fontFamily = EditorialFonts.Serif, fontSize = 18.sp, color = Color.White)
+                Text(errorMessage, fontFamily = EditorialFonts.Sans, fontSize = 13.sp, color = VideoSlateMuted, textAlign = TextAlign.Center)
+                Button(onClick = onBackClick, colors = ButtonDefaults.buttonColors(containerColor = accent)) {
                     Text("Go back", color = Color.White)
                 }
             }
@@ -603,7 +550,7 @@ private fun VideoCircleIconButton(
     Surface(
         shape = CircleShape,
         color = VideoCircleBg,
-        border = androidx.compose.foundation.BorderStroke(1.dp, VideoSubtleBorder),
+        border = BorderStroke(1.dp, VideoSubtleBorder),
         modifier = modifier.size(48.dp)
     ) {
         IconButton(

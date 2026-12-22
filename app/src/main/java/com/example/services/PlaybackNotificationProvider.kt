@@ -3,7 +3,10 @@ package com.example.services
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Canvas
@@ -13,25 +16,26 @@ import android.graphics.Shader
 import android.os.Build
 import android.os.Bundle
 import android.util.Log
+import android.view.KeyEvent
 import androidx.annotation.OptIn
 import androidx.core.app.NotificationCompat
-import androidx.core.graphics.drawable.IconCompat
-import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.session.CommandButton
+import androidx.media3.session.MediaButtonReceiver
 import androidx.media3.session.MediaNotification
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaStyleNotificationHelper
-import androidx.media3.session.SessionCommand
 import com.example.R
 import com.example.core.audio.PlaybackNotificationMetadataPolicy
+import com.example.core.audio.PlaybackNotificationPostPolicy
 import com.example.ui.player.PlayerArtworkPaletteExtractor
 import com.google.common.collect.ImmutableList
 
 /**
  * Custom Media3 [MediaNotification.Provider] rendering a rich `MediaStyle` notification
  * for the shade and lock screen with embedded artwork (or branded vinyl fallback),
- * previous/play-pause/next controls, and a close action that pauses and clears the queue.
+ * previous/play-pause/next controls routed through [MediaButtonReceiver], and a close
+ * action that pauses and clears the queue.
  */
 @OptIn(UnstableApi::class)
 class PlaybackNotificationProvider(
@@ -43,6 +47,11 @@ class PlaybackNotificationProvider(
     companion object {
         const val NOTIFICATION_ID = 2001
         const val ACTION_CLOSE = "com.example.action.PLAYER_NOTIFICATION_CLOSE"
+        const val ACTION_NOTIFICATION_CLOSE = ACTION_CLOSE
+        private const val REQ_CODE_PREV = 2011
+        private const val REQ_CODE_PLAY_PAUSE = 2012
+        private const val REQ_CODE_NEXT = 2013
+        private const val REQ_CODE_CLOSE = 2014
     }
 
     private var cachedArtBytesHash: Int = 0
@@ -56,6 +65,16 @@ class PlaybackNotificationProvider(
         actionFactory: MediaNotification.ActionFactory,
         onNotificationChangedCallback: MediaNotification.Provider.Callback
     ): MediaNotification {
+        val notification = buildMediaStyleNotification(mediaSession)
+        return MediaNotification(NOTIFICATION_ID, notification)
+    }
+
+    /**
+     * Builds the full rich `MediaStyle` notification directly from [mediaSession].
+     * Shared by both Media3's [createNotification] callback and direct `Player.Listener`
+     * foreground posting so shade & lock-screen controls always stay visible and interactive.
+     */
+    fun buildMediaStyleNotification(mediaSession: MediaSession): Notification {
         ensureNotificationChannel()
 
         val player = mediaSession.player
@@ -70,41 +89,22 @@ class PlaybackNotificationProvider(
         val largeIcon = resolveLargeIconBitmap(artBytes)
         val accentColor = resolveAccentColor(artBytes, largeIcon)
 
-        val prevAction = actionFactory.createMediaAction(
-            mediaSession,
-            IconCompat.createWithResource(context, android.R.drawable.ic_media_previous),
-            "Previous",
-            Player.COMMAND_SEEK_TO_PREVIOUS
+        val isPlaying = player.isPlaying
+        val hasActiveItem = player.currentMediaItem != null
+        val ongoing = PlaybackNotificationPostPolicy.isOngoing(
+            isPlaying = isPlaying,
+            hasActiveItem = hasActiveItem,
+            backgroundPlayEnabled = isBackgroundPlayEnabled()
         )
-        val playPauseAction = actionFactory.createMediaAction(
-            mediaSession,
-            IconCompat.createWithResource(
-                context,
-                if (player.isPlaying) android.R.drawable.ic_media_pause else android.R.drawable.ic_media_play
-            ),
-            if (player.isPlaying) "Pause" else "Play",
-            Player.COMMAND_PLAY_PAUSE
-        )
-        val nextAction = actionFactory.createMediaAction(
-            mediaSession,
-            IconCompat.createWithResource(context, android.R.drawable.ic_media_next),
-            "Next",
-            Player.COMMAND_SEEK_TO_NEXT
-        )
-        val closeAction = actionFactory.createCustomAction(
-            mediaSession,
-            IconCompat.createWithResource(context, android.R.drawable.ic_menu_close_clear_cancel),
-            "Close",
-            ACTION_CLOSE,
-            Bundle.EMPTY
+        val actions = PlaybackNotificationPostPolicy.decideTransportAction(
+            isPlaying = isPlaying,
+            hasQueue = hasActiveItem
         )
 
         val mediaStyle = MediaStyleNotificationHelper.MediaStyle(mediaSession)
-            .setShowActionsInCompactView(0, 1, 2)
-
-        val isPlaying = player.isPlaying
-        val isQueueEmpty = player.currentMediaItem == null
-        val ongoing = isPlaying || (isBackgroundPlayEnabled() && !isQueueEmpty)
+        if (actions.size >= 3) {
+            mediaStyle.setShowActionsInCompactView(0, 1, 2)
+        }
 
         val builder = NotificationCompat.Builder(context, PlaybackNotificationMetadataPolicy.CHANNEL_ID)
             .setSmallIcon(R.drawable.ic_launcher_foreground)
@@ -122,18 +122,78 @@ class PlaybackNotificationProvider(
             .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
             .setContentIntent(mediaSession.sessionActivity)
             .setStyle(mediaStyle)
-            .addAction(prevAction)
-            .addAction(playPauseAction)
-            .addAction(nextAction)
-            .addAction(closeAction)
 
-        // Attach a cancellable delete intent when not strictly ongoing.
+        for (action in actions) {
+            when (action) {
+                PlaybackNotificationPostPolicy.TransportAction.PREVIOUS -> builder.addAction(
+                    NotificationCompat.Action.Builder(
+                        android.R.drawable.ic_media_previous,
+                        "Previous",
+                        buildMediaButtonPendingIntent(REQ_CODE_PREV, KeyEvent.KEYCODE_MEDIA_PREVIOUS)
+                    ).build()
+                )
+                PlaybackNotificationPostPolicy.TransportAction.PLAY -> builder.addAction(
+                    NotificationCompat.Action.Builder(
+                        android.R.drawable.ic_media_play,
+                        "Play",
+                        buildMediaButtonPendingIntent(REQ_CODE_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                    ).build()
+                )
+                PlaybackNotificationPostPolicy.TransportAction.PAUSE -> builder.addAction(
+                    NotificationCompat.Action.Builder(
+                        android.R.drawable.ic_media_pause,
+                        "Pause",
+                        buildMediaButtonPendingIntent(REQ_CODE_PLAY_PAUSE, KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)
+                    ).build()
+                )
+                PlaybackNotificationPostPolicy.TransportAction.NEXT -> builder.addAction(
+                    NotificationCompat.Action.Builder(
+                        android.R.drawable.ic_media_next,
+                        "Next",
+                        buildMediaButtonPendingIntent(REQ_CODE_NEXT, KeyEvent.KEYCODE_MEDIA_NEXT)
+                    ).build()
+                )
+                PlaybackNotificationPostPolicy.TransportAction.CLOSE -> builder.addAction(
+                    NotificationCompat.Action.Builder(
+                        android.R.drawable.ic_menu_close_clear_cancel,
+                        "Close",
+                        buildClosePendingIntent()
+                    ).build()
+                )
+            }
+        }
+
         if (!ongoing) {
             builder.setAutoCancel(false)
         }
 
         Log.i("PLAYER_BG", "media notification posted")
-        return MediaNotification(NOTIFICATION_ID, builder.build())
+        return builder.build()
+    }
+
+    private fun buildMediaButtonPendingIntent(requestCode: Int, keyCode: Int): PendingIntent {
+        val intent = Intent(Intent.ACTION_MEDIA_BUTTON).apply {
+            component = ComponentName(context, MediaButtonReceiver::class.java)
+            putExtra(Intent.EXTRA_KEY_EVENT, KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+        }
+        return PendingIntent.getBroadcast(
+            context,
+            requestCode,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+    }
+
+    private fun buildClosePendingIntent(): PendingIntent {
+        val intent = Intent(context, PlayerPlaybackService::class.java).apply {
+            action = ACTION_NOTIFICATION_CLOSE
+        }
+        return PendingIntent.getService(
+            context,
+            REQ_CODE_CLOSE,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
     }
 
     override fun handleCustomCommand(
@@ -141,7 +201,7 @@ class PlaybackNotificationProvider(
         action: String,
         extras: Bundle
     ): Boolean {
-        if (action == ACTION_CLOSE) {
+        if (action == ACTION_CLOSE || action == ACTION_NOTIFICATION_CLOSE) {
             onCloseCommand()
             return true
         }
