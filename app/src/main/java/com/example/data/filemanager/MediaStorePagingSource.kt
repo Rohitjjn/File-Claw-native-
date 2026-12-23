@@ -58,18 +58,19 @@ object MediaStoreQueryBuilder {
         limit: Int,
         offset: Int
     ): String {
-        val dir = if (ascending) "ASC" else "DESC"
         val safeLimit = limit.coerceAtLeast(1)
         val safeOffset = offset.coerceAtLeast(0)
-        val idCol = MediaStore.MediaColumns._ID
-        val sortExpr = if (sortColumn == idCol) "$idCol $dir" else "$sortColumn $dir, $idCol $dir"
-        return "$sortExpr LIMIT $safeLimit OFFSET $safeOffset"
+        return "${buildSqlSortClause(sortColumn, ascending)} LIMIT $safeLimit OFFSET $safeOffset"
     }
 
     fun buildSqlSortClause(sortColumn: String, ascending: Boolean): String {
         val dir = if (ascending) "ASC" else "DESC"
         val idCol = MediaStore.MediaColumns._ID
-        return if (sortColumn == idCol) "$idCol $dir" else "$sortColumn $dir, $idCol $dir"
+        return when (sortColumn) {
+            idCol -> "$idCol $dir"
+            MediaStore.MediaColumns.DISPLAY_NAME -> "$sortColumn COLLATE NOCASE $dir, $idCol $dir"
+            else -> "$sortColumn $dir, $idCol $dir"
+        }
     }
 
     @RequiresApi(Build.VERSION_CODES.R)
@@ -89,6 +90,9 @@ object MediaStoreQueryBuilder {
                     ContentResolver.QUERY_SORT_DIRECTION_DESCENDING
                 }
             )
+            if (spec.sortColumn == MediaStore.MediaColumns.DISPLAY_NAME) {
+                putInt(ContentResolver.QUERY_ARG_SORT_COLLATION, java.text.Collator.PRIMARY)
+            }
             putString(
                 ContentResolver.QUERY_ARG_SQL_SORT_ORDER,
                 buildSqlSortClause(spec.sortColumn, spec.ascending)

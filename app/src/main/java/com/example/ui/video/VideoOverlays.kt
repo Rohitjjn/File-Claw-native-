@@ -10,7 +10,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -54,7 +53,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,9 +66,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -199,13 +194,13 @@ fun VideoBottomControls(
     val clampedPos = positionMs.coerceIn(0L, safeDuration)
     val bufferedFraction = (bufferedMs.coerceIn(0L, safeDuration).toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
 
-    val density = LocalDensity.current
-    val trackInsetPx = with(density) { 10.dp.toPx() }
-    var trackWidthPx by remember { mutableFloatStateOf(0f) }
     var isLocalDragging by remember { mutableStateOf(false) }
     var localDragMs by remember { mutableLongStateOf(clampedPos) }
     val latestDragRef = remember { LongArray(1) { clampedPos } }
     var pendingCommitMs by remember { mutableStateOf<Long?>(null) }
+    if (!isLocalDragging && pendingCommitMs == null) {
+        latestDragRef[0] = clampedPos
+    }
 
     LaunchedEffect(pendingCommitMs, clampedPos, isLocalDragging) {
         val target = pendingCommitMs ?: return@LaunchedEffect
@@ -223,7 +218,6 @@ fun VideoBottomControls(
         pendingCommitMs != null -> pendingCommitMs!!
         else -> clampedPos
     }
-    val latestDurationMs by rememberUpdatedState(durationMs)
     val latestSafeDuration by rememberUpdatedState(safeDuration)
     val latestOnSeekStart by rememberUpdatedState(onSeekStart)
     val latestOnSeekChange by rememberUpdatedState(onSeekChange)
@@ -281,26 +275,7 @@ fun VideoBottomControls(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp)
-                .onSizeChanged { trackWidthPx = it.width.toFloat() }
-                .pointerInput(durationMs > 0L) {
-                    if (durationMs <= 0L) return@pointerInput
-                    detectTapGestures { offset ->
-                        val targetMs = VideoScrubPolicy.resolveTapSeekPositionMs(
-                            tapX = offset.x,
-                            trackWidthPx = trackWidthPx,
-                            horizontalInsetPx = trackInsetPx,
-                            durationMs = latestDurationMs
-                        )
-                        latestDragRef[0] = targetMs
-                        localDragMs = targetMs
-                        pendingCommitMs = targetMs
-                        isLocalDragging = false
-                        latestOnSeekStart()
-                        latestOnSeekChange(targetMs)
-                        latestOnSeekFinish(targetMs)
-                    }
-                },
+                .height(44.dp),
             contentAlignment = Alignment.Center
         ) {
             Canvas(

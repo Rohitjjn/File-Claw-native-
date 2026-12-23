@@ -187,7 +187,8 @@ fun FileManagerSubHeader(
     onRefresh: (() -> Unit)? = null,
     refreshFirst: Boolean = false,
     expandableSortSection: Boolean = false,
-    allowedSortOptions: List<FileSortOption> = FileSortOption.entries,
+    allowedSortOptions: List<FileSortOption> = com.example.core.filemanager.FileSortPolicy.allowedSortOptionsForCategory(),
+    allowedTrashSortOptions: List<TrashSortOption> = com.example.core.filemanager.FileSortPolicy.allowedSortOptionsForTrash(),
     headerTrailingActions: (@Composable RowScope.() -> Unit)? = null
 ) {
     var headerMenuExpanded by remember { mutableStateOf(false) }
@@ -644,7 +645,7 @@ fun FileManagerSubHeader(
                                 )
                                 AnimatedVisibility(visible = sortExpanded) {
                                     Column {
-                                        TrashSortOption.entries.forEach { option ->
+                                        allowedTrashSortOptions.forEach { option ->
                                             val selected = option == trashSortOption
                                             DropdownMenuItem(
                                                 text = {
@@ -670,7 +671,8 @@ fun FileManagerSubHeader(
                                                     sortExpanded = false
                                                     headerMenuExpanded = false
                                                     onTrashSortChange(option)
-                                                }
+                                                },
+                                                modifier = Modifier.testTag("fm_trash_sort_option_${option.name}")
                                             )
                                         }
                                     }
@@ -1205,7 +1207,7 @@ fun AlbumPhotosGridView(
     onSortChange: ((FileSortOption) -> Unit)? = null,
     useArrivalOrder: Boolean? = null,
     onToggleArrivalOrder: (() -> Unit)? = null,
-    allowedSortOptions: List<FileSortOption> = FileSortOption.entries,
+    allowedSortOptions: List<FileSortOption> = com.example.core.filemanager.FileSortPolicy.allowedSortOptionsForAlbum(),
     isGridView: Boolean = true,
     onToggleGrid: (() -> Unit)? = null,
     selectedPaths: Set<String>,
@@ -1532,7 +1534,8 @@ fun VideosBrowserView(
             isGridView = isGridView,
             onToggleGrid = onToggleGrid,
             onRefresh = onRefresh,
-            expandableSortSection = true
+            expandableSortSection = true,
+            allowedSortOptions = com.example.core.filemanager.FileSortPolicy.allowedSortOptionsForCategory()
         )
 
         LaunchedEffect(videos.itemCount) {

@@ -1377,3 +1377,42 @@ This workspace is not a git repository, so no commits were created.
 - Session restore: test app switch and forced process recreation for both video and audio (paused at known timestamp, verify restored paused with exact timestamp; verify deleted/moved files fail safely without crash).
 - File Manager sorting on real storage: confirm `Date ↓` / `Date ↑` order matches actual modified timestamps (and Properties Modified date) across Photo Album contents (only `Date ↓` / `Date ↑` offered), Videos, Audio, Documents, APKs (Not Installed / Installed / System Apps `Name A–Z`), Archives, Trash, Internal Storage root (`Name A–Z`), and subfolders (`↓filename`), and confirm preferences persist independently across app restart.
 
+
+---
+
+## Round 30 — Sorting Menu Simplification, Video Slider & Three-Dot Menu Crash Audit
+
+### Root Causes Found
+- **Package A (Sorting Menus Too Broad):** `VideosBrowserView`, `MediaCategoryListView`, and `FolderBrowserView` defaulted to `FileSortOption.entries` (6 options including `Largest first`, `Type`, and `↓filename`), and Trash iterated `TrashSortOption.entries` (including `Largest first`). Subfolders also defaulted to `FILENAME_MIXED`, which is no longer in the Folders menu.
+- **Package B (Sorting Reliability & Legacy Prefs):** `DISPLAY_NAME` SQLite queries lacked case-insensitive collation (`COLLATE NOCASE` / `QUERY_ARG_SORT_COLLATION = Collator.PRIMARY`), causing mixed-case filenames to sort in ASCII order (`'B'` before `'a'`) across pages. Persisted legacy preferences (`SIZE_DESC`, `TYPE`, `FILENAME_MIXED`) also lacked versioned migration to each screen's retained menu options.
+- **Package C (Video Slider Competing Gestures):** `VideoOverlays.kt` attached a parent `.pointerInput { detectTapGestures { ... } }` around Material 3 `Slider`. Bytecode inspection of `material3-android/1.2.0` (`SliderKt$sliderTapModifier$1` and `SliderKt$sliderTapModifier$1$2`) confirms `Slider` already runs its own `detectTapGestures`, calling `dispatchRawDelta(0f)` then `gestureEndAction()` (`onValueChangeFinished`) once on tap. Removing the competing wrapper fixes gesture contention while keeping native drag, direct track-tap, local-only preview, and single exact release seek (`SeekParameters.EXACT`). `latestDragRef[0]` is also kept synced when idle to avoid stale values on tap-on-thumb.
+- **Package D (Video Three-Dot Menu Crash):** Disassembling `material3-android/1.2.0` bytecode of `MenuKt$DropdownMenuContent$2` proved `DropdownMenu` wraps its entire content in `Modifier.width(IntrinsicSize.Max)`. `VideoOverflowMenuPopup` (`VideoSheetsAndMenus.kt:318`) placed a `BoxWithConstraints` (`SubcomposeLayout`) directly inside `DropdownMenu`, which triggers `IllegalStateException: Asking for intrinsic measurements of SubcomposeLayout layouts is not supported` on open. Replaced with non-`SubcomposeLayout` weighted `Row`/`Box` positioning (keeping `1x DEFAULT` accurately placed). Verified zero `SubcomposeLayout`/`BoxWithConstraints` usage inside Material 3 `Slider` classes.
+- **Package E (Extra Audio Player Icon):** Removed the Round 29 `player_logo_badge` `Box`/`Image` and its newly unused imports (`Image`, `border`, `ColorFilter`, `ContentScale`, `painterResource`, `com.example.R`) from `EditorialMusicPlayerScreen.kt`. Preserved `player_back`, `player_playlist_open`, `player_menu_open`, notification icons, media artwork, and notification controls.
+
+### Files Changed
+- `app/src/main/java/com/example/core/filemanager/FileSortPolicy.kt`
+- `app/src/main/java/com/example/core/filemanager/FileManagerRepository.kt`
+- `app/src/main/java/com/example/data/filemanager/MediaStorePagingSource.kt`
+- `app/src/main/java/com/example/ui/filemanager/FileManagerModels.kt`
+- `app/src/main/java/com/example/ui/filemanager/FileManagerBrowserViews.kt`
+- `app/src/main/java/com/example/ui/filemanager/FileManagerFolderAndMediaViews.kt`
+- `app/src/main/java/com/example/ui/filemanager/FileManagerWorkspace.kt`
+- `app/src/main/java/com/example/ui/video/VideoSheetsAndMenus.kt`
+- `app/src/main/java/com/example/ui/video/VideoOverlays.kt`
+- `app/src/main/java/com/example/ui/player/EditorialMusicPlayerScreen.kt`
+- `app/src/test/java/com/example/core/filemanager/Round30SortingAndPolicyTest.kt` (new)
+- `app/src/test/java/com/example/core/filemanager/Round29SortingEngineTest.kt`
+- `app/src/test/java/com/example/core/filemanager/Round8PreferencesAndArchiveTest.kt`
+- `tools/docx-tests/round30-contract.test.cjs` (new)
+- `tools/docx-tests/round29-contract.test.cjs`
+- `TASK_NOTES.md`
+
+### Verification Results
+- `./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain`: **EXIT 0** (`suites=113 tests=665 failures=0 errors=0 skipped=0`).
+- `node --test tools/docx-tests/*.test.cjs`: **EXIT 0** (`161/161 pass, 0 fail`).
+- `three.module.min.js` SHA-256: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (unchanged).
+- Video file line budgets: all `<= 650` (`VideoPlaybackController.kt` = 640, `VideoOverlays.kt` = 621, `VideoSheetsAndMenus.kt` = 609, `EditorialVideoPlayerScreen.kt` = 502).
+
+### Unverified / Environment Limitations
+- **Git commit & push:** This checkout contains no `.git` directory (`git status` returns `fatal: not a git repository`), so no commits were created and nothing was pushed to remote `main`.
+- **On-device / emulator runtime verification:** No Android emulator, ADB, or Robolectric/Compose UI test dependency is configured in this build environment (and dependencies cannot be upgraded). Package D (`BoxWithConstraints` inside `DropdownMenu`'s `IntrinsicSize.Max`) is proven via `material3-android/1.2.0` bytecode inspection, and Package B real `ContentResolver`/MediaStore queries are unverified on a live Android `MediaProvider` instance; confirm both on a device/emulator (including Logcat for any additional runtime issue on video menu open, live slider tap/drag while playing and paused, and live MediaStore sort ordering).

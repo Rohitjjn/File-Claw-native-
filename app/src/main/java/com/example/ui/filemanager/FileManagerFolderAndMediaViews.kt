@@ -559,7 +559,12 @@ fun MediaCategoryListView(
             isGridView = isGridView,
             onToggleGrid = if (isSystemAppsMode) null else onToggleGrid,
             onRefresh = onRefresh,
-            expandableSortSection = true
+            expandableSortSection = true,
+            allowedSortOptions = if (isSystemAppsMode) {
+                com.example.core.filemanager.FileSortPolicy.allowedSortOptionsForFolders()
+            } else {
+                com.example.core.filemanager.FileSortPolicy.allowedSortOptionsForCategory()
+            }
         )
 
         if (category == FileManagerCategory.APKS) {
@@ -1349,7 +1354,8 @@ fun FolderBrowserView(
     initialScrollIndex: Int = 0,
     initialScrollOffset: Int = 0,
     onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> },
-    rootLabel: String = "Internal Storage"
+    rootLabel: String = "Internal Storage",
+    allowedSortOptions: List<FileSortOption> = com.example.core.filemanager.FileSortPolicy.allowedSortOptionsForFolders()
 ) {
     val haptic = LocalHapticFeedback.current
     val breadcrumbs = remember(currentPath, rootPath, rootLabel) {
@@ -1395,7 +1401,8 @@ fun FolderBrowserView(
             onOpenSafeShortcut = onOpenSafeShortcut,
             onRefresh = onRefresh,
             refreshFirst = true,
-            expandableSortSection = true
+            expandableSortSection = true,
+            allowedSortOptions = allowedSortOptions
         )
 
         // Breadcrumbs bar with auto-scroll to active folder
@@ -1886,7 +1893,8 @@ fun TrashVaultView(
             onTrashSortChange = onSortChange,
             onEmptyTrash = if (files.isNotEmpty()) onEmptyTrash else null,
             onRefresh = onRefresh,
-            expandableSortSection = true
+            expandableSortSection = true,
+            allowedTrashSortOptions = com.example.core.filemanager.FileSortPolicy.allowedSortOptionsForTrash()
         )
 
         when {

@@ -1611,8 +1611,9 @@ fun FileManagerWorkspace(
                             isSelectionMode = activeSession.isSelectionMode,
                             onBack = ::popRoute,
                             onSortChange = { next ->
-                                activeSession.categorySortOptions[route.category] = next
-                                repository.saveCategorySortOption(route.category, next)
+                                val normalized = com.example.core.filemanager.FileSortPolicy.normalizeCategorySortOption(next)
+                                activeSession.categorySortOptions[route.category] = normalized
+                                repository.saveCategorySortOption(route.category, normalized)
                             },
                             onClearSelection = ::clearSelection,
                             onSelectAllMatching = {
@@ -1727,11 +1728,13 @@ fun FileManagerWorkspace(
                             onBack = ::popRoute,
                             onSortChange = { next ->
                                 if (isSystemAppsTab) {
-                                    activeSession.systemAppsSortOption = next
-                                    repository.saveSystemAppsSortOption(next)
+                                    val normalized = com.example.core.filemanager.FileSortPolicy.normalizeFolderSortOption(next)
+                                    activeSession.systemAppsSortOption = normalized
+                                    repository.saveSystemAppsSortOption(normalized)
                                 } else {
-                                    activeSession.categorySortOptions[route.category] = next
-                                    repository.saveCategorySortOption(route.category, next)
+                                    val normalized = com.example.core.filemanager.FileSortPolicy.normalizeCategorySortOption(next)
+                                    activeSession.categorySortOptions[route.category] = normalized
+                                    repository.saveCategorySortOption(route.category, normalized)
                                 }
                             },
                             onClearSelection = ::clearSelection,
@@ -1835,17 +1838,29 @@ fun FileManagerWorkspace(
                             dropRouteCaches(routeStack.filter { it.stateKey() !in nextKeys })
                             onRouteStackChange(nextStack)
                         },
+                        allowedSortOptions = when (route.inheritedCategory) {
+                            FileManagerCategory.PHOTOS -> com.example.core.filemanager.FileSortPolicy.allowedSortOptionsForAlbum()
+                            null -> com.example.core.filemanager.FileSortPolicy.allowedSortOptionsForFolders()
+                            else -> com.example.core.filemanager.FileSortPolicy.allowedSortOptionsForCategory()
+                        },
                         onSortChange = { next ->
                             val inheritedCat = route.inheritedCategory
                             if (inheritedCat != null) {
-                                activeSession.categorySortOptions[inheritedCat] = next
-                                repository.saveCategorySortOption(inheritedCat, next)
+                                val normalized = if (inheritedCat == FileManagerCategory.PHOTOS) {
+                                    com.example.core.filemanager.FileSortPolicy.normalizeAlbumSortOption(next)
+                                } else {
+                                    com.example.core.filemanager.FileSortPolicy.normalizeCategorySortOption(next)
+                                }
+                                activeSession.categorySortOptions[inheritedCat] = normalized
+                                repository.saveCategorySortOption(inheritedCat, normalized)
                             } else if (isRootFolder) {
-                                activeSession.sortOption = next
-                                repository.saveSortOption(next)
+                                val normalized = com.example.core.filemanager.FileSortPolicy.normalizeFolderSortOption(next)
+                                activeSession.sortOption = normalized
+                                repository.saveSortOption(normalized)
                             } else {
-                                activeSession.subfolderSortOption = next
-                                repository.saveSubfolderSortOption(next)
+                                val normalized = com.example.core.filemanager.FileSortPolicy.normalizeFolderSortOption(next)
+                                activeSession.subfolderSortOption = normalized
+                                repository.saveSubfolderSortOption(normalized)
                             }
                         },
                         onToggleGrid = {
@@ -2043,8 +2058,9 @@ fun FileManagerWorkspace(
                         isMaximized = isMaximized,
                         sortOption = activeSession.trashSortOption,
                         onSortChange = {
-                            activeSession.trashSortOption = it
-                            repository.saveTrashSortOption(it)
+                            val normalized = com.example.core.filemanager.FileSortPolicy.normalizeTrashSortOption(it)
+                            activeSession.trashSortOption = normalized
+                            repository.saveTrashSortOption(normalized)
                         },
                         selectedPaths = activeSession.selectedPaths,
                         isSelectionMode = activeSession.isSelectionMode,

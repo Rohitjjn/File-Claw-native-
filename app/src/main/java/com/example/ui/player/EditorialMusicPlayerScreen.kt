@@ -23,9 +23,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -79,16 +77,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.res.painterResource
-import com.example.R
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -283,44 +277,19 @@ fun EditorialMusicPlayerScreen(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    EditorialCircleIconButton(
+                        onClick = {
+                            if (hasOverlayOpen) closeOverlays() else onBackClick()
+                        },
+                        contentDescription = "Go Back",
+                        testTag = "player_back"
                     ) {
-                        EditorialCircleIconButton(
-                            onClick = {
-                                if (hasOverlayOpen) closeOverlays() else onBackClick()
-                            },
-                            contentDescription = "Go Back",
-                            testTag = "player_back"
-                        ) {
-                            Icon(
-                                imageVector = Icons.Outlined.ChevronLeft,
-                                contentDescription = null,
-                                tint = editorialColors.ink,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
-
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier
-                                .size(36.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .background(editorialColors.elevated)
-                                .border(1.dp, editorialColors.hairline, RoundedCornerShape(10.dp))
-                                .testTag("player_logo_badge")
-                        ) {
-                            Image(
-                                painter = painterResource(id = R.drawable.ic_launcher_foreground),
-                                contentDescription = "File Claw logo",
-                                contentScale = ContentScale.Fit,
-                                colorFilter = ColorFilter.tint(editorialColors.ink),
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .scale(1.5f)
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Outlined.ChevronLeft,
+                            contentDescription = null,
+                            tint = editorialColors.ink,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 2.dp)) {

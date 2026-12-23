@@ -19,7 +19,7 @@ test('Package A: video seek performs local-only drag preview, tap-to-seek, and s
   assert.doesNotMatch(screen, /seekPreview\(/);
   assert.match(policy, /fun resolveTapSeekPositionMs\(/);
   assert.match(policy, /fun resolveReleaseSeekTarget\(/);
-  assert.match(overlays, /detectTapGestures/);
+  assert.doesNotMatch(overlays, /detectTapGestures/);
   assert.match(overlays, /latestDragRef/);
   assert.match(ctrl, /SeekParameters\.EXACT/);
   assert.match(ctrl, /player\.playWhenReady = shouldResume/);
@@ -38,7 +38,7 @@ test('Package B: video 3-dot popup has flat 0dp outer corners and speed slider m
   assert.match(speed, /fun formatSpeedDisplayLabel\(/);
 });
 
-test('Package C: audio player sheets adapt dynamically to landscape height and header renders player_logo_badge', () => {
+test('Package C: audio player sheets adapt dynamically to landscape height (logo badge removed in Round 30)', () => {
   assert.ok(exists('app/src/main/java/com/example/core/audio/EditorialSheetHeightPolicy.kt'));
   const sheets = read('app/src/main/java/com/example/ui/player/PlayerSheetsAndModals.kt');
   const playerScreen = read('app/src/main/java/com/example/ui/player/EditorialMusicPlayerScreen.kt');
@@ -47,8 +47,7 @@ test('Package C: audio player sheets adapt dynamically to landscape height and h
   assert.match(sheets, /EditorialSheetHeightPolicy\.computeModalMaxHeightDp/);
   assert.doesNotMatch(sheets, /\.heightIn\(max = 390\.dp\)/);
   assert.doesNotMatch(sheets, /\.heightIn\(max = if \(maxHeightFraction < 1f\) 620\.dp else 720\.dp\)/);
-  assert.match(playerScreen, /testTag\("player_logo_badge"\)/);
-  assert.match(playerScreen, /R\.drawable\.ic_launcher_foreground/);
+  assert.doesNotMatch(playerScreen, /player_logo_badge/);
 });
 
 test('Package D: audio & video restoration guards against 0ms overwrites, prefers live session, and avoids recomposition loops', () => {

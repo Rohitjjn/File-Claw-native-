@@ -793,8 +793,8 @@ object FolderBrowserSortPolicy {
         return cleanPath.equals(cleanRoot, ignoreCase = true)
     }
 
-    fun resolveDefaultFolderSort(isRootStorage: Boolean): FileSortOption =
-        if (isRootStorage) FileSortOption.NAME_ASC else FileSortOption.FILENAME_MIXED
+    fun resolveDefaultFolderSort(@Suppress("UNUSED_PARAMETER") isRootStorage: Boolean): FileSortOption =
+        FileSortOption.NAME_ASC
 
     fun resolveEffectiveSort(
         inheritedCategory: FileManagerCategory?,
@@ -818,7 +818,7 @@ object FolderBrowserSortPolicy {
         if (inheritedCategory != null) {
             return categorySortOptions[inheritedCategory] ?: FileSortOption.DATE_DESC
         }
-        return if (isRootStorage) rootSortOption else (subfolderSortOverride ?: FileSortOption.FILENAME_MIXED)
+        return if (isRootStorage) rootSortOption else (subfolderSortOverride ?: FileSortOption.NAME_ASC)
     }
 }
 

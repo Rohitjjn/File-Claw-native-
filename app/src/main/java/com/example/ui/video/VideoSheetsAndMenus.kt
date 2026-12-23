@@ -14,7 +14,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -315,44 +314,48 @@ fun VideoOverflowMenuPopup(
                     .fillMaxWidth()
                     .testTag("video_speed_slider")
             )
-            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
-                val defaultOffset = maxWidth * PlaybackSpeedPolicy.defaultSpeedFraction()
-                val isAtDefault = PlaybackSpeedPolicy.isDefaultSpeed(PlaybackSpeedPolicy.snapSliderSpeed(sliderSpeed))
-                Text(
-                    text = "0.25x",
-                    fontFamily = EditorialFonts.Mono,
-                    fontSize = 10.sp,
-                    color = SheetMuted,
-                    modifier = Modifier.align(Alignment.CenterStart)
-                )
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier
-                        .align(Alignment.TopStart)
-                        .padding(start = (defaultOffset - 26.dp).coerceAtLeast(32.dp))
-                ) {
+            val defaultFrac = PlaybackSpeedPolicy.defaultSpeedFraction().coerceIn(0.15f, 0.85f)
+            val isAtDefault = PlaybackSpeedPolicy.isDefaultSpeed(PlaybackSpeedPolicy.snapSliderSpeed(sliderSpeed))
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(modifier = Modifier.weight(defaultFrac))
                     Box(
                         modifier = Modifier
                             .width(1.dp)
                             .height(5.dp)
                             .background(if (isAtDefault) accent else SheetMuted)
                     )
+                    Spacer(modifier = Modifier.weight(1f - defaultFrac))
+                }
+                Box(modifier = Modifier.fillMaxWidth()) {
                     Text(
-                        text = "1x DEFAULT",
+                        text = "0.25x",
                         fontFamily = EditorialFonts.Mono,
-                        fontSize = 9.sp,
-                        fontWeight = if (isAtDefault) FontWeight.SemiBold else FontWeight.Normal,
-                        color = if (isAtDefault) accent else SheetMuted,
-                        modifier = Modifier.testTag("video_speed_default_label")
+                        fontSize = 10.sp,
+                        color = SheetMuted,
+                        modifier = Modifier.align(Alignment.CenterStart)
+                    )
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Spacer(modifier = Modifier.weight(defaultFrac))
+                        Text(
+                            text = "1x DEFAULT",
+                            fontFamily = EditorialFonts.Mono,
+                            fontSize = 9.sp,
+                            fontWeight = if (isAtDefault) FontWeight.SemiBold else FontWeight.Normal,
+                            color = if (isAtDefault) accent else SheetMuted,
+                            maxLines = 1,
+                            modifier = Modifier.testTag("video_speed_default_label")
+                        )
+                        Spacer(modifier = Modifier.weight(1f - defaultFrac))
+                    }
+                    Text(
+                        text = "2x",
+                        fontFamily = EditorialFonts.Mono,
+                        fontSize = 10.sp,
+                        color = SheetMuted,
+                        modifier = Modifier.align(Alignment.CenterEnd)
                     )
                 }
-                Text(
-                    text = "2x",
-                    fontFamily = EditorialFonts.Mono,
-                    fontSize = 10.sp,
-                    color = SheetMuted,
-                    modifier = Modifier.align(Alignment.CenterEnd)
-                )
             }
         }
         HorizontalDivider(color = SheetHairline, modifier = Modifier.padding(vertical = 4.dp))

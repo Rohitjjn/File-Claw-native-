@@ -171,37 +171,103 @@ class FileManagerRepository(private val context: Context) {
         folderIndexEpoch++
     }
 
+    private fun migrateLegacySortPrefsIfNeeded() {
+        val currentVersion = metaPrefs.getInt(KEY_SORT_PREFS_VERSION, 0)
+        if (currentVersion >= FileSortPolicy.SORT_PREFS_SCHEMA_VERSION) return
+        val editor = metaPrefs.edit()
+        metaPrefs.getString(KEY_FILE_SORT_OPTION, null)?.let { raw ->
+            editor.putString(KEY_FILE_SORT_OPTION, FileSortPolicy.normalizeFolderSortOption(resolveSortOption(raw)).name)
+        }
+        metaPrefs.getString(KEY_SUBFOLDER_SORT_OPTION, null)?.let { raw ->
+            val parsed = FileSortOption.entries.firstOrNull { it.name == raw }
+            if (parsed != null) {
+                editor.putString(KEY_SUBFOLDER_SORT_OPTION, FileSortPolicy.normalizeFolderSortOption(parsed).name)
+            } else {
+                editor.remove(KEY_SUBFOLDER_SORT_OPTION)
+            }
+        }
+        metaPrefs.getString(KEY_SYSTEM_APPS_SORT_OPTION, null)?.let { raw ->
+            editor.putString(KEY_SYSTEM_APPS_SORT_OPTION, FileSortPolicy.normalizeFolderSortOption(resolveSortOption(raw)).name)
+        }
+        FileManagerCategory.entries.forEach { cat ->
+            val key = categorySortPrefKey(cat)
+            metaPrefs.getString(key, null)?.let { raw ->
+                val resolved = resolveCategorySortOption(raw)
+                val normalized = if (cat == FileManagerCategory.PHOTOS) {
+                    FileSortPolicy.normalizeAlbumSortOption(resolved)
+                } else {
+                    FileSortPolicy.normalizeCategorySortOption(resolved)
+                }
+                editor.putString(key, normalized.name)
+            }
+        }
+        metaPrefs.getString(KEY_TRASH_SORT_OPTION, null)?.let { raw ->
+            editor.putString(KEY_TRASH_SORT_OPTION, FileSortPolicy.normalizeTrashSortOption(resolveTrashSortOption(raw)).name)
+        }
+        editor.putInt(KEY_SORT_PREFS_VERSION, FileSortPolicy.SORT_PREFS_SCHEMA_VERSION).apply()
+    }
+
     fun loadSortOption(): FileSortOption {
-        return resolveSortOption(metaPrefs.getString(KEY_FILE_SORT_OPTION, null))
+        migrateLegacySortPrefsIfNeeded()
+        return FileSortPolicy.normalizeFolderSortOption(resolveSortOption(metaPrefs.getString(KEY_FILE_SORT_OPTION, null)))
     }
 
     fun saveSortOption(sort: FileSortOption) {
-        metaPrefs.edit().putString(KEY_FILE_SORT_OPTION, sort.name).apply()
+        val normalized = FileSortPolicy.normalizeFolderSortOption(sort)
+        metaPrefs.edit()
+            .putString(KEY_FILE_SORT_OPTION, normalized.name)
+            .putInt(KEY_SORT_PREFS_VERSION, FileSortPolicy.SORT_PREFS_SCHEMA_VERSION)
+            .apply()
     }
 
     fun loadSubfolderSortOption(): FileSortOption? {
+        migrateLegacySortPrefsIfNeeded()
         val raw = metaPrefs.getString(KEY_SUBFOLDER_SORT_OPTION, null) ?: return null
-        return FileSortOption.entries.firstOrNull { it.name == raw }
+        val parsed = FileSortOption.entries.firstOrNull { it.name == raw } ?: return null
+        return FileSortPolicy.normalizeFolderSortOption(parsed)
     }
 
     fun saveSubfolderSortOption(sort: FileSortOption) {
-        metaPrefs.edit().putString(KEY_SUBFOLDER_SORT_OPTION, sort.name).apply()
+        val normalized = FileSortPolicy.normalizeFolderSortOption(sort)
+        metaPrefs.edit()
+            .putString(KEY_SUBFOLDER_SORT_OPTION, normalized.name)
+            .putInt(KEY_SORT_PREFS_VERSION, FileSortPolicy.SORT_PREFS_SCHEMA_VERSION)
+            .apply()
     }
 
     fun loadSystemAppsSortOption(): FileSortOption {
-        return resolveSortOption(metaPrefs.getString(KEY_SYSTEM_APPS_SORT_OPTION, null))
+        migrateLegacySortPrefsIfNeeded()
+        return FileSortPolicy.normalizeFolderSortOption(resolveSortOption(metaPrefs.getString(KEY_SYSTEM_APPS_SORT_OPTION, null)))
     }
 
     fun saveSystemAppsSortOption(sort: FileSortOption) {
-        metaPrefs.edit().putString(KEY_SYSTEM_APPS_SORT_OPTION, sort.name).apply()
+        val normalized = FileSortPolicy.normalizeFolderSortOption(sort)
+        metaPrefs.edit()
+            .putString(KEY_SYSTEM_APPS_SORT_OPTION, normalized.name)
+            .putInt(KEY_SORT_PREFS_VERSION, FileSortPolicy.SORT_PREFS_SCHEMA_VERSION)
+            .apply()
     }
 
     fun loadCategorySortOption(category: FileManagerCategory): FileSortOption {
-        return resolveCategorySortOption(metaPrefs.getString(categorySortPrefKey(category), null))
+        migrateLegacySortPrefsIfNeeded()
+        val resolved = resolveCategorySortOption(metaPrefs.getString(categorySortPrefKey(category), null))
+        return if (category == FileManagerCategory.PHOTOS) {
+            FileSortPolicy.normalizeAlbumSortOption(resolved)
+        } else {
+            FileSortPolicy.normalizeCategorySortOption(resolved)
+        }
     }
 
     fun saveCategorySortOption(category: FileManagerCategory, sort: FileSortOption) {
-        metaPrefs.edit().putString(categorySortPrefKey(category), sort.name).apply()
+        val normalized = if (category == FileManagerCategory.PHOTOS) {
+            FileSortPolicy.normalizeAlbumSortOption(sort)
+        } else {
+            FileSortPolicy.normalizeCategorySortOption(sort)
+        }
+        metaPrefs.edit()
+            .putString(categorySortPrefKey(category), normalized.name)
+            .putInt(KEY_SORT_PREFS_VERSION, FileSortPolicy.SORT_PREFS_SCHEMA_VERSION)
+            .apply()
     }
 
     fun loadCategoryArrivalOrder(category: FileManagerCategory): Boolean {
@@ -258,11 +324,16 @@ class FileManagerRepository(private val context: Context) {
     }
 
     fun loadTrashSortOption(): TrashSortOption {
-        return resolveTrashSortOption(metaPrefs.getString(KEY_TRASH_SORT_OPTION, null))
+        migrateLegacySortPrefsIfNeeded()
+        return FileSortPolicy.normalizeTrashSortOption(resolveTrashSortOption(metaPrefs.getString(KEY_TRASH_SORT_OPTION, null)))
     }
 
     fun saveTrashSortOption(sort: TrashSortOption) {
-        metaPrefs.edit().putString(KEY_TRASH_SORT_OPTION, sort.name).apply()
+        val normalized = FileSortPolicy.normalizeTrashSortOption(sort)
+        metaPrefs.edit()
+            .putString(KEY_TRASH_SORT_OPTION, normalized.name)
+            .putInt(KEY_SORT_PREFS_VERSION, FileSortPolicy.SORT_PREFS_SCHEMA_VERSION)
+            .apply()
     }
 
     fun loadSearchFilters(): SearchFilters {
@@ -2930,6 +3001,7 @@ class FileManagerRepository(private val context: Context) {
         private const val KEY_TAGS_SORT_OPTION = "fm_tags_sort_v1"
         private const val KEY_SAFE_SORT_OPTION = "fm_safe_sort_v1"
         private const val KEY_TRASH_SORT_OPTION = "fm_trash_sort_v1"
+        private const val KEY_SORT_PREFS_VERSION = "fm_sort_prefs_version_v1"
         private const val KEY_SEARCH_FILTERS = "fm_search_filters_v1"
         private const val KEY_3D_ANIMATIONS_ENABLED = "fm_3d_animations_enabled_v1"
         private const val KEY_APK_META_CACHE = "apk_meta_cache_v1"

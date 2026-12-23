@@ -33,23 +33,55 @@ object FileSortPolicy {
         return mediaStoreSecondsToMs(mediaStoreModifiedSec)
     }
 
-    fun defaultSortForCategory(category: FileManagerCategory): FileSortOption =
+    /** Versioned schema marker for migrating legacy removed sort menu options (SIZE_DESC, TYPE, FILENAME_MIXED). */
+    const val SORT_PREFS_SCHEMA_VERSION = 30
+
+    fun defaultSortForCategory(@Suppress("UNUSED_PARAMETER") category: FileManagerCategory): FileSortOption =
         FileSortOption.DATE_DESC
 
     fun defaultSortForSystemApps(): FileSortOption = FileSortOption.NAME_ASC
 
     fun defaultSortForInternalStorageRoot(): FileSortOption = FileSortOption.NAME_ASC
 
-    fun defaultSortForSubfolder(): FileSortOption = FileSortOption.FILENAME_MIXED
+    fun defaultSortForSubfolder(): FileSortOption = FileSortOption.NAME_ASC
 
     fun defaultSortForTrash(): TrashSortOption = TrashSortOption.DATE_DESC
 
     fun allowedSortOptionsForAlbum(): List<FileSortOption> =
         listOf(FileSortOption.DATE_DESC, FileSortOption.DATE_ASC)
 
+    /** Round 30 menu contract for Videos, Audio, Documents, APKs, and Archives. */
+    fun allowedSortOptionsForCategory(): List<FileSortOption> =
+        listOf(FileSortOption.DATE_DESC, FileSortOption.DATE_ASC, FileSortOption.NAME_ASC)
+
+    /** Round 30 menu contract for Internal Storage root and subfolders. */
+    fun allowedSortOptionsForFolders(): List<FileSortOption> =
+        listOf(FileSortOption.NAME_ASC, FileSortOption.DATE_DESC, FileSortOption.DATE_ASC)
+
+    /** Round 30 menu contract for Trash (retains Time to deletion). */
+    fun allowedSortOptionsForTrash(): List<TrashSortOption> =
+        listOf(
+            TrashSortOption.DATE_DESC,
+            TrashSortOption.DATE_ASC,
+            TrashSortOption.NAME_ASC,
+            TrashSortOption.TIME_TO_DELETION
+        )
+
     /** Ensures photo albums always stay on Date ↓ (default) or Date ↑ even after legacy prefs. */
     fun normalizeAlbumSortOption(option: FileSortOption): FileSortOption =
         if (option == FileSortOption.DATE_ASC) FileSortOption.DATE_ASC else FileSortOption.DATE_DESC
+
+    /** Migrates removed legacy category options (SIZE_DESC, TYPE, FILENAME_MIXED) to DATE_DESC. */
+    fun normalizeCategorySortOption(option: FileSortOption): FileSortOption =
+        if (option in allowedSortOptionsForCategory()) option else FileSortOption.DATE_DESC
+
+    /** Migrates removed legacy folder options (SIZE_DESC, TYPE, FILENAME_MIXED) to NAME_ASC. */
+    fun normalizeFolderSortOption(option: FileSortOption): FileSortOption =
+        if (option in allowedSortOptionsForFolders()) option else FileSortOption.NAME_ASC
+
+    /** Migrates removed legacy Trash options (SIZE_DESC) to DATE_DESC while preserving Time to deletion. */
+    fun normalizeTrashSortOption(option: TrashSortOption): TrashSortOption =
+        if (option in allowedSortOptionsForTrash()) option else TrashSortOption.DATE_DESC
 
     /** Legacy arrival-order overrides must never hijack Date ↓ or Date ↑ sorting. */
     fun shouldMigrateLegacyArrivalPreference(savedArrivalEnabled: Boolean): Boolean =
