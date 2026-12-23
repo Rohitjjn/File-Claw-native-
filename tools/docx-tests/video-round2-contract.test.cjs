@@ -46,16 +46,17 @@ test('VideoPlaybackController sets handleAudioFocus = false and keeps manual req
   assert.match(ctrl, /player\?\.play\(\)/);
 });
 
-test('MainActivity wires onUserLeaveHint to VideoPipController and removes dead activeVideoPath', () => {
+test('MainActivity wires onUserLeaveHint to VideoPipController and persists activeVideoPath', () => {
   const mainAct = read('app/src/main/java/com/example/MainActivity.kt');
   assert.match(mainAct, /override fun onUserLeaveHint\(\)/);
   assert.match(mainAct, /VideoPipController\.enter/);
-  assert.equal(mainAct.includes('activeVideoPath'), false, 'activeVideoPath dead state must be removed');
+  assert.match(mainAct, /STATE_ACTIVE_VIDEO_PATH/);
 });
 
-test('EditorialVideoPlayerScreen removes dead LaunchedEffect(initialVideoPath)', () => {
+test('EditorialVideoPlayerScreen wires initialVideoPath to restorePlaybackIfNeeded', () => {
   const screen = read('app/src/main/java/com/example/ui/video/EditorialVideoPlayerScreen.kt');
-  assert.equal(screen.includes('initialVideoPath'), false, 'Dead initialVideoPath param must be removed');
+  assert.match(screen, /LaunchedEffect\(initialVideoPath\)/);
+  assert.match(screen, /restorePlaybackIfNeeded\(.*initialVideoPath/);
 });
 
 test('VideoPipController configures RemoteActions with setActions and immutable PendingIntents', () => {

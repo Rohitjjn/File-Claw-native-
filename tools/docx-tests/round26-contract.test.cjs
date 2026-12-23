@@ -92,8 +92,9 @@ test('Round 26 Package C: VideoSheetsAndMenus redesign preserves tags, adds 3 se
   assert.match(src, /"SUBTITLES · \$subtitleTrackCount"/);
   assert.match(src, /width\(32\.dp\)/);
   assert.match(src, /heightIn\(min = 56\.dp\)/);
-  assert.match(src, /option\.badgeLabel/);
-  assert.match(src, /option\.metadata/);
+  assert.match(src, /RoundedCornerShape\(0\.dp\)/);
+  assert.match(src, /video_speed_slider/);
+  assert.match(src, /Icons\.Default\.Check\b/);
 
   for (const tag of [
     'video_menu_popup',
@@ -101,6 +102,7 @@ test('Round 26 Package C: VideoSheetsAndMenus redesign preserves tags, adds 3 se
     'video_pip_auto_toggle',
     'video_menu_equalizer',
     'video_speed_chip',
+    'video_speed_slider',
     'video_audio_pick',
     'video_subtitle_pick',
   ]) {

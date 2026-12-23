@@ -66,4 +66,12 @@ class BackgroundPauseAndSessionPrefsTest {
         assertTrue(PlaybackForegroundPolicy.shouldPauseAndStop(isPlaying = false, serviceRunning = true))
         assertTrue(PlaybackForegroundPolicy.shouldPauseAndStop(isPlaying = true, serviceRunning = true))
     }
+
+    @Test
+    fun shouldPersistPosition_protectsValidSavedPositionFromZeroOverwrite() {
+        assertFalse(PlayerSessionPrefsPolicy.shouldPersistPosition(5_000L, 0L, isPlayerPrepared = false))
+        assertFalse(PlayerSessionPrefsPolicy.shouldPersistPosition(0L, 42_000L, isPlayerPrepared = true))
+        assertTrue(PlayerSessionPrefsPolicy.shouldPersistPosition(12_000L, 42_000L, isPlayerPrepared = true))
+        assertTrue(PlayerSessionPrefsPolicy.shouldPersistPosition(0L, 0L, isPlayerPrepared = true))
+    }
 }

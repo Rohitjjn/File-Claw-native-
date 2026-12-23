@@ -315,6 +315,30 @@ class PlayerController(appContext: Context) {
         }
     }
 
+    /** Restores last-played audio track paused at its saved position when returning after process death. */
+    fun restoreLastTrackIfNeeded(fallbackPath: String? = null) {
+        if (_uiState.value.queue.currentTrack != null || _uiState.value.isLoadingQueue) return
+        val path = fallbackPath?.takeIf { it.isNotBlank() }
+            ?: sessionPrefs.getString(PlayerSessionPrefsPolicy.KEY_LAST_TRACK_PATH, null)?.takeIf { it.isNotBlank() }
+            ?: return
+        if (!File(path).exists()) return
+        val savedPosMs = sessionPrefs.getLong(PlayerSessionPrefsPolicy.KEY_LAST_POSITION_MS, 0L).coerceAtLeast(0L)
+        val savedDurMs = sessionPrefs.getLong(PlayerSessionPrefsPolicy.KEY_LAST_DURATION_MS, 0L).coerceAtLeast(0L)
+        loadQueueJob?.cancel()
+        _uiState.update { it.copy(isLoadingQueue = true) }
+        loadQueueJob = scope.launch {
+            val libraryQueue = queueRepository.loadDeviceLibraryQueue(path)
+            activeSessionFolderPath = libraryQueue.folderPath
+            val savedShuffle = sessionPrefs.getBoolean(PlayerSessionPrefsPolicy.KEY_SHUFFLE_ENABLED, false)
+            val savedRepeat = PlayerSessionPrefsPolicy.parseRepeatMode(sessionPrefs.getString(PlayerSessionPrefsPolicy.KEY_REPEAT_MODE, null))
+            val transition = PlayerQueueStateMachine.loadQueue(libraryQueue.tracks, libraryQueue.initialTrackId, libraryQueue.folderName, autoPlay = false, initialShuffle = savedShuffle, initialRepeat = savedRepeat)
+            val track = transition.state.currentTrack ?: run { _uiState.update { it.copy(isLoadingQueue = false) }; return@launch }
+            val clampedPos = if (savedDurMs > 0L) savedPosMs.coerceIn(0L, savedDurMs) else savedPosMs
+            _uiState.update { it.copy(isLoadingQueue = false, libraryMode = libraryQueue.libraryMode, queue = transition.state.copy(elapsedMs = clampedPos), activeDurationMs = savedDurMs.takeIf { d -> d > 0L } ?: track.durationMs) }
+            loadIntoExoPlayer(track, autoPlay = false, seekToZero = false, initialPositionMs = clampedPos)
+        }
+    }
+
     fun togglePlayPause() {
         val current = _uiState.value.queue.currentTrack ?: return
         val player = ensurePlayer()
@@ -324,9 +348,10 @@ class PlayerController(appContext: Context) {
         }
         if (player.isPlaying) {
             player.pause()
+            persistPlaybackSnapshot(player.currentPosition.coerceAtLeast(0L))
         } else {
             if (lastLoadedTrackPath != current.path) {
-                loadIntoExoPlayer(current, autoPlay = true, seekToZero = false)
+                loadIntoExoPlayer(current, autoPlay = true, seekToZero = false, initialPositionMs = _uiState.value.queue.elapsedMs)
             } else {
                 if (player.playbackState == Player.STATE_ENDED) {
                     player.seekTo(0L)
@@ -425,12 +450,9 @@ class PlayerController(appContext: Context) {
         val clamped = targetPositionMs.coerceIn(0L, maxDur)
         exoPlayer?.seekTo(clamped)
         _uiState.update {
-            it.copy(
-                isScrubbing = false,
-                scrubPositionMs = clamped,
-                queue = it.queue.copy(elapsedMs = clamped)
-            )
+            it.copy(isScrubbing = false, scrubPositionMs = clamped, queue = it.queue.copy(elapsedMs = clamped))
         }
+        persistPlaybackSnapshot(clamped)
     }
 
     fun setSleepTimerMinutes(minutes: Int) {
@@ -674,14 +696,14 @@ class PlayerController(appContext: Context) {
         val bgEnabled = _uiState.value.backgroundPlayEnabled
         if (BackgroundPlaybackPolicy.shouldPauseWhenAppHidden(bgEnabled)) {
             val player = exoPlayer
+            persistPlaybackSnapshot(player?.currentPosition?.coerceAtLeast(0L))
             if (player != null && player.isPlaying) {
                 Log.i(TAG_BG, "pausing playback on app hidden (backgroundPlayEnabled=false)")
                 player.pause()
-            } else {
-                Log.d(TAG_BG, "app hidden with backgroundPlayEnabled=false (player not playing)")
             }
             stopPlaybackService(fromHiddenApp = true)
         } else {
+            persistPlaybackSnapshot(exoPlayer?.currentPosition?.coerceAtLeast(0L))
             Log.d(TAG_BG, "app hidden with backgroundPlayEnabled=true (continuing playback)")
         }
     }
@@ -775,7 +797,7 @@ class PlayerController(appContext: Context) {
         }
     }
 
-    private fun loadIntoExoPlayer(track: AudioTrack, autoPlay: Boolean, seekToZero: Boolean) {
+    private fun loadIntoExoPlayer(track: AudioTrack, autoPlay: Boolean, seekToZero: Boolean, initialPositionMs: Long = 0L) {
         val file = File(track.path)
         if (!file.exists()) {
             val removed = PlayerQueueStateMachine.handleDeletedWhilePlaying(_uiState.value.queue, track.id)
@@ -868,12 +890,11 @@ class PlayerController(appContext: Context) {
             lastLoadedTrackPath = track.path
             pendingFadeIn = autoPlay
             player.volume = if (autoPlay) 0f else 1f
-            player.setMediaItem(mediaItem)
-            if (seekToZero) {
-                player.seekTo(0L)
-            }
+            if (initialPositionMs > 0L) player.setMediaItem(mediaItem, initialPositionMs) else player.setMediaItem(mediaItem)
+            if (seekToZero && initialPositionMs <= 0L) player.seekTo(0L)
             player.playWhenReady = autoPlay
             player.prepare()
+            persistPlaybackSnapshot(if (seekToZero) 0L else initialPositionMs.takeIf { it > 0L } ?: 0L, forceTrack = track)
             if (autoPlay && PlaybackForegroundPolicy.shouldRunForeground(autoPlay)) {
                 startPlaybackService()
             }
@@ -936,10 +957,24 @@ class PlayerController(appContext: Context) {
                             queue = state.queue.copy(elapsedMs = pos)
                         )
                     }
+                    persistPlaybackSnapshot(pos)
                 }
                 delay(500L)
             }
         }
+    }
+
+    private fun persistPlaybackSnapshot(overridePosMs: Long? = null, forceTrack: AudioTrack? = null) {
+        val track = forceTrack ?: _uiState.value.queue.currentTrack ?: return
+        val existingSaved = sessionPrefs.getLong(PlayerSessionPrefsPolicy.KEY_LAST_POSITION_MS, 0L)
+        val candidatePos = (overridePosMs ?: _uiState.value.queue.elapsedMs).coerceAtLeast(0L)
+        val dur = _uiState.value.displayedDurationMs.coerceAtLeast(track.durationMs).coerceAtLeast(0L)
+        val editor = sessionPrefs.edit().putString(PlayerSessionPrefsPolicy.KEY_LAST_TRACK_PATH, track.path)
+        if (dur > 0L) editor.putLong(PlayerSessionPrefsPolicy.KEY_LAST_DURATION_MS, dur)
+        if (forceTrack != null || PlayerSessionPrefsPolicy.shouldPersistPosition(candidatePos, existingSaved, exoPlayer != null)) {
+            editor.putLong(PlayerSessionPrefsPolicy.KEY_LAST_POSITION_MS, candidatePos)
+        }
+        editor.apply()
     }
 
     private fun stopProgressTicker() {

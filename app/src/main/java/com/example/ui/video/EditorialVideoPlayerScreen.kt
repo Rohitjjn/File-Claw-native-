@@ -76,6 +76,7 @@ private enum class ActiveVideoSheet {
 @Composable
 fun EditorialVideoPlayerScreen(
     videoPlayerViewModel: VideoPlayerViewModel,
+    initialVideoPath: String? = null,
     onBackClick: () -> Unit,
     onOpenEqualizer: () -> Unit
 ) {
@@ -178,13 +179,19 @@ fun EditorialVideoPlayerScreen(
         }
     }
 
+    LaunchedEffect(initialVideoPath) {
+        if (state.currentItem == null && !state.isLoading) {
+            videoPlayerViewModel.restorePlaybackIfNeeded(isInPip = isInPipMode, fallbackPath = initialVideoPath)
+        }
+    }
+
     // Save/pause on ON_STOP (unless PiP) and restore surface/mediaItem on ON_RESUME.
-    DisposableEffect(lifecycleOwner, activity) {
+    DisposableEffect(lifecycleOwner, activity, initialVideoPath) {
         val observer = LifecycleEventObserver { _, event ->
             val currentlyPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity?.isInPictureInPictureMode == true
             when (event) {
                 Lifecycle.Event.ON_STOP -> if (!currentlyPip) videoPlayerViewModel.onAppBackgrounded()
-                Lifecycle.Event.ON_RESUME -> videoPlayerViewModel.restorePlaybackIfNeeded(currentlyPip)
+                Lifecycle.Event.ON_RESUME -> videoPlayerViewModel.restorePlaybackIfNeeded(currentlyPip, initialVideoPath)
                 else -> Unit
             }
         }

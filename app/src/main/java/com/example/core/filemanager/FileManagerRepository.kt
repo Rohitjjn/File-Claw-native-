@@ -179,6 +179,23 @@ class FileManagerRepository(private val context: Context) {
         metaPrefs.edit().putString(KEY_FILE_SORT_OPTION, sort.name).apply()
     }
 
+    fun loadSubfolderSortOption(): FileSortOption? {
+        val raw = metaPrefs.getString(KEY_SUBFOLDER_SORT_OPTION, null) ?: return null
+        return FileSortOption.entries.firstOrNull { it.name == raw }
+    }
+
+    fun saveSubfolderSortOption(sort: FileSortOption) {
+        metaPrefs.edit().putString(KEY_SUBFOLDER_SORT_OPTION, sort.name).apply()
+    }
+
+    fun loadSystemAppsSortOption(): FileSortOption {
+        return resolveSortOption(metaPrefs.getString(KEY_SYSTEM_APPS_SORT_OPTION, null))
+    }
+
+    fun saveSystemAppsSortOption(sort: FileSortOption) {
+        metaPrefs.edit().putString(KEY_SYSTEM_APPS_SORT_OPTION, sort.name).apply()
+    }
+
     fun loadCategorySortOption(category: FileManagerCategory): FileSortOption {
         return resolveCategorySortOption(metaPrefs.getString(categorySortPrefKey(category), null))
     }
@@ -1881,7 +1898,7 @@ class FileManagerRepository(private val context: Context) {
             )
         }
 
-    suspend fun listTrashEntries(sort: TrashSortOption = TrashSortOption.TIME_TO_DELETION): List<TrashItemEntry> =
+    suspend fun listTrashEntries(sort: TrashSortOption = TrashSortOption.DATE_DESC): List<TrashItemEntry> =
         withContext(Dispatchers.IO) {
             val nowMs = System.currentTimeMillis()
             val originMap = loadTrashOriginMap()
@@ -2067,8 +2084,20 @@ class FileManagerRepository(private val context: Context) {
             when (sort) {
                 FileSortOption.NAME_ASC -> entries.sortedWith(compareBy({ !it.isDirectory }, { it.displayName.lowercase() }))
                 FileSortOption.DATE_DESC -> entries.sortedWith(compareBy({ !it.isDirectory }, { -it.encryptedAt }, { it.displayName.lowercase() }))
+                FileSortOption.DATE_ASC -> entries.sortedWith(compareBy({ !it.isDirectory }, { it.encryptedAt }, { it.displayName.lowercase() }))
                 FileSortOption.SIZE_DESC -> entries.sortedWith(compareBy({ !it.isDirectory }, { -it.originalSize }, { it.displayName.lowercase() }))
                 FileSortOption.TYPE -> entries.sortedWith(compareBy({ !it.isDirectory }, { it.extension }, { it.displayName.lowercase() }))
+                FileSortOption.FILENAME_MIXED -> entries.sortedWith(
+                    Comparator { a, b ->
+                        when {
+                            a.isDirectory && !b.isDirectory -> -1
+                            !a.isDirectory && b.isDirectory -> 1
+                            a.isDirectory && b.isDirectory -> a.displayName.lowercase().compareTo(b.displayName.lowercase())
+                            else -> b.encryptedAt.compareTo(a.encryptedAt).takeIf { it != 0 }
+                                ?: a.displayName.lowercase().compareTo(b.displayName.lowercase())
+                        }
+                    }
+                )
             }
         }
 
@@ -2891,6 +2920,8 @@ class FileManagerRepository(private val context: Context) {
         private const val KEY_TAGS_LIST = "file_manager_tags_v1"
         private const val KEY_TAG_ASSIGNMENTS = "file_manager_tag_assignments_v1"
         private const val KEY_FILE_SORT_OPTION = "file_manager_sort_option_v1"
+        private const val KEY_SUBFOLDER_SORT_OPTION = "fm_subfolder_sort_v1"
+        private const val KEY_SYSTEM_APPS_SORT_OPTION = "fm_system_apps_sort_v1"
         private const val KEY_FOLDER_GRID_VIEW = "fm_folder_grid_v1"
         private const val KEY_TAGS_SORT_OPTION = "fm_tags_sort_v1"
         private const val KEY_SAFE_SORT_OPTION = "fm_safe_sort_v1"
@@ -2976,8 +3007,8 @@ class FileManagerRepository(private val context: Context) {
         }
 
         fun resolveTrashSortOption(raw: String?): TrashSortOption {
-            if (raw.isNullOrBlank()) return TrashSortOption.TIME_TO_DELETION
-            return TrashSortOption.entries.firstOrNull { it.name == raw } ?: TrashSortOption.TIME_TO_DELETION
+            if (raw.isNullOrBlank()) return TrashSortOption.DATE_DESC
+            return TrashSortOption.entries.firstOrNull { it.name == raw } ?: TrashSortOption.DATE_DESC
         }
 
         fun classifyApkInstalledStatus(packageName: String?, installedPackages: Set<String>): Boolean {
@@ -3021,22 +3052,37 @@ class FileManagerRepository(private val context: Context) {
             val comparator = when (sort) {
                 FileSortOption.NAME_ASC -> compareBy<File>({ !it.isDirectory }, { it.name.lowercase() })
                 FileSortOption.DATE_DESC -> compareBy<File>({ !it.isDirectory }, { -it.lastModified() }, { it.name.lowercase() })
+                FileSortOption.DATE_ASC -> compareBy<File>({ !it.isDirectory }, { it.lastModified() }, { it.name.lowercase() })
                 FileSortOption.SIZE_DESC -> compareBy<File>({ !it.isDirectory }, { -it.length() }, { it.name.lowercase() })
                 FileSortOption.TYPE -> compareBy<File>({ !it.isDirectory }, { it.extension.lowercase() }, { it.name.lowercase() })
+                FileSortOption.FILENAME_MIXED -> Comparator<File> { a, b ->
+                    when {
+                        a.isDirectory && !b.isDirectory -> -1
+                        !a.isDirectory && b.isDirectory -> 1
+                        a.isDirectory && b.isDirectory -> a.name.lowercase().compareTo(b.name.lowercase())
+                        else -> b.lastModified().compareTo(a.lastModified()).takeIf { it != 0 }
+                            ?: a.name.lowercase().compareTo(b.name.lowercase())
+                    }
+                }
             }
             return files.sortedWith(comparator)
         }
 
         fun sortTrashEntries(entries: List<TrashItemEntry>, sort: TrashSortOption): List<TrashItemEntry> {
             val comparator = when (sort) {
-                TrashSortOption.TIME_TO_DELETION -> compareBy<TrashItemEntry>(
-                    { it.trashedAtMs },
-                    { !it.file.isDirectory },
-                    { it.file.name.lowercase() }
-                )
                 TrashSortOption.DATE_DESC -> compareBy<TrashItemEntry>(
                     { !it.file.isDirectory },
                     { -it.file.lastModified() },
+                    { it.file.name.lowercase() }
+                )
+                TrashSortOption.DATE_ASC -> compareBy<TrashItemEntry>(
+                    { !it.file.isDirectory },
+                    { it.file.lastModified() },
+                    { it.file.name.lowercase() }
+                )
+                TrashSortOption.TIME_TO_DELETION -> compareBy<TrashItemEntry>(
+                    { it.trashedAtMs },
+                    { !it.file.isDirectory },
                     { it.file.name.lowercase() }
                 )
                 TrashSortOption.NAME_ASC -> compareBy<TrashItemEntry>(
@@ -3054,9 +3100,12 @@ class FileManagerRepository(private val context: Context) {
 
         fun sortPhotoAlbums(albums: List<PhotoAlbum>, sort: FileSortOption): List<PhotoAlbum> {
             val comparator = when (sort) {
-                FileSortOption.NAME_ASC -> compareBy<PhotoAlbum>({ it.name.lowercase() }, { -it.latestModified })
+                FileSortOption.NAME_ASC, FileSortOption.FILENAME_MIXED ->
+                    compareBy<PhotoAlbum>({ it.name.lowercase() }, { -it.latestModified })
                 FileSortOption.DATE_DESC -> compareByDescending<PhotoAlbum> { it.latestModified }
                     .thenByDescending { it.count }
+                    .thenBy { it.name.lowercase() }
+                FileSortOption.DATE_ASC -> compareBy<PhotoAlbum> { it.latestModified }
                     .thenBy { it.name.lowercase() }
                 FileSortOption.SIZE_DESC -> compareByDescending<PhotoAlbum> { it.count }
                     .thenByDescending { it.latestModified }

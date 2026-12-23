@@ -34,6 +34,7 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -163,6 +164,8 @@ fun EditorialMusicPlayerScreen(
         if (!initialTrackPath.isNullOrBlank() && playerViewModel.shouldOpenEntry(initialTrackPath)) {
             playerViewModel.openTrack(initialTrackPath)
             playerViewModel.consumeEntryRequest()
+        } else if (state.currentTrack == null && !state.isLoadingQueue) {
+            playerViewModel.restoreLastTrackIfNeeded(initialTrackPath)
         }
     }
 
@@ -261,9 +264,13 @@ fun EditorialMusicPlayerScreen(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = if (isLandscape) 960.dp else 440.dp)
+                    .displayCutoutPadding()
                     .statusBarsPadding()
                     .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = if (isLandscape) 10.dp else 14.dp)
+                    .padding(
+                        horizontal = if (isLandscape) 24.dp else 20.dp,
+                        vertical = if (isLandscape) 10.dp else 14.dp
+                    )
             ) {
                 // 1. Header bar: Back circle left | Playlist + 3-dot circles right
                 Row(
@@ -286,7 +293,7 @@ fun EditorialMusicPlayerScreen(
                         )
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(if (isLandscape) 8.dp else 2.dp)) {
                         EditorialCircleIconButton(
                             onClick = { activeOverlay = ActivePlayerOverlay.PLAYLIST },
                             contentDescription = "Open Playlist",

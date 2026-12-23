@@ -1847,7 +1847,7 @@ fun TrashVaultView(
     isLoading: Boolean,
     isMaximized: Boolean,
     onToggleMaximize: (() -> Unit)? = null,
-    sortOption: TrashSortOption = TrashSortOption.TIME_TO_DELETION,
+    sortOption: TrashSortOption = TrashSortOption.DATE_DESC,
     onSortChange: (TrashSortOption) -> Unit = {},
     selectedPaths: Set<String>,
     isSelectionMode: Boolean,

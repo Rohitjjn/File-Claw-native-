@@ -62,8 +62,10 @@ object SystemAppsPolicy {
 
     fun sortSystemApps(entries: List<SystemAppEntry>, sortOption: FileSortOption): List<SystemAppEntry> {
         val comparator = when (sortOption) {
-            FileSortOption.NAME_ASC -> compareBy<SystemAppEntry> { it.label.lowercase() }.thenBy { it.packageName.lowercase() }
+            FileSortOption.NAME_ASC, FileSortOption.FILENAME_MIXED ->
+                compareBy<SystemAppEntry> { it.label.lowercase() }.thenBy { it.packageName.lowercase() }
             FileSortOption.DATE_DESC -> compareByDescending<SystemAppEntry> { it.lastUpdateTimeMs }.thenBy { it.label.lowercase() }
+            FileSortOption.DATE_ASC -> compareBy<SystemAppEntry> { it.lastUpdateTimeMs }.thenBy { it.label.lowercase() }
             FileSortOption.SIZE_DESC -> compareByDescending<SystemAppEntry> { it.sizeBytes }.thenBy { it.label.lowercase() }
             FileSortOption.TYPE -> compareBy<SystemAppEntry> { it.packageName.lowercase() }.thenBy { it.label.lowercase() }
         }
@@ -105,16 +107,54 @@ object MediaGridVisualPolicy {
 
 enum class FileSortOption(val label: String) {
     NAME_ASC("Name (A–Z)"),
-    DATE_DESC("Date modified"),
+    DATE_DESC("Date ↓"),
+    DATE_ASC("Date ↑"),
     SIZE_DESC("Largest first"),
-    TYPE("Type")
+    TYPE("Type"),
+    FILENAME_MIXED("↓filename")
 }
 
 enum class TrashSortOption(val label: String) {
+    DATE_DESC("Date ↓"),
+    DATE_ASC("Date ↑"),
     TIME_TO_DELETION("Time to deletion"),
-    DATE_DESC("Date modified"),
     NAME_ASC("Name (A–Z)"),
     SIZE_DESC("Largest first")
+}
+
+/** Keeps most commonly used photo albums pinned first with no user sort filter applied. */
+object PhotoAlbumOrderPolicy {
+    private val PRIORITY_KEYWORDS = listOf(
+        "camera",
+        "screenshots",
+        "whatsapp images",
+        "download",
+        "downloads",
+        "pictures",
+        "dcim",
+        "instagram",
+        "telegram",
+        "snapchat",
+        "facebook"
+    )
+
+    fun priorityRank(albumName: String): Int {
+        val lower = albumName.trim().lowercase(java.util.Locale.US)
+        val idx = PRIORITY_KEYWORDS.indexOfFirst { lower == it }
+        if (idx >= 0) return idx
+        val containsIdx = PRIORITY_KEYWORDS.indexOfFirst { lower.contains(it) }
+        return if (containsIdx >= 0) containsIdx + PRIORITY_KEYWORDS.size else Int.MAX_VALUE
+    }
+
+    fun sortCommonFirst(albums: List<PhotoAlbum>): List<PhotoAlbum> =
+        albums.sortedWith(
+            compareBy<PhotoAlbum>(
+                { priorityRank(it.name) },
+                { -it.count },
+                { -it.latestModified },
+                { it.name.lowercase(java.util.Locale.US) }
+            )
+        )
 }
 
 data class DeviceStorageStats(
@@ -747,6 +787,15 @@ object FolderBrowserSortPolicy {
             else -> null
         }
 
+    fun isRootStoragePath(path: String, rootPath: String): Boolean {
+        val cleanPath = path.replace('\\', '/').trimEnd('/')
+        val cleanRoot = rootPath.replace('\\', '/').trimEnd('/')
+        return cleanPath.equals(cleanRoot, ignoreCase = true)
+    }
+
+    fun resolveDefaultFolderSort(isRootStorage: Boolean): FileSortOption =
+        if (isRootStorage) FileSortOption.NAME_ASC else FileSortOption.FILENAME_MIXED
+
     fun resolveEffectiveSort(
         inheritedCategory: FileManagerCategory?,
         folderSortOption: FileSortOption,
@@ -757,6 +806,19 @@ object FolderBrowserSortPolicy {
         } else {
             folderSortOption
         }
+    }
+
+    fun resolveEffectiveFolderSort(
+        inheritedCategory: FileManagerCategory?,
+        isRootStorage: Boolean,
+        rootSortOption: FileSortOption,
+        subfolderSortOverride: FileSortOption?,
+        categorySortOptions: Map<FileManagerCategory, FileSortOption>
+    ): FileSortOption {
+        if (inheritedCategory != null) {
+            return categorySortOptions[inheritedCategory] ?: FileSortOption.DATE_DESC
+        }
+        return if (isRootStorage) rootSortOption else (subfolderSortOverride ?: FileSortOption.FILENAME_MIXED)
     }
 }
 

@@ -501,8 +501,6 @@ fun FileManagerSubHeader(
                                     val activeSortLabel = when {
                                         sortOption == FileSortOption.DATE_DESC && useArrivalOrder == true ->
                                             "Recently added"
-                                        sortOption == FileSortOption.DATE_DESC && useArrivalOrder == false ->
-                                            "Date modified"
                                         else -> sortOption.label
                                     }
                                     DropdownMenuItem(
@@ -768,8 +766,8 @@ fun PhotoAlbumsView(
     onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> }
 ) {
     val haptic = LocalHapticFeedback.current
-    val sortedAlbums = remember(albums, sortOption) {
-        FileManagerRepository.sortPhotoAlbums(albums, sortOption)
+    val sortedAlbums = remember(albums) {
+        PhotoAlbumOrderPolicy.sortCommonFirst(albums)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -783,12 +781,12 @@ fun PhotoAlbumsView(
             selectedCount = selectedPaths.size,
             onClearSelection = onClearSelection,
             onSelectAll = onSelectAllAlbums,
-            sortOption = sortOption,
-            onSortChange = onSortChange,
+            sortOption = null,
+            onSortChange = null,
             isGridView = isGridView,
             onToggleGrid = onToggleGrid,
             onRefresh = onRefresh,
-            expandableSortSection = true
+            expandableSortSection = false
         )
 
         when {

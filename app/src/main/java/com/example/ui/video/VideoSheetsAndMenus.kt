@@ -9,8 +9,8 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,7 +28,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
@@ -49,18 +48,23 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -173,19 +177,24 @@ fun VideoOverflowMenuPopup(
     onDismiss: () -> Unit
 ) {
     val accent = MaterialTheme.colorScheme.primary
+    var sliderSpeed by remember(userSpeed, expanded) { mutableFloatStateOf(PlaybackSpeedPolicy.sanitizeSpeed(userSpeed)) }
     MaterialTheme(
         colorScheme = MaterialTheme.colorScheme.copy(
             surface = SheetElevated,
             surfaceContainer = SheetElevated
         ),
-        shapes = MaterialTheme.shapes.copy(extraSmall = RoundedCornerShape(16.dp))
+        shapes = MaterialTheme.shapes.copy(
+            extraSmall = RoundedCornerShape(0.dp),
+            small = RoundedCornerShape(0.dp)
+        )
     ) {
         DropdownMenu(
             expanded = expanded,
             onDismissRequest = onDismiss,
             modifier = Modifier
-                .width(260.dp)
-                .background(SheetElevated)
+                .width(268.dp)
+                .background(SheetElevated, shape = RectangleShape)
+                .border(1.dp, SheetHairline, shape = RectangleShape)
                 .testTag("video_menu_popup")
         ) {
         MenuSectionLabel("PLAYBACK")
@@ -248,38 +257,64 @@ fun VideoOverflowMenuPopup(
             modifier = Modifier.heightIn(min = 48.dp)
         )
         HorizontalDivider(color = SheetHairline, modifier = Modifier.padding(vertical = 4.dp))
-        MenuSectionLabel("SPEED")
         Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = 16.dp, vertical = 6.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.CenterVertically
         ) {
-            PlaybackSpeedPolicy.CHIP_SPEEDS.forEach { speed ->
-                val selected = abs(userSpeed - speed) < 0.01f
-                Surface(
-                    shape = RoundedCornerShape(999.dp),
-                    color = if (selected) accent else SheetSurface,
-                    border = BorderStroke(1.dp, if (selected) accent else SheetHairline),
-                    modifier = Modifier
-                        .minimumInteractiveComponentSize()
-                        .heightIn(min = 44.dp)
-                        .clip(RoundedCornerShape(999.dp))
-                        .clickable { onSelectSpeed(speed) }
-                        .testTag("video_speed_chip")
-                ) {
-                    Box(contentAlignment = Alignment.Center, modifier = Modifier.padding(horizontal = 12.dp)) {
-                        Text(
-                            text = PlaybackSpeedPolicy.formatChipLabel(speed),
-                            fontFamily = EditorialFonts.Mono,
-                            fontSize = 12.sp,
-                            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (selected) Color.White else SheetInk
-                        )
-                    }
-                }
+            Text(
+                text = "SPEED",
+                fontFamily = EditorialFonts.Mono,
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Medium,
+                letterSpacing = 0.8.sp,
+                color = SheetMuted
+            )
+            Text(
+                text = PlaybackSpeedPolicy.formatChipLabel(PlaybackSpeedPolicy.snapSliderSpeed(sliderSpeed)),
+                fontFamily = EditorialFonts.Mono,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = accent,
+                modifier = Modifier.testTag("video_speed_chip")
+            )
+        }
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+                .padding(bottom = 6.dp)
+        ) {
+            Slider(
+                value = sliderSpeed,
+                onValueChange = { raw ->
+                    sliderSpeed = PlaybackSpeedPolicy.sanitizeSpeed(raw)
+                },
+                onValueChangeFinished = {
+                    val snapped = PlaybackSpeedPolicy.snapSliderSpeed(sliderSpeed)
+                    sliderSpeed = snapped
+                    onSelectSpeed(snapped)
+                },
+                valueRange = 0.25f..2.0f,
+                steps = 6,
+                colors = SliderDefaults.colors(
+                    thumbColor = Color.White,
+                    activeTrackColor = accent,
+                    inactiveTrackColor = SheetHairline,
+                    activeTickColor = Color.Transparent,
+                    inactiveTickColor = Color.Transparent
+                ),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("video_speed_slider")
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text("0.25x", fontFamily = EditorialFonts.Mono, fontSize = 10.sp, color = SheetMuted)
+                Text("1x", fontFamily = EditorialFonts.Mono, fontSize = 10.sp, color = SheetMuted)
+                Text("2x", fontFamily = EditorialFonts.Mono, fontSize = 10.sp, color = SheetMuted)
             }
         }
         HorizontalDivider(color = SheetHairline, modifier = Modifier.padding(vertical = 4.dp))
@@ -352,11 +387,10 @@ fun VideoTrackPickerSheet(
 ) {
     val accent = MaterialTheme.colorScheme.primary
     val subtitleTrackCount = subtitleOptions.count { !it.isOffOption }
-    val countSummary = "${audioOptions.size} audio · $subtitleTrackCount ${if (subtitleTrackCount == 1) "subtitle" else "subtitles"}"
     VideoBottomSheetContainer(
         visible = visible,
         title = "Audio & Subtitles",
-        subtitle = countSummary,
+        subtitle = "${audioOptions.size} audio · $subtitleTrackCount ${if (subtitleTrackCount == 1) "subtitle" else "subtitles"}",
         onDismiss = onDismiss
     ) {
         LazyColumn(modifier = Modifier.fillMaxWidth()) {
@@ -435,51 +469,23 @@ private fun TrackOptionRow(option: VideoTrackOption, accent: Color, onClick: () 
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
-            .background(if (option.isSelected) accent.copy(alpha = 0.12f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 20.dp, vertical = 10.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text(
-                text = option.displayTitle,
-                fontFamily = EditorialFonts.Sans,
-                fontSize = 14.sp,
-                fontWeight = if (option.isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                color = if (option.isSelected) accent else SheetInk,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (option.metadata.isNotBlank()) {
-                Text(
-                    text = option.metadata,
-                    fontFamily = EditorialFonts.Sans,
-                    fontSize = 12.sp,
-                    color = SheetMuted,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
-        }
-        if (option.badgeLabel.isNotBlank()) {
-            Surface(
-                shape = RoundedCornerShape(6.dp),
-                color = if (option.isSelected) accent.copy(alpha = 0.18f) else SheetElevated,
-                border = BorderStroke(1.dp, if (option.isSelected) accent.copy(alpha = 0.45f) else SheetHairline)
-            ) {
-                Text(
-                    text = option.badgeLabel,
-                    fontFamily = EditorialFonts.Mono,
-                    fontSize = 10.sp,
-                    letterSpacing = 0.4.sp,
-                    color = if (option.isSelected) accent else SheetMuted,
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 3.dp)
-                )
-            }
-        }
+        Text(
+            text = option.displayTitle,
+            fontFamily = EditorialFonts.Sans,
+            fontSize = 15.sp,
+            fontWeight = if (option.isSelected) FontWeight.SemiBold else FontWeight.Normal,
+            color = if (option.isSelected) accent else SheetInk,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.weight(1f)
+        )
         if (option.isSelected) {
-            Icon(Icons.Default.Check, contentDescription = "Selected", tint = accent, modifier = Modifier.size(18.dp))
+            Icon(Icons.Default.Check, contentDescription = "Selected", tint = accent, modifier = Modifier.size(20.dp))
         }
     }
 }

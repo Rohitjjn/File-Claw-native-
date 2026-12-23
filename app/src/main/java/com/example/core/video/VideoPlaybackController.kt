@@ -173,38 +173,24 @@ class VideoPlaybackController(appContext: Context) {
 
     fun openVideo(path: String) {
         if (path.isBlank()) return
+        resumeStore.saveLastActivePath(path)
         val existing = _uiState.value.currentItem
         val player = exoPlayer
         if (existing != null && existing.path == path && player != null) {
             val pos = player.currentPosition.coerceAtLeast(0L)
             if (!player.isPlaying && pos > VideoResumePolicy.MIN_RESUME_MS) {
-                _uiState.update {
-                    it.copy(
-                        positionMs = pos,
-                        resumeToastMessage = VideoResumePolicy.resumeToastMessage(pos),
-                        resumeToastId = it.resumeToastId + 1L
-                    )
-                }
+                _uiState.update { it.copy(positionMs = pos, resumeToastMessage = VideoResumePolicy.resumeToastMessage(pos), resumeToastId = it.resumeToastId + 1L) }
             }
             return
         }
-        // Deterministically save previous video's position before switching to a different video.
         if (existing != null && existing.path != path) saveCurrentPositionNow()
         loadJob?.cancel()
         _uiState.update { it.copy(isLoading = true, errorMessage = null) }
         loadJob = scope.launch {
             val queueData = VideoQueueRepository.loadDeviceVideoQueue(context, path)
-            _uiState.update {
-                it.copy(
-                    queue = queueData.items,
-                    folderName = queueData.folderName,
-                    currentIndex = queueData.initialIndex,
-                    isLoading = false,
-                    savedPositions = resumeStore.loadAllPositions()
-                )
-            }
+            _uiState.update { it.copy(queue = queueData.items, folderName = queueData.folderName, currentIndex = queueData.initialIndex, isLoading = false, savedPositions = resumeStore.loadAllPositions()) }
             val initial = queueData.items.getOrNull(queueData.initialIndex) ?: return@launch
-            loadItem(initial, checkResume = true)
+            loadItem(initial, checkResume = true, autoPlay = true)
         }
     }
 
@@ -271,9 +257,23 @@ class VideoPlaybackController(appContext: Context) {
         }
     }
 
-    /** Restores a paused media item if the player surface lost its mediaItem after backgrounding. */
-    fun restorePlaybackIfNeeded(isInPip: Boolean) {
-        val current = _uiState.value.currentItem ?: return
+    /** Restores a paused media item if the player surface lost its mediaItem or process restarted. */
+    fun restorePlaybackIfNeeded(isInPip: Boolean, fallbackPath: String? = null) {
+        val current = _uiState.value.currentItem
+        if (current == null) {
+            if (_uiState.value.isLoading || isInPip) return
+            val path = fallbackPath?.takeIf { it.isNotBlank() } ?: resumeStore.loadLastActivePath() ?: return
+            if (!File(path).exists()) return
+            loadJob?.cancel()
+            _uiState.update { it.copy(isLoading = true, errorMessage = null) }
+            loadJob = scope.launch {
+                val queueData = VideoQueueRepository.loadDeviceVideoQueue(context, path)
+                _uiState.update { it.copy(queue = queueData.items, folderName = queueData.folderName, currentIndex = queueData.initialIndex, isLoading = false, savedPositions = resumeStore.loadAllPositions()) }
+                val initial = queueData.items.getOrNull(queueData.initialIndex) ?: return@launch
+                loadItem(initial, checkResume = true, autoPlay = false)
+            }
+            return
+        }
         val existingPlayer = exoPlayer
         val matches = existingPlayer?.currentMediaItem?.mediaId == current.id
         if (!VideoRestorePolicy.needsRestore(existingPlayer != null, matches, true, isInPip)) return
@@ -281,8 +281,7 @@ class VideoPlaybackController(appContext: Context) {
         val player = ensurePlayer()
         val file = File(current.path)
         if (!file.exists()) return
-        val item = MediaItem.Builder().setUri(Uri.fromFile(file)).setMediaId(current.id).build()
-        player.setMediaItem(item, savedPos)
+        player.setMediaItem(MediaItem.Builder().setUri(Uri.fromFile(file)).setMediaId(current.id).build(), savedPos)
         player.playWhenReady = false
         player.prepare()
         _uiState.update { it.copy(positionMs = savedPos, isPlaying = false) }
@@ -490,28 +489,30 @@ class VideoPlaybackController(appContext: Context) {
     fun saveCurrentPositionNow() {
         val item = _uiState.value.currentItem ?: return
         val player = exoPlayer ?: return
-        val pos = player.currentPosition.coerceAtLeast(0L)
+        val pos = player.currentPosition.coerceAtLeast(0L).takeIf { it > 0L } ?: _uiState.value.positionMs
         val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: _uiState.value.durationMs
+        if (dur <= 0L && pos < VideoResumePolicy.MIN_RESUME_MS) return
+        resumeStore.saveLastActivePath(item.path)
         resumeStore.savePosition(item.path, pos, dur)
         lastSavedAtMs = System.currentTimeMillis()
         _uiState.update { it.copy(savedPositions = resumeStore.loadAllPositions()) }
     }
 
-    private fun loadItem(item: VideoQueueItem, checkResume: Boolean) {
+    private fun loadItem(item: VideoQueueItem, checkResume: Boolean, autoPlay: Boolean = true) {
         val file = File(item.path)
-        if (!file.exists()) {
-            _uiState.update { it.copy(errorMessage = "Video file not found on disk") }
-            return
-        }
+        if (!file.exists()) { _uiState.update { it.copy(errorMessage = "Video file not found on disk") }; return }
+        resumeStore.saveLastActivePath(item.path)
+        val savedMs = if (checkResume) resumeStore.loadPosition(item.path) else 0L
         pendingResumeCheckPath = if (checkResume) item.path else null
-        pendingResumeSavedMs = if (checkResume) resumeStore.loadPosition(item.path) else 0L
+        pendingResumeSavedMs = savedMs
         val player = ensurePlayer()
         val spec = PlaybackSpeedPolicy.restoreSpec(_uiState.value.userSpeed)
         _uiState.update {
             it.copy(
-                positionMs = 0L,
+                positionMs = if (!autoPlay) savedMs else 0L,
                 durationMs = item.durationMs,
                 bufferedMs = 0L,
+                isPlaying = autoPlay,
                 selectedSidecarPath = null,
                 subtitlesDisabled = true,
                 activeSpeed = spec.speed,
@@ -526,15 +527,12 @@ class VideoPlaybackController(appContext: Context) {
         }
         val mediaItem = MediaItem.Builder().setUri(Uri.fromFile(file)).setMediaId(item.id).build()
         trackSelector.setParameters(
-            trackSelector.buildUponParameters()
-                .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
-                .build()
+            trackSelector.buildUponParameters().clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
         )
         player.playbackParameters = PlaybackParameters(spec.speed, spec.pitch)
-        requestAudioFocus()
-        player.setMediaItem(mediaItem)
-        player.playWhenReady = true
+        if (autoPlay) requestAudioFocus()
+        if (!autoPlay && savedMs > 0L) player.setMediaItem(mediaItem, savedMs) else player.setMediaItem(mediaItem)
+        player.playWhenReady = autoPlay
         player.prepare()
     }
 

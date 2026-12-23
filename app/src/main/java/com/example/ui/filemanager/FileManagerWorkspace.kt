@@ -671,9 +671,14 @@ fun FileManagerWorkspace(
     }
 
     val activeFolderSort = (currentRoute as? FileManagerRoute.FolderBrowser)?.let { folderRoute ->
-        FolderBrowserSortPolicy.resolveEffectiveSort(
+        val vol = repository.volumeResolver.findVolumeForPath(folderRoute.path)
+        val rootPath = vol?.rootPath ?: repository.rootStorageDir.absolutePath
+        val isRoot = FolderBrowserSortPolicy.isRootStoragePath(folderRoute.path, rootPath)
+        FolderBrowserSortPolicy.resolveEffectiveFolderSort(
             inheritedCategory = folderRoute.inheritedCategory,
-            folderSortOption = activeSession.sortOption,
+            isRootStorage = isRoot,
+            rootSortOption = activeSession.sortOption,
+            subfolderSortOverride = activeSession.subfolderSortOption,
             categorySortOptions = activeSession.categorySortOptions
         )
     } ?: activeSession.sortOption
@@ -683,6 +688,7 @@ fun FileManagerWorkspace(
         currentRoute,
         activeFolderSort,
         activeSession.sortOption,
+        activeSession.subfolderSortOption,
         activeSession.tagsSortOption,
         activeSession.safeSortOption,
         activeSession.trashSortOption,
@@ -1387,11 +1393,7 @@ fun FileManagerWorkspace(
                         isLoading = isSubLoading,
                         isMaximized = isMaximized,
                         onToggleMaximize = onToggleMaximize,
-                        sortOption = photosSort,
-                        onSortChange = { next ->
-                            activeSession.categorySortOptions[FileManagerCategory.PHOTOS] = next
-                            repository.saveCategorySortOption(FileManagerCategory.PHOTOS, next)
-                        },
+                        onSortChange = null,
                         isGridView = photosGrid,
                         onToggleGrid = {
                             val next = !photosGrid
@@ -1649,16 +1651,18 @@ fun FileManagerWorkspace(
                     } else {
                         var systemAppsList by remember { mutableStateOf<List<SystemAppEntry>>(emptyList()) }
                         var isSystemAppsLoading by remember { mutableStateOf(false) }
+                        val isSystemAppsTab = route.category == FileManagerCategory.APKS && activeApkTab == ApkInstallTab.SYSTEM
+                        val effectiveCategorySort = if (isSystemAppsTab) activeSession.systemAppsSortOption else catSort
                         LaunchedEffect(
                             route.category,
                             activeApkTab,
-                            catSort,
+                            effectiveCategorySort,
                             activeSession.mutationTick,
                             activeSession.refreshTick
                         ) {
-                            if (route.category == FileManagerCategory.APKS && activeApkTab == ApkInstallTab.SYSTEM) {
+                            if (isSystemAppsTab) {
                                 isSystemAppsLoading = true
-                                systemAppsList = repository.loadSystemApps(catSort)
+                                systemAppsList = repository.loadSystemApps(effectiveCategorySort)
                                 isSystemAppsLoading = false
                             }
                         }
@@ -1698,7 +1702,7 @@ fun FileManagerWorkspace(
                             entries = lazyEntries,
                             totalCount = expectedTotal,
                             isMaximized = isMaximized,
-                            sortOption = catSort,
+                            sortOption = effectiveCategorySort,
                             useArrivalOrder = catArrival,
                             onToggleArrivalOrder = {
                                 val next = !catArrival
@@ -1733,8 +1737,13 @@ fun FileManagerWorkspace(
                             isSelectionMode = activeSession.isSelectionMode,
                             onBack = ::popRoute,
                             onSortChange = { next ->
-                                activeSession.categorySortOptions[route.category] = next
-                                repository.saveCategorySortOption(route.category, next)
+                                if (isSystemAppsTab) {
+                                    activeSession.systemAppsSortOption = next
+                                    repository.saveSystemAppsSortOption(next)
+                                } else {
+                                    activeSession.categorySortOptions[route.category] = next
+                                    repository.saveCategorySortOption(route.category, next)
+                                }
                             },
                             onClearSelection = ::clearSelection,
                             onSelectAllMatching = {
@@ -1789,9 +1798,12 @@ fun FileManagerWorkspace(
                     } else {
                         activeSession.showHiddenFiles
                     }
-                    val effectiveSort = FolderBrowserSortPolicy.resolveEffectiveSort(
+                    val isRootFolder = FolderBrowserSortPolicy.isRootStoragePath(route.path, browserRootPath)
+                    val effectiveSort = FolderBrowserSortPolicy.resolveEffectiveFolderSort(
                         inheritedCategory = route.inheritedCategory,
-                        folderSortOption = activeSession.sortOption,
+                        isRootStorage = isRootFolder,
+                        rootSortOption = activeSession.sortOption,
+                        subfolderSortOverride = activeSession.subfolderSortOption,
                         categorySortOptions = activeSession.categorySortOptions
                     )
                     val effectiveArrival = route.inheritedCategory?.let { cat ->
@@ -1848,9 +1860,12 @@ fun FileManagerWorkspace(
                             if (inheritedCat != null) {
                                 activeSession.categorySortOptions[inheritedCat] = next
                                 repository.saveCategorySortOption(inheritedCat, next)
-                            } else {
+                            } else if (isRootFolder) {
                                 activeSession.sortOption = next
                                 repository.saveSortOption(next)
+                            } else {
+                                activeSession.subfolderSortOption = next
+                                repository.saveSubfolderSortOption(next)
                             }
                         },
                         onToggleGrid = {

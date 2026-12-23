@@ -101,7 +101,7 @@ test('VideoPlaylistSheet renders thumbnails via MediaThumbnailOrIcon, watch-prog
 test('VideoPlaybackController saves position before switching videos and always checks resume', () => {
   const ctrl = read('app/src/main/java/com/example/core/video/VideoPlaybackController.kt');
   assert.match(ctrl, /existing != null && existing\.path != path\) saveCurrentPositionNow\(\)/);
-  assert.match(ctrl, /loadItem\(initial, checkResume = true\)/);
+  assert.match(ctrl, /loadItem\(initial, checkResume = true(?:, autoPlay = true)?\)/);
   assert.match(ctrl, /loadItem\(items\[index\], checkResume = true\)/);
 });
 

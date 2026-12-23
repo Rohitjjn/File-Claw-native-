@@ -38,4 +38,13 @@ class PlaybackSpeedPolicyTest {
         assertEquals("1.5x", PlaybackSpeedPolicy.formatChipLabel(1.50f))
         assertEquals("2x", PlaybackSpeedPolicy.formatChipLabel(2.0f))
     }
+
+    @Test
+    fun snapSliderSpeed_roundsToQuarterIncrementsAndClamps() {
+        assertEquals(0.25f, PlaybackSpeedPolicy.snapSliderSpeed(0.1f), 0.0001f)
+        assertEquals(0.75f, PlaybackSpeedPolicy.snapSliderSpeed(0.72f), 0.0001f)
+        assertEquals(1.0f, PlaybackSpeedPolicy.snapSliderSpeed(1.1f), 0.0001f)
+        assertEquals(1.5f, PlaybackSpeedPolicy.snapSliderSpeed(1.48f), 0.0001f)
+        assertEquals(2.0f, PlaybackSpeedPolicy.snapSliderSpeed(2.5f), 0.0001f)
+    }
 }

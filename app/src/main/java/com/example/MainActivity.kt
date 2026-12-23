@@ -55,6 +55,8 @@ class MainActivity : ComponentActivity() {
 
     private companion object {
         const val STATE_SKIP_GATE = "skip_permission_gate"
+        const val STATE_ACTIVE_AUDIO_PATH = "active_audio_track_path"
+        const val STATE_ACTIVE_VIDEO_PATH = "active_video_path"
     }
 
     private val _permissionCheckState = mutableStateOf(false)
@@ -64,6 +66,7 @@ class MainActivity : ComponentActivity() {
     private val playerViewModel: PlayerViewModel by viewModels()
     private val videoPlayerViewModel: VideoPlayerViewModel by viewModels()
     private val activePlayerTrackPath = mutableStateOf<String?>(null)
+    private val activeVideoPath = mutableStateOf<String?>(null)
     @Volatile private var isVideoRouteActive: Boolean = false
     private var videoPipReceiverRegistered: Boolean = false
 
@@ -90,6 +93,12 @@ class MainActivity : ComponentActivity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean(STATE_SKIP_GATE, skipPermissionGate.value)
+        (playerViewModel.uiState.value.currentTrack?.path ?: activePlayerTrackPath.value)?.let {
+            outState.putString(STATE_ACTIVE_AUDIO_PATH, it)
+        }
+        (videoPlayerViewModel.uiState.value.currentItem?.path ?: activeVideoPath.value)?.let {
+            outState.putString(STATE_ACTIVE_VIDEO_PATH, it)
+        }
     }
 
     override fun onNewIntent(intent: android.content.Intent) {
@@ -117,6 +126,8 @@ class MainActivity : ComponentActivity() {
 
         _permissionCheckState.value = hasRequiredPermissions(this)
         skipPermissionGate.value = savedInstanceState?.getBoolean(STATE_SKIP_GATE, false) == true
+        activePlayerTrackPath.value = savedInstanceState?.getString(STATE_ACTIVE_AUDIO_PATH)
+        activeVideoPath.value = savedInstanceState?.getString(STATE_ACTIVE_VIDEO_PATH)
         if (savedInstanceState == null) handleIncomingIntent(intent)
 
         val pipFilter = android.content.IntentFilter().apply {
@@ -394,6 +405,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                 }
                                 is MainViewModel.NavigationEvent.NavigateToVideoPlayer -> {
+                                    activeVideoPath.value = event.videoPath
                                     videoPlayerViewModel.openVideo(event.videoPath)
                                     val currentRoute = navController.currentBackStackEntry?.destination?.route
                                     if (currentRoute != "editorial_video_player") {
@@ -561,6 +573,7 @@ class MainActivity : ComponentActivity() {
                         composable("editorial_video_player") {
                             EditorialVideoPlayerScreen(
                                 videoPlayerViewModel = videoPlayerViewModel,
+                                initialVideoPath = activeVideoPath.value,
                                 onBackClick = {
                                     playerViewModel.reattachEqualizerToAudioPlayer()
                                     if (!navController.popBackStack()) {

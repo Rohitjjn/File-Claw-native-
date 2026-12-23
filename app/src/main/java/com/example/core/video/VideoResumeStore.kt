@@ -11,10 +11,19 @@ class VideoResumeStore(context: Context) {
 
     private companion object {
         const val KEY_ORDER_PREFIX = "__ts__:"
+        const val KEY_LAST_ACTIVE_PATH = "__last_active_path__"
     }
 
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(VideoResumePolicy.PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun saveLastActivePath(path: String) {
+        if (path.isBlank()) return
+        prefs.edit().putString(KEY_LAST_ACTIVE_PATH, path).apply()
+    }
+
+    fun loadLastActivePath(): String? =
+        prefs.getString(KEY_LAST_ACTIVE_PATH, null)?.takeIf { it.isNotBlank() }
 
     fun loadPosition(path: String): Long {
         if (path.isBlank()) return 0L
@@ -25,7 +34,7 @@ class VideoResumeStore(context: Context) {
     fun loadAllPositions(): Map<String, Long> {
         val result = HashMap<String, Long>()
         for ((key, value) in prefs.all) {
-            if (key.startsWith(KEY_ORDER_PREFIX)) continue
+            if (key.startsWith(KEY_ORDER_PREFIX) || key == KEY_LAST_ACTIVE_PATH) continue
             if (value is Long && value >= VideoResumePolicy.MIN_RESUME_MS) {
                 result[key] = value
             }
@@ -65,7 +74,7 @@ class VideoResumeStore(context: Context) {
         val all = prefs.all
         val pathTimestamps = mutableListOf<Pair<String, Long>>()
         for ((key, value) in all) {
-            if (key.startsWith(KEY_ORDER_PREFIX)) continue
+            if (key.startsWith(KEY_ORDER_PREFIX) || key == KEY_LAST_ACTIVE_PATH) continue
             if (value is Long) {
                 val ts = (all[KEY_ORDER_PREFIX + key] as? Long) ?: 0L
                 pathTimestamps.add(key to ts)

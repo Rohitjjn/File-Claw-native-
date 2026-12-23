@@ -40,7 +40,8 @@ object MediaStoreQueryBuilder {
 
     fun resolveSortColumnAndDirection(sortOption: FileSortOption): Pair<String, Boolean> = when (sortOption) {
         FileSortOption.NAME_ASC -> MediaStore.MediaColumns.DISPLAY_NAME to true
-        FileSortOption.DATE_DESC -> MediaStore.MediaColumns.DATE_MODIFIED to false
+        FileSortOption.DATE_DESC, FileSortOption.FILENAME_MIXED -> MediaStore.MediaColumns.DATE_MODIFIED to false
+        FileSortOption.DATE_ASC -> MediaStore.MediaColumns.DATE_MODIFIED to true
         FileSortOption.SIZE_DESC -> MediaStore.MediaColumns.SIZE to false
         FileSortOption.TYPE -> MediaStore.MediaColumns.MIME_TYPE to true
     }
@@ -679,7 +680,7 @@ class MediaStoreEntriesPagingSource(
             FileSortOption.NAME_ASC -> entries.sortedWith(
                 compareBy<MediaEntry> { it.name.lowercase() }.thenBy { it.id }
             )
-            FileSortOption.DATE_DESC -> if (useArrivalOrdering) {
+            FileSortOption.DATE_DESC, FileSortOption.FILENAME_MIXED -> if (useArrivalOrdering) {
                 entries.sortedWith(
                     compareByDescending<MediaEntry> {
                         CategoryArrivalSortPolicy.effectiveArrivalTimestampMs(
@@ -698,6 +699,11 @@ class MediaStoreEntriesPagingSource(
                         .thenByDescending { it.id }
                 )
             }
+            FileSortOption.DATE_ASC -> entries.sortedWith(
+                compareBy<MediaEntry> { it.dateModified }
+                    .thenBy { it.dateAdded }
+                    .thenBy { it.id }
+            )
             FileSortOption.SIZE_DESC -> entries.sortedWith(
                 compareByDescending<MediaEntry> { it.size }
                     .thenByDescending { it.dateModified }

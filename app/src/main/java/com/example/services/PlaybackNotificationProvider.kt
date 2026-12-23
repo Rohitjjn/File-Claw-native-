@@ -110,7 +110,7 @@ class PlaybackNotificationProvider(
         )
 
         val builder = NotificationCompat.Builder(context, PlaybackNotificationMetadataPolicy.CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification_audio)
             .setLargeIcon(largeIcon)
             .setContentTitle(title)
             .setContentText(contentText)
@@ -257,7 +257,7 @@ class PlaybackNotificationProvider(
         ensureNotificationChannel()
         val placeholderIcon = NotificationArtworkPolicy.getOrCreateFallbackBitmap("fileclaw_idle", "F")
         return NotificationCompat.Builder(context, PlaybackNotificationMetadataPolicy.CHANNEL_ID)
-            .setSmallIcon(R.drawable.ic_launcher_foreground)
+            .setSmallIcon(R.drawable.ic_notification_audio)
             .setLargeIcon(placeholderIcon)
             .setContentTitle(PlaybackNotificationMetadataPolicy.SUB_TEXT)
             .setContentText("Preparing playback…")

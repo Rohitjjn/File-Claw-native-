@@ -25,7 +25,9 @@ class Round8PreferencesAndArchiveTest {
     fun `internal storage keeps NAME_ASC default while categories default to DATE_DESC and photos grid`() {
         assertEquals(FileSortOption.NAME_ASC, FileManagerRepository.resolveSortOption(null))
         assertEquals(FileSortOption.DATE_DESC, FileManagerRepository.resolveCategorySortOption(null))
-        assertEquals("Date modified", FileSortOption.DATE_DESC.label)
+        assertEquals("Date ↓", FileSortOption.DATE_DESC.label)
+        assertEquals("Date ↑", FileSortOption.DATE_ASC.label)
+        assertEquals("↓filename", FileSortOption.FILENAME_MIXED.label)
 
         assertTrue(FileManagerRepository.defaultCategoryIsGrid(FileManagerCategory.PHOTOS))
         assertFalse(FileManagerRepository.defaultCategoryIsGrid(FileManagerCategory.VIDEOS))
@@ -36,9 +38,10 @@ class Round8PreferencesAndArchiveTest {
     }
 
     @Test
-    fun `trash default sort is TIME_TO_DELETION ordered by fewest remaining days first`() {
-        assertEquals(TrashSortOption.TIME_TO_DELETION, FileManagerRepository.resolveTrashSortOption(null))
-        assertEquals("Time to deletion", TrashSortOption.TIME_TO_DELETION.label)
+    fun `trash default sort is DATE_DESC and supports DATE_ASC`() {
+        assertEquals(TrashSortOption.DATE_DESC, FileManagerRepository.resolveTrashSortOption(null))
+        assertEquals("Date ↓", TrashSortOption.DATE_DESC.label)
+        assertEquals("Date ↑", TrashSortOption.DATE_ASC.label)
 
         val alpha = tempFolder.newFile("alpha.txt").apply {
             writeText("a")
@@ -62,14 +65,47 @@ class Round8PreferencesAndArchiveTest {
         val byExpiry = FileManagerRepository.sortTrashEntries(entries, TrashSortOption.TIME_TO_DELETION)
         assertEquals(listOf("beta.txt", "gamma.txt", "alpha.txt"), byExpiry.map { it.file.name })
 
-        val byModified = FileManagerRepository.sortTrashEntries(entries, TrashSortOption.DATE_DESC)
-        assertEquals(listOf("gamma.txt", "alpha.txt", "beta.txt"), byModified.map { it.file.name })
+        val byModifiedDesc = FileManagerRepository.sortTrashEntries(entries, TrashSortOption.DATE_DESC)
+        assertEquals(listOf("gamma.txt", "alpha.txt", "beta.txt"), byModifiedDesc.map { it.file.name })
+
+        val byModifiedAsc = FileManagerRepository.sortTrashEntries(entries, TrashSortOption.DATE_ASC)
+        assertEquals(listOf("beta.txt", "alpha.txt", "gamma.txt"), byModifiedAsc.map { it.file.name })
 
         val bySize = FileManagerRepository.sortTrashEntries(entries, TrashSortOption.SIZE_DESC)
         assertEquals(listOf("beta.txt", "gamma.txt", "alpha.txt"), bySize.map { it.file.name })
 
         val byName = FileManagerRepository.sortTrashEntries(entries, TrashSortOption.NAME_ASC)
         assertEquals(listOf("alpha.txt", "beta.txt", "gamma.txt"), byName.map { it.file.name })
+    }
+
+    @Test
+    fun `subfolder FILENAME_MIXED sorts folders A-Z and files latest first while common albums stay first`() {
+        val dirB = tempFolder.newFolder("Zeta").apply { setLastModified(9_000L) }
+        val dirA = tempFolder.newFolder("Alpha").apply { setLastModified(1_000L) }
+        val oldFile = tempFolder.newFile("a_old.txt").apply { setLastModified(2_000L) }
+        val newFile = tempFolder.newFile("z_new.txt").apply { setLastModified(8_000L) }
+
+        val mixed = FileManagerRepository.sortFileList(listOf(oldFile, dirB, newFile, dirA), FileSortOption.FILENAME_MIXED)
+        assertEquals(listOf("Alpha", "Zeta", "z_new.txt", "a_old.txt"), mixed.map { it.name })
+
+        assertEquals(
+            FileSortOption.NAME_ASC,
+            com.example.ui.filemanager.FolderBrowserSortPolicy.resolveDefaultFolderSort(isRootStorage = true)
+        )
+        assertEquals(
+            FileSortOption.FILENAME_MIXED,
+            com.example.ui.filemanager.FolderBrowserSortPolicy.resolveDefaultFolderSort(isRootStorage = false)
+        )
+
+        val albums = listOf(
+            com.example.ui.filemanager.PhotoAlbum("1", "RandomFolder", "/r", "", null, count = 500, latestModified = 999L),
+            com.example.ui.filemanager.PhotoAlbum("2", "Screenshots", "/s", "", null, count = 20, latestModified = 100L),
+            com.example.ui.filemanager.PhotoAlbum("3", "Camera", "/c", "", null, count = 5, latestModified = 50L)
+        )
+        assertEquals(
+            listOf("Camera", "Screenshots", "RandomFolder"),
+            com.example.ui.filemanager.PhotoAlbumOrderPolicy.sortCommonFirst(albums).map { it.name }
+        )
     }
 
     @Test

@@ -21,6 +21,13 @@ object PlaybackSpeedPolicy {
     fun sanitizeSpeed(speed: Float): Float =
         speed.coerceIn(CHIP_SPEEDS.first(), CHIP_SPEEDS.last())
 
+    /** Snaps any continuous slider value in `0.25..2.0` to the nearest `0.25x` increment. */
+    fun snapSliderSpeed(raw: Float): Float {
+        val clamped = sanitizeSpeed(raw)
+        val steps = kotlin.math.round((clamped - 0.25f) / 0.25f)
+        return sanitizeSpeed(0.25f + steps * 0.25f)
+    }
+
     fun shouldRestoreAfterDebounce(elapsedSinceReleaseMs: Long): Boolean =
         elapsedSinceReleaseMs >= BOOST_RELEASE_DEBOUNCE_MS
 

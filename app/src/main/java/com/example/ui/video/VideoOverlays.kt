@@ -51,6 +51,12 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -184,6 +190,13 @@ fun VideoBottomControls(
     val clampedPos = positionMs.coerceIn(0L, safeDuration)
     val bufferedFraction = (bufferedMs.coerceIn(0L, safeDuration).toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
 
+    var isLocalDragging by remember { mutableStateOf(false) }
+    var localDragMs by remember { mutableLongStateOf(clampedPos) }
+    val displayedSliderMs = if (isLocalDragging) localDragMs else clampedPos
+    val latestOnSeekStart by rememberUpdatedState(onSeekStart)
+    val latestOnSeekChange by rememberUpdatedState(onSeekChange)
+    val latestOnSeekFinish by rememberUpdatedState(onSeekFinish)
+
     Column(
         modifier = modifier
             .fillMaxWidth()
@@ -191,7 +204,7 @@ fun VideoBottomControls(
             .navigationBarsPadding()
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
-        if (isScrubbing) {
+        if (isScrubbing || isLocalDragging) {
             Box(modifier = Modifier.fillMaxWidth().padding(bottom = 4.dp), contentAlignment = Alignment.Center) {
                 Surface(
                     shape = RoundedCornerShape(999.dp),
@@ -200,7 +213,7 @@ fun VideoBottomControls(
                     modifier = Modifier.testTag("video_scrub_tooltip")
                 ) {
                     Text(
-                        text = VideoResumePolicy.formatTimestamp(clampedPos),
+                        text = VideoResumePolicy.formatTimestamp(displayedSliderMs),
                         fontFamily = EditorialFonts.Mono,
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Medium,
@@ -216,7 +229,7 @@ fun VideoBottomControls(
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
             Text(
-                text = VideoResumePolicy.formatTimestamp(positionMs),
+                text = VideoResumePolicy.formatTimestamp(if (isLocalDragging) displayedSliderMs else positionMs),
                 fontFamily = EditorialFonts.Mono,
                 fontSize = 12.sp,
                 color = Color.White,
@@ -234,7 +247,7 @@ fun VideoBottomControls(
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp),
+                .height(44.dp),
             contentAlignment = Alignment.Center
         ) {
             Canvas(
@@ -255,17 +268,30 @@ fun VideoBottomControls(
                 }
             }
             Slider(
-                value = clampedPos.toFloat(),
+                value = displayedSliderMs.coerceIn(0L, safeDuration).toFloat(),
                 onValueChange = { raw ->
-                    onSeekStart()
-                    onSeekChange(raw.toLong())
+                    val targetMs = raw.toLong().coerceIn(0L, safeDuration)
+                    if (!isLocalDragging) {
+                        isLocalDragging = true
+                        latestOnSeekStart()
+                    }
+                    localDragMs = targetMs
+                    latestOnSeekChange(targetMs)
                 },
-                onValueChangeFinished = { onSeekFinish(clampedPos) },
+                onValueChangeFinished = {
+                    val commitMs = localDragMs.coerceIn(0L, safeDuration)
+                    isLocalDragging = false
+                    latestOnSeekFinish(commitMs)
+                },
+                enabled = durationMs > 0L,
                 valueRange = 0f..safeDuration.toFloat(),
                 colors = SliderDefaults.colors(
                     thumbColor = Color.White,
                     activeTrackColor = accent,
-                    inactiveTrackColor = Color.Transparent
+                    inactiveTrackColor = Color.Transparent,
+                    disabledThumbColor = Color.White.copy(alpha = 0.4f),
+                    disabledActiveTrackColor = accent.copy(alpha = 0.4f),
+                    disabledInactiveTrackColor = Color.Transparent
                 ),
                 modifier = Modifier
                     .fillMaxWidth()

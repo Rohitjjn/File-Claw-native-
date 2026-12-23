@@ -1307,3 +1307,29 @@ This workspace is not a git repository, so no commits were created.
 ### Round 26 Re-Check Addendum
 - Wrapped `DropdownMenu` in `VideoOverflowMenuPopup` (`VideoSheetsAndMenus.kt`, now `563` lines, `<= 650`) in a scoped `MaterialTheme` overriding `shapes.extraSmall = RoundedCornerShape(16.dp)` and `surface`/`surfaceContainer = SheetElevated` so Material 3 `1.2.0` (`composeBom = 2024.02.01`) renders true `16.dp` outer popup corners.
 - Re-verified: `compile_applet` succeeded; `./gradlew :app:testDebugUnitTest --console=plain` (`suites=110, tests=641, failures=0, errors=0, skipped=0`); `node --test tools/docx-tests/*.test.cjs` (`23` files, `151/151` pass, `0` fail); `0` first-play prompt refs in `EditorialMusicPlayerScreen.kt`; `createMinimalPausedNotification` used only when `session == null || currentMediaItem == null`.
+
+
+## Round 27 — Player UX Fixes, Background Restore & File Manager Default Sorting
+
+### Changes Implemented
+- **Video Seek Slider Scrubbing (`VideoOverlays.kt`):** Added local `isLocalDragging` + `localDragMs` state above the tooltip and slider so dragging or tapping to jump updates immediately and `onValueChangeFinished` commits the exact dragged timestamp instead of a stale `clampedPos` closure.
+- **Video 3-Dot Popup & Track Picker (`VideoSheetsAndMenus.kt`, `PlaybackSpeedPolicy.kt`):** Switched `VideoOverflowMenuPopup` to flat square corners (`RoundedCornerShape(0.dp)` / `RectangleShape` with hairline border). Replaced the horizontal speed chip row with a left-to-right `Slider` (`0.25f..2.0f`, `steps = 6`) snapping via `PlaybackSpeedPolicy.snapSliderSpeed()`. Simplified `VideoTrackPickerSheet` / `TrackOptionRow` to clean checkmark lists (removed noisy pill badges).
+- **Audio Landscape & Notification Icon (`EditorialMusicPlayerScreen.kt`, `res/drawable/ic_notification_audio.xml`, `PlaybackNotificationProvider.kt`):** Added `.displayCutoutPadding()` and landscape header spacing so Playlist & 3-dot buttons stay clear of notches/edges. Created a crisp monochrome 24dp rounded-square vector small icon (`ic_notification_audio.xml`) and wired it to both `buildMediaStyleNotification` and `createMinimalPausedNotification`.
+- **App Switch / Process-Death Restore (`MainActivity.kt`, `VideoResumeStore.kt`, `VideoPlaybackController.kt`, `VideoPlayerViewModel.kt`, `EditorialVideoPlayerScreen.kt`, `EqualizerModels.kt`, `PlayerController.kt`, `PlayerViewModel.kt`):** Saved `STATE_ACTIVE_AUDIO_PATH` and `STATE_ACTIVE_VIDEO_PATH` in `onSaveInstanceState`. Persisted last active video path in `VideoResumeStore` and last audio track/position/duration in `PlayerSessionPrefsPolicy` (`shouldPersistPosition` guards against overwriting valid positions with `0L`). Added paused cold-start restore to both controllers so returning to either player restores the exact file at its saved timestamp instead of `00:00`.
+- **File Manager Default Sorting (`FileManagerModels.kt`, `FileSystemBrowser.kt`, `MediaStorePagingSource.kt`, `FileManagerRepository.kt`, `FileManagerSession.kt`, `FileManagerBrowserViews.kt`, `FileManagerFolderAndMediaViews.kt`, `FileManagerWorkspace.kt`):** Removed `"Date modified"` across sort UIs; renamed `DATE_DESC` to `"Date ↓"` and added `DATE_ASC` (`"Date ↑"`) and `FILENAME_MIXED` (`"↓filename"`, folders Name A–Z + files Date ↓). Applied `PhotoAlbumOrderPolicy.sortCommonFirst` with no sort dropdown on `PhotoAlbumsView`. Defaulted Photo Album contents, Videos, Audio, Documents, APKs, Archives, and Trash to `Date ↓`; System Apps and Internal Storage root to `Name (A–Z)`; subfolders to `↓filename` (with independent persisted overrides for root, subfolders, and System Apps).
+
+### Verification
+- `compile_applet`: **Build succeeded**.
+- `./gradlew :app:testDebugUnitTest --console=plain`: **suites=110, tests=644, failures=0, errors=0, skipped=0**.
+- `node --test tools/docx-tests/*.test.cjs`: **23 files, 151/151 pass, 0 fail**.
+- `three.module.min.js` SHA-256: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (unchanged).
+- Orange hex literals in `ui/video/` and `core/video/`: **0**.
+- Line budgets: `PlayerController.kt` = 993 (<=1000), `VideoPlaybackController.kt` = 637 (<=650), `VideoSheetsAndMenus.kt` = 568 (<=650), `VideoOverlays.kt` = 589 (<=650), `EditorialMusicPlayerScreen.kt` = 975 (<=1200).
+- Reconciled contract tests (`round26-contract.test.cjs`, `video-round2-contract.test.cjs`, `video-round3-contract.test.cjs`) and updated/added JVM unit tests (`Round8PreferencesAndArchiveTest.kt`, `PlaybackSpeedPolicyTest.kt`, `BackgroundPauseAndSessionPrefsTest.kt`).
+
+### Pending On-Device Verification
+- Drag and tap-to-jump on the video seek slider across short/long videos to verify smooth scrubbing without snap-back.
+- Confirm flat square corners and smooth `0.25x`–`2x` speed slider inside the video 3-dot popup, and clean checkmark lists in Audio & Subtitles picker.
+- Rotate audio player to landscape on a cutout/notch device and confirm Playlist + 3-dot buttons are fully reachable; inspect notification small icon in status bar/media shade.
+- Pause a video and an audio track mid-playback, switch apps / force-stop-style process recreate, and confirm returning restores each item paused at its saved timestamp.
+- Open Photo Albums (common albums first, no sort filter), inside album/Videos/Audio/Documents/APKs/Archives/Trash (`Date ↓`), System Apps (`Name (A–Z)`), Internal Storage root (`Name (A–Z)`), and a subfolder (`↓filename`: folders A–Z, files Date ↓).

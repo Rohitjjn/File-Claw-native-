@@ -33,7 +33,8 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun addToQueueEnd(itemId: String) = controller.addToQueueEnd(itemId)
     fun moveVideoToTrash(item: com.example.core.video.VideoQueueItem, onCurrentDeleted: () -> Unit) =
         controller.moveVideoToTrash(item, onCurrentDeleted)
-    fun restorePlaybackIfNeeded(isInPip: Boolean) = controller.restorePlaybackIfNeeded(isInPip)
+    fun restorePlaybackIfNeeded(isInPip: Boolean, fallbackPath: String? = null) =
+        controller.restorePlaybackIfNeeded(isInPip, fallbackPath)
     fun setAutoPipEnabled(enabled: Boolean) = controller.setAutoPipEnabled(enabled)
     fun toggleAutoPip() = controller.toggleAutoPip()
     fun setPlaybackSpeed(speed: Float) = controller.setPlaybackSpeed(speed)

@@ -21,6 +21,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     val equalizerState: StateFlow<EqualizerUiState> = controller.equalizerState
 
     fun openTrack(path: String) = controller.openTrack(path)
+    fun restoreLastTrackIfNeeded(fallbackPath: String? = null) =
+        controller.restoreLastTrackIfNeeded(fallbackPath)
     fun togglePlayPause() = controller.togglePlayPause()
     fun playTrackAtIndex(index: Int) = controller.playTrackAtIndex(index)
     fun nextTrack() = controller.nextTrack()

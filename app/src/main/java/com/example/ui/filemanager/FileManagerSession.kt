@@ -165,6 +165,8 @@ class FileManagerWorkspaceSession(appContext: Context) {
     var handledForceTick by mutableIntStateOf(0)
 
     var sortOption by mutableStateOf(FileSortOption.NAME_ASC)
+    var subfolderSortOption by mutableStateOf<FileSortOption?>(null)
+    var systemAppsSortOption by mutableStateOf(FileSortOption.NAME_ASC)
     var folderGridView by mutableStateOf(false)
     val categorySortOptions = mutableStateMapOf<FileManagerCategory, FileSortOption>().apply {
         FileManagerCategory.entries.forEach { put(it, FileSortOption.DATE_DESC) }
@@ -177,7 +179,7 @@ class FileManagerWorkspaceSession(appContext: Context) {
     }
     var tagsSortOption by mutableStateOf(FileSortOption.DATE_DESC)
     var safeSortOption by mutableStateOf(FileSortOption.DATE_DESC)
-    var trashSortOption by mutableStateOf(TrashSortOption.TIME_TO_DELETION)
+    var trashSortOption by mutableStateOf(TrashSortOption.DATE_DESC)
     var showHiddenFiles by mutableStateOf(false)
     var whatsAppShowHiddenFiles by mutableStateOf(true)
     var docFilter by mutableStateOf("All")
@@ -214,6 +216,8 @@ class FileManagerWorkspaceSession(appContext: Context) {
         val fullAccess: Boolean,
         val dashboardSnapshot: DashboardSnapshot?,
         val sort: FileSortOption,
+        val subfolderSort: FileSortOption?,
+        val systemAppsSort: FileSortOption,
         val folderGrid: Boolean,
         val categorySorts: Map<FileManagerCategory, FileSortOption>,
         val categoryArrivals: Map<FileManagerCategory, Boolean>,
@@ -240,6 +244,8 @@ class FileManagerWorkspaceSession(appContext: Context) {
                 fullAccess = repository.hasFullFileAccess(),
                 dashboardSnapshot = repository.getCachedDashboardSnapshot(),
                 sort = repository.loadSortOption(),
+                subfolderSort = repository.loadSubfolderSortOption(),
+                systemAppsSort = repository.loadSystemAppsSortOption(),
                 folderGrid = repository.loadFolderIsGrid(),
                 categorySorts = FileManagerCategory.entries.associateWith { repository.loadCategorySortOption(it) },
                 categoryArrivals = FileManagerCategory.entries.associateWith { repository.loadCategoryArrivalOrder(it) },
@@ -268,6 +274,8 @@ class FileManagerWorkspaceSession(appContext: Context) {
             isLoadingCounts = false
         }
         sortOption = snap.sort
+        subfolderSortOption = snap.subfolderSort
+        systemAppsSortOption = snap.systemAppsSort
         folderGridView = snap.folderGrid
         snap.categorySorts.forEach { (cat, opt) -> categorySortOptions[cat] = opt }
         snap.categoryArrivals.forEach { (cat, enabled) -> categoryArrivalOrders[cat] = enabled }

@@ -303,6 +303,9 @@ object PlayerSessionPrefsPolicy {
     const val PREFS_NAME = "player_session_prefs"
     const val KEY_SHUFFLE_ENABLED = "shuffle_enabled"
     const val KEY_REPEAT_MODE = "repeat_mode"
+    const val KEY_LAST_TRACK_PATH = "last_track_path"
+    const val KEY_LAST_POSITION_MS = "last_position_ms"
+    const val KEY_LAST_DURATION_MS = "last_duration_ms"
 
     fun parseRepeatMode(raw: String?): RepeatMode = when (raw?.trim()?.uppercase(java.util.Locale.US)) {
         "OFF" -> RepeatMode.OFF
@@ -312,4 +315,10 @@ object PlayerSessionPrefsPolicy {
     }
 
     fun encodeRepeatMode(mode: RepeatMode): String = mode.name
+
+    /** Prevents tearing down or blanking out a valid saved position with a bogus 0ms write. */
+    fun shouldPersistPosition(newPositionMs: Long, existingSavedMs: Long, isPlayerPrepared: Boolean): Boolean {
+        if (!isPlayerPrepared) return false
+        return newPositionMs > 0L || existingSavedMs <= 0L
+    }
 }
