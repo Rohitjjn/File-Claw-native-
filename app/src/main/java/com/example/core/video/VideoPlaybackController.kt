@@ -54,10 +54,9 @@ class VideoPlaybackController(appContext: Context) {
     private var loadJob: Job? = null
     private var boostReleaseJob: Job? = null
     private var lastSavedAtMs: Long = 0L
-    private var lastPreviewAtMs: Long = 0L
-    private var lastPreviewPositionMs: Long = -1L
     private var pendingResumeCheckPath: String? = null
     private var pendingResumeSavedMs: Long = 0L
+    private var pendingResumeApplySeek: Boolean = true
     private var wasPlayingBeforeFocusLoss: Boolean = false
     private var latestTracks: Tracks = Tracks.EMPTY
     private var focusRequest: AudioFocusRequest? = null
@@ -263,7 +262,8 @@ class VideoPlaybackController(appContext: Context) {
         if (current == null) {
             if (_uiState.value.isLoading || isInPip) return
             val path = fallbackPath?.takeIf { it.isNotBlank() } ?: resumeStore.loadLastActivePath() ?: return
-            if (!File(path).exists()) return
+            val file = File(path)
+            if (!file.exists() || !file.canRead()) return
             loadJob?.cancel()
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             loadJob = scope.launch {
@@ -280,7 +280,7 @@ class VideoPlaybackController(appContext: Context) {
         val savedPos = resumeStore.loadPosition(current.path).coerceAtLeast(_uiState.value.positionMs)
         val player = ensurePlayer()
         val file = File(current.path)
-        if (!file.exists()) return
+        if (!file.exists() || !file.canRead()) return
         player.setMediaItem(MediaItem.Builder().setUri(Uri.fromFile(file)).setMediaId(current.id).build(), savedPos)
         player.playWhenReady = false
         player.prepare()
@@ -307,40 +307,21 @@ class VideoPlaybackController(appContext: Context) {
     }
 
     fun setScrubbing(scrubbing: Boolean) {
-        if (scrubbing && !_uiState.value.isScrubbing) {
-            lastPreviewAtMs = 0L
-            lastPreviewPositionMs = _uiState.value.positionMs
-        }
         _uiState.update { it.copy(isScrubbing = scrubbing) }
     }
 
-    /** Throttled keyframe preview seek while dragging the seek slider. */
-    fun seekPreview(positionMs: Long) {
-        val player = exoPlayer ?: return
-        val duration = _uiState.value.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
-        val clamped = positionMs.coerceIn(0L, duration)
-        val now = System.currentTimeMillis()
-        if (VideoScrubPolicy.shouldPreviewSeek(now, lastPreviewAtMs, clamped, lastPreviewPositionMs)) {
-            lastPreviewAtMs = now
-            lastPreviewPositionMs = clamped
-            player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
-            player.seekTo(clamped)
-        }
-    }
-
-    /** Exact seek used exclusively when finishing a slider scrub; restores default seek parameters afterwards. */
+    /** Exact seek used exclusively when finishing a slider drag or track tap; restores default seek parameters and play/pause state. */
     fun finishScrubbing(positionMs: Long) {
         val player = exoPlayer ?: return
-        val duration = _uiState.value.durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
-        val clamped = positionMs.coerceIn(0L, duration)
-        if (VideoSeekPolicy.useExactForSlider(clamped, isScrubFinish = true)) {
-            player.setSeekParameters(SeekParameters.EXACT)
-            player.seekTo(clamped)
-            player.setSeekParameters(SeekParameters.DEFAULT)
-        } else {
-            player.seekTo(clamped)
-            player.setSeekParameters(SeekParameters.DEFAULT)
-        }
+        val duration = _uiState.value.durationMs.takeIf { it > 0L }
+            ?: player.duration.takeIf { it != C.TIME_UNSET && it > 0L }
+            ?: Long.MAX_VALUE
+        val clamped = VideoScrubPolicy.resolveReleaseSeekTarget(positionMs, duration)
+        val shouldResume = player.playWhenReady || _uiState.value.isPlaying
+        player.setSeekParameters(SeekParameters.EXACT)
+        player.seekTo(clamped)
+        player.setSeekParameters(SeekParameters.DEFAULT)
+        player.playWhenReady = shouldResume
         _uiState.update { it.copy(positionMs = clamped, isScrubbing = false) }
     }
 
@@ -489,9 +470,17 @@ class VideoPlaybackController(appContext: Context) {
     fun saveCurrentPositionNow() {
         val item = _uiState.value.currentItem ?: return
         val player = exoPlayer ?: return
+        val existingSaved = resumeStore.loadPosition(item.path)
         val pos = player.currentPosition.coerceAtLeast(0L).takeIf { it > 0L } ?: _uiState.value.positionMs
         val dur = player.duration.takeIf { it != C.TIME_UNSET && it > 0L } ?: _uiState.value.durationMs
-        if (dur <= 0L && pos < VideoResumePolicy.MIN_RESUME_MS) return
+        if (!VideoRestorePolicy.shouldSavePositionNow(
+                isPlayerIdle = player.playbackState == Player.STATE_IDLE,
+                hasPendingResumeCheck = pendingResumeCheckPath != null,
+                positionMs = pos,
+                existingSavedMs = existingSaved,
+                durationMs = dur
+            )
+        ) return
         resumeStore.saveLastActivePath(item.path)
         resumeStore.savePosition(item.path, pos, dur)
         lastSavedAtMs = System.currentTimeMillis()
@@ -500,11 +489,12 @@ class VideoPlaybackController(appContext: Context) {
 
     private fun loadItem(item: VideoQueueItem, checkResume: Boolean, autoPlay: Boolean = true) {
         val file = File(item.path)
-        if (!file.exists()) { _uiState.update { it.copy(errorMessage = "Video file not found on disk") }; return }
+        if (!file.exists() || !file.canRead()) { _uiState.update { it.copy(errorMessage = "Video file not found on disk") }; return }
         resumeStore.saveLastActivePath(item.path)
         val savedMs = if (checkResume) resumeStore.loadPosition(item.path) else 0L
         pendingResumeCheckPath = if (checkResume) item.path else null
         pendingResumeSavedMs = savedMs
+        pendingResumeApplySeek = autoPlay
         val player = ensurePlayer()
         val spec = PlaybackSpeedPolicy.restoreSpec(_uiState.value.userSpeed)
         _uiState.update {
@@ -539,17 +529,30 @@ class VideoPlaybackController(appContext: Context) {
     private fun applyPendingResumeIfReady(player: ExoPlayer, durationMs: Long) {
         val targetPath = pendingResumeCheckPath ?: return
         val savedMs = pendingResumeSavedMs
+        val shouldApplySeekAndToast = pendingResumeApplySeek
         pendingResumeCheckPath = null
         pendingResumeSavedMs = 0L
+        pendingResumeApplySeek = true
         if (_uiState.value.currentItem?.path != targetPath) return
-        when (VideoResumePolicy.decideResume(savedMs, durationMs)) {
+        val action = VideoResumePolicy.decideResume(savedMs, durationMs)
+        when (action) {
             VideoResumeAction.RESUME -> {
-                player.seekTo(savedMs)
+                if (shouldApplySeekAndToast) {
+                    player.seekTo(savedMs)
+                }
                 _uiState.update {
                     it.copy(
-                        positionMs = savedMs,
-                        resumeToastMessage = VideoResumePolicy.resumeToastMessage(savedMs),
-                        resumeToastId = it.resumeToastId + 1L
+                        positionMs = if (shouldApplySeekAndToast) savedMs else player.currentPosition.coerceAtLeast(savedMs),
+                        resumeToastMessage = if (VideoRestorePolicy.shouldShowResumeToastOnReady(shouldApplySeekAndToast, action)) {
+                            VideoResumePolicy.resumeToastMessage(savedMs)
+                        } else {
+                            it.resumeToastMessage
+                        },
+                        resumeToastId = if (VideoRestorePolicy.shouldShowResumeToastOnReady(shouldApplySeekAndToast, action)) {
+                            it.resumeToastId + 1L
+                        } else {
+                            it.resumeToastId
+                        }
                     )
                 }
             }

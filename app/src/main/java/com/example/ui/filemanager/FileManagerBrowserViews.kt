@@ -187,6 +187,7 @@ fun FileManagerSubHeader(
     onRefresh: (() -> Unit)? = null,
     refreshFirst: Boolean = false,
     expandableSortSection: Boolean = false,
+    allowedSortOptions: List<FileSortOption> = FileSortOption.entries,
     headerTrailingActions: (@Composable RowScope.() -> Unit)? = null
 ) {
     var headerMenuExpanded by remember { mutableStateOf(false) }
@@ -498,11 +499,7 @@ fun FileManagerSubHeader(
                                         targetValue = if (sortExpanded) 180f else 0f,
                                         label = "sort_chevron_rotation"
                                     )
-                                    val activeSortLabel = when {
-                                        sortOption == FileSortOption.DATE_DESC && useArrivalOrder == true ->
-                                            "Recently added"
-                                        else -> sortOption.label
-                                    }
+                                    val activeSortLabel = sortOption.label
                                     DropdownMenuItem(
                                         text = {
                                             Column {
@@ -542,7 +539,7 @@ fun FileManagerSubHeader(
                                     )
                                     AnimatedVisibility(visible = sortExpanded) {
                                         Column {
-                                            FileSortOption.entries.forEach { option ->
+                                            allowedSortOptions.forEach { option ->
                                                 val selected = option == sortOption
                                                 DropdownMenuItem(
                                                     text = {
@@ -572,51 +569,10 @@ fun FileManagerSubHeader(
                                                     modifier = Modifier.testTag("fm_sort_option_${option.name}")
                                                 )
                                             }
-                                            if (sortOption == FileSortOption.DATE_DESC &&
-                                                useArrivalOrder != null &&
-                                                onToggleArrivalOrder != null
-                                            ) {
-                                                HorizontalDivider(
-                                                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
-                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp)
-                                                )
-                                                DropdownMenuItem(
-                                                    text = {
-                                                        Text(
-                                                            text = if (useArrivalOrder) {
-                                                                "Recently added"
-                                                            } else {
-                                                                "Recently added (off)"
-                                                            },
-                                                            fontSize = 12.sp,
-                                                            fontWeight = FontWeight.Medium,
-                                                            color = if (useArrivalOrder) MaterialTheme.colorScheme.primary else activeCharcoal
-                                                        )
-                                                    },
-                                                    leadingIcon = {
-                                                        if (useArrivalOrder) {
-                                                            Icon(
-                                                                imageVector = Icons.Default.Check,
-                                                                contentDescription = null,
-                                                                tint = MaterialTheme.colorScheme.primary,
-                                                                modifier = Modifier.size(18.dp)
-                                                            )
-                                                        } else {
-                                                            Spacer(modifier = Modifier.size(18.dp))
-                                                        }
-                                                    },
-                                                    onClick = {
-                                                        sortExpanded = false
-                                                        headerMenuExpanded = false
-                                                        onToggleArrivalOrder()
-                                                    },
-                                                    modifier = Modifier.testTag("fm_sort_arrival_toggle")
-                                                )
-                                            }
                                         }
                                     }
                                 } else {
-                                    FileSortOption.entries.forEach { option ->
+                                    allowedSortOptions.forEach { option ->
                                         val selected = option == sortOption
                                         DropdownMenuItem(
                                             text = {
@@ -1249,6 +1205,7 @@ fun AlbumPhotosGridView(
     onSortChange: ((FileSortOption) -> Unit)? = null,
     useArrivalOrder: Boolean? = null,
     onToggleArrivalOrder: (() -> Unit)? = null,
+    allowedSortOptions: List<FileSortOption> = FileSortOption.entries,
     isGridView: Boolean = true,
     onToggleGrid: (() -> Unit)? = null,
     selectedPaths: Set<String>,
@@ -1292,7 +1249,8 @@ fun AlbumPhotosGridView(
             isGridView = isGridView,
             onToggleGrid = onToggleGrid,
             onRefresh = onRefresh,
-            expandableSortSection = true
+            expandableSortSection = true,
+            allowedSortOptions = allowedSortOptions
         )
 
         when {

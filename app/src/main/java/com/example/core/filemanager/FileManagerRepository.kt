@@ -205,11 +205,19 @@ class FileManagerRepository(private val context: Context) {
     }
 
     fun loadCategoryArrivalOrder(category: FileManagerCategory): Boolean {
-        return metaPrefs.getBoolean(categoryArrivalPrefKey(category), false)
+        val key = categoryArrivalPrefKey(category)
+        val saved = metaPrefs.getBoolean(key, false)
+        if (FileSortPolicy.shouldMigrateLegacyArrivalPreference(saved)) {
+            metaPrefs.edit().remove(key).remove("fm_category_arrival_${category.name}").apply()
+        }
+        return false
     }
 
-    fun saveCategoryArrivalOrder(category: FileManagerCategory, enabled: Boolean) {
-        metaPrefs.edit().putBoolean(categoryArrivalPrefKey(category), enabled).apply()
+    fun saveCategoryArrivalOrder(category: FileManagerCategory, @Suppress("UNUSED_PARAMETER") enabled: Boolean) {
+        metaPrefs.edit()
+            .remove(categoryArrivalPrefKey(category))
+            .remove("fm_category_arrival_${category.name}")
+            .apply()
     }
 
     fun loadCategoryIsGrid(category: FileManagerCategory): Boolean {
@@ -429,7 +437,7 @@ class FileManagerRepository(private val context: Context) {
                     context = context,
                     target = MediaStorePagingTarget.Album(album),
                     sortOption = sortOption,
-                    useArrivalOrdering = useArrivalOrdering,
+                    useArrivalOrdering = false,
                     fallbackProvider = {
                         if (album.id == "__ALL_PHOTOS__") {
                             scanExtensionFiles(IMAGE_EXTENSIONS).mapIndexed { index, file ->
@@ -489,7 +497,7 @@ class FileManagerRepository(private val context: Context) {
                     context = context,
                     target = target,
                     sortOption = sortOption,
-                    useArrivalOrdering = useArrivalOrdering,
+                    useArrivalOrdering = false,
                     firstSeenTimestampProvider = firstSeenCategoryKey?.let { key ->
                         { entries ->
                             val wasBaseline = categoryFirstSeenIndex.isBaselineRecorded(key)
@@ -848,14 +856,13 @@ class FileManagerRepository(private val context: Context) {
                 projection,
                 null,
                 null,
-                "${MediaStore.Images.Media.DATE_ADDED} DESC, ${MediaStore.Images.Media.DATE_MODIFIED} DESC"
+                "${MediaStore.Images.Media.DATE_MODIFIED} DESC, ${MediaStore.Images.Media._ID} DESC"
             )?.use { c ->
                 val idCol = c.getColumnIndex(MediaStore.Images.Media._ID)
                 val bucketIdCol = c.getColumnIndex(MediaStore.Images.Media.BUCKET_ID)
                 val bucketNameCol = c.getColumnIndex(MediaStore.Images.Media.BUCKET_DISPLAY_NAME)
                 val dataCol = c.getColumnIndex(MediaStore.Images.Media.DATA)
                 val dateCol = c.getColumnIndex(MediaStore.Images.Media.DATE_MODIFIED)
-                val dateAddedCol = c.getColumnIndex(MediaStore.Images.Media.DATE_ADDED)
                 while (c.moveToNext()) {
                     val id = if (idCol >= 0) c.getLong(idCol) else 0L
                     val path = if (dataCol >= 0) c.getString(dataCol) else null
@@ -865,8 +872,7 @@ class FileManagerRepository(private val context: Context) {
                     val key = rawBucketId?.takeIf { it.isNotBlank() }
                         ?: folderPath.ifBlank { "Photos" }
                     val modSec = if (dateCol >= 0) c.getLong(dateCol).coerceAtLeast(0L) else 0L
-                    val addedSec = if (dateAddedCol >= 0) c.getLong(dateAddedCol).coerceAtLeast(0L) else 0L
-                    val modifiedMs = maxOf(modSec, addedSec) * 1000L
+                    val modifiedMs = FileSortPolicy.mediaStoreSecondsToMs(modSec)
                     val existing = buckets[key]
                     if (existing != null) {
                         existing.count++
@@ -940,21 +946,19 @@ class FileManagerRepository(private val context: Context) {
                 projection,
                 null,
                 null,
-                "${MediaStore.Video.Media.DATE_ADDED} DESC, ${MediaStore.Video.Media.DATE_MODIFIED} DESC"
+                "${MediaStore.Video.Media.DATE_MODIFIED} DESC, ${MediaStore.Video.Media._ID} DESC"
             )?.use { c ->
                 val idCol = c.getColumnIndex(MediaStore.Video.Media._ID)
                 val nameCol = c.getColumnIndex(MediaStore.Video.Media.DISPLAY_NAME)
                 val dataCol = c.getColumnIndex(MediaStore.Video.Media.DATA)
                 val sizeCol = c.getColumnIndex(MediaStore.Video.Media.SIZE)
                 val dateCol = c.getColumnIndex(MediaStore.Video.Media.DATE_MODIFIED)
-                val addedCol = c.getColumnIndex(MediaStore.Video.Media.DATE_ADDED)
                 while (c.moveToNext() && out.size < limit) {
                     val id = if (idCol >= 0) c.getLong(idCol) else 0L
                     val path = if (dataCol >= 0) c.getString(dataCol) else null
                     if (path.isNullOrBlank() || com.example.data.filemanager.TrashVaultPolicy.isTrashPath(path)) continue
                     val modSec = if (dateCol >= 0) c.getLong(dateCol).coerceAtLeast(0L) else 0L
-                    val addSec = if (addedCol >= 0) c.getLong(addedCol).coerceAtLeast(0L) else 0L
-                    val modMs = maxOf(modSec, addSec) * 1000L
+                    val modMs = FileSortPolicy.mediaStoreSecondsToMs(modSec)
                     val uri = if (id > 0L) {
                         ContentUris.withAppendedId(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, id).toString()
                     } else null

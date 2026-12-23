@@ -26,7 +26,6 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun togglePlayPause() = controller.togglePlayPause()
     fun seekTo(positionMs: Long) = controller.seekTo(positionMs)
     fun setScrubbing(scrubbing: Boolean) = controller.setScrubbing(scrubbing)
-    fun seekPreview(positionMs: Long) = controller.seekPreview(positionMs)
     fun finishScrubbing(positionMs: Long) = controller.finishScrubbing(positionMs)
     fun seekBy(deltaMs: Long) = controller.seekBy(deltaMs)
     fun playNextInQueue(itemId: String) = controller.playNextInQueue(itemId)

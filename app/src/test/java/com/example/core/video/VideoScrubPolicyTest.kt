@@ -33,4 +33,33 @@ class VideoScrubPolicyTest {
         assertFalse(VideoTickerPolicy.shouldEmit(prev, next, isScrubbing = true))
         assertTrue(VideoTickerPolicy.shouldEmit(prev, next, isScrubbing = false))
     }
+
+    @Test
+    fun tapSeekMapsAcrossFullTrackWithInsets() {
+        // Track width 220px, 10px inset each side => usable 200px (10..210)
+        org.junit.Assert.assertEquals(
+            0L,
+            VideoScrubPolicy.resolveTapSeekPositionMs(tapX = 0f, trackWidthPx = 220f, horizontalInsetPx = 10f, durationMs = 100_000L)
+        )
+        org.junit.Assert.assertEquals(
+            50_000L,
+            VideoScrubPolicy.resolveTapSeekPositionMs(tapX = 110f, trackWidthPx = 220f, horizontalInsetPx = 10f, durationMs = 100_000L)
+        )
+        org.junit.Assert.assertEquals(
+            100_000L,
+            VideoScrubPolicy.resolveTapSeekPositionMs(tapX = 250f, trackWidthPx = 220f, horizontalInsetPx = 10f, durationMs = 100_000L)
+        )
+        org.junit.Assert.assertEquals(
+            0L,
+            VideoScrubPolicy.resolveTapSeekPositionMs(tapX = 100f, trackWidthPx = 220f, horizontalInsetPx = 10f, durationMs = 0L)
+        )
+    }
+
+    @Test
+    fun releaseSeekTargetClampsOutOfRangePositions() {
+        org.junit.Assert.assertEquals(0L, VideoScrubPolicy.resolveReleaseSeekTarget(-500L, 60_000L))
+        org.junit.Assert.assertEquals(42_500L, VideoScrubPolicy.resolveReleaseSeekTarget(42_500L, 60_000L))
+        org.junit.Assert.assertEquals(60_000L, VideoScrubPolicy.resolveReleaseSeekTarget(99_000L, 60_000L))
+        org.junit.Assert.assertEquals(0L, VideoScrubPolicy.resolveReleaseSeekTarget(10_000L, 0L))
+    }
 }

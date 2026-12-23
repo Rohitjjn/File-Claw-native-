@@ -1453,17 +1453,17 @@ fun FileManagerWorkspace(
                 }
 
                 is FileManagerRoute.AlbumPhotos -> {
-                    val photosSort = activeSession.categorySortOptions[FileManagerCategory.PHOTOS] ?: FileSortOption.DATE_DESC
-                    val photosArrival = activeSession.categoryArrivalOrders[FileManagerCategory.PHOTOS] ?: false
+                    val rawPhotosSort = activeSession.categorySortOptions[FileManagerCategory.PHOTOS] ?: FileSortOption.DATE_DESC
+                    val photosSort = com.example.core.filemanager.FileSortPolicy.normalizeAlbumSortOption(rawPhotosSort)
                     val photosGrid = activeSession.categoryGridViews[FileManagerCategory.PHOTOS] ?: true
-                    val pagingKey = "${routeKey}|$photosSort|$photosArrival"
+                    val pagingKey = "${routeKey}|$photosSort"
                     val albumFlow = remember(pagingKey) {
                         pagingFlowCache.getOrPut(pagingKey) {
                             pagingLastMutationTick[pagingKey] = activeSession.mutationTick
                             repository.pagedAlbumPhotosFlow(
                                 album = route.album,
                                 sortOption = photosSort,
-                                useArrivalOrdering = photosArrival
+                                useArrivalOrdering = false
                             )
                         }
                     }
@@ -1479,11 +1479,11 @@ fun FileManagerWorkspace(
                         LaunchedEffect(pagingKey) {
                             val (sqlCol, sqlAsc) = com.example.data.filemanager.CategoryArrivalSortPolicy.resolveCategorySqlSort(
                                 sortOption = photosSort,
-                                useArrivalOrdering = photosArrival
+                                useArrivalOrdering = false
                             )
                             Log.d(
                                 "FM_SORT",
-                                "OpenAlbum=${route.album.name} sort=$photosSort arrival=$photosArrival sqlCol=$sqlCol asc=$sqlAsc"
+                                "OpenAlbum=${route.album.name} sort=$photosSort sqlCol=$sqlCol asc=$sqlAsc"
                             )
                         }
                         LaunchedEffect(pagingKey, lazyPhotos.itemCount, lazyPhotos.loadState.refresh) {
@@ -1491,7 +1491,7 @@ fun FileManagerWorkspace(
                                 val top3 = (0 until minOf(3, lazyPhotos.itemCount)).mapNotNull { idx ->
                                     lazyPhotos.peek(idx)?.let { "${it.name}(mod=${it.dateModified},add=${it.dateAdded})" }
                                 }
-                                Log.d("FM_SORT", "Album=${route.album.name} sort=$photosSort arrival=$photosArrival top3=$top3")
+                                Log.d("FM_SORT", "Album=${route.album.name} sort=$photosSort top3=$top3")
                             }
                         }
                     }
@@ -1503,15 +1503,13 @@ fun FileManagerWorkspace(
                         onToggleMaximize = onToggleMaximize,
                         sortOption = photosSort,
                         onSortChange = { next ->
-                            activeSession.categorySortOptions[FileManagerCategory.PHOTOS] = next
-                            repository.saveCategorySortOption(FileManagerCategory.PHOTOS, next)
+                            val normalized = com.example.core.filemanager.FileSortPolicy.normalizeAlbumSortOption(next)
+                            activeSession.categorySortOptions[FileManagerCategory.PHOTOS] = normalized
+                            repository.saveCategorySortOption(FileManagerCategory.PHOTOS, normalized)
                         },
-                        useArrivalOrder = photosArrival,
-                        onToggleArrivalOrder = {
-                            val next = !photosArrival
-                            activeSession.categoryArrivalOrders[FileManagerCategory.PHOTOS] = next
-                            repository.saveCategoryArrivalOrder(FileManagerCategory.PHOTOS, next)
-                        },
+                        useArrivalOrder = null,
+                        onToggleArrivalOrder = null,
+                        allowedSortOptions = com.example.core.filemanager.FileSortPolicy.allowedSortOptionsForAlbum(),
                         isGridView = photosGrid,
                         onToggleGrid = {
                             val next = !photosGrid
@@ -1547,10 +1545,9 @@ fun FileManagerWorkspace(
                     val activeDocFilter = if (route.category == FileManagerCategory.DOCUMENTS) activeSession.docFilter else "All"
                     val activeApkTab = if (route.category == FileManagerCategory.APKS) activeSession.apkTab else null
                     val catSort = activeSession.categorySortOptions[route.category] ?: FileSortOption.DATE_DESC
-                    val catArrival = activeSession.categoryArrivalOrders[route.category] ?: false
                     val catGrid = activeSession.categoryGridViews[route.category]
                         ?: FileManagerRepository.defaultCategoryIsGrid(route.category)
-                    val pagingKey = "${routeKey}|$catSort|$catArrival|$activeDocFilter|${activeApkTab?.name.orEmpty()}"
+                    val pagingKey = "${routeKey}|$catSort|$activeDocFilter|${activeApkTab?.name.orEmpty()}"
                     val categoryFlow = remember(pagingKey) {
                         pagingFlowCache.getOrPut(pagingKey) {
                             pagingLastMutationTick[pagingKey] = activeSession.mutationTick
@@ -1559,7 +1556,7 @@ fun FileManagerWorkspace(
                                 sortOption = catSort,
                                 docFilter = activeDocFilter,
                                 apkTab = activeApkTab,
-                                useArrivalOrdering = catArrival
+                                useArrivalOrdering = false
                             )
                         }
                     }
@@ -1576,14 +1573,14 @@ fun FileManagerWorkspace(
                             if (lazyEntries.itemCount > 0) {
                                 val (sqlCol, sqlAsc) = com.example.data.filemanager.CategoryArrivalSortPolicy.resolveCategorySqlSort(
                                     sortOption = catSort,
-                                    useArrivalOrdering = catArrival
+                                    useArrivalOrdering = false
                                 )
                                 val top3 = (0 until minOf(3, lazyEntries.itemCount)).mapNotNull { idx ->
                                     lazyEntries.peek(idx)?.let { "${it.name}(mod=${it.dateModified},add=${it.dateAdded})" }
                                 }
                                 Log.d(
                                     "FM_SORT",
-                                    "Category=${route.category.name} sort=$catSort arrival=$catArrival sqlCol=$sqlCol asc=$sqlAsc top3=$top3"
+                                    "Category=${route.category.name} sort=$catSort sqlCol=$sqlCol asc=$sqlAsc top3=$top3"
                                 )
                             }
                         }
@@ -1602,12 +1599,8 @@ fun FileManagerWorkspace(
                             totalCount = expectedTotal,
                             isMaximized = isMaximized,
                             sortOption = catSort,
-                            useArrivalOrder = catArrival,
-                            onToggleArrivalOrder = {
-                                val next = !catArrival
-                                activeSession.categoryArrivalOrders[route.category] = next
-                                repository.saveCategoryArrivalOrder(route.category, next)
-                            },
+                            useArrivalOrder = null,
+                            onToggleArrivalOrder = null,
                             isGridView = catGrid,
                             onToggleGrid = {
                                 val next = !catGrid
@@ -1703,12 +1696,8 @@ fun FileManagerWorkspace(
                             totalCount = expectedTotal,
                             isMaximized = isMaximized,
                             sortOption = effectiveCategorySort,
-                            useArrivalOrder = catArrival,
-                            onToggleArrivalOrder = {
-                                val next = !catArrival
-                                activeSession.categoryArrivalOrders[route.category] = next
-                                repository.saveCategoryArrivalOrder(route.category, next)
-                            },
+                            useArrivalOrder = null,
+                            onToggleArrivalOrder = null,
                             isGridView = catGrid,
                             onToggleGrid = {
                                 val next = !catGrid
@@ -1806,18 +1795,15 @@ fun FileManagerWorkspace(
                         subfolderSortOverride = activeSession.subfolderSortOption,
                         categorySortOptions = activeSession.categorySortOptions
                     )
-                    val effectiveArrival = route.inheritedCategory?.let { cat ->
-                        activeSession.categoryArrivalOrders[cat] ?: false
-                    }
                     if (BuildConfig.DEBUG) {
-                        LaunchedEffect(routeKey, route.inheritedCategory, effectiveSort, effectiveArrival) {
+                        LaunchedEffect(routeKey, route.inheritedCategory, effectiveSort) {
                             val (sqlCol, sqlAsc) = com.example.data.filemanager.CategoryArrivalSortPolicy.resolveCategorySqlSort(
                                 sortOption = effectiveSort,
-                                useArrivalOrdering = effectiveArrival ?: false
+                                useArrivalOrdering = false
                             )
                             Log.d(
                                 "FM_SORT",
-                                "OpenFolder=${route.path} inherited=${route.inheritedCategory} sort=$effectiveSort arrival=$effectiveArrival effectiveCol=$sqlCol asc=$sqlAsc"
+                                "OpenFolder=${route.path} inherited=${route.inheritedCategory} sort=$effectiveSort effectiveCol=$sqlCol asc=$sqlAsc"
                             )
                         }
                     }
@@ -1830,14 +1816,8 @@ fun FileManagerWorkspace(
                         isLoading = isSubLoading,
                         isMaximized = isMaximized,
                         sortOption = effectiveSort,
-                        useArrivalOrder = effectiveArrival,
-                        onToggleArrivalOrder = route.inheritedCategory?.let { inheritedCat ->
-                            {
-                                val next = !(activeSession.categoryArrivalOrders[inheritedCat] ?: false)
-                                activeSession.categoryArrivalOrders[inheritedCat] = next
-                                repository.saveCategoryArrivalOrder(inheritedCat, next)
-                            }
-                        },
+                        useArrivalOrder = null,
+                        onToggleArrivalOrder = null,
                         isGridView = activeSession.folderGridView,
                         showHiddenFiles = effectiveShowHidden,
                         selectedPaths = activeSession.selectedPaths,

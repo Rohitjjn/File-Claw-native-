@@ -1333,3 +1333,47 @@ This workspace is not a git repository, so no commits were created.
 - Rotate audio player to landscape on a cutout/notch device and confirm Playlist + 3-dot buttons are fully reachable; inspect notification small icon in status bar/media shade.
 - Pause a video and an audio track mid-playback, switch apps / force-stop-style process recreate, and confirm returning restores each item paused at its saved timestamp.
 - Open Photo Albums (common albums first, no sort filter), inside album/Videos/Audio/Documents/APKs/Archives/Trash (`Date ↓`), System Apps (`Name (A–Z)`), Internal Storage root (`Name (A–Z)`), and a subfolder (`↓filename`: folders A–Z, files Date ↓).
+
+
+## Round 29 — Sorting Engine Repair & Player UX
+
+### Repository & Environment Note
+- This workspace checkout has no `.git` directory (`git status` / `git rev-parse HEAD` returned `fatal: not a git repository`). Could not verify HEAD `8dae8e0ac7da31e6475816496542316dd8788de3`, create commits, or push; matches prior non-git rounds (10, 25, 26, 27).
+- Installed `andrej-karpathy-skills` into `.agents/skills/` (verified `.agents/skills/karpathy-guidelines/SKILL.md`).
+
+### Root Causes Discovered
+1. **Package A (Video Seek):** `EditorialVideoPlayerScreen.kt` called `videoPlayerViewModel.seekPreview(pos)` mid-drag, triggering `player.setSeekParameters(CLOSEST_SYNC)` + `player.seekTo(clamped)` during drag; `VideoOverlays.kt` lacked a synchronous drag ref and post-release hold (risking stale release targets or thumb snap-back); `finishScrubbing()` did not explicitly preserve `playWhenReady`.
+2. **Package B (Video Popup & Track Picker):** `VideoOverflowMenuPopup` only overrode `shapes.extraSmall`/`small` without `surfaceTint = Color.Transparent`, `surfaceContainerLow`/`High`, or `.clip(RectangleShape)`; speed slider labels used `Arrangement.SpaceBetween` placing `1x` at 50% instead of `3/7 ≈ 42.86%` with no `DEFAULT` marker. `TrackOptionRow` was already clean (no badges or tinted selection backgrounds).
+3. **Package C (Audio Landscape & Logo):** `EditorialBottomSheetContainer` hardcoded `620.dp`/`720.dp` max heights and `PlaylistBottomSheet` hardcoded `LazyColumn` `heightIn(max = 390.dp)`, clipping sheets at ~`360.dp` landscape height; `EditorialMusicPlayerScreen.kt` header lacked `player_logo_badge`.
+4. **Package D (Audio & Video Restoration):** `PlayerController.loadIntoExoPlayer` passed `forceTrack != null` into `persistPlaybackSnapshot`, bypassing `shouldPersistPosition` and overwriting valid saved positions with `0L`; `restoreLastTrackIfNeeded` did not check for a live `exoPlayer?.currentMediaItem`; `VideoPlaybackController.saveCurrentPositionNow()` could clear valid saved timestamps via `onIsPlayingChanged(false)` during idle/init before `applyPendingResumeIfReady`; `loadItem(..., autoPlay = false)` double-seeked and showed a resume toast on paused cold-start restore; `EditorialVideoPlayerScreen.kt` called `restorePlaybackIfNeeded` unconditionally from `AndroidView.update`.
+5. **Package E (File Manager Sorting Engine):** `FileManagerRepository.loadCategoryArrivalOrder` + `CategoryArrivalSortPolicy.resolveCategorySqlSort` + `FileManagerWorkspace.kt` allowed legacy arrival-order flags to override `DATE_DESC` with `DATE_ADDED DESC` and `firstSeenMs`; `FileManagerBrowserViews.kt` still rendered `"Recently added"` / `fm_sort_arrival_toggle`; `MediaStorePagingSource.kt` substituted `DATE_ADDED` when `DATE_MODIFIED == 0`, used mismatched legacy tie-breaker `$_ID ASC` for `DESC` queries, and only flagged `isStrictDateModified` for `!spec.ascending`; `loadPhotoAlbums()` and `loadTopVideosForWarmup()` queried by `DATE_ADDED DESC` and `maxOf(modSec, addedSec) * 1000L`.
+
+### Files Changed
+- **Package A:** `VideoScrubPolicy.kt`, `VideoPlaybackController.kt`, `VideoPlayerViewModel.kt`, `EditorialVideoPlayerScreen.kt`, `VideoOverlays.kt`, `VideoScrubPolicyTest.kt`
+- **Package B:** `PlaybackSpeedPolicy.kt`, `VideoSheetsAndMenus.kt`, `PlaybackSpeedPolicyTest.kt`
+- **Package C:** `EditorialSheetHeightPolicy.kt` (new), `EditorialSheetHeightPolicyTest.kt` (new), `PlayerSheetsAndModals.kt`, `EditorialMusicPlayerScreen.kt`
+- **Package D:** `VideoRestorePolicy.kt`, `VideoResumeStore.kt`, `VideoPlaybackController.kt`, `EditorialVideoPlayerScreen.kt`, `PlayerController.kt`, `VideoRestorePolicyTest.kt`
+- **Package E:** `FileSortPolicy.kt` (new), `MediaStorePagingSource.kt`, `FileSystemBrowser.kt`, `FileManagerRepository.kt`, `FileManagerBrowserViews.kt`, `FileManagerWorkspace.kt`, `Round29SortingEngineTest.kt` (new), `Round14FeaturesTest.kt`, `Round15FeaturesTest.kt`, `PagingScrollAndCacheOptimizationTest.kt`
+- **Contract Tests & Notes:** `tools/docx-tests/round29-contract.test.cjs` (new), `tools/docx-tests/video-round3-contract.test.cjs`, `TASK_NOTES.md`
+
+### Key Fixes
+- **A:** Removed `seekPreview()` and all mid-drag `player.seekTo()` calls; added local preview + `detectTapGestures` tap-to-seek (`VideoScrubPolicy.resolveTapSeekPositionMs`), synchronous `latestDragRef`, post-release hold preventing thumb snap-back, and single `SeekParameters.EXACT` release seek preserving play/pause state.
+- **B:** Flat `0.dp` outer corners via full `shapes` override + `surfaceTint = Color.Transparent` + `.clip(RectangleShape)`; marked `1x DEFAULT` (`video_speed_default_label`) at true `defaultSpeedFraction()` (`0.75 / 1.75`); live label shows `1x · Default`; kept clean checkmark track lists unchanged.
+- **C:** Added `EditorialSheetHeightPolicy` using `BoxWithConstraints` real available height × `maxHeightFraction` capped at portrait upper bounds (`620.dp`/`720.dp`); made inner lists/rows scrollable across Playlist, Player 3-dot, Song item menu, Sleep Timer, and Audio Properties modal while keeping handles, titles, search field, and `Done` button visible; added compact rounded-square `player_logo_badge` using `R.drawable.ic_launcher_foreground` (editorial neutral surface + hairline border, orange-free).
+- **D:** `PlayerController.restoreLastTrackIfNeeded` prefers live `exoPlayer?.currentMediaItem` and checks `canRead()`; `persistPlaybackSnapshot` no longer lets `forceTrack` bypass `shouldPersistPosition` unless explicitly `seekToZero && autoPlay`; `VideoRestorePolicy.shouldSavePositionNow` blocks idle/pending-resume overwrites; paused cold-start restores skip redundant seek and resume toast; removed unconditional `restorePlaybackIfNeeded` from `AndroidView.update`; protected the active key during `VideoResumeStore.trimIfNeeded`.
+- **E:** Added `FileSortPolicy` as single source of truth for sorting, defaults, and explicit `mediaStoreSecondsToMs()` boundary conversion; removed `DATE_ADDED`/first-seen overrides from `DATE_DESC` and `DATE_ASC` in SQL, fallback, and comparator paths; migrated/cleared legacy `fm_category_arrival_v2_*` and `fm_category_arrival_*` prefs; aligned legacy `buildLegacySortOrderWithLimit` tie-breaker with `buildSqlSortClause` (`$_ID $dir`); removed `"Recently added"` UI toggle; restricted `AlbumPhotos` sort options to `[DATE_DESC, DATE_ASC]` via `allowedSortOptions` and `normalizeAlbumSortOption()`; kept `PhotoAlbums` dropdown-free with `PhotoAlbumOrderPolicy.sortCommonFirst`; switched `loadPhotoAlbums()` and `loadTopVideosForWarmup()` to `DATE_MODIFIED DESC`.
+
+### Verification Results
+- `./gradlew :app:testDebugUnitTest --console=plain`: **EXIT 0, BUILD SUCCESSFUL** (`suites=112 tests=659 failures=0 errors=0 skipped=0`).
+- `node --test tools/docx-tests/*.test.cjs`: **EXIT 0, 156/156 pass, 0 fail** (24 files including `round29-contract.test.cjs`; reconciled 2 superseded Round 25 assertions in `video-round3-contract.test.cjs`).
+- `./gradlew :app:assembleDebug --console=plain`: **EXIT 0, BUILD SUCCESSFUL**.
+- `three.module.min.js` SHA-256: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (unchanged).
+- Video file line budgets: `VideoPlaybackController.kt` = 640, `VideoSheetsAndMenus.kt` = 606, `VideoOverlays.kt` = 646, `EditorialVideoPlayerScreen.kt` = 502 (all `<= 650`).
+
+### Remaining On-Device Verification
+- Video scrub: drag continuously and tap far points on the track while playing and paused; confirm zero mid-drag buffering, no thumb snap-back, and accurate single seek on release.
+- Video 3-dot popup: verify completely flat corners with no rounded Material bleed on Android 12–14, `1x DEFAULT` tick position, smooth live speed label, and speed applied once on release.
+- Audio player landscape (~`360.dp` height): open Playlist, Player 3-dot menu, Song item menu, Sleep Timer, and Properties modal; verify title/handle/search/Done stay visible with smooth inner scrolling, and verify `player_logo_badge` proportions in portrait & landscape.
+- Session restore: test app switch and forced process recreation for both video and audio (paused at known timestamp, verify restored paused with exact timestamp; verify deleted/moved files fail safely without crash).
+- File Manager sorting on real storage: confirm `Date ↓` / `Date ↑` order matches actual modified timestamps (and Properties Modified date) across Photo Album contents (only `Date ↓` / `Date ↑` offered), Videos, Audio, Documents, APKs (Not Installed / Installed / System Apps `Name A–Z`), Archives, Trash, Internal Storage root (`Name A–Z`), and subfolders (`↓filename`), and confirm preferences persist independently across app restart.
+

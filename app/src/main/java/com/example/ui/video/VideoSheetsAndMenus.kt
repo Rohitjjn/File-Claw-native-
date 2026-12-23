@@ -14,6 +14,7 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -181,11 +182,16 @@ fun VideoOverflowMenuPopup(
     MaterialTheme(
         colorScheme = MaterialTheme.colorScheme.copy(
             surface = SheetElevated,
-            surfaceContainer = SheetElevated
+            surfaceTint = Color.Transparent,
+            surfaceContainer = SheetElevated,
+            surfaceContainerLow = SheetElevated,
+            surfaceContainerHigh = SheetElevated
         ),
         shapes = MaterialTheme.shapes.copy(
             extraSmall = RoundedCornerShape(0.dp),
-            small = RoundedCornerShape(0.dp)
+            small = RoundedCornerShape(0.dp),
+            medium = RoundedCornerShape(0.dp),
+            large = RoundedCornerShape(0.dp)
         )
     ) {
         DropdownMenu(
@@ -193,6 +199,7 @@ fun VideoOverflowMenuPopup(
             onDismissRequest = onDismiss,
             modifier = Modifier
                 .width(268.dp)
+                .clip(RectangleShape)
                 .background(SheetElevated, shape = RectangleShape)
                 .border(1.dp, SheetHairline, shape = RectangleShape)
                 .testTag("video_menu_popup")
@@ -271,7 +278,7 @@ fun VideoOverflowMenuPopup(
                 color = SheetMuted
             )
             Text(
-                text = PlaybackSpeedPolicy.formatChipLabel(PlaybackSpeedPolicy.snapSliderSpeed(sliderSpeed)),
+                text = PlaybackSpeedPolicy.formatSpeedDisplayLabel(sliderSpeed),
                 fontFamily = EditorialFonts.Mono,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -308,13 +315,44 @@ fun VideoOverflowMenuPopup(
                     .fillMaxWidth()
                     .testTag("video_speed_slider")
             )
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text("0.25x", fontFamily = EditorialFonts.Mono, fontSize = 10.sp, color = SheetMuted)
-                Text("1x", fontFamily = EditorialFonts.Mono, fontSize = 10.sp, color = SheetMuted)
-                Text("2x", fontFamily = EditorialFonts.Mono, fontSize = 10.sp, color = SheetMuted)
+            BoxWithConstraints(modifier = Modifier.fillMaxWidth()) {
+                val defaultOffset = maxWidth * PlaybackSpeedPolicy.defaultSpeedFraction()
+                val isAtDefault = PlaybackSpeedPolicy.isDefaultSpeed(PlaybackSpeedPolicy.snapSliderSpeed(sliderSpeed))
+                Text(
+                    text = "0.25x",
+                    fontFamily = EditorialFonts.Mono,
+                    fontSize = 10.sp,
+                    color = SheetMuted,
+                    modifier = Modifier.align(Alignment.CenterStart)
+                )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(start = (defaultOffset - 26.dp).coerceAtLeast(32.dp))
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .width(1.dp)
+                            .height(5.dp)
+                            .background(if (isAtDefault) accent else SheetMuted)
+                    )
+                    Text(
+                        text = "1x DEFAULT",
+                        fontFamily = EditorialFonts.Mono,
+                        fontSize = 9.sp,
+                        fontWeight = if (isAtDefault) FontWeight.SemiBold else FontWeight.Normal,
+                        color = if (isAtDefault) accent else SheetMuted,
+                        modifier = Modifier.testTag("video_speed_default_label")
+                    )
+                }
+                Text(
+                    text = "2x",
+                    fontFamily = EditorialFonts.Mono,
+                    fontSize = 10.sp,
+                    color = SheetMuted,
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                )
             }
         }
         HorizontalDivider(color = SheetHairline, modifier = Modifier.padding(vertical = 4.dp))

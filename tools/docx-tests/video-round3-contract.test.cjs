@@ -105,21 +105,21 @@ test('VideoPlaybackController saves position before switching videos and always 
   assert.match(ctrl, /loadItem\(items\[index\], checkResume = true\)/);
 });
 
-test('VideoRestorePolicy and restorePlaybackIfNeeded are wired to ON_RESUME and AndroidView update', () => {
+test('VideoRestorePolicy and restorePlaybackIfNeeded are wired to ON_RESUME without recomposition spam in AndroidView update', () => {
   assert.ok(exists('app/src/main/java/com/example/core/video/VideoRestorePolicy.kt'));
   const ctrl = read('app/src/main/java/com/example/core/video/VideoPlaybackController.kt');
   const screen = read('app/src/main/java/com/example/ui/video/EditorialVideoPlayerScreen.kt');
   assert.match(ctrl, /fun restorePlaybackIfNeeded\(/);
   assert.match(screen, /Lifecycle\.Event\.ON_RESUME -> videoPlayerViewModel\.restorePlaybackIfNeeded/);
-  assert.match(screen, /update = \{ view ->[\s\S]{0,160}restorePlaybackIfNeeded/);
+  assert.doesNotMatch(screen, /update = \{ view ->[\s\S]{0,160}restorePlaybackIfNeeded/);
 });
 
-test('VideoScrubPolicy and CLOSEST_SYNC seekPreview are wired with ticker gating', () => {
+test('VideoScrubPolicy and exact-on-release finishScrubbing are wired with ticker gating and no mid-drag seekPreview', () => {
   assert.ok(exists('app/src/main/java/com/example/core/video/VideoScrubPolicy.kt'));
   const ctrl = read('app/src/main/java/com/example/core/video/VideoPlaybackController.kt');
   const opt = read('app/src/main/java/com/example/core/video/VideoOptimizationPolicies.kt');
-  assert.match(ctrl, /fun seekPreview\(/);
-  assert.match(ctrl, /SeekParameters\.CLOSEST_SYNC/);
+  assert.doesNotMatch(ctrl, /fun seekPreview\(/);
+  assert.match(ctrl, /SeekParameters\.EXACT/);
   assert.match(ctrl, /isScrubbing = cur\.isScrubbing/);
   assert.match(opt, /!isScrubbing && prev != next/);
 });

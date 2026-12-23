@@ -15,11 +15,13 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.displayCutoutPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -27,6 +29,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -86,6 +89,7 @@ import androidx.compose.ui.unit.sp
 import com.example.core.audio.AudioArtworkLoader
 import com.example.core.audio.AudioFilePolicy
 import com.example.core.audio.AudioTrack
+import com.example.core.audio.EditorialSheetHeightPolicy
 import com.example.core.audio.SleepTimerPolicy
 import java.util.Locale
 
@@ -138,10 +142,17 @@ fun EditorialBottomSheetContainer(
         ),
         modifier = modifier
     ) {
-        Box(
+        BoxWithConstraints(
             contentAlignment = Alignment.BottomCenter,
-            modifier = Modifier.fillMaxSize()
+            modifier = Modifier
+                .fillMaxSize()
+                .statusBarsPadding()
+                .displayCutoutPadding()
         ) {
+            val resolvedMaxHeight = EditorialSheetHeightPolicy.computeSheetMaxHeightDp(
+                availableHeightDp = maxHeight.value,
+                maxHeightFraction = maxHeightFraction
+            ).dp
             Surface(
                 shape = SheetTopShape,
                 color = colors.paper,
@@ -150,7 +161,7 @@ fun EditorialBottomSheetContainer(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 440.dp)
-                    .heightIn(max = if (maxHeightFraction < 1f) 620.dp else 720.dp)
+                    .heightIn(max = resolvedMaxHeight)
                     .testTag(testTag)
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -162,7 +173,7 @@ fun EditorialBottomSheetContainer(
                     modifier = Modifier
                         .fillMaxWidth()
                         .navigationBarsPadding()
-                        .padding(top = 12.dp, bottom = 18.dp)
+                        .padding(top = 12.dp, bottom = 14.dp)
                 ) {
                     Box(
                         modifier = Modifier
@@ -172,7 +183,7 @@ fun EditorialBottomSheetContainer(
                             .background(colors.strong)
                             .align(Alignment.CenterHorizontally)
                     )
-                    Spacer(modifier = Modifier.height(14.dp))
+                    Spacer(modifier = Modifier.height(10.dp))
                     content()
                 }
             }
@@ -342,7 +353,8 @@ fun PlaylistBottomSheet(
                     contentAlignment = Alignment.Center,
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(vertical = 40.dp)
+                        .weight(1f, fill = false)
+                        .padding(vertical = 24.dp)
                 ) {
                     Text(
                         text = if (tracks.isEmpty()) {
@@ -359,7 +371,7 @@ fun PlaylistBottomSheet(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 390.dp)
+                        .weight(1f, fill = false)
                         .padding(top = 6.dp)
                 ) {
                     itemsIndexed(
@@ -616,59 +628,66 @@ fun PlayerMenuBottomSheet(
                 }
             }
 
-            EditorialMenuRow(
-                icon = Icons.Outlined.Share,
-                label = "Share audio",
-                onClick = onShare,
-                testTag = "song_menu_share_current"
-            )
-            EditorialMenuRow(
-                icon = Icons.Outlined.NotificationsNone,
-                label = "Set as ringtone",
-                onClick = onSetRingtone,
-                testTag = "song_menu_ringtone"
-            )
-            EditorialMenuRow(
-                icon = Icons.Outlined.Bedtime,
-                label = "Sleep timer",
-                trailingText = sleepStatusLabel,
-                trailingTag = "sleep_timer_status",
-                onClick = onOpenSleepTimer,
-                testTag = "song_menu_sleep"
-            )
-            EditorialMenuRow(
-                icon = Icons.Outlined.Equalizer,
-                label = "Equalizer",
-                onClick = onOpenEqualizer,
-                testTag = "player_menu_equalizer"
-            )
-            EditorialToggleMenuRow(
-                icon = Icons.Outlined.Headphones,
-                label = "Background play",
-                checked = backgroundPlayEnabled,
-                onCheckedChange = onToggleBackgroundPlay,
-                testTag = "player_menu_background_toggle"
-            )
-            EditorialMenuRow(
-                icon = Icons.Outlined.Info,
-                label = "Properties",
-                onClick = onOpenProperties,
-                testTag = "song_menu_properties_current"
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                EditorialMenuRow(
+                    icon = Icons.Outlined.Share,
+                    label = "Share audio",
+                    onClick = onShare,
+                    testTag = "song_menu_share_current"
+                )
+                EditorialMenuRow(
+                    icon = Icons.Outlined.NotificationsNone,
+                    label = "Set as ringtone",
+                    onClick = onSetRingtone,
+                    testTag = "song_menu_ringtone"
+                )
+                EditorialMenuRow(
+                    icon = Icons.Outlined.Bedtime,
+                    label = "Sleep timer",
+                    trailingText = sleepStatusLabel,
+                    trailingTag = "sleep_timer_status",
+                    onClick = onOpenSleepTimer,
+                    testTag = "song_menu_sleep"
+                )
+                EditorialMenuRow(
+                    icon = Icons.Outlined.Equalizer,
+                    label = "Equalizer",
+                    onClick = onOpenEqualizer,
+                    testTag = "player_menu_equalizer"
+                )
+                EditorialToggleMenuRow(
+                    icon = Icons.Outlined.Headphones,
+                    label = "Background play",
+                    checked = backgroundPlayEnabled,
+                    onCheckedChange = onToggleBackgroundPlay,
+                    testTag = "player_menu_background_toggle"
+                )
+                EditorialMenuRow(
+                    icon = Icons.Outlined.Info,
+                    label = "Properties",
+                    onClick = onOpenProperties,
+                    testTag = "song_menu_properties_current"
+                )
 
-            HorizontalDivider(
-                color = colors.hairline,
-                modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp)
-            )
+                HorizontalDivider(
+                    color = colors.hairline,
+                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp)
+                )
 
-            EditorialMenuRow(
-                icon = Icons.Outlined.DeleteOutline,
-                label = "Move to trash",
-                tint = colors.danger,
-                labelWeight = FontWeight.Medium,
-                onClick = onMoveToTrash,
-                testTag = "song_menu_trash_current"
-            )
+                EditorialMenuRow(
+                    icon = Icons.Outlined.DeleteOutline,
+                    label = "Move to trash",
+                    tint = colors.danger,
+                    labelWeight = FontWeight.Medium,
+                    onClick = onMoveToTrash,
+                    testTag = "song_menu_trash_current"
+                )
+            }
         }
     }
 }
@@ -723,45 +742,52 @@ fun SongItemMenuBottomSheet(
                 modifier = Modifier.padding(vertical = 8.dp, horizontal = 6.dp)
             )
 
-            EditorialMenuRow(
-                icon = Icons.Outlined.FastForward,
-                label = "Play next",
-                iconTint = colors.terracotta,
-                onClick = onPlayNext,
-                testTag = "song_menu_play_next"
-            )
-            EditorialMenuRow(
-                icon = Icons.Outlined.Add,
-                label = "Add to queue",
-                onClick = onAddToQueue,
-                testTag = "song_menu_add_queue"
-            )
-            EditorialMenuRow(
-                icon = Icons.Outlined.Share,
-                label = "Share",
-                onClick = onShare,
-                testTag = "song_menu_share"
-            )
-            EditorialMenuRow(
-                icon = Icons.Outlined.Info,
-                label = "Properties",
-                onClick = onProperties,
-                testTag = "song_menu_properties"
-            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
+            ) {
+                EditorialMenuRow(
+                    icon = Icons.Outlined.FastForward,
+                    label = "Play next",
+                    iconTint = colors.terracotta,
+                    onClick = onPlayNext,
+                    testTag = "song_menu_play_next"
+                )
+                EditorialMenuRow(
+                    icon = Icons.Outlined.Add,
+                    label = "Add to queue",
+                    onClick = onAddToQueue,
+                    testTag = "song_menu_add_queue"
+                )
+                EditorialMenuRow(
+                    icon = Icons.Outlined.Share,
+                    label = "Share",
+                    onClick = onShare,
+                    testTag = "song_menu_share"
+                )
+                EditorialMenuRow(
+                    icon = Icons.Outlined.Info,
+                    label = "Properties",
+                    onClick = onProperties,
+                    testTag = "song_menu_properties"
+                )
 
-            HorizontalDivider(
-                color = colors.hairline,
-                modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp)
-            )
+                HorizontalDivider(
+                    color = colors.hairline,
+                    modifier = Modifier.padding(vertical = 6.dp, horizontal = 8.dp)
+                )
 
-            EditorialMenuRow(
-                icon = Icons.Outlined.DeleteOutline,
-                label = "Move to trash",
-                tint = colors.danger,
-                labelWeight = FontWeight.Medium,
-                onClick = onMoveToTrash,
-                testTag = "song_menu_trash"
-            )
+                EditorialMenuRow(
+                    icon = Icons.Outlined.DeleteOutline,
+                    label = "Move to trash",
+                    tint = colors.danger,
+                    labelWeight = FontWeight.Medium,
+                    onClick = onMoveToTrash,
+                    testTag = "song_menu_trash"
+                )
+            }
         }
     }
 }
@@ -829,42 +855,49 @@ fun SleepTimerBottomSheet(
 
             Spacer(modifier = Modifier.height(14.dp))
 
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-                modifier = Modifier.fillMaxWidth()
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .weight(1f, fill = false)
+                    .verticalScroll(rememberScrollState())
             ) {
-                SleepTimerPolicy.PRESET_MINUTES.forEach { minutes ->
-                    val isSelected = selectedMinutes == minutes
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = if (isSelected) colors.terracottaTint else colors.elevated,
-                        border = BorderStroke(
-                            width = 1.dp,
-                            color = if (isSelected) colors.terracotta else colors.hairline
-                        ),
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .clickable { onSelectMinutes(minutes) }
-                            .testTag("sleep_chip_$minutes")
-                    ) {
-                        Box(
-                            contentAlignment = Alignment.Center,
-                            modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    SleepTimerPolicy.PRESET_MINUTES.forEach { minutes ->
+                        val isSelected = selectedMinutes == minutes
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (isSelected) colors.terracottaTint else colors.elevated,
+                            border = BorderStroke(
+                                width = 1.dp,
+                                color = if (isSelected) colors.terracotta else colors.hairline
+                            ),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable { onSelectMinutes(minutes) }
+                                .testTag("sleep_chip_$minutes")
                         ) {
-                            Text(
-                                text = SleepTimerPolicy.chipLabel(minutes),
-                                fontFamily = EditorialFonts.Mono,
-                                fontSize = 12.sp,
-                                fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
-                                color = if (isSelected) colors.terracottaText else colors.ink
-                            )
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)
+                            ) {
+                                Text(
+                                    text = SleepTimerPolicy.chipLabel(minutes),
+                                    fontFamily = EditorialFonts.Mono,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (isSelected) FontWeight.Medium else FontWeight.Normal,
+                                    color = if (isSelected) colors.terracottaText else colors.ink
+                                )
+                            }
                         }
                     }
                 }
+                Spacer(modifier = Modifier.height(8.dp))
             }
-            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 }
@@ -884,12 +917,19 @@ fun AudioPropertiesModal(
     ) {
         if (track == null) return@AnimatedVisibility
         val rows = remember(track) { AudioFilePolicy.buildPropertiesRows(track) }
-        Box(
+        BoxWithConstraints(
             contentAlignment = Alignment.Center,
             modifier = Modifier
                 .fillMaxSize()
-                .padding(20.dp)
+                .statusBarsPadding()
+                .navigationBarsPadding()
+                .displayCutoutPadding()
+                .padding(horizontal = 20.dp, vertical = 16.dp)
         ) {
+            val modalMaxHeight = EditorialSheetHeightPolicy.computeModalMaxHeightDp(
+                availableHeightDp = maxHeight.value,
+                verticalMarginDp = 0f
+            ).dp
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = colors.paper,
@@ -898,6 +938,7 @@ fun AudioPropertiesModal(
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 360.dp)
+                    .heightIn(max = modalMaxHeight)
                     .testTag("props_modal")
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
@@ -947,7 +988,7 @@ fun AudioPropertiesModal(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(max = 340.dp)
+                            .weight(1f, fill = false)
                             .verticalScroll(rememberScrollState())
                             .padding(top = 8.dp)
                     ) {

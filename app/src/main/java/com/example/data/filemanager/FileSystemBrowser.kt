@@ -1,5 +1,6 @@
 package com.example.data.filemanager
 
+import com.example.core.filemanager.FileSortPolicy
 import com.example.domain.filemanager.DirectoryListingResult
 import com.example.domain.filemanager.FileItem
 import com.example.domain.filemanager.StoragePermissionManager
@@ -109,24 +110,7 @@ class FileSystemBrowser(
             }
         }
 
-        fun sortFileItems(items: List<FileItem>, sortOption: FileSortOption): List<FileItem> {
-            val comparator = when (sortOption) {
-                FileSortOption.NAME_ASC -> compareBy<FileItem>({ !it.isDirectory }, { it.name.lowercase() })
-                FileSortOption.DATE_DESC -> compareBy<FileItem>({ !it.isDirectory }, { -it.lastModifiedMs }, { it.name.lowercase() })
-                FileSortOption.DATE_ASC -> compareBy<FileItem>({ !it.isDirectory }, { it.lastModifiedMs }, { it.name.lowercase() })
-                FileSortOption.SIZE_DESC -> compareBy<FileItem>({ !it.isDirectory }, { -it.sizeBytes }, { it.name.lowercase() })
-                FileSortOption.TYPE -> compareBy<FileItem>({ !it.isDirectory }, { it.extension.lowercase() }, { it.name.lowercase() })
-                FileSortOption.FILENAME_MIXED -> Comparator<FileItem> { a, b ->
-                    when {
-                        a.isDirectory && !b.isDirectory -> -1
-                        !a.isDirectory && b.isDirectory -> 1
-                        a.isDirectory && b.isDirectory -> a.name.lowercase().compareTo(b.name.lowercase())
-                        else -> b.lastModifiedMs.compareTo(a.lastModifiedMs).takeIf { it != 0 }
-                            ?: a.name.lowercase().compareTo(b.name.lowercase())
-                    }
-                }
-            }
-            return items.sortedWith(comparator)
-        }
+        fun sortFileItems(items: List<FileItem>, sortOption: FileSortOption): List<FileItem> =
+            FileSortPolicy.sortFileItems(items, sortOption)
     }
 }

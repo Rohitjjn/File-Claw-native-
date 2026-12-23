@@ -26,4 +26,22 @@ class VideoRestorePolicyTest {
     fun needsRestore_falseWhenPlayerExistsAndMediaMatches() {
         assertFalse(VideoRestorePolicy.needsRestore(playerExists = true, mediaIdMatches = true, hasCurrentItem = true, isInPip = false))
     }
+
+    @Test
+    fun shouldSavePositionNow_protectsValidSavedPositionDuringIdleAndInit() {
+        assertFalse(VideoRestorePolicy.shouldSavePositionNow(isPlayerIdle = true, hasPendingResumeCheck = false, positionMs = 20_000L, existingSavedMs = 15_000L, durationMs = 60_000L))
+        assertFalse(VideoRestorePolicy.shouldSavePositionNow(isPlayerIdle = false, hasPendingResumeCheck = true, positionMs = 0L, existingSavedMs = 15_000L, durationMs = 60_000L))
+        assertFalse(VideoRestorePolicy.shouldSavePositionNow(isPlayerIdle = false, hasPendingResumeCheck = false, positionMs = 0L, existingSavedMs = 25_000L, durationMs = 60_000L))
+        assertFalse(VideoRestorePolicy.shouldSavePositionNow(isPlayerIdle = false, hasPendingResumeCheck = false, positionMs = 500L, existingSavedMs = 0L, durationMs = 0L))
+        assertTrue(VideoRestorePolicy.shouldSavePositionNow(isPlayerIdle = false, hasPendingResumeCheck = false, positionMs = 30_000L, existingSavedMs = 15_000L, durationMs = 60_000L))
+        assertTrue(VideoRestorePolicy.shouldSavePositionNow(isPlayerIdle = false, hasPendingResumeCheck = false, positionMs = 59_000L, existingSavedMs = 15_000L, durationMs = 60_000L))
+    }
+
+    @Test
+    fun shouldShowResumeToastOnReady_onlyWhenAutoPlayingResume() {
+        assertTrue(VideoRestorePolicy.shouldShowResumeToastOnReady(autoPlay = true, action = VideoResumeAction.RESUME))
+        assertFalse(VideoRestorePolicy.shouldShowResumeToastOnReady(autoPlay = false, action = VideoResumeAction.RESUME))
+        assertFalse(VideoRestorePolicy.shouldShowResumeToastOnReady(autoPlay = true, action = VideoResumeAction.START_OVER))
+        assertFalse(VideoRestorePolicy.shouldShowResumeToastOnReady(autoPlay = true, action = VideoResumeAction.END_NEAR))
+    }
 }

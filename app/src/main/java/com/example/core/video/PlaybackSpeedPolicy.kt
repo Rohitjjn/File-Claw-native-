@@ -31,6 +31,16 @@ object PlaybackSpeedPolicy {
     fun shouldRestoreAfterDebounce(elapsedSinceReleaseMs: Long): Boolean =
         elapsedSinceReleaseMs >= BOOST_RELEASE_DEBOUNCE_MS
 
+    fun isDefaultSpeed(speed: Float): Boolean =
+        kotlin.math.abs(sanitizeSpeed(speed) - DEFAULT_SPEED) < 0.001f
+
+    /** Normalized horizontal position of `1.0x` on the `0.25x..2.0x` track (`3/7 ≈ 0.4286f`). */
+    fun defaultSpeedFraction(): Float {
+        val min = CHIP_SPEEDS.first()
+        val max = CHIP_SPEEDS.last()
+        return ((DEFAULT_SPEED - min) / (max - min)).coerceIn(0f, 1f)
+    }
+
     fun formatChipLabel(speed: Float): String {
         val cleaned = if (speed % 1f == 0f) {
             speed.toInt().toString()
@@ -38,5 +48,11 @@ object PlaybackSpeedPolicy {
             String.format(java.util.Locale.US, "%.2f", speed).trimEnd('0').trimEnd('.')
         }
         return "${cleaned}x"
+    }
+
+    fun formatSpeedDisplayLabel(speed: Float): String {
+        val snapped = snapSliderSpeed(speed)
+        val base = formatChipLabel(snapped)
+        return if (isDefaultSpeed(snapped)) "$base · Default" else base
     }
 }

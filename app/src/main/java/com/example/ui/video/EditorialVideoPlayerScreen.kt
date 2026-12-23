@@ -262,7 +262,6 @@ fun EditorialVideoPlayerScreen(
                     }
                 },
                 update = { view ->
-                    videoPlayerViewModel.restorePlaybackIfNeeded(latestInPip)
                     val target = videoPlayerViewModel.getPlayer()
                     if (view.player !== target) view.player = target
                     view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
@@ -378,9 +377,9 @@ fun EditorialVideoPlayerScreen(
                         },
                         onSeekChange = { pos ->
                             scrubPositionMs = pos
-                            videoPlayerViewModel.seekPreview(pos)
                         },
                         onSeekFinish = { pos ->
+                            scrubPositionMs = pos
                             isScrubbing = false
                             videoPlayerViewModel.finishScrubbing(pos)
                             bumpControls()

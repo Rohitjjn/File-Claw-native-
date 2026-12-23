@@ -11,4 +11,23 @@ object VideoRestorePolicy {
         if (!hasCurrentItem || isInPip) return false
         return !playerExists || !mediaIdMatches
     }
+
+    /** Prevents init/idle callbacks from overwriting or deleting a valid saved timestamp with 0ms. */
+    fun shouldSavePositionNow(
+        isPlayerIdle: Boolean,
+        hasPendingResumeCheck: Boolean,
+        positionMs: Long,
+        existingSavedMs: Long,
+        durationMs: Long
+    ): Boolean {
+        if (isPlayerIdle || hasPendingResumeCheck) return false
+        if (durationMs <= 0L && positionMs < VideoResumePolicy.MIN_RESUME_MS) return false
+        if (positionMs < VideoResumePolicy.MIN_RESUME_MS && existingSavedMs >= VideoResumePolicy.MIN_RESUME_MS) {
+            return false
+        }
+        return true
+    }
+
+    fun shouldShowResumeToastOnReady(autoPlay: Boolean, action: VideoResumeAction): Boolean =
+        autoPlay && action == VideoResumeAction.RESUME
 }

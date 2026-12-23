@@ -47,7 +47,7 @@ class Round14FeaturesTest {
             MediaStoreQueryBuilder.resolveSortColumnAndDirection(FileSortOption.DATE_DESC)
         )
         assertEquals(
-            MediaStore.MediaColumns.DATE_ADDED to false,
+            MediaStore.MediaColumns.DATE_MODIFIED to false,
             CategoryArrivalSortPolicy.resolveCategorySqlSort(FileSortOption.DATE_DESC, useArrivalOrdering = true)
         )
         assertEquals(
@@ -104,7 +104,7 @@ class Round14FeaturesTest {
         val dummyContext = ContextWrapper(null)
         val seed = listOf(olderDoc, oldDoc, extractedStaleMtime)
 
-        // Filesystem fallback still uses CategoryArrivalFirstSeenIndex when MediaStore returns 0 rows
+        // Round 29: Even if legacy useArrivalOrdering=true is passed, Date ↓ strictly uses actual modified date
         val arrivalFallbackPaging = MediaStoreEntriesPagingSource(
             context = dummyContext,
             target = MediaStorePagingTarget.Category(FileManagerCategory.DOCUMENTS),
@@ -120,7 +120,7 @@ class Round14FeaturesTest {
             PagingSource.LoadParams.Refresh(key = null, loadSize = 120, placeholdersEnabled = false)
         ) as PagingSource.LoadResult.Page
         assertEquals(
-            listOf("extracted_receipt.pdf", "old_report.pdf", "older_notes.pdf"),
+            listOf("old_report.pdf", "older_notes.pdf", "extracted_receipt.pdf"),
             arrivalPage.data.map { it.name }
         )
 

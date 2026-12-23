@@ -30,7 +30,7 @@ class PagingScrollAndCacheOptimizationTest {
         val (col, asc) = MediaStoreQueryBuilder.resolveSortColumnAndDirection(FileSortOption.DATE_DESC)
         assertFalse(asc)
         assertEquals(
-            "$col DESC, _id ASC LIMIT 120 OFFSET 240",
+            "$col DESC, _id DESC LIMIT 120 OFFSET 240",
             MediaStoreQueryBuilder.buildLegacySortOrderWithLimit(col, asc, limit = 120, offset = 240)
         )
         assertEquals(listOf(col, "_id"), MediaStoreQueryBuilder.buildSortColumns(col))

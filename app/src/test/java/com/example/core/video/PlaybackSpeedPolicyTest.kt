@@ -47,4 +47,19 @@ class PlaybackSpeedPolicyTest {
         assertEquals(1.5f, PlaybackSpeedPolicy.snapSliderSpeed(1.48f), 0.0001f)
         assertEquals(2.0f, PlaybackSpeedPolicy.snapSliderSpeed(2.5f), 0.0001f)
     }
+
+    @Test
+    fun defaultSpeedHelpers_markExactOneXAtTrueTrackFraction() {
+        assertTrue(PlaybackSpeedPolicy.isDefaultSpeed(1.0f))
+        assertTrue(PlaybackSpeedPolicy.isDefaultSpeed(1.0004f))
+        assertFalse(PlaybackSpeedPolicy.isDefaultSpeed(1.25f))
+        assertFalse(PlaybackSpeedPolicy.isDefaultSpeed(0.75f))
+
+        assertEquals(0.75f / 1.75f, PlaybackSpeedPolicy.defaultSpeedFraction(), 0.0001f)
+        assertEquals("1x · Default", PlaybackSpeedPolicy.formatSpeedDisplayLabel(1.0f))
+        assertEquals("1x · Default", PlaybackSpeedPolicy.formatSpeedDisplayLabel(1.08f))
+        assertEquals("1.25x", PlaybackSpeedPolicy.formatSpeedDisplayLabel(1.25f))
+        assertEquals("0.25x", PlaybackSpeedPolicy.formatSpeedDisplayLabel(0.1f))
+        assertEquals("2x", PlaybackSpeedPolicy.formatSpeedDisplayLabel(2.8f))
+    }
 }

@@ -58,7 +58,7 @@ class VideoResumeStore(context: Context) {
             editor.putLong(path, clamped)
             editor.putLong(KEY_ORDER_PREFIX + path, System.currentTimeMillis())
         }
-        trimIfNeeded(editor)
+        trimIfNeeded(editor, protectedKey = path)
         editor.apply()
     }
 
@@ -70,18 +70,18 @@ class VideoResumeStore(context: Context) {
             .apply()
     }
 
-    private fun trimIfNeeded(editor: SharedPreferences.Editor) {
+    private fun trimIfNeeded(editor: SharedPreferences.Editor, protectedKey: String? = null) {
         val all = prefs.all
         val pathTimestamps = mutableListOf<Pair<String, Long>>()
         for ((key, value) in all) {
-            if (key.startsWith(KEY_ORDER_PREFIX) || key == KEY_LAST_ACTIVE_PATH) continue
+            if (key.startsWith(KEY_ORDER_PREFIX) || key == KEY_LAST_ACTIVE_PATH || key == protectedKey) continue
             if (value is Long) {
                 val ts = (all[KEY_ORDER_PREFIX + key] as? Long) ?: 0L
                 pathTimestamps.add(key to ts)
             }
         }
         val orderedOldestFirst = pathTimestamps.sortedBy { it.second }.map { it.first }
-        for (evicted in VideoResumePolicy.keysToEvict(orderedOldestFirst, VideoResumePolicy.MAX_ENTRIES)) {
+        for (evicted in VideoResumePolicy.keysToEvict(orderedOldestFirst, VideoResumePolicy.MAX_ENTRIES - 1)) {
             editor.remove(evicted)
             editor.remove(KEY_ORDER_PREFIX + evicted)
         }

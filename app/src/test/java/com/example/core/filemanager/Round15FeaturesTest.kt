@@ -136,7 +136,7 @@ class Round15FeaturesTest {
     }
 
     @Test
-    fun `Package A - 300-row multi-page Recently added (arrival=true) stays consistent across pages with SQL DATE_ADDED DESC`() = runBlocking {
+    fun `Package A - 300-row multi-page legacy arrival=true still enforces strict SQL DATE_MODIFIED DESC`() = runBlocking {
         val dataset = buildMixedTimestampDataset(300)
         val firstSeenIndex = CategoryArrivalFirstSeenIndex(maxEntries = 1000)
         val dummyContext = ContextWrapper(null)
@@ -148,6 +148,8 @@ class Round15FeaturesTest {
             useArrivalOrdering = true,
             firstSeenTimestampProvider = { rows -> firstSeenIndex.recordAndResolve("DOCUMENTS", rows, nowMs = 999_999_999L) },
             pageQueryOverride = { _, spec ->
+                assertEquals(MediaStore.MediaColumns.DATE_MODIFIED, spec.sortColumn)
+                assertFalse(spec.ascending)
                 simulateSqlQuery(dataset, spec)
             }
         )
@@ -157,14 +159,14 @@ class Round15FeaturesTest {
         val page3 = pagingSource.load(PagingSource.LoadParams.Append(key = page2.nextKey!!, loadSize = 120, placeholdersEnabled = false)) as PagingSource.LoadResult.Page
 
         val combined = page1.data + page2.data + page3.data
-        val expectedArrivalOrder = dataset.sortedWith(
-            compareByDescending<MediaEntry> { it.dateAdded }
-                .thenByDescending { it.dateModified }
+        val expectedModifiedOrder = dataset.sortedWith(
+            compareByDescending<MediaEntry> { it.dateModified }
+                .thenByDescending { it.dateAdded }
                 .thenByDescending { it.id }
         )
         assertEquals(
-            expectedArrivalOrder.map { Triple(it.id, it.dateAdded, it.dateModified) },
-            combined.map { Triple(it.id, it.dateAdded, it.dateModified) }
+            expectedModifiedOrder.map { Triple(it.id, it.dateModified, it.dateAdded) },
+            combined.map { Triple(it.id, it.dateModified, it.dateAdded) }
         )
     }
 
@@ -175,12 +177,20 @@ class Round15FeaturesTest {
             CategoryArrivalSortPolicy.resolveCategorySqlSort(FileSortOption.DATE_DESC, useArrivalOrdering = false)
         )
         assertEquals(
-            MediaStore.MediaColumns.DATE_ADDED to false,
+            MediaStore.MediaColumns.DATE_MODIFIED to false,
             CategoryArrivalSortPolicy.resolveCategorySqlSort(FileSortOption.DATE_DESC, useArrivalOrdering = true)
         )
         assertEquals(
-            "${MediaStore.MediaColumns.DATE_MODIFIED} DESC, ${MediaStore.MediaColumns.DATE_ADDED} DESC, ${MediaStore.MediaColumns._ID} DESC",
-            CategoryArrivalSortPolicy.buildStrictDateModifiedSqlSortClause()
+            MediaStore.MediaColumns.DATE_MODIFIED to true,
+            CategoryArrivalSortPolicy.resolveCategorySqlSort(FileSortOption.DATE_ASC, useArrivalOrdering = true)
+        )
+        assertEquals(
+            "${MediaStore.MediaColumns.DATE_MODIFIED} DESC, ${MediaStore.MediaColumns._ID} DESC",
+            CategoryArrivalSortPolicy.buildStrictDateModifiedSqlSortClause(ascending = false)
+        )
+        assertEquals(
+            "${MediaStore.MediaColumns.DATE_MODIFIED} ASC, ${MediaStore.MediaColumns._ID} ASC",
+            CategoryArrivalSortPolicy.buildStrictDateModifiedSqlSortClause(ascending = true)
         )
         assertEquals(
             "${MediaStore.MediaColumns.DATE_ADDED} DESC, ${MediaStore.MediaColumns.DATE_MODIFIED} DESC, ${MediaStore.MediaColumns._ID} DESC",
