@@ -1416,3 +1416,104 @@ This workspace is not a git repository, so no commits were created.
 ### Unverified / Environment Limitations
 - **Git commit & push:** This checkout contains no `.git` directory (`git status` returns `fatal: not a git repository`), so no commits were created and nothing was pushed to remote `main`.
 - **On-device / emulator runtime verification:** No Android emulator, ADB, or Robolectric/Compose UI test dependency is configured in this build environment (and dependencies cannot be upgraded). Package D (`BoxWithConstraints` inside `DropdownMenu`'s `IntrinsicSize.Max`) is proven via `material3-android/1.2.0` bytecode inspection, and Package B real `ContentResolver`/MediaStore queries are unverified on a live Android `MediaProvider` instance; confirm both on a device/emulator (including Logcat for any additional runtime issue on video menu open, live slider tap/drag while playing and paused, and live MediaStore sort ordering).
+
+## Round 31 — Final QA Pass (Sorting Contract, Universal Video Formats, Scrubber Hardening, Playback Speed Sheet)
+
+Version bumped to **`1.5.0`** (`app/build.gradle.kts:48`) so the installed APK can be verified in Android App Info. Final APK was built LAST after all edits, contract checks, and unit tests passed.
+
+### Root Causes & Changes
+
+- **Package A — Sorting Contract & Most-Opened Album Ordering**
+  - Restored `FILENAME_MIXED` (`↓filename`) as the subfolder default and allowed folder sort option (`FileSortPolicy.kt`, `FileManagerModels.kt`).
+  - Added `allowedSortOptionsForSystemApps()` (`[NAME_ASC]` only) and `normalizeSystemAppsSortOption()` (`FileSortPolicy.kt`, `FileManagerFolderAndMediaViews.kt:563`, `FileManagerWorkspace.kt:1731`).
+  - Bumped `SORT_PREFS_SCHEMA_VERSION` from `30` to `31`; upgrading `30 -> 31` clears ONLY `KEY_SUBFOLDER_SORT_OPTION` (`fm_subfolder_sort_v1`) so subfolders fall back to `FILENAME_MIXED` while leaving all other prefs untouched (`FileManagerRepository.kt:174`).
+  - Added real album open-frequency persistence (`fm_album_open_counts_v1` SharedPreferences, keyed by `bucketId` with `folderPath` fallback) in `FileManagerRepository.kt`, hydrated via `FileManagerSession.kt`, incremented in `FileManagerWorkspace.kt:1446` (`onOpenAlbum`), and applied via `PhotoAlbumOrderPolicy.sortMostOpenedFirst` in `FileManagerBrowserViews.kt:727`. Removed unused `photosSort` local at `FileManagerWorkspace.kt:1388`.
+
+- **Package B — Universal Video Formats & Graceful Audio Fallback**
+  - Added pure `VideoMimePolicy.kt` covering all 22 video extensions and 9 audio extensions (unknown → `null`).
+  - Added `VideoPlaybackErrorPolicy.kt` classifying `ERROR_CODE_DECODING_FAILED`, `ERROR_CODE_DECODING_FORMAT_UNSUPPORTED`, `ERROR_CODE_DECODER_INIT_FAILED`, and `ERROR_CODE_AUDIO_TRACK_WRITE_FAILED` for a single muted retry when a video track exists.
+  - Eliminated fake `"audio/x-other"` and `"video/x-other"` entries from `FormatRegistry.kt:111-131` (kept `"ts"` registered as TypeScript in `FormatRegistry` to prevent duplicate-extension init failure; `VideoMimePolicy` resolves `"ts"` → `"video/mp2ts"` for video playback). Updated `FormatDetector.kt:166,180` and `FormatDetectorTest.kt:58,66` to `"mov"` / `"avi"`.
+  - Updated `VideoPlaybackController.kt` (**640 lines**, `<= 650`): wired `DefaultRenderersFactory(context).setEnableDecoderFallback(true).setExtensionRendererMode(EXTENSION_RENDERER_MODE_ON)`, routed all `setMediaItem` build sites through `buildVideoMediaItem(...)` setting `.setMimeType(VideoMimePolicy.resolveForPath(file.path))`, reset `audioMutedForMediaId` + re-enabled `C.TRACK_TYPE_AUDIO` on `loadItem`, and added single muted retry with toast `"Audio codec not supported — playing muted"`.
+
+- **Package C — Scrubber Hardening & Dead-Code Cleanup**
+  - Removed unused `VideoScrubPolicy.shouldPreviewSeek`, `SCRUB_PREVIEW_INTERVAL_MS`, and `MIN_PREVIEW_JUMP_MS` from `VideoScrubPolicy.kt` and `VideoScrubPolicyTest.kt`.
+  - Confirmed `VideoOverlays.kt` uses matching `10.dp` track inset, writes `latestDragRef[0]` synchronously on every `onValueChange` prior to `onValueChangeFinished`, keeps `displayedSliderMs` isolated from ticker updates while dragging/pending commit, and emits zero `seekTo` calls mid-drag.
+
+- **Package D — YouTube-Style Playback Speed Sheet**
+  - Extended `PlaybackSpeedPolicy.CHIP_SPEEDS` to `[0.25f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f, 3.0f]`, added `secondaryLabel(speed)` returning `"Normal"` for `1.0f`, and removed unused `snapSliderSpeed`, `defaultSpeedFraction`, and `formatSpeedDisplayLabel`.
+  - Removed the inline `SPEED` slider section and unused `Slider`/`SliderDefaults`/`mutableFloatStateOf` imports from `VideoOverflowMenuPopup` (`VideoSheetsAndMenus.kt`, **610 lines**, `<= 650`). Added a single `"Playback speed"` menu row (`Icons.Default.Speed`, `testTag("video_speed_entry")`) opening the new straight-corner (`RectangleShape`) scrollable `VideoSpeedSheet` (`SheetElevated`, `SheetHairline`, all 9 presets, `"Normal"` on `1x`, trailing `Check` on selected speed).
+  - Wired `ActiveVideoSheet.SPEED` and `VideoSpeedSheet` in `EditorialVideoPlayerScreen.kt`.
+
+- **Tests & Contracts**
+  - Added `Round31SortingContractTest.kt`, `Round31VideoMimePolicyTest.kt`, `Round31SpeedPolicyTest.kt`, `Round31ScrubPolicyTest.kt`, and `tools/docx-tests/round31-contract.test.cjs`.
+  - Reconciled `Round30SortingAndPolicyTest.kt`, `Round29SortingEngineTest.kt`, `Round8PreferencesAndArchiveTest.kt`, `PlaybackSpeedPolicyTest.kt`, `VideoScrubPolicyTest.kt`, `FormatDetectorTest.kt`, `round26-contract.test.cjs`, `round29-contract.test.cjs`, `round30-contract.test.cjs`, and `video-round1-contract.test.cjs`.
+
+### Verification Evidence
+
+- Static grep checks:
+  - `PASS: zero player logo refs`
+  - `PASS: zero fake x-other MIMEs`
+  - `PASS: zero dead scrub/speed helpers`
+  - `PASS: zero popup speed slider refs`
+  - `PASS: zero orange hex in video`
+- File line budgets: `VideoPlaybackController.kt = 640`, `VideoSheetsAndMenus.kt = 610`, `EditorialVideoPlayerScreen.kt = 510` (all `<= 650`).
+- `three.module.min.js` SHA-256: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (unchanged).
+- `node --test tools/docx-tests/*.test.cjs`: EXIT 0 (`164/164 pass, 0 fail`).
+- `./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain`: EXIT 0 (`suites=117 tests=671 failures=0 errors=0 skipped=0`).
+- Final APK: `app/build/outputs/apk/debug/app-debug.apk` (57M, `versionName = "1.5.0"`).
+- Environment note: workspace has no `.git` directory and no emulator/ADB; no commits or pushes were performed.
+
+### User On-Device Verification Checklist
+- (a) Confirm Android App Info shows version `1.5.0`.
+- (b) Confirm Photo Albums has no sort menu, reorders after repeatedly opening an album, and Album detail shows only `[Date ↓, Date ↑]`.
+- (c) Confirm Internal Storage root defaults to `Name (A–Z)`, subfolders default to `↓filename` (folders A–Z, files newest first), System Apps shows only `Name (A–Z)`, and Trash retains `Time to deletion`.
+- (d) Confirm legacy/exotic containers (`.mkv`, `.avi`, `.mov`, `.wmv`, `.flv`, `.ts`, `.mts`, `.ogv`) play cleanly or gracefully mute unsupported audio with the `"Audio codec not supported — playing muted"` toast.
+- (e) Confirm smooth YouTube-like video scrubbing (no mid-drag stutter, accurate single seek on release, exact 0 / duration edges).
+- (f) Confirm 3-dot popup has no inline speed slider, tapping `"Playback speed"` opens the straight-corner 0.25x–3x sheet with `"Normal"` on `1x`, `3x` persists across next/previous video, and long-press 2x boost restores the selected speed (including `3x`).
+
+### Self-Check
+- [x] `versionName` bumped to `"1.5.0"` and verified in `output-metadata.json`.
+- [x] Single final APK assembled after all code edits and tests passed.
+- [x] All changed files `<= 650` lines and zero orange hex literals in video code.
+- [x] No player logo badges re-added; `three.module.min.js` SHA-256 unchanged.
+- [x] All 164 Node contract tests and all 671 JUnit JVM tests pass.
+
+
+---
+
+# Restoration & QA Pass — Task Notes (Post-Round 31)
+
+Full audit ledger and Decision Cards live in `/docs/polish/` (`qa-report.md`, `findings.md`, `ratchets.md`, `ui-audit.md`, `quarantine.md`, `questions.md`, `capabilities.md`, `do-not-touch.md`, `feature-matrix.md`, `skills-inventory.md`, `assumptions.md`, `decision-log.md`, `parking-lot.md`, `progress.md`).
+
+## Files Changed
+- `app/src/main/java/com/example/MainActivity.kt` — replaced 3 `e.printStackTrace()` calls with `Log.w("MainActivity", ...)`.
+- `app/src/main/java/com/example/viewmodel/MainViewModel.kt` — replaced 5 `e.printStackTrace()` calls and the silent backup `catch (_: Exception) {}` at line 1540 with `Log.w("MainViewModel", ...)`.
+- `app/src/main/java/com/example/ui/preview/viewers/MediaAndBinaryPreviews.kt` — replaced 2 `printStackTrace()` calls in share fallback with `Log.w("MediaAndBinaryPreviews", ...)`.
+- `app/src/main/java/com/example/core/video/VideoQueueRepository.kt` — guarded `cached != null && !VideoProbeCachePolicy.shouldProbe(cached, mtime)` to eliminate `cached!!.durationMs`.
+- `app/src/main/java/com/example/ui/preview/chrome/PreviewFindBar.kt` — removed `.size(32.dp)` / `.size(36.dp)` from 3 `IconButton`s (`64.dp` parent row).
+- `app/src/main/java/com/example/ui/component/AppearanceBottomSheet.kt` — removed `.size(32.dp)` from close `IconButton`.
+- `app/src/main/java/com/example/ui/component/DocumentOutlineBottomSheet.kt` — removed `.size(32.dp)` from clear `IconButton` and bumped filter bar `Surface` to `.heightIn(min = 48.dp)`.
+- `app/src/main/java/com/example/ui/component/FilePropertiesBottomSheet.kt` — removed `.size(40.dp)` / `.size(36.dp)` from 2 copy `IconButton`s.
+- `app/src/main/java/com/example/ui/screens/HomeScreen.kt` — removed `.size(40.dp)` from header Search and Import `IconButton`s.
+- `app/src/main/java/com/example/ui/screens/SearchScreen.kt` — removed `.size(40.dp)` from header back `IconButton`.
+- `app/src/main/java/com/example/ui/screens/AllFilesScreen.kt` — removed `.size(40.dp)` from batch-delete and close-search `IconButton`s.
+- `app/src/main/java/com/example/ui/filemanager/FileManagerDashboard.kt` — removed `.size(40.dp)` from storage breakdown close `IconButton`.
+
+## Assumptions & Guardrails Preserved
+- Operated in Restoration mode (`creative-product-studio` from `/tmp/agent-skills`): no new dependencies, no rebrand, no architecture rewrite.
+- Untouched: `three.module.min.js` (`SHA-256: 3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6`), signing configs, `versionName = "1.5.0"`, Media3 `1.3.1`, Private Safe crypto, `TrashVaultPolicy`, Room schema, `Color.kt`/`Theme.kt` (gated by `Q-001`), `xspreadsheet` bundle (gated by `Q-002`), manifest permissions (gated by `Q-004`).
+
+## Verification Results
+- `./gradlew :app:testDebugUnitTest :app:assembleDebug --console=plain`: **PASSED** (`1m 47s`; `suites=117 tests=671 failures=0 errors=0 skipped=0`).
+- APK: `app/build/outputs/apk/debug/app-debug.apk` (**57M**, `versionName = "1.5.0"`, `versionCode = 29970212`).
+- `node --test tools/docx-tests/*.test.cjs`: **PASSED** (`164/164 pass, 0 fail`).
+- `sha256sum app/src/main/assets/mascot3d/three.module.min.js`: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6`.
+- Static ratchets: `printStackTrace` `10 → 0`, empty `catch` `3 → 2`, `IconButton(< 48.dp)` `49 → 36`, `!!` `31 → 30`, `TODO/FIXME/HACK/XXX = 0`, `@Ignore/@Disabled = 0`.
+- `check_assets.py`: 1 broken reference (`xspreadsheet.css:851` missing SVG sprite → `Q-002`).
+- `contrast_check.py pair`: 4/14 FAIL on legacy `ClaudeTerracotta`/`ClaudeOrangeAccent`/`ClaudeSoftTomato` tokens → `Q-001`.
+- Combined `lintDebug` + `jacocoCoreVerify`: **UNVERIFIED** (timed out HTTP 504 after 5 min).
+
+## Pending On-Device / Emulator Verification & Open Decisions
+- Visual check of the 13 updated `IconButton` touch targets on a 360dp screen (especially `PreviewFindBar` horizontal width), plus remaining quarantined 36 compact `IconButton`s.
+- Editable CSV toolbar icons (`Q-002`), global theme palette / WCAG AA contrast decision (`Q-001`), `strings.xml` extraction (`Q-003`), Play storage permission target (`Q-004`), and `.git` setup (`Q-005`).
+- Real device checks: MediaStore sorting, Media3 codec fallback, WebGL mascot, TalkBack focus traversal.

@@ -146,6 +146,9 @@ object PhotoAlbumOrderPolicy {
         return if (containsIdx >= 0) containsIdx + PRIORITY_KEYWORDS.size else Int.MAX_VALUE
     }
 
+    fun albumCountKey(album: PhotoAlbum): String =
+        album.id.takeIf { it.isNotBlank() } ?: album.folderPath
+
     fun sortCommonFirst(albums: List<PhotoAlbum>): List<PhotoAlbum> =
         albums.sortedWith(
             compareBy<PhotoAlbum>(
@@ -155,6 +158,31 @@ object PhotoAlbumOrderPolicy {
                 { it.name.lowercase(java.util.Locale.US) }
             )
         )
+
+    /**
+     * Orders opened albums (`openCount > 0`) first by open frequency descending,
+     * breaking ties with the static [priorityRank] / count / recency / name policy.
+     * Unopened albums follow in [sortCommonFirst] order.
+     */
+    fun sortMostOpenedFirst(
+        albums: List<PhotoAlbum>,
+        openCounts: Map<String, Int>
+    ): List<PhotoAlbum> {
+        if (openCounts.isEmpty()) return sortCommonFirst(albums)
+        return albums.sortedWith(
+            compareBy<PhotoAlbum>(
+                {
+                    val count = openCounts[albumCountKey(it)] ?: 0
+                    if (count > 0) 0 else 1
+                },
+                { -(openCounts[albumCountKey(it)] ?: 0).coerceAtLeast(0) },
+                { priorityRank(it.name) },
+                { -it.count },
+                { -it.latestModified },
+                { it.name.lowercase(java.util.Locale.US) }
+            )
+        )
+    }
 }
 
 data class DeviceStorageStats(
@@ -793,8 +821,8 @@ object FolderBrowserSortPolicy {
         return cleanPath.equals(cleanRoot, ignoreCase = true)
     }
 
-    fun resolveDefaultFolderSort(@Suppress("UNUSED_PARAMETER") isRootStorage: Boolean): FileSortOption =
-        FileSortOption.NAME_ASC
+    fun resolveDefaultFolderSort(isRootStorage: Boolean): FileSortOption =
+        if (isRootStorage) FileSortOption.NAME_ASC else FileSortOption.FILENAME_MIXED
 
     fun resolveEffectiveSort(
         inheritedCategory: FileManagerCategory?,
@@ -818,7 +846,7 @@ object FolderBrowserSortPolicy {
         if (inheritedCategory != null) {
             return categorySortOptions[inheritedCategory] ?: FileSortOption.DATE_DESC
         }
-        return if (isRootStorage) rootSortOption else (subfolderSortOverride ?: FileSortOption.NAME_ASC)
+        return if (isRootStorage) rootSortOption else (subfolderSortOverride ?: FileSortOption.FILENAME_MIXED)
     }
 }
 

@@ -25,17 +25,19 @@ test('Package A: video seek performs local-only drag preview, tap-to-seek, and s
   assert.match(ctrl, /player\.playWhenReady = shouldResume/);
 });
 
-test('Package B: video 3-dot popup has flat 0dp outer corners and speed slider marks 1x DEFAULT at true position', () => {
+test('Package B: video 3-dot popup has flat 0dp outer corners and speed entry opens straight-corner VideoSpeedSheet', () => {
   const menus = read('app/src/main/java/com/example/ui/video/VideoSheetsAndMenus.kt');
   const speed = read('app/src/main/java/com/example/core/video/PlaybackSpeedPolicy.kt');
 
   assert.match(menus, /surfaceTint = Color\.Transparent/);
   assert.match(menus, /\.clip\(RectangleShape\)/);
   assert.match(menus, /RoundedCornerShape\(0\.dp\)/);
-  assert.match(menus, /video_speed_default_label/);
-  assert.match(menus, /1x DEFAULT/);
-  assert.match(speed, /fun defaultSpeedFraction\(/);
-  assert.match(speed, /fun formatSpeedDisplayLabel\(/);
+  assert.match(menus, /video_speed_entry/);
+  assert.match(menus, /fun VideoSpeedSheet\(/);
+  assert.doesNotMatch(menus, /video_speed_default_label/);
+  assert.doesNotMatch(menus, /1x DEFAULT/);
+  assert.match(speed, /3\.0f/);
+  assert.match(speed, /fun secondaryLabel\(/);
 });
 
 test('Package C: audio player sheets adapt dynamically to landscape height (logo badge removed in Round 30)', () => {

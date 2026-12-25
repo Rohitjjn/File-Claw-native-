@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.ActivityInfo
 import android.content.res.Configuration
+import android.util.Log
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -244,7 +245,7 @@ internal fun shareFile(context: android.content.Context, file: File, extension: 
         }
         context.startActivity(android.content.Intent.createChooser(intent, "Share File"))
     } catch (e: Exception) {
-        e.printStackTrace()
+        Log.w("MediaAndBinaryPreviews", "Primary file share failed; falling back to plain path share", e)
         // Reliable fallback sharing flow using plain file path text
         try {
             val intent = android.content.Intent(android.content.Intent.ACTION_SEND).apply {
@@ -253,7 +254,7 @@ internal fun shareFile(context: android.content.Context, file: File, extension: 
             }
             context.startActivity(android.content.Intent.createChooser(intent, "Share File Path"))
         } catch (ex: Exception) {
-            ex.printStackTrace()
+            Log.w("MediaAndBinaryPreviews", "Fallback path share failed", ex)
         }
     }
 }

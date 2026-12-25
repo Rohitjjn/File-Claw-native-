@@ -93,7 +93,7 @@ class Round8PreferencesAndArchiveTest {
             com.example.ui.filemanager.FolderBrowserSortPolicy.resolveDefaultFolderSort(isRootStorage = true)
         )
         assertEquals(
-            FileSortOption.NAME_ASC,
+            FileSortOption.FILENAME_MIXED,
             com.example.ui.filemanager.FolderBrowserSortPolicy.resolveDefaultFolderSort(isRootStorage = false)
         )
 

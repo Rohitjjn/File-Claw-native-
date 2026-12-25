@@ -138,7 +138,7 @@ test('all 20 required video testTags are defined under ui/video', () => {
     'video_playlist_open',
     'video_pop_player',
     'video_menu_equalizer',
-    'video_speed_chip',
+    'video_speed_entry',
     'video_brightness_pill',
     'video_volume_pill',
     'video_seek_ripple',

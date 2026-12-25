@@ -113,8 +113,7 @@ fun SearchScreen(
                         .padding(horizontal = 8.dp, vertical = 6.dp)
                 ) {
                     IconButton(
-                        onClick = onBackClick,
-                        modifier = Modifier.size(40.dp)
+                        onClick = onBackClick
                     ) {
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.ArrowBack,

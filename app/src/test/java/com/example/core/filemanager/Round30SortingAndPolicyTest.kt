@@ -43,8 +43,12 @@ class Round30SortingAndPolicyTest {
             FileSortPolicy.allowedSortOptionsForCategory()
         )
         assertEquals(
-            listOf(FileSortOption.NAME_ASC, FileSortOption.DATE_DESC, FileSortOption.DATE_ASC),
+            listOf(FileSortOption.FILENAME_MIXED, FileSortOption.NAME_ASC, FileSortOption.DATE_DESC, FileSortOption.DATE_ASC),
             FileSortPolicy.allowedSortOptionsForFolders()
+        )
+        assertEquals(
+            listOf(FileSortOption.NAME_ASC),
+            FileSortPolicy.allowedSortOptionsForSystemApps()
         )
         assertEquals(
             listOf(
@@ -62,14 +66,14 @@ class Round30SortingAndPolicyTest {
 
         assertFalse(FileSortPolicy.allowedSortOptionsForCategory().contains(FileSortOption.SIZE_DESC))
         assertFalse(FileSortPolicy.allowedSortOptionsForCategory().contains(FileSortOption.TYPE))
-        assertFalse(FileSortPolicy.allowedSortOptionsForFolders().contains(FileSortOption.FILENAME_MIXED))
+        assertTrue(FileSortPolicy.allowedSortOptionsForFolders().contains(FileSortOption.FILENAME_MIXED))
         assertFalse(FileSortPolicy.allowedSortOptionsForTrash().contains(TrashSortOption.SIZE_DESC))
         assertTrue(FileSortPolicy.allowedSortOptionsForTrash().contains(TrashSortOption.TIME_TO_DELETION))
     }
 
     @Test
     fun legacyPreferences_migrateSafelyToRetainedOptions() {
-        assertEquals(30, FileSortPolicy.SORT_PREFS_SCHEMA_VERSION)
+        assertEquals(31, FileSortPolicy.SORT_PREFS_SCHEMA_VERSION)
 
         assertEquals(FileSortOption.DATE_DESC, FileSortPolicy.normalizeCategorySortOption(FileSortOption.SIZE_DESC))
         assertEquals(FileSortOption.DATE_DESC, FileSortPolicy.normalizeCategorySortOption(FileSortOption.TYPE))
@@ -79,7 +83,7 @@ class Round30SortingAndPolicyTest {
 
         assertEquals(FileSortOption.NAME_ASC, FileSortPolicy.normalizeFolderSortOption(FileSortOption.SIZE_DESC))
         assertEquals(FileSortOption.NAME_ASC, FileSortPolicy.normalizeFolderSortOption(FileSortOption.TYPE))
-        assertEquals(FileSortOption.NAME_ASC, FileSortPolicy.normalizeFolderSortOption(FileSortOption.FILENAME_MIXED))
+        assertEquals(FileSortOption.FILENAME_MIXED, FileSortPolicy.normalizeFolderSortOption(FileSortOption.FILENAME_MIXED))
         assertEquals(FileSortOption.DATE_DESC, FileSortPolicy.normalizeFolderSortOption(FileSortOption.DATE_DESC))
         assertEquals(FileSortOption.DATE_ASC, FileSortPolicy.normalizeFolderSortOption(FileSortOption.DATE_ASC))
 
@@ -88,7 +92,7 @@ class Round30SortingAndPolicyTest {
         assertEquals(TrashSortOption.NAME_ASC, FileSortPolicy.normalizeTrashSortOption(TrashSortOption.NAME_ASC))
 
         assertEquals(FileSortOption.NAME_ASC, FolderBrowserSortPolicy.resolveDefaultFolderSort(isRootStorage = true))
-        assertEquals(FileSortOption.NAME_ASC, FolderBrowserSortPolicy.resolveDefaultFolderSort(isRootStorage = false))
+        assertEquals(FileSortOption.FILENAME_MIXED, FolderBrowserSortPolicy.resolveDefaultFolderSort(isRootStorage = false))
     }
 
     @Test

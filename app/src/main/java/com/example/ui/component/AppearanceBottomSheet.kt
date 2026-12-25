@@ -211,8 +211,7 @@ fun AppearanceBottomSheet(
                 }
 
                 IconButton(
-                    onClick = onDismissRequest,
-                    modifier = Modifier.size(32.dp)
+                    onClick = onDismissRequest
                 ) {
                     Icon(
                         imageVector = Icons.Default.Close,

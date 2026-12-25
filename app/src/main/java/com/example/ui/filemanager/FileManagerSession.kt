@@ -200,6 +200,7 @@ class FileManagerWorkspaceSession(appContext: Context) {
     var allTags by mutableStateOf<List<FileTag>>(DEFAULT_FILE_TAGS)
     var taggedCount by mutableIntStateOf(0)
     var photoAlbums by mutableStateOf<List<PhotoAlbum>>(emptyList())
+    var albumOpenCounts by mutableStateOf<Map<String, Int>>(emptyMap())
     var trashEntries by mutableStateOf<List<FileManagerRepository.TrashItemEntry>>(emptyList())
     var trashHasLoadedOnce by mutableStateOf(false)
     var vaultEntries by mutableStateOf<List<VaultEntry>>(emptyList())
@@ -233,7 +234,8 @@ class FileManagerWorkspaceSession(appContext: Context) {
         val volumes: List<StorageVolumeInfo>,
         val downloadsPath: String,
         val whatsAppPath: String,
-        val bluetoothPath: String
+        val bluetoothPath: String,
+        val albumOpenCounts: Map<String, Int>
     )
 
     suspend fun hydrateInitialStateIfNeeded() {
@@ -261,7 +263,8 @@ class FileManagerWorkspaceSession(appContext: Context) {
                 volumes = repository.getRemovableVolumes(),
                 downloadsPath = repository.resolveDownloadsDir().absolutePath,
                 whatsAppPath = repository.resolveWhatsAppDir().absolutePath,
-                bluetoothPath = repository.resolveBluetoothDir().absolutePath
+                bluetoothPath = repository.resolveBluetoothDir().absolutePath,
+                albumOpenCounts = repository.loadAlbumOpenCounts()
             )
         }
         if (hasHydratedInitialState) return
@@ -292,6 +295,7 @@ class FileManagerWorkspaceSession(appContext: Context) {
         resolvedDownloadsPath = snap.downloadsPath
         resolvedWhatsAppPath = snap.whatsAppPath
         resolvedBluetoothPath = snap.bluetoothPath
+        albumOpenCounts = snap.albumOpenCounts
         hasHydratedInitialState = true
     }
 

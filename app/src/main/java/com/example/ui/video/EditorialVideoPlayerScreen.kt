@@ -65,6 +65,7 @@ private enum class ActiveVideoSheet {
     NONE,
     PLAYLIST,
     TRACKS,
+    SPEED,
     PROPERTIES
 }
 
@@ -339,7 +340,7 @@ fun EditorialVideoPlayerScreen(
                                 onOpenEqualizer = onOpenEqualizer,
                                 onPopPlayer = enterPip,
                                 onToggleAutoPip = { videoPlayerViewModel.toggleAutoPip() },
-                                onSelectSpeed = { videoPlayerViewModel.setPlaybackSpeed(it) },
+                                onOpenSpeedSheet = { bumpControls(); activeSheet = ActiveVideoSheet.SPEED },
                                 onCycleLoopMode = { videoPlayerViewModel.cycleLoopMode() },
                                 onShare = { state.currentItem?.let(shareItem) },
                                 onOpenProperties = {
@@ -474,6 +475,13 @@ fun EditorialVideoPlayerScreen(
                     subtitleOptions = state.subtitleTracks,
                     onSelectAudio = { videoPlayerViewModel.selectAudioTrack(it) },
                     onSelectSubtitle = { videoPlayerViewModel.selectSubtitleOption(it) },
+                    onDismiss = { activeSheet = ActiveVideoSheet.NONE }
+                )
+
+                VideoSpeedSheet(
+                    visible = activeSheet == ActiveVideoSheet.SPEED,
+                    userSpeed = state.userSpeed,
+                    onSelectSpeed = { videoPlayerViewModel.setPlaybackSpeed(it) },
                     onDismiss = { activeSheet = ActiveVideoSheet.NONE }
                 )
 

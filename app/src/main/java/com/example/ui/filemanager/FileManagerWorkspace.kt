@@ -1385,10 +1385,10 @@ fun FileManagerWorkspace(
                 }
 
                 is FileManagerRoute.PhotoAlbums -> {
-                    val photosSort = activeSession.categorySortOptions[FileManagerCategory.PHOTOS] ?: FileSortOption.DATE_DESC
                     val photosGrid = activeSession.categoryGridViews[FileManagerCategory.PHOTOS] ?: true
                     PhotoAlbumsView(
                         albums = activeSession.photoAlbums,
+                        openCounts = activeSession.albumOpenCounts,
                         totalPhotos = activeSession.categoryCounts.photos,
                         isLoading = isSubLoading,
                         isMaximized = isMaximized,
@@ -1444,6 +1444,7 @@ fun FileManagerWorkspace(
                             )
                         },
                         onOpenAlbum = { album ->
+                            activeSession.albumOpenCounts = repository.incrementAlbumOpenCount(album)
                             pushRoute(FileManagerRoute.AlbumPhotos(album))
                         },
                         initialScrollIndex = scrollCache.getIndex(routeKey),
@@ -1728,7 +1729,7 @@ fun FileManagerWorkspace(
                             onBack = ::popRoute,
                             onSortChange = { next ->
                                 if (isSystemAppsTab) {
-                                    val normalized = com.example.core.filemanager.FileSortPolicy.normalizeFolderSortOption(next)
+                                    val normalized = com.example.core.filemanager.FileSortPolicy.normalizeSystemAppsSortOption(next)
                                     activeSession.systemAppsSortOption = normalized
                                     repository.saveSystemAppsSortOption(normalized)
                                 } else {

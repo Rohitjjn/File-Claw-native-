@@ -1,6 +1,7 @@
 package com.example
 
 import android.os.Bundle
+import android.util.Log
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -160,7 +161,7 @@ class MainActivity : ComponentActivity() {
                 try {
                     permissionManager.buildAllFilesAccessIntent()?.let { startActivity(it) }
                 } catch (e: Exception) {
-                    e.printStackTrace()
+                    Log.w("MainActivity", "Failed to launch All Files Access settings", e)
                 }
             }
         }
@@ -239,7 +240,7 @@ class MainActivity : ComponentActivity() {
                                 listOf(shortcutLastOpened, shortcutHistory, shortcutSettings)
                             )
                         } catch (e: Exception) {
-                            e.printStackTrace()
+                            Log.w("MainActivity", "Failed to register dynamic shortcuts", e)
                         }
                     }
 
@@ -324,7 +325,7 @@ class MainActivity : ComponentActivity() {
                                         Toast.makeText(applicationContext, "No history found", Toast.LENGTH_SHORT).show()
                                     }
                                 } catch (e: Exception) {
-                                    e.printStackTrace()
+                                    Log.w("MainActivity", "Failed to handle LAST_OPENED shortcut", e)
                                 }
                             } else if (action == "com.example.action.HISTORY") {
                                 navController.navigate("home") {

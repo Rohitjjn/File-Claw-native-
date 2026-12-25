@@ -1,20 +1,7 @@
 package com.example.core.video
 
-/** Pure-Kotlin policy throttling keyframe preview seeks during slider scrubbing. */
+/** Pure-Kotlin policy for scrubber tap mapping and release-seek clamping. */
 object VideoScrubPolicy {
-    const val SCRUB_PREVIEW_INTERVAL_MS = 300L
-    const val MIN_PREVIEW_JUMP_MS = 1_000L
-
-    fun shouldPreviewSeek(
-        nowMs: Long,
-        lastPreviewAtMs: Long,
-        targetPositionMs: Long,
-        lastPreviewPositionMs: Long
-    ): Boolean {
-        val jump = kotlin.math.abs(targetPositionMs - lastPreviewPositionMs)
-        if (jump < MIN_PREVIEW_JUMP_MS) return false
-        return (nowMs - lastPreviewAtMs) >= SCRUB_PREVIEW_INTERVAL_MS
-    }
 
     /** Maps a tap X coordinate on the progress track to a clamped playback timestamp. */
     fun resolveTapSeekPositionMs(

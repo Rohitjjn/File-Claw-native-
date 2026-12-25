@@ -135,8 +135,7 @@ fun AllFilesScreen(
                             }
                             if (selectedIds.isNotEmpty()) {
                                 IconButton(
-                                    onClick = { showBatchDeleteDialog = true },
-                                    modifier = Modifier.size(40.dp)
+                                    onClick = { showBatchDeleteDialog = true }
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.DeleteOutline,
@@ -161,8 +160,7 @@ fun AllFilesScreen(
                             .padding(horizontal = 8.dp, vertical = 6.dp)
                     ) {
                         IconButton(
-                            onClick = { isSearchActive = false; viewModel.updateSearchQuery("") },
-                            modifier = Modifier.size(40.dp)
+                            onClick = { isSearchActive = false; viewModel.updateSearchQuery("") }
                         ) {
                             Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Close Search", modifier = Modifier.size(20.dp))
                         }

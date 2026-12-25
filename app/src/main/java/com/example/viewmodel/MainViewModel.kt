@@ -3,6 +3,7 @@ package com.example.viewmodel
 import android.app.Application
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Log
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AppDatabase
@@ -486,7 +487,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     storageSearchIndex.seedFromCache(lines)
                 }
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.w("MainViewModel", "Failed to load cached device file index", e)
             }
         }
     }
@@ -566,11 +567,11 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 val cacheFile = File(getApplication<Application>().cacheDir, "device_files_cache.txt")
                 cacheFile.writeText(uniqueList.joinToString("\n"))
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.w("MainViewModel", "Failed to persist device file index cache", e)
             }
         } catch (e: Exception) {
             storageSearchIndex.markInitialBuildCompleted()
-            e.printStackTrace()
+            Log.w("MainViewModel", "Device storage index scan failed", e)
         } finally {
             _isIndexing.value = false
         }
@@ -584,7 +585,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     val cacheFile = File(getApplication<Application>().cacheDir, "device_files_cache.txt")
                     cacheFile.appendText(filePath + "\n")
                 } catch (e: java.io.IOException) {
-                    e.printStackTrace()
+                    Log.w("MainViewModel", "Failed to append file path to index cache", e)
                 }
             }
         }
@@ -1537,7 +1538,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         val backupDir = diskFile.parentFile ?: getApplication<Application>().cacheDir
                         val backupFile = File(backupDir, ".${diskFile.name}.bak")
                         diskFile.copyTo(backupFile, overwrite = true)
-                    } catch (_: Exception) {}
+                    } catch (e: Exception) {
+                        Log.w("MainViewModel", "Failed to create safety backup before overwriting ${diskFile.name}", e)
+                    }
                 }
 
                 fileManager.saveText(fileEntity.path, newContent, charset, writeBom)
@@ -1967,7 +1970,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 _deviceSearchResults.value = resultsList
                 _deviceSearchTruncated.value = isTruncated
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.w("MainViewModel", "Device file search failed", e)
             } finally {
                 _isSearchingDevice.value = false
             }

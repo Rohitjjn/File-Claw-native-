@@ -413,8 +413,7 @@ fun FilePropertiesOverlayPanel(
                                     )
                                 }
                                 IconButton(
-                                    onClick = { copyToClipboard(context, "Location", locationText) },
-                                    modifier = Modifier.size(40.dp)
+                                    onClick = { copyToClipboard(context, "Location", locationText) }
                                 ) {
                                     Icon(
                                         imageVector = Icons.Outlined.ContentCopy,
@@ -678,8 +677,7 @@ private fun PropertyHashRow(
             )
         }
         IconButton(
-            onClick = onCopy,
-            modifier = Modifier.size(36.dp)
+            onClick = onCopy
         ) {
             Icon(
                 imageVector = Icons.Outlined.ContentCopy,

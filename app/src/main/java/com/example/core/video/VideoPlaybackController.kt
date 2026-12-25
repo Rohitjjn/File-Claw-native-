@@ -17,6 +17,7 @@ import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
 import androidx.media3.exoplayer.DefaultLoadControl
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
@@ -60,6 +61,7 @@ class VideoPlaybackController(appContext: Context) {
     private var wasPlayingBeforeFocusLoss: Boolean = false
     private var latestTracks: Tracks = Tracks.EMPTY
     private var focusRequest: AudioFocusRequest? = null
+    private var audioMutedForMediaId: String? = null
 
     private val _uiState = MutableStateFlow(
         VideoPlayerUiState(
@@ -134,11 +136,25 @@ class VideoPlaybackController(appContext: Context) {
 
         override fun onPlayerError(error: PlaybackException) {
             Log.w(TAG, "Video playback error: ${error.errorCodeName}", error)
+            val player = exoPlayer
+            val mediaId = _uiState.value.currentItem?.id
+            val hasVideo = latestTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO } || _uiState.value.videoWidth > 0
+            val audioDisabled = trackSelector.parameters.disabledTrackTypes.contains(C.TRACK_TYPE_AUDIO)
+            if (player != null && mediaId != null && VideoPlaybackErrorPolicy.shouldMuteAndRetry(
+                    error.errorCode, hasVideo, audioDisabled, audioMutedForMediaId == mediaId
+                )
+            ) {
+                audioMutedForMediaId = mediaId
+                val resumePos = player.currentPosition.coerceAtLeast(0L)
+                val wasPlaying = player.playWhenReady
+                trackSelector.setParameters(trackSelector.buildUponParameters().setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, true).build())
+                player.prepare(); player.seekTo(resumePos); player.playWhenReady = wasPlaying
+                showToast(VideoPlaybackErrorPolicy.MUTED_FALLBACK_TOAST); return
+            }
             _uiState.update {
                 it.copy(
                     isBuffering = false,
-                    errorMessage = error.errorCodeName.takeIf { n -> n.isNotBlank() }
-                        ?.let { name -> "Unable to play video ($name)" }
+                    errorMessage = error.errorCodeName.takeIf { n -> n.isNotBlank() }?.let { n -> "Unable to play video ($n)" }
                         ?: "Unable to play this video file"
                 )
             }
@@ -147,27 +163,23 @@ class VideoPlaybackController(appContext: Context) {
 
     fun getPlayer(): ExoPlayer = ensurePlayer()
 
+    private fun buildVideoMediaItem(file: File, mediaId: String, subtitles: List<MediaItem.SubtitleConfiguration> = emptyList()): MediaItem =
+        MediaItem.Builder().setUri(Uri.fromFile(file)).setMediaId(mediaId)
+            .apply { VideoMimePolicy.resolveForPath(file.path)?.let { setMimeType(it) }; if (subtitles.isNotEmpty()) setSubtitleConfigurations(subtitles) }
+            .build()
+
     private fun ensurePlayer(): ExoPlayer {
         exoPlayer?.let { return it }
-        val attrs = AudioAttributes.Builder()
-            .setUsage(C.USAGE_MEDIA)
-            .setContentType(C.AUDIO_CONTENT_TYPE_MOVIE)
-            .build()
+        val attrs = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
         val p = DefaultLoadControlPolicy.params()
         val loadControl = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(p.minBufferMs, p.maxBufferMs, p.bufferForPlaybackMs, p.bufferForPlaybackAfterRebufferMs)
-            .build()
-        return ExoPlayer.Builder(context)
-            .setTrackSelector(trackSelector)
-            .setLoadControl(loadControl)
-            .setAudioAttributes(attrs, /* handleAudioFocus = */ false)
-            .setSeekBackIncrementMs(10_000L)
-            .setSeekForwardIncrementMs(10_000L)
-            .build()
-            .also {
-                it.addListener(playerListener)
-                exoPlayer = it
-            }
+            .setBufferDurationsMs(p.minBufferMs, p.maxBufferMs, p.bufferForPlaybackMs, p.bufferForPlaybackAfterRebufferMs).build()
+        val renderersFactory = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        return ExoPlayer.Builder(context).setRenderersFactory(renderersFactory).setTrackSelector(trackSelector)
+            .setLoadControl(loadControl).setAudioAttributes(attrs, /* handleAudioFocus = */ false)
+            .setSeekBackIncrementMs(10_000L).setSeekForwardIncrementMs(10_000L).build()
+            .also { it.addListener(playerListener); exoPlayer = it }
     }
 
     fun openVideo(path: String) {
@@ -281,7 +293,7 @@ class VideoPlaybackController(appContext: Context) {
         val player = ensurePlayer()
         val file = File(current.path)
         if (!file.exists() || !file.canRead()) return
-        player.setMediaItem(MediaItem.Builder().setUri(Uri.fromFile(file)).setMediaId(current.id).build(), savedPos)
+        player.setMediaItem(buildVideoMediaItem(file, current.id), savedPos)
         player.playWhenReady = false
         player.prepare()
         _uiState.update { it.copy(positionMs = savedPos, isPlaying = false) }
@@ -402,11 +414,7 @@ class VideoPlaybackController(appContext: Context) {
             val wasPlaying = player.isPlaying
             val candidate = _uiState.value.sidecars.firstOrNull { it.path == option.sidecarPath } ?: return
             val subConfig = VideoTrackHelper.buildSubtitleConfig(candidate)
-            val item = MediaItem.Builder()
-                .setUri(Uri.fromFile(File(current.path)))
-                .setMediaId(current.id)
-                .setSubtitleConfigurations(listOf(subConfig))
-                .build()
+            val item = buildVideoMediaItem(File(current.path), current.id, listOf(subConfig))
             trackSelector.setParameters(
                 trackSelector.buildUponParameters()
                     .clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -515,9 +523,11 @@ class VideoPlaybackController(appContext: Context) {
             _uiState.update { it.copy(sidecars = sidecars) }
             rebuildTrackLists(latestTracks)
         }
-        val mediaItem = MediaItem.Builder().setUri(Uri.fromFile(file)).setMediaId(item.id).build()
+        audioMutedForMediaId = null
+        val mediaItem = buildVideoMediaItem(file, item.id)
         trackSelector.setParameters(
-            trackSelector.buildUponParameters().clearOverridesOfType(C.TRACK_TYPE_TEXT).setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+            trackSelector.buildUponParameters().clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).setTrackTypeDisabled(C.TRACK_TYPE_AUDIO, false).build()
         )
         player.playbackParameters = PlaybackParameters(spec.speed, spec.pitch)
         if (autoPlay) requestAudioFocus()
@@ -613,28 +623,18 @@ class VideoPlaybackController(appContext: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val req = focusRequest ?: AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN)
                 .setAudioAttributes(
-                    PlatformAudioAttributes.Builder()
-                        .setUsage(PlatformAudioAttributes.USAGE_MEDIA)
-                        .setContentType(PlatformAudioAttributes.CONTENT_TYPE_MOVIE)
-                        .build()
-                )
-                .setOnAudioFocusChangeListener(audioFocusListener)
-                .build()
-                .also { focusRequest = it }
+                    PlatformAudioAttributes.Builder().setUsage(PlatformAudioAttributes.USAGE_MEDIA)
+                        .setContentType(PlatformAudioAttributes.CONTENT_TYPE_MOVIE).build()
+                ).setOnAudioFocusChangeListener(audioFocusListener).build().also { focusRequest = it }
             am.requestAudioFocus(req)
         } else {
-            @Suppress("DEPRECATION")
-            am.requestAudioFocus(audioFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
+            @Suppress("DEPRECATION") am.requestAudioFocus(audioFocusListener, AudioManager.STREAM_MUSIC, AudioManager.AUDIOFOCUS_GAIN)
         }
     }
 
     private fun abandonAudioFocus() {
         val am = audioManager ?: return
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            focusRequest?.let { am.abandonAudioFocusRequest(it) }
-        } else {
-            @Suppress("DEPRECATION")
-            am.abandonAudioFocus(audioFocusListener)
-        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) focusRequest?.let { am.abandonAudioFocusRequest(it) }
+        else @Suppress("DEPRECATION") am.abandonAudioFocus(audioFocusListener)
     }
 }

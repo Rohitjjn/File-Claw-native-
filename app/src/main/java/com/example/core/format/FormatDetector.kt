@@ -163,7 +163,7 @@ internal object MagicSniffer {
                 brand.startsWith("heic") || brand.startsWith("heix") || brand.startsWith("mif1") ||
                     brand.startsWith("msf1") || brand.startsWith("avif") || brand.startsWith("avis") -> MagicHit("heif", true)
                 brand.startsWith("M4A") || brand.startsWith("M4B") -> MagicHit("m4a", true)
-                brand.startsWith("qt") -> MagicHit("video-other", true)
+                brand.startsWith("qt") -> MagicHit("mov", true)
                 brand.startsWith("3g") -> MagicHit("3gp", true)
                 else -> MagicHit("mp4", true)
             }
@@ -177,7 +177,7 @@ internal object MagicSniffer {
         if (ascii(b, n, "fLaC")) return MagicHit("flac", true)
         if (ascii(b, n, "ID3")) return MagicHit("mp3", true)
         if (ascii(b, n, "RIFF") && ascii(b, n, "WAVE", 8)) return MagicHit("wav", true)
-        if (ascii(b, n, "RIFF") && ascii(b, n, "AVI ", 8)) return MagicHit("video-other", true)
+        if (ascii(b, n, "RIFF") && ascii(b, n, "AVI ", 8)) return MagicHit("avi", true)
         if (ascii(b, n, "MThd")) return MagicHit("midi", true)
         if ((b[0].toInt() and 0xFF) == 0xFF && (b[1].toInt() and 0xE0) == 0xE0 && (b[1].toInt() and 0x06) != 0) {
             return MagicHit("mp3", false)

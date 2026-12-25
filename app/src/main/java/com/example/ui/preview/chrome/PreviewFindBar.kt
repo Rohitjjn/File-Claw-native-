@@ -95,7 +95,7 @@ internal fun ViewerFindBarHeader(
                     enter = fadeIn(tween(160)),
                     exit = fadeOut(tween(140))
                 ) {
-                    IconButton(onClick = onClear, modifier = Modifier.size(32.dp)) {
+                    IconButton(onClick = onClear) {
                         Icon(Icons.Default.Close, "Clear query", modifier = Modifier.size(16.dp))
                     }
                 }
@@ -156,10 +156,10 @@ private fun SearchMatchBadgeRow(
                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp)
             )
         }
-        IconButton(onClick = onPrevious, enabled = totalMatchesCount > 0 && !isPdfSearchLoading, modifier = Modifier.size(36.dp)) {
+        IconButton(onClick = onPrevious, enabled = totalMatchesCount > 0 && !isPdfSearchLoading) {
             Icon(Icons.Default.KeyboardArrowUp, "Previous match", modifier = Modifier.size(20.dp))
         }
-        IconButton(onClick = onNext, enabled = totalMatchesCount > 0 && !isPdfSearchLoading, modifier = Modifier.size(36.dp)) {
+        IconButton(onClick = onNext, enabled = totalMatchesCount > 0 && !isPdfSearchLoading) {
             Icon(Icons.Default.KeyboardArrowDown, "Next match", modifier = Modifier.size(20.dp))
         }
     }

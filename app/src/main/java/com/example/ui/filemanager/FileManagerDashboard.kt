@@ -1538,7 +1538,7 @@ private fun StorageDetailsDialog(
                             color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.58f)
                         )
                     }
-                    IconButton(onClick = onDismiss, modifier = Modifier.size(40.dp)) {
+                    IconButton(onClick = onDismiss) {
                         Icon(Icons.Default.Close, contentDescription = "Close")
                     }
                 }

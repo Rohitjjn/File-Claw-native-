@@ -721,11 +721,12 @@ fun PhotoAlbumsView(
     onOpenAlbum: (PhotoAlbum) -> Unit,
     initialScrollIndex: Int = 0,
     initialScrollOffset: Int = 0,
-    onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> }
+    onScrollPositionChanged: (Int, Int) -> Unit = { _, _ -> },
+    openCounts: Map<String, Int> = emptyMap()
 ) {
     val haptic = LocalHapticFeedback.current
-    val sortedAlbums = remember(albums) {
-        PhotoAlbumOrderPolicy.sortCommonFirst(albums)
+    val sortedAlbums = remember(albums, openCounts) {
+        PhotoAlbumOrderPolicy.sortMostOpenedFirst(albums, openCounts)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {

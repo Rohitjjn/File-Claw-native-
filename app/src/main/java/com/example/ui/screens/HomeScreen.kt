@@ -1247,7 +1247,7 @@ private fun HomeSidebarDrawer(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconButton(onClick = onSearchClick, modifier = Modifier.size(40.dp)) {
+                        IconButton(onClick = onSearchClick) {
                             Icon(
                                 imageVector = Icons.Outlined.Search,
                                 contentDescription = "Search Files",
@@ -1255,7 +1255,7 @@ private fun HomeSidebarDrawer(
                                 modifier = Modifier.size(20.dp)
                             )
                         }
-                        IconButton(onClick = onImportClick, modifier = Modifier.size(40.dp)) {
+                        IconButton(onClick = onImportClick) {
                             Icon(
                                 imageVector = Icons.Default.Add,
                                 contentDescription = "Import File",

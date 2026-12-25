@@ -175,36 +175,54 @@ class FileManagerRepository(private val context: Context) {
         val currentVersion = metaPrefs.getInt(KEY_SORT_PREFS_VERSION, 0)
         if (currentVersion >= FileSortPolicy.SORT_PREFS_SCHEMA_VERSION) return
         val editor = metaPrefs.edit()
-        metaPrefs.getString(KEY_FILE_SORT_OPTION, null)?.let { raw ->
-            editor.putString(KEY_FILE_SORT_OPTION, FileSortPolicy.normalizeFolderSortOption(resolveSortOption(raw)).name)
-        }
-        metaPrefs.getString(KEY_SUBFOLDER_SORT_OPTION, null)?.let { raw ->
-            val parsed = FileSortOption.entries.firstOrNull { it.name == raw }
-            if (parsed != null) {
-                editor.putString(KEY_SUBFOLDER_SORT_OPTION, FileSortPolicy.normalizeFolderSortOption(parsed).name)
-            } else {
-                editor.remove(KEY_SUBFOLDER_SORT_OPTION)
+        if (currentVersion < 30) {
+            metaPrefs.getString(KEY_FILE_SORT_OPTION, null)?.let { raw ->
+                editor.putString(KEY_FILE_SORT_OPTION, FileSortPolicy.normalizeFolderSortOption(resolveSortOption(raw)).name)
             }
-        }
-        metaPrefs.getString(KEY_SYSTEM_APPS_SORT_OPTION, null)?.let { raw ->
-            editor.putString(KEY_SYSTEM_APPS_SORT_OPTION, FileSortPolicy.normalizeFolderSortOption(resolveSortOption(raw)).name)
-        }
-        FileManagerCategory.entries.forEach { cat ->
-            val key = categorySortPrefKey(cat)
-            metaPrefs.getString(key, null)?.let { raw ->
-                val resolved = resolveCategorySortOption(raw)
-                val normalized = if (cat == FileManagerCategory.PHOTOS) {
-                    FileSortPolicy.normalizeAlbumSortOption(resolved)
-                } else {
-                    FileSortPolicy.normalizeCategorySortOption(resolved)
+            metaPrefs.getString(KEY_SYSTEM_APPS_SORT_OPTION, null)?.let { raw ->
+                editor.putString(KEY_SYSTEM_APPS_SORT_OPTION, FileSortPolicy.normalizeSystemAppsSortOption(resolveSortOption(raw)).name)
+            }
+            FileManagerCategory.entries.forEach { cat ->
+                val key = categorySortPrefKey(cat)
+                metaPrefs.getString(key, null)?.let { raw ->
+                    val resolved = resolveCategorySortOption(raw)
+                    val normalized = if (cat == FileManagerCategory.PHOTOS) {
+                        FileSortPolicy.normalizeAlbumSortOption(resolved)
+                    } else {
+                        FileSortPolicy.normalizeCategorySortOption(resolved)
+                    }
+                    editor.putString(key, normalized.name)
                 }
-                editor.putString(key, normalized.name)
+            }
+            metaPrefs.getString(KEY_TRASH_SORT_OPTION, null)?.let { raw ->
+                editor.putString(KEY_TRASH_SORT_OPTION, FileSortPolicy.normalizeTrashSortOption(resolveTrashSortOption(raw)).name)
             }
         }
-        metaPrefs.getString(KEY_TRASH_SORT_OPTION, null)?.let { raw ->
-            editor.putString(KEY_TRASH_SORT_OPTION, FileSortPolicy.normalizeTrashSortOption(resolveTrashSortOption(raw)).name)
-        }
+        // v31 migration: clear ONLY subfolder sort override so it defaults back to FILENAME_MIXED (↓filename).
+        editor.remove(KEY_SUBFOLDER_SORT_OPTION)
         editor.putInt(KEY_SORT_PREFS_VERSION, FileSortPolicy.SORT_PREFS_SCHEMA_VERSION).apply()
+    }
+
+    private val albumOpenCountsPrefs by lazy {
+        context.getSharedPreferences(PREFS_ALBUM_OPEN_COUNTS, Context.MODE_PRIVATE)
+    }
+
+    fun loadAlbumOpenCounts(): Map<String, Int> {
+        val result = HashMap<String, Int>()
+        albumOpenCountsPrefs.all.forEach { (key, value) ->
+            val count = (value as? Number)?.toInt() ?: 0
+            if (count > 0) result[key] = count
+        }
+        return result
+    }
+
+    fun incrementAlbumOpenCount(album: PhotoAlbum): Map<String, Int> {
+        val key = com.example.ui.filemanager.PhotoAlbumOrderPolicy.albumCountKey(album)
+        if (key.isNotBlank()) {
+            val next = albumOpenCountsPrefs.getInt(key, 0) + 1
+            albumOpenCountsPrefs.edit().putInt(key, next).apply()
+        }
+        return loadAlbumOpenCounts()
     }
 
     fun loadSortOption(): FileSortOption {
@@ -237,11 +255,11 @@ class FileManagerRepository(private val context: Context) {
 
     fun loadSystemAppsSortOption(): FileSortOption {
         migrateLegacySortPrefsIfNeeded()
-        return FileSortPolicy.normalizeFolderSortOption(resolveSortOption(metaPrefs.getString(KEY_SYSTEM_APPS_SORT_OPTION, null)))
+        return FileSortPolicy.normalizeSystemAppsSortOption(resolveSortOption(metaPrefs.getString(KEY_SYSTEM_APPS_SORT_OPTION, null)))
     }
 
     fun saveSystemAppsSortOption(sort: FileSortOption) {
-        val normalized = FileSortPolicy.normalizeFolderSortOption(sort)
+        val normalized = FileSortPolicy.normalizeSystemAppsSortOption(sort)
         metaPrefs.edit()
             .putString(KEY_SYSTEM_APPS_SORT_OPTION, normalized.name)
             .putInt(KEY_SORT_PREFS_VERSION, FileSortPolicy.SORT_PREFS_SCHEMA_VERSION)
@@ -3002,6 +3020,7 @@ class FileManagerRepository(private val context: Context) {
         private const val KEY_SAFE_SORT_OPTION = "fm_safe_sort_v1"
         private const val KEY_TRASH_SORT_OPTION = "fm_trash_sort_v1"
         private const val KEY_SORT_PREFS_VERSION = "fm_sort_prefs_version_v1"
+        private const val PREFS_ALBUM_OPEN_COUNTS = "fm_album_open_counts_v1"
         private const val KEY_SEARCH_FILTERS = "fm_search_filters_v1"
         private const val KEY_3D_ANIMATIONS_ENABLED = "fm_3d_animations_enabled_v1"
         private const val KEY_APK_META_CACHE = "apk_meta_cache_v1"

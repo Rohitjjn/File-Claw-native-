@@ -33,8 +33,8 @@ object FileSortPolicy {
         return mediaStoreSecondsToMs(mediaStoreModifiedSec)
     }
 
-    /** Versioned schema marker for migrating legacy removed sort menu options (SIZE_DESC, TYPE, FILENAME_MIXED). */
-    const val SORT_PREFS_SCHEMA_VERSION = 30
+    /** Versioned schema marker: v31 restores FILENAME_MIXED (`↓filename`) as the subfolder default. */
+    const val SORT_PREFS_SCHEMA_VERSION = 31
 
     fun defaultSortForCategory(@Suppress("UNUSED_PARAMETER") category: FileManagerCategory): FileSortOption =
         FileSortOption.DATE_DESC
@@ -43,22 +43,31 @@ object FileSortPolicy {
 
     fun defaultSortForInternalStorageRoot(): FileSortOption = FileSortOption.NAME_ASC
 
-    fun defaultSortForSubfolder(): FileSortOption = FileSortOption.NAME_ASC
+    fun defaultSortForSubfolder(): FileSortOption = FileSortOption.FILENAME_MIXED
 
     fun defaultSortForTrash(): TrashSortOption = TrashSortOption.DATE_DESC
 
     fun allowedSortOptionsForAlbum(): List<FileSortOption> =
         listOf(FileSortOption.DATE_DESC, FileSortOption.DATE_ASC)
 
-    /** Round 30 menu contract for Videos, Audio, Documents, APKs, and Archives. */
+    /** Round 31 menu contract for Videos, Audio, Documents, APKs, and Archives. */
     fun allowedSortOptionsForCategory(): List<FileSortOption> =
         listOf(FileSortOption.DATE_DESC, FileSortOption.DATE_ASC, FileSortOption.NAME_ASC)
 
-    /** Round 30 menu contract for Internal Storage root and subfolders. */
-    fun allowedSortOptionsForFolders(): List<FileSortOption> =
-        listOf(FileSortOption.NAME_ASC, FileSortOption.DATE_DESC, FileSortOption.DATE_ASC)
+    /** Round 31 menu contract for System Apps (Name A–Z only). */
+    fun allowedSortOptionsForSystemApps(): List<FileSortOption> =
+        listOf(FileSortOption.NAME_ASC)
 
-    /** Round 30 menu contract for Trash (retains Time to deletion). */
+    /** Round 31 menu contract for Internal Storage root and subfolders (retains ↓filename mixed mode). */
+    fun allowedSortOptionsForFolders(): List<FileSortOption> =
+        listOf(
+            FileSortOption.FILENAME_MIXED,
+            FileSortOption.NAME_ASC,
+            FileSortOption.DATE_DESC,
+            FileSortOption.DATE_ASC
+        )
+
+    /** Round 31 menu contract for Trash (retains Time to deletion). */
     fun allowedSortOptionsForTrash(): List<TrashSortOption> =
         listOf(
             TrashSortOption.DATE_DESC,
@@ -75,7 +84,11 @@ object FileSortPolicy {
     fun normalizeCategorySortOption(option: FileSortOption): FileSortOption =
         if (option in allowedSortOptionsForCategory()) option else FileSortOption.DATE_DESC
 
-    /** Migrates removed legacy folder options (SIZE_DESC, TYPE, FILENAME_MIXED) to NAME_ASC. */
+    /** System Apps menu exposes only Name (A–Z). */
+    fun normalizeSystemAppsSortOption(@Suppress("UNUSED_PARAMETER") option: FileSortOption): FileSortOption =
+        FileSortOption.NAME_ASC
+
+    /** Keeps FILENAME_MIXED (`↓filename`) valid for folders while migrating removed legacy options to NAME_ASC. */
     fun normalizeFolderSortOption(option: FileSortOption): FileSortOption =
         if (option in allowedSortOptionsForFolders()) option else FileSortOption.NAME_ASC
 

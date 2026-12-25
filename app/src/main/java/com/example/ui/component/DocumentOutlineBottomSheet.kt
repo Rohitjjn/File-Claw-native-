@@ -260,7 +260,7 @@ fun DocumentOutlineBottomSheet(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
                         modifier = Modifier
                             .fillMaxWidth()
-                            .height(44.dp)
+                            .heightIn(min = 48.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
@@ -298,8 +298,7 @@ fun DocumentOutlineBottomSheet(
                             }
                             if (searchQuery.isNotEmpty()) {
                                 IconButton(
-                                    onClick = { searchQuery = "" },
-                                    modifier = Modifier.size(32.dp)
+                                    onClick = { searchQuery = "" }
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Clear,

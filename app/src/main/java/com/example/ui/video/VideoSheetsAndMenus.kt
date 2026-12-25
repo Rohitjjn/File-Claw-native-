@@ -28,7 +28,9 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
@@ -40,6 +42,7 @@ import androidx.compose.material.icons.filled.PictureInPicture
 import androidx.compose.material.icons.filled.PictureInPictureAlt
 import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Share
+import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SubtitlesOff
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
@@ -48,18 +51,13 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -159,7 +157,7 @@ internal fun VideoBottomSheetContainer(
     }
 }
 
-/** Anchored 3-dot overflow popup menu grouped into PLAYBACK, SPEED, and ACTIONS sections. */
+/** Anchored 3-dot overflow popup menu grouped into PLAYBACK and ACTIONS sections. */
 @Composable
 fun VideoOverflowMenuPopup(
     expanded: Boolean,
@@ -169,7 +167,7 @@ fun VideoOverflowMenuPopup(
     onOpenEqualizer: () -> Unit,
     onPopPlayer: () -> Unit,
     onToggleAutoPip: () -> Unit,
-    onSelectSpeed: (Float) -> Unit,
+    onOpenSpeedSheet: () -> Unit,
     onCycleLoopMode: () -> Unit,
     onShare: () -> Unit,
     onOpenProperties: () -> Unit,
@@ -177,7 +175,6 @@ fun VideoOverflowMenuPopup(
     onDismiss: () -> Unit
 ) {
     val accent = MaterialTheme.colorScheme.primary
-    var sliderSpeed by remember(userSpeed, expanded) { mutableFloatStateOf(PlaybackSpeedPolicy.sanitizeSpeed(userSpeed)) }
     MaterialTheme(
         colorScheme = MaterialTheme.colorScheme.copy(
             surface = SheetElevated,
@@ -262,102 +259,35 @@ fun VideoOverflowMenuPopup(
             contentPadding = PaddingValues(horizontal = 16.dp),
             modifier = Modifier.heightIn(min = 48.dp)
         )
-        HorizontalDivider(color = SheetHairline, modifier = Modifier.padding(vertical = 4.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = "SPEED",
-                fontFamily = EditorialFonts.Mono,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 0.8.sp,
-                color = SheetMuted
-            )
-            Text(
-                text = PlaybackSpeedPolicy.formatSpeedDisplayLabel(sliderSpeed),
-                fontFamily = EditorialFonts.Mono,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                color = accent,
-                modifier = Modifier.testTag("video_speed_chip")
-            )
-        }
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 16.dp)
-                .padding(bottom = 6.dp)
-        ) {
-            Slider(
-                value = sliderSpeed,
-                onValueChange = { raw ->
-                    sliderSpeed = PlaybackSpeedPolicy.sanitizeSpeed(raw)
-                },
-                onValueChangeFinished = {
-                    val snapped = PlaybackSpeedPolicy.snapSliderSpeed(sliderSpeed)
-                    sliderSpeed = snapped
-                    onSelectSpeed(snapped)
-                },
-                valueRange = 0.25f..2.0f,
-                steps = 6,
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = accent,
-                    inactiveTrackColor = SheetHairline,
-                    activeTickColor = Color.Transparent,
-                    inactiveTickColor = Color.Transparent
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("video_speed_slider")
-            )
-            val defaultFrac = PlaybackSpeedPolicy.defaultSpeedFraction().coerceIn(0.15f, 0.85f)
-            val isAtDefault = PlaybackSpeedPolicy.isDefaultSpeed(PlaybackSpeedPolicy.snapSliderSpeed(sliderSpeed))
-            Column(modifier = Modifier.fillMaxWidth()) {
-                Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    Spacer(modifier = Modifier.weight(defaultFrac))
-                    Box(
-                        modifier = Modifier
-                            .width(1.dp)
-                            .height(5.dp)
-                            .background(if (isAtDefault) accent else SheetMuted)
-                    )
-                    Spacer(modifier = Modifier.weight(1f - defaultFrac))
-                }
-                Box(modifier = Modifier.fillMaxWidth()) {
+        DropdownMenuItem(
+            text = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        text = "0.25x",
-                        fontFamily = EditorialFonts.Mono,
-                        fontSize = 10.sp,
-                        color = SheetMuted,
-                        modifier = Modifier.align(Alignment.CenterStart)
+                        text = "Playback speed",
+                        fontFamily = EditorialFonts.Sans,
+                        fontSize = 14.sp,
+                        color = SheetInk,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
-                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        Spacer(modifier = Modifier.weight(defaultFrac))
-                        Text(
-                            text = "1x DEFAULT",
-                            fontFamily = EditorialFonts.Mono,
-                            fontSize = 9.sp,
-                            fontWeight = if (isAtDefault) FontWeight.SemiBold else FontWeight.Normal,
-                            color = if (isAtDefault) accent else SheetMuted,
-                            maxLines = 1,
-                            modifier = Modifier.testTag("video_speed_default_label")
-                        )
-                        Spacer(modifier = Modifier.weight(1f - defaultFrac))
-                    }
                     Text(
-                        text = "2x",
+                        text = PlaybackSpeedPolicy.formatChipLabel(PlaybackSpeedPolicy.sanitizeSpeed(userSpeed)),
                         fontFamily = EditorialFonts.Mono,
-                        fontSize = 10.sp,
-                        color = SheetMuted,
-                        modifier = Modifier.align(Alignment.CenterEnd)
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = accent
                     )
                 }
-            }
-        }
+            },
+            leadingIcon = { Icon(Icons.Default.Speed, null, tint = SheetInk, modifier = Modifier.size(20.dp)) },
+            onClick = { onDismiss(); onOpenSpeedSheet() },
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            modifier = Modifier.heightIn(min = 48.dp).testTag("video_speed_entry")
+        )
         HorizontalDivider(color = SheetHairline, modifier = Modifier.padding(vertical = 4.dp))
         MenuSectionLabel("ACTIONS")
         DropdownMenuItem(
@@ -606,4 +536,75 @@ private fun formatBytes(bytes: Long): String {
     val mb = kb / 1024.0
     if (mb < 1024.0) return String.format(java.util.Locale.US, "%.1f MB", mb)
     return String.format(java.util.Locale.US, "%.2f GB", mb / 1024.0)
+}
+
+/** YouTube-style straight-corner playback speed option sheet (0.25x–3.0x). */
+@Composable
+fun VideoSpeedSheet(visible: Boolean, userSpeed: Float, onSelectSpeed: (Float) -> Unit, onDismiss: () -> Unit) {
+    if (visible) BackHandler(onBack = onDismiss)
+    val accent = MaterialTheme.colorScheme.primary
+    val currentSpeed = PlaybackSpeedPolicy.sanitizeSpeed(userSpeed)
+    AnimatedVisibility(visible = visible, enter = fadeIn(tween(180)), exit = fadeOut(tween(160))) {
+        Box(
+            modifier = Modifier.fillMaxSize().background(SheetBackdrop).clickable(
+                interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = onDismiss
+            )
+        )
+    }
+    AnimatedVisibility(
+        visible = visible,
+        enter = slideInVertically(tween(220)) { it } + fadeIn(tween(180)),
+        exit = slideOutVertically(tween(180)) { it } + fadeOut(tween(140))
+    ) {
+        Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
+            Surface(
+                shape = RectangleShape, color = SheetElevated, border = BorderStroke(1.dp, SheetHairline),
+                modifier = Modifier.fillMaxWidth().widthIn(max = 560.dp)
+                    .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null, onClick = {})
+                    .testTag("video_speed_sheet")
+            ) {
+                Column(modifier = Modifier.fillMaxWidth().navigationBarsPadding()) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Playback speed", fontFamily = EditorialFonts.Serif, fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold, color = SheetInk, modifier = Modifier.weight(1f)
+                        )
+                        IconButton(onClick = onDismiss, modifier = Modifier.testTag("video_speed_sheet_close")) {
+                            Icon(Icons.Default.Close, contentDescription = "Close", tint = SheetInk)
+                        }
+                    }
+                    HorizontalDivider(color = SheetHairline)
+                    Column(modifier = Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 4.dp)) {
+                        PlaybackSpeedPolicy.CHIP_SPEEDS.forEach { preset ->
+                            val isSelected = kotlin.math.abs(currentSpeed - preset) < 0.001f
+                            val label = PlaybackSpeedPolicy.formatChipLabel(preset)
+                            val secondary = PlaybackSpeedPolicy.secondaryLabel(preset)
+                            Row(
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)
+                                    .clickable { onSelectSpeed(preset); onDismiss() }
+                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .testTag("video_speed_option_${label.replace('.', '_')}"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = label, fontFamily = EditorialFonts.Mono, fontSize = 14.sp,
+                                    fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                                    color = if (isSelected) accent else SheetInk
+                                )
+                                if (secondary != null) {
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(secondary, fontFamily = EditorialFonts.Sans, fontSize = 13.sp, color = if (isSelected) accent else SheetMuted)
+                                }
+                                Spacer(modifier = Modifier.weight(1f))
+                                if (isSelected) Icon(Icons.Default.Check, contentDescription = "Selected", tint = accent, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
 }

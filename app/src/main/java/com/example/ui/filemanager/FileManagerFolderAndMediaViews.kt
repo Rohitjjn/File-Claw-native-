@@ -561,7 +561,7 @@ fun MediaCategoryListView(
             onRefresh = onRefresh,
             expandableSortSection = true,
             allowedSortOptions = if (isSystemAppsMode) {
-                com.example.core.filemanager.FileSortPolicy.allowedSortOptionsForFolders()
+                com.example.core.filemanager.FileSortPolicy.allowedSortOptionsForSystemApps()
             } else {
                 com.example.core.filemanager.FileSortPolicy.allowedSortOptionsForCategory()
             }

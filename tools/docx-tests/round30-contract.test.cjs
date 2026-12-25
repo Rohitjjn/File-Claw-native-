@@ -20,12 +20,12 @@ test('Round 30 A: simplified sort menus wired across categories, folders, and tr
   assert.match(browserViews, /allowedTrashSortOptions\.forEach/);
   assert.doesNotMatch(browserViews, /TrashSortOption\.entries\.forEach/);
   assert.match(browserViews, /allowedSortOptions = com\.example\.core\.filemanager\.FileSortPolicy\.allowedSortOptionsForCategory\(\)/);
-  assert.match(folderViews, /allowedSortOptionsForFolders\(\)/);
+  assert.match(folderViews, /allowedSortOptionsForSystemApps\(\)/);
   assert.match(folderViews, /allowedTrashSortOptions = com\.example\.core\.filemanager\.FileSortPolicy\.allowedSortOptionsForTrash\(\)/);
   assert.match(workspace, /normalizeTrashSortOption/);
   assert.match(workspace, /normalizeCategorySortOption/);
-  assert.match(workspace, /normalizeFolderSortOption/);
-  assert.match(models, /fun resolveDefaultFolderSort\([\s\S]{0,60}isRootStorage: Boolean\): FileSortOption =\s*FileSortOption\.NAME_ASC/);
+  assert.match(workspace, /normalizeSystemAppsSortOption/);
+  assert.match(models, /if \(isRootStorage\) FileSortOption\.NAME_ASC else FileSortOption\.FILENAME_MIXED/);
 });
 
 test('Round 30 B: versioned legacy sort migration and case-insensitive NAME_ASC SQL collation', () => {
@@ -33,7 +33,7 @@ test('Round 30 B: versioned legacy sort migration and case-insensitive NAME_ASC 
   const repo = read('app/src/main/java/com/example/core/filemanager/FileManagerRepository.kt');
   const paging = read('app/src/main/java/com/example/data/filemanager/MediaStorePagingSource.kt');
 
-  assert.match(policy, /const val SORT_PREFS_SCHEMA_VERSION = 30/);
+  assert.match(policy, /const val SORT_PREFS_SCHEMA_VERSION = 31/);
   assert.match(repo, /KEY_SORT_PREFS_VERSION/);
   assert.match(repo, /migrateLegacySortPrefsIfNeeded\(\)/);
   assert.match(paging, /COLLATE NOCASE/);
@@ -59,9 +59,8 @@ test('Round 30 D: VideoOverflowMenuPopup removes SubcomposeLayout BoxWithConstra
   const popupBody = menus.slice(popupStart, popupEnd);
 
   assert.doesNotMatch(menus, /BoxWithConstraints/);
-  assert.doesNotMatch(popupBody, /LazyColumn|LazyRow|TabRow|SubcomposeLayout/);
-  assert.match(popupBody, /1x DEFAULT/);
-  assert.match(popupBody, /video_speed_default_label/);
+  assert.doesNotMatch(popupBody, /LazyColumn|LazyRow|TabRow|SubcomposeLayout|Slider\(/);
+  assert.match(popupBody, /video_speed_entry/);
   assert.match(popupBody, /video_menu_popup/);
 });
 

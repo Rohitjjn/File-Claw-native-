@@ -152,11 +152,11 @@ class Round29SortingEngineTest {
         }
         assertEquals(FileSortOption.NAME_ASC, FileSortPolicy.defaultSortForSystemApps())
         assertEquals(FileSortOption.NAME_ASC, FileSortPolicy.defaultSortForInternalStorageRoot())
-        assertEquals(FileSortOption.NAME_ASC, FileSortPolicy.defaultSortForSubfolder())
+        assertEquals(FileSortOption.FILENAME_MIXED, FileSortPolicy.defaultSortForSubfolder())
         assertEquals(TrashSortOption.DATE_DESC, FileSortPolicy.defaultSortForTrash())
 
         assertEquals(FileSortOption.NAME_ASC, FolderBrowserSortPolicy.resolveDefaultFolderSort(isRootStorage = true))
-        assertEquals(FileSortOption.NAME_ASC, FolderBrowserSortPolicy.resolveDefaultFolderSort(isRootStorage = false))
+        assertEquals(FileSortOption.FILENAME_MIXED, FolderBrowserSortPolicy.resolveDefaultFolderSort(isRootStorage = false))
 
         assertEquals(
             listOf(FileSortOption.DATE_DESC, FileSortOption.DATE_ASC),
@@ -191,7 +191,7 @@ class Round29SortingEngineTest {
             )
         )
         assertEquals(
-            FileSortOption.NAME_ASC,
+            FileSortOption.FILENAME_MIXED,
             FolderBrowserSortPolicy.resolveEffectiveFolderSort(
                 inheritedCategory = null,
                 isRootStorage = false,

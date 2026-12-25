@@ -45,7 +45,7 @@ android {
         val epochMinutesVersionCode = (System.currentTimeMillis() / 60000L).toInt().coerceAtLeast(1)
         versionCode = (project.findProperty("versionCode") ?: project.findProperty("appVersionCode"))?.toString()?.toIntOrNull()
             ?: epochMinutesVersionCode
-        versionName = (project.findProperty("versionName") ?: project.findProperty("appVersionName"))?.toString() ?: "1.4.0"
+        versionName = (project.findProperty("versionName") ?: project.findProperty("appVersionName"))?.toString() ?: "1.5.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {

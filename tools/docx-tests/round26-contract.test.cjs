@@ -81,7 +81,7 @@ test('Round 26 Package C: VideoSheetsAndMenus redesign preserves tags, adds 3 se
   const lines = src.split(/\r?\n/).length;
   assert.ok(lines <= 650, `VideoSheetsAndMenus.kt must be <= 650 lines (got ${lines})`);
 
-  for (const label of ['"PLAYBACK"', '"SPEED"', '"ACTIONS"']) {
+  for (const label of ['"PLAYBACK"', '"ACTIONS"']) {
     assert.ok(src.includes(label), `Missing menu section ${label}`);
   }
   assert.match(src, /Icons\.Default\.PictureInPicture\b/);
@@ -93,7 +93,8 @@ test('Round 26 Package C: VideoSheetsAndMenus redesign preserves tags, adds 3 se
   assert.match(src, /width\(32\.dp\)/);
   assert.match(src, /heightIn\(min = 56\.dp\)/);
   assert.match(src, /RoundedCornerShape\(0\.dp\)/);
-  assert.match(src, /video_speed_slider/);
+  assert.match(src, /video_speed_entry/);
+  assert.match(src, /video_speed_sheet/);
   assert.match(src, /Icons\.Default\.Check\b/);
 
   for (const tag of [
@@ -101,8 +102,8 @@ test('Round 26 Package C: VideoSheetsAndMenus redesign preserves tags, adds 3 se
     'video_pop_player',
     'video_pip_auto_toggle',
     'video_menu_equalizer',
-    'video_speed_chip',
-    'video_speed_slider',
+    'video_speed_entry',
+    'video_speed_sheet',
     'video_audio_pick',
     'video_subtitle_pick',
   ]) {

@@ -187,8 +187,8 @@ object VideoQueueRepository {
         val mtime = runCatching { File(path).lastModified() }.getOrDefault(0L)
         val key = VideoProbeCachePolicy.cacheKey(path, mtime)
         val cached = synchronized(durationCache) { durationCache[key] }
-        if (!VideoProbeCachePolicy.shouldProbe(cached, mtime)) {
-            return@withContext cached!!.durationMs
+        if (cached != null && !VideoProbeCachePolicy.shouldProbe(cached, mtime)) {
+            return@withContext cached.durationMs
         }
         val retriever = MediaMetadataRetriever()
         val duration = try {

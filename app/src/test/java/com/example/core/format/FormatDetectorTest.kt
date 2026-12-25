@@ -55,7 +55,7 @@ class FormatDetectorTest {
         assertEquals("heif", detect("a", ftyp("heic")).spec.id)
         assertEquals("heif", detect("a", ftyp("avif")).spec.id)
         assertEquals("m4a", detect("a", ftyp("M4A ")).spec.id)
-        assertEquals("video-other", detect("a", ftyp("qt  ")).spec.id)
+        assertEquals("mov", detect("a", ftyp("qt  ")).spec.id)
         assertEquals("3gp", detect("a", ftyp("3gp4")).spec.id)
         assertEquals("mkv", detect("a", pad(bytes(0x1A, 0x45, 0xDF, 0xA3))).spec.id)
         assertEquals("webm", detect("a", pad(bytes(0x1A, 0x45, 0xDF, 0xA3, 0x42, 0x82, 0x84) + "webm".toByteArray())).spec.id)
@@ -63,7 +63,7 @@ class FormatDetectorTest {
         assertEquals("flac", detect("a", "fLaC....".toByteArray()).spec.id)
         assertEquals("mp3", detect("a", "ID3\u0003....".toByteArray()).spec.id)
         assertEquals("wav", detect("a", "RIFF\u0000\u0000\u0000\u0000WAVEfmt ".toByteArray(Charsets.ISO_8859_1)).spec.id)
-        assertEquals("video-other", detect("a", "RIFF\u0000\u0000\u0000\u0000AVI LIST".toByteArray(Charsets.ISO_8859_1)).spec.id)
+        assertEquals("avi", detect("a", "RIFF\u0000\u0000\u0000\u0000AVI LIST".toByteArray(Charsets.ISO_8859_1)).spec.id)
         assertEquals("midi", detect("a", "MThd....".toByteArray()).spec.id)
         assertEquals("mp3", detect("noext", pad(bytes(0xFF, 0xFB, 0x90, 0x00))).spec.id)
     }
