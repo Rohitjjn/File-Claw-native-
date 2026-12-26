@@ -78,21 +78,6 @@ object MediaStoreQueryBuilder {
         return Bundle().apply {
             putInt(ContentResolver.QUERY_ARG_LIMIT, spec.limit.coerceAtLeast(1))
             putInt(ContentResolver.QUERY_ARG_OFFSET, spec.offset.coerceAtLeast(0))
-            putStringArray(
-                ContentResolver.QUERY_ARG_SORT_COLUMNS,
-                buildSortColumns(spec.sortColumn).toTypedArray()
-            )
-            putInt(
-                ContentResolver.QUERY_ARG_SORT_DIRECTION,
-                if (spec.ascending) {
-                    ContentResolver.QUERY_SORT_DIRECTION_ASCENDING
-                } else {
-                    ContentResolver.QUERY_SORT_DIRECTION_DESCENDING
-                }
-            )
-            if (spec.sortColumn == MediaStore.MediaColumns.DISPLAY_NAME) {
-                putInt(ContentResolver.QUERY_ARG_SORT_COLLATION, java.text.Collator.PRIMARY)
-            }
             putString(
                 ContentResolver.QUERY_ARG_SQL_SORT_ORDER,
                 buildSqlSortClause(spec.sortColumn, spec.ascending)
@@ -154,7 +139,7 @@ object MediaStoreQueryBuilder {
 
 /**
  * Pure-Kotlin arrival-aware ordering helper for File Manager categories.
- * Keeps [FileSortOption.DATE_DESC] ("Date modified") compatible with existing APIs while
+ * Keeps [FileSortOption.DATE_DESC] ("Date ↓") compatible with existing APIs while
  * ensuring downloaded/extracted/received files with stale mtime sort by newest arrival.
  */
 object CategoryArrivalSortPolicy {
@@ -544,25 +529,13 @@ class MediaStoreEntriesPagingSource(
         val cursor = if (MediaStoreQueryBuilder.shouldUseApi30QueryBundle(Build.VERSION.SDK_INT)) {
             val bundle = MediaStoreQueryBuilder.buildApi30QueryArgsBundle(spec).apply {
                 if (isStrictDateModified) {
-                    putStringArray(
-                        ContentResolver.QUERY_ARG_SORT_COLUMNS,
-                        arrayOf(
-                            MediaStore.MediaColumns.DATE_MODIFIED,
-                            MediaStore.MediaColumns._ID
-                        )
-                    )
                     putString(
                         ContentResolver.QUERY_ARG_SQL_SORT_ORDER,
                         CategoryArrivalSortPolicy.buildStrictDateModifiedSqlSortClause(spec.ascending)
                     )
                 }
             }
-            try {
-                context.contentResolver.query(queryUri, config.projection, bundle, null)
-            } catch (_: IllegalArgumentException) {
-                bundle.remove(ContentResolver.QUERY_ARG_SQL_SORT_ORDER)
-                context.contentResolver.query(queryUri, config.projection, bundle, null)
-            }
+            context.contentResolver.query(queryUri, config.projection, bundle, null)
         } else {
             val sortOrder = when {
                 isStrictDateModified -> CategoryArrivalSortPolicy.buildStrictDateModifiedSortOrderWithLimit(

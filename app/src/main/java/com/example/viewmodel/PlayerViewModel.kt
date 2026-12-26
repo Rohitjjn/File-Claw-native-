@@ -52,6 +52,8 @@ class PlayerViewModel(application: Application) : AndroidViewModel(application) 
     fun resetEqualizer() = controller.resetEqualizer()
 
     fun consumeEntryRequest() = controller.consumeEntryRequest()
+    fun shouldRestoreEntry(path: String?): Boolean = controller.shouldRestoreEntry(path)
+    fun markEntryHandled(path: String?) = controller.markEntryHandled(path)
     fun shouldOpenEntry(path: String?): Boolean = controller.shouldOpenEntry(path)
     fun onPlayerScreenExit() = controller.onPlayerScreenExit()
     fun setBackgroundPlayEnabled(enabled: Boolean, notificationBlocked: Boolean = false) =

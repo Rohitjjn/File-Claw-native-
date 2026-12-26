@@ -77,7 +77,7 @@ class CategoryStatsCache(context: Context) {
         private const val KEY_DIRTY = "cached_category_dirty_v2"
 
         private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
-        private val VIDEO_EXTS = setOf("mp4", "mkv", "webm", "avi", "mov", "3gp", "m4v")
+        private val VIDEO_EXTS = com.example.core.video.VideoMimePolicy.VIDEO_EXTENSIONS
         private val AUDIO_EXTS = setOf("mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", "wma")
         private val DOC_EXTS = setOf(
             "pdf", "doc", "docx", "docm", "dotx", "dotm",

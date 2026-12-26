@@ -56,6 +56,7 @@ import com.example.viewmodel.VideoPlayerViewModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
 
 private const val CONTROLS_AUTO_HIDE_MS = 3_000L
@@ -96,6 +97,8 @@ fun EditorialVideoPlayerScreen(
     var deleteTargetItem by remember { mutableStateOf<VideoQueueItem?>(null) }
     var isScrubbing by remember { mutableStateOf(false) }
     var scrubPositionMs by remember { mutableStateOf(0L) }
+    var isHorizontalSeeking by remember { mutableStateOf(false) }
+    var horizontalSeekDeltaMs by remember { mutableStateOf(0L) }
     var surfaceSize by remember { mutableStateOf(IntSize.Zero) }
     var isInPipMode by remember { mutableStateOf(false) }
 
@@ -252,23 +255,46 @@ fun EditorialVideoPlayerScreen(
                 .onSizeChanged { surfaceSize = it }
                 .testTag("video_player_screen")
         ) {
-            AndroidView(
-                factory = { ctx ->
-                    PlayerView(ctx).apply {
-                        useController = false
-                        resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                        keepScreenOn = true
-                        setKeepContentOnPlayerReset(true)
-                        player = videoPlayerViewModel.getPlayer()
-                    }
-                },
-                update = { view ->
-                    val target = videoPlayerViewModel.getPlayer()
-                    if (view.player !== target) view.player = target
-                    view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                },
-                modifier = Modifier.fillMaxSize().testTag("video_surface")
-            )
+            if (state.usingVlcFallback) {
+                var vlcLayoutRef by remember { mutableStateOf<VLCVideoLayout?>(null) }
+                DisposableEffect(videoPlayerViewModel) {
+                    onDispose { videoPlayerViewModel.detachVlcLayout() }
+                }
+                AndroidView(
+                    factory = { ctx ->
+                        VLCVideoLayout(ctx).apply {
+                            keepScreenOn = true
+                            vlcLayoutRef = this
+                            videoPlayerViewModel.attachVlcLayout(this)
+                        }
+                    },
+                    update = { view ->
+                        if (vlcLayoutRef !== view) {
+                            vlcLayoutRef = view
+                            videoPlayerViewModel.attachVlcLayout(view)
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize().testTag("video_surface")
+                )
+            } else {
+                AndroidView(
+                    factory = { ctx ->
+                        PlayerView(ctx).apply {
+                            useController = false
+                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            keepScreenOn = true
+                            setKeepContentOnPlayerReset(true)
+                            player = videoPlayerViewModel.getPlayer()
+                        }
+                    },
+                    update = { view ->
+                        val target = videoPlayerViewModel.getPlayer()
+                        if (view.player !== target) view.player = target
+                        view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                    },
+                    modifier = Modifier.fillMaxSize().testTag("video_surface")
+                )
+            }
 
             if (!isInPipMode && activeSheet == ActiveVideoSheet.NONE && !menuExpanded) {
                 VideoGestureLayer(
@@ -306,6 +332,27 @@ fun EditorialVideoPlayerScreen(
                         volumeFraction = next
                         showVolumeRail = true
                         showBrightnessRail = false
+                    },
+                    onHorizontalSeekStart = {
+                        isHorizontalSeeking = true
+                        isScrubbing = true
+                        scrubPositionMs = state.positionMs
+                        horizontalSeekDeltaMs = 0L
+                        videoPlayerViewModel.setScrubbing(true)
+                        interactionNonce++
+                    },
+                    onHorizontalSeekChange = { targetMs, deltaMs ->
+                        scrubPositionMs = targetMs
+                        horizontalSeekDeltaMs = deltaMs
+                        videoPlayerViewModel.scrubPreview(targetMs)
+                    },
+                    onHorizontalSeekFinish = { targetMs ->
+                        isHorizontalSeeking = false
+                        isScrubbing = false
+                        horizontalSeekDeltaMs = 0L
+                        scrubPositionMs = targetMs
+                        videoPlayerViewModel.finishScrubbing(targetMs)
+                        bumpControls()
                     },
                     onDragEnded = {
                         railHideJob?.cancel()
@@ -378,6 +425,7 @@ fun EditorialVideoPlayerScreen(
                         },
                         onSeekChange = { pos ->
                             scrubPositionMs = pos
+                            videoPlayerViewModel.scrubPreview(pos)
                         },
                         onSeekFinish = { pos ->
                             scrubPositionMs = pos
@@ -437,12 +485,21 @@ fun EditorialVideoPlayerScreen(
                     )
                 }
 
-                VideoCenterPlayFlash(visible = centerFlashVisible, isPlaying = centerFlashPlaying, modifier = Modifier.align(Alignment.Center))
+                if (isHorizontalSeeking) {
+                    VideoHorizontalSeekPill(
+                        targetPositionMs = scrubPositionMs,
+                        deltaMs = horizontalSeekDeltaMs,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                }
+
+                VideoCenterPlayFlash(visible = centerFlashVisible && !isHorizontalSeeking, isPlaying = centerFlashPlaying, modifier = Modifier.align(Alignment.Center))
 
                 VideoStateOverlay(
-                    isBuffering = state.isBuffering && !state.isLoading,
+                    isBuffering = state.isBuffering && !state.isLoading && !isHorizontalSeeking,
                     errorMessage = state.errorMessage,
                     onBackClick = handleBack,
+                    onRetryClick = { videoPlayerViewModel.retryCurrentVideo(initialVideoPath) },
                     modifier = Modifier.align(Alignment.Center)
                 )
 

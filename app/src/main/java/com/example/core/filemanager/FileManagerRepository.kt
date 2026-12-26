@@ -3117,7 +3117,7 @@ class FileManagerRepository(private val context: Context) {
         }
 
         val IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif")
-        val VIDEO_EXTENSIONS = setOf("mp4", "mkv", "webm", "avi", "mov", "3gp", "m4v")
+        val VIDEO_EXTENSIONS = com.example.core.video.VideoMimePolicy.VIDEO_EXTENSIONS
         val AUDIO_EXTENSIONS = setOf("mp3", "wav", "m4a", "aac", "flac", "ogg", "opus", "wma")
         val DOCUMENT_EXTENSIONS = setOf(
             "pdf", "doc", "docx", "docm", "dotx", "dotm",

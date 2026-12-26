@@ -160,11 +160,18 @@ fun EditorialMusicPlayerScreen(
     }
 
     LaunchedEffect(initialTrackPath) {
-        if (!initialTrackPath.isNullOrBlank() && playerViewModel.shouldOpenEntry(initialTrackPath)) {
-            playerViewModel.openTrack(initialTrackPath)
-            playerViewModel.consumeEntryRequest()
-        } else if (state.currentTrack == null && !state.isLoadingQueue) {
-            playerViewModel.restoreLastTrackIfNeeded(initialTrackPath)
+        when {
+            playerViewModel.shouldRestoreEntry(initialTrackPath) -> {
+                playerViewModel.markEntryHandled(initialTrackPath)
+                playerViewModel.restoreLastTrackIfNeeded(initialTrackPath)
+            }
+            !initialTrackPath.isNullOrBlank() && playerViewModel.shouldOpenEntry(initialTrackPath) -> {
+                playerViewModel.openTrack(initialTrackPath)
+                playerViewModel.consumeEntryRequest()
+            }
+            state.currentTrack == null && !state.isLoadingQueue -> {
+                playerViewModel.restoreLastTrackIfNeeded(initialTrackPath)
+            }
         }
     }
 

@@ -250,6 +250,26 @@ class PlayerController(appContext: Context) {
         pendingEntryRequest = PlayerEntryPolicy.consume(pendingEntryRequest)
     }
 
+    /** Returns true if entering [trackPath] after process death should restore paused instead of autoplaying from 0:00. */
+    fun shouldRestoreEntry(trackPath: String?): Boolean {
+        val state = _uiState.value
+        val savedLast = sessionPrefs.getString(PlayerSessionPrefsPolicy.KEY_LAST_TRACK_PATH, null)
+        return PlayerEntryPolicy.shouldRestoreInsteadOfOpen(
+            hasCurrentTrack = state.queue.currentTrack != null,
+            isLoadingQueue = state.isLoadingQueue,
+            hasPendingEntryRequest = !trackPath.isNullOrBlank() && pendingEntryRequest?.trackPath == trackPath,
+            requestedPath = trackPath,
+            savedLastTrackPath = savedLast
+        )
+    }
+
+    /** Marks a restored entry request as consumed so subsequent recompositions do not re-trigger openTrack. */
+    fun markEntryHandled(trackPath: String?) {
+        if (!trackPath.isNullOrBlank()) {
+            pendingEntryRequest = PlayerEntryRequest(trackPath = trackPath, consumed = true)
+        }
+    }
+
     /** Returns true only if [trackPath] represents an unconsumed entry request for a different track. */
     fun shouldOpenEntry(trackPath: String?): Boolean {
         if (trackPath.isNullOrBlank()) return false
@@ -915,10 +935,11 @@ class PlayerController(appContext: Context) {
             if (seekToZero && initialPositionMs <= 0L) player.seekTo(0L)
             player.playWhenReady = autoPlay
             player.prepare()
+            val savedLastPath = sessionPrefs.getString(PlayerSessionPrefsPolicy.KEY_LAST_TRACK_PATH, null)
             persistPlaybackSnapshot(
                 overridePosMs = if (seekToZero) 0L else initialPositionMs.takeIf { it > 0L },
                 forceTrack = track,
-                allowZeroOverwrite = seekToZero && autoPlay
+                allowZeroOverwrite = seekToZero && autoPlay && track.path != savedLastPath
             )
             if (autoPlay && PlaybackForegroundPolicy.shouldRunForeground(autoPlay)) {
                 startPlaybackService()

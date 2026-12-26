@@ -92,4 +92,42 @@ class Round31VideoMimePolicyTest {
             )
         )
     }
+
+    @Test
+    fun sharedVideoExtensions_excludesTypeScriptAndCoversAllVideoContainers() {
+        val shared = VideoMimePolicy.VIDEO_EXTENSIONS
+        assertFalse("TypeScript .ts must not be in discovery list", "ts" in shared)
+        assertTrue("wmv" in shared)
+        assertTrue("divx" in shared)
+        assertTrue("avi" in shared)
+        assertTrue("mov" in shared)
+        assertTrue("flv" in shared)
+        assertTrue("mkv" in shared)
+        assertEquals(shared, VideoQueueRepository.VIDEO_EXTENSIONS)
+        assertEquals(shared, com.example.core.filemanager.FileManagerRepository.VIDEO_EXTENSIONS)
+        assertEquals("video/mp2ts", VideoMimePolicy.resolveVideoMime("ts"))
+    }
+
+    @Test
+    fun shouldFallbackToVlc_triggersOnceForUnsupportedContainersAndCodecs() {
+        val vlcCandidates = listOf(
+            PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODING_FAILED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_UNSUPPORTED,
+            PlaybackException.ERROR_CODE_DECODING_FORMAT_EXCEEDS_CAPABILITIES,
+            PlaybackException.ERROR_CODE_DECODER_INIT_FAILED,
+            PlaybackException.ERROR_CODE_AUDIO_TRACK_WRITE_FAILED
+        )
+        vlcCandidates.forEach { code ->
+            assertTrue(VideoPlaybackErrorPolicy.shouldFallbackToVlc(code, alreadyUsingVlc = false))
+            assertFalse(VideoPlaybackErrorPolicy.shouldFallbackToVlc(code, alreadyUsingVlc = true))
+        }
+        assertFalse(
+            VideoPlaybackErrorPolicy.shouldFallbackToVlc(
+                PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND,
+                alreadyUsingVlc = false
+            )
+        )
+    }
 }

@@ -45,6 +45,13 @@ object VideoMimePolicy {
         "opus" to "audio/ogg"
     )
 
+    /**
+     * Single shared extension list for video discovery, search, categorization, and icons.
+     * Excludes `"ts"` so TypeScript source files are never misclassified as MPEG-TS video;
+     * explicit `.ts` video opens still resolve via [resolveVideoMime].
+     */
+    val VIDEO_EXTENSIONS: Set<String> = VIDEO_MIMES.keys.filterNot { it == "ts" }.toSet()
+
     fun resolveVideoMime(extension: String): String? =
         VIDEO_MIMES[normalizeExtension(extension)]
 
@@ -64,7 +71,7 @@ object VideoMimePolicy {
         return resolveVideoMime(fileName.substring(dot + 1))
     }
 
-    fun supportedVideoExtensions(): Set<String> = VIDEO_MIMES.keys
+    fun supportedVideoExtensions(): Set<String> = VIDEO_EXTENSIONS
 
     fun supportedAudioExtensions(): Set<String> = AUDIO_MIMES.keys
 

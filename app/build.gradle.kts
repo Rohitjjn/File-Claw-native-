@@ -51,6 +51,9 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
+        ndk {
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     signingConfigs {
@@ -125,6 +128,9 @@ android {
             pickFirsts.add("**/META-INF/NOTICE")
             pickFirsts.add("**/META-INF/NOTICE.txt")
         }
+        jniLibs {
+            pickFirsts.add("**/libc++_shared.so")
+        }
     }
 }
 
@@ -163,6 +169,7 @@ dependencies {
     implementation(libs.androidx.media3.exoplayer)
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.media3.ui)
+    implementation(libs.libvlc.all)
 
     // Archives and Excel (read-only). CSV/TSV is parsed by com.example.core.csv.
     implementation(libs.commons.compress)

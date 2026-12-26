@@ -6,10 +6,13 @@ object VideoRestorePolicy {
         playerExists: Boolean,
         mediaIdMatches: Boolean,
         hasCurrentItem: Boolean,
-        isInPip: Boolean
+        isInPip: Boolean,
+        isPlayerIdle: Boolean = false,
+        hasPlayerError: Boolean = false,
+        hasMediaItem: Boolean = mediaIdMatches
     ): Boolean {
         if (!hasCurrentItem || isInPip) return false
-        return !playerExists || !mediaIdMatches
+        return !playerExists || !hasMediaItem || !mediaIdMatches || isPlayerIdle || hasPlayerError
     }
 
     /** Prevents init/idle callbacks from overwriting or deleting a valid saved timestamp with 0ms. */

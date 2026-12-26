@@ -49,7 +49,7 @@ data class FileHashDigests(
 object FilePropertiesMetadataHelper {
 
     private val IMAGE_EXTS = setOf("jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif")
-    private val VIDEO_EXTS = setOf("mp4", "mkv", "webm", "avi", "mov", "3gp", "m4v", "flv")
+    private val VIDEO_EXTS = com.example.core.video.VideoMimePolicy.VIDEO_EXTENSIONS
     private val AUDIO_EXTS = setOf("mp3", "m4a", "aac", "flac", "ogg", "opus", "wav", "wma", "m4b", "3ga", "amr")
 
     fun computeSizeOnDisk(logicalBytes: Long, blockSizeBytes: Long = 4096L): Long {

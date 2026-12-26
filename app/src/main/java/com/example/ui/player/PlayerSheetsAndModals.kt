@@ -1,11 +1,14 @@
 package com.example.ui.player
 
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
@@ -22,6 +25,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.displayCutoutPadding
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -79,6 +83,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -130,6 +135,57 @@ fun EditorialBottomSheetContainer(
     content: @Composable () -> Unit
 ) {
     val colors = LocalEditorialColors.current
+    val isLandscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    if (isLandscape) {
+        val sideShape = RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)
+        AnimatedVisibility(
+            visible = visible,
+            enter = slideInHorizontally(
+                animationSpec = tween(durationMillis = 300, easing = EditorialEaseOut),
+                initialOffsetX = { it }
+            ),
+            exit = slideOutHorizontally(
+                animationSpec = tween(durationMillis = 240, easing = EditorialEaseOut),
+                targetOffsetX = { it }
+            ),
+            modifier = modifier
+        ) {
+            Box(
+                contentAlignment = Alignment.CenterEnd,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .statusBarsPadding()
+                    .navigationBarsPadding()
+                    .displayCutoutPadding()
+            ) {
+                Surface(
+                    shape = sideShape,
+                    color = colors.paper,
+                    border = BorderStroke(1.dp, colors.hairline),
+                    shadowElevation = 18.dp,
+                    modifier = Modifier
+                        .fillMaxHeight()
+                        .width(360.dp)
+                        .testTag(testTag)
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(top = 16.dp, bottom = 14.dp)
+                    ) {
+                        content()
+                    }
+                }
+            }
+        }
+        return
+    }
+
     AnimatedVisibility(
         visible = visible,
         enter = slideInVertically(
@@ -228,173 +284,180 @@ fun PlaylistBottomSheet(
         maxHeightFraction = 0.84f,
         testTag = "playlist_sheet"
     ) {
-        Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp)) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 8.dp)
-            ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "Library",
-                        fontFamily = EditorialFonts.Serif,
-                        fontWeight = FontWeight.Medium,
-                        fontSize = 22.sp,
-                        color = colors.ink
-                    )
-                    Spacer(modifier = Modifier.height(2.dp))
-                    Text(
-                        text = "${tracks.size} ${if (tracks.size == 1) "track" else "tracks"} on device",
-                        fontFamily = EditorialFonts.Mono,
-                        fontSize = 11.sp,
-                        color = colors.secondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.testTag("playlist_count_label")
-                    )
-                }
-                IconButton(
-                    onClick = onClose,
-                    modifier = Modifier.testTag("playlist_close")
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+        ) {
+            item(key = "__playlist_header__") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 8.dp)
                 ) {
-                    Box(
-                        contentAlignment = Alignment.Center,
-                        modifier = Modifier
-                            .size(34.dp)
-                            .clip(CircleShape)
-                            .background(colors.elevated)
-                            .border(1.dp, colors.hairline, CircleShape)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Outlined.Close,
-                            contentDescription = "Close Playlist",
-                            tint = colors.ink,
-                            modifier = Modifier.size(16.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Library",
+                            fontFamily = EditorialFonts.Serif,
+                            fontWeight = FontWeight.Medium,
+                            fontSize = 22.sp,
+                            color = colors.ink
                         )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = "${tracks.size} ${if (tracks.size == 1) "track" else "tracks"} on device",
+                            fontFamily = EditorialFonts.Mono,
+                            fontSize = 11.sp,
+                            color = colors.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.testTag("playlist_count_label")
+                        )
+                    }
+                    IconButton(
+                        onClick = onClose,
+                        modifier = Modifier.testTag("playlist_close")
+                    ) {
+                        Box(
+                            contentAlignment = Alignment.Center,
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(CircleShape)
+                                .background(colors.elevated)
+                                .border(1.dp, colors.hairline, CircleShape)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Close,
+                                contentDescription = "Close Playlist",
+                                tint = colors.ink,
+                                modifier = Modifier.size(16.dp)
+                            )
+                        }
                     }
                 }
             }
 
             if (libraryMode && folderName.isNotBlank()) {
-                Surface(
-                    shape = CircleShape,
-                    color = colors.elevated,
-                    border = BorderStroke(1.dp, colors.hairline),
-                    modifier = Modifier
-                        .padding(bottom = 10.dp)
-                        .testTag("playlist_source_chip")
-                ) {
-                    Text(
-                        text = "Playing from: $folderName",
-                        fontFamily = EditorialFonts.Mono,
-                        fontSize = 11.sp,
-                        color = colors.secondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
-                    )
+                item(key = "__playlist_source_chip__") {
+                    Surface(
+                        shape = CircleShape,
+                        color = colors.elevated,
+                        border = BorderStroke(1.dp, colors.hairline),
+                        modifier = Modifier
+                            .padding(bottom = 10.dp)
+                            .testTag("playlist_source_chip")
+                    ) {
+                        Text(
+                            text = "Playing from: $folderName",
+                            fontFamily = EditorialFonts.Mono,
+                            fontSize = 11.sp,
+                            color = colors.secondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                        )
+                    }
                 }
             }
 
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = { searchQuery = it },
-                placeholder = {
-                    Text(
-                        text = "Search title, artist, or file",
-                        fontFamily = EditorialFonts.Sans,
-                        fontSize = 13.sp,
-                        color = colors.mutedText
-                    )
-                },
-                leadingIcon = {
-                    Icon(
-                        imageVector = Icons.Outlined.Search,
-                        contentDescription = null,
-                        tint = colors.secondary,
-                        modifier = Modifier.size(18.dp)
-                    )
-                },
-                trailingIcon = {
-                    if (searchQuery.isNotEmpty()) {
-                        IconButton(onClick = { searchQuery = "" }) {
-                            Icon(
-                                imageVector = Icons.Outlined.Close,
-                                contentDescription = "Clear search",
-                                tint = colors.secondary,
-                                modifier = Modifier.size(16.dp)
-                            )
+            item(key = "__playlist_search__") {
+                OutlinedTextField(
+                    value = searchQuery,
+                    onValueChange = { searchQuery = it },
+                    placeholder = {
+                        Text(
+                            text = "Search title, artist, or file",
+                            fontFamily = EditorialFonts.Sans,
+                            fontSize = 13.sp,
+                            color = colors.mutedText
+                        )
+                    },
+                    leadingIcon = {
+                        Icon(
+                            imageVector = Icons.Outlined.Search,
+                            contentDescription = null,
+                            tint = colors.secondary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    },
+                    trailingIcon = {
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(
+                                    imageVector = Icons.Outlined.Close,
+                                    contentDescription = "Clear search",
+                                    tint = colors.secondary,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
                         }
-                    }
-                },
-                singleLine = true,
-                shape = RoundedCornerShape(14.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedContainerColor = colors.elevated,
-                    unfocusedContainerColor = colors.elevated,
-                    focusedBorderColor = colors.terracottaText,
-                    unfocusedBorderColor = colors.hairline,
-                    focusedTextColor = colors.ink,
-                    unfocusedTextColor = colors.ink,
-                    cursorColor = colors.terracotta
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(bottom = 10.dp)
-                    .testTag("playlist_search_field")
-            )
+                    },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedContainerColor = colors.elevated,
+                        unfocusedContainerColor = colors.elevated,
+                        focusedBorderColor = colors.terracottaText,
+                        unfocusedBorderColor = colors.hairline,
+                        focusedTextColor = colors.ink,
+                        unfocusedTextColor = colors.ink,
+                        cursorColor = colors.terracotta
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = 10.dp)
+                        .testTag("playlist_search_field")
+                )
+            }
 
-            HorizontalDivider(color = colors.hairline)
+            item(key = "__playlist_divider__") {
+                HorizontalDivider(color = colors.hairline)
+                Spacer(modifier = Modifier.height(6.dp))
+            }
 
             if (filteredEntries.isEmpty()) {
-                Box(
-                    contentAlignment = Alignment.Center,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .padding(vertical = 24.dp)
-                ) {
-                    Text(
-                        text = if (tracks.isEmpty()) {
-                            "No audio tracks found"
-                        } else {
-                            "No tracks match \"$searchQuery\""
-                        },
-                        fontFamily = EditorialFonts.Sans,
-                        fontSize = 14.sp,
-                        color = colors.secondary
-                    )
+                item(key = "__playlist_empty__") {
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 24.dp)
+                    ) {
+                        Text(
+                            text = if (tracks.isEmpty()) {
+                                "No audio tracks found"
+                            } else {
+                                "No tracks match \"$searchQuery\""
+                            },
+                            fontFamily = EditorialFonts.Sans,
+                            fontSize = 14.sp,
+                            color = colors.secondary
+                        )
+                    }
                 }
             } else {
-                LazyColumn(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f, fill = false)
-                        .padding(top = 6.dp)
-                ) {
-                    itemsIndexed(
-                        items = filteredEntries,
-                        key = { _, entry -> entry.second.id }
-                    ) { pos, (originalIndex, track) ->
-                        val isCurrent = originalIndex == currentIndex
-                        val isQueued = track.id in queuedIds
-                        PlaylistRowItem(
-                            index = originalIndex,
-                            track = track,
-                            isCurrent = isCurrent,
-                            isPlaying = isPlaying && isCurrent,
-                            isQueued = isQueued,
-                            onClick = { onSelectTrack(originalIndex) },
-                            onMoreClick = { onOpenSongMenu(track) }
+                itemsIndexed(
+                    items = filteredEntries,
+                    key = { _, entry -> entry.second.id }
+                ) { pos, (originalIndex, track) ->
+                    val isCurrent = originalIndex == currentIndex
+                    val isQueued = track.id in queuedIds
+                    PlaylistRowItem(
+                        index = originalIndex,
+                        track = track,
+                        isCurrent = isCurrent,
+                        isPlaying = isPlaying && isCurrent,
+                        isQueued = isQueued,
+                        onClick = { onSelectTrack(originalIndex) },
+                        onMoreClick = { onOpenSongMenu(track) }
+                    )
+                    if (pos < filteredEntries.lastIndex) {
+                        HorizontalDivider(
+                            color = colors.hairline.copy(alpha = 0.7f),
+                            modifier = Modifier.padding(horizontal = 4.dp)
                         )
-                        if (pos < filteredEntries.lastIndex) {
-                            HorizontalDivider(
-                                color = colors.hairline.copy(alpha = 0.7f),
-                                modifier = Modifier.padding(horizontal = 4.dp)
-                            )
-                        }
                     }
                 }
             }

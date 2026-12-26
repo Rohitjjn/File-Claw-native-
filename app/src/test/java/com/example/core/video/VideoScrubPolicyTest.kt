@@ -42,4 +42,44 @@ class VideoScrubPolicyTest {
         org.junit.Assert.assertEquals(60_000L, VideoScrubPolicy.resolveReleaseSeekTarget(99_000L, 60_000L))
         org.junit.Assert.assertEquals(0L, VideoScrubPolicy.resolveReleaseSeekTarget(10_000L, 0L))
     }
+
+    @Test
+    fun previewSeekThrottlesTo100Ms() {
+        assertTrue(VideoScrubPolicy.shouldEmitPreviewSeek(lastPreviewAtMs = 0L, nowMs = 1_000L))
+        assertFalse(VideoScrubPolicy.shouldEmitPreviewSeek(lastPreviewAtMs = 1_000L, nowMs = 1_099L))
+        assertTrue(VideoScrubPolicy.shouldEmitPreviewSeek(lastPreviewAtMs = 1_000L, nowMs = 1_100L))
+    }
+
+    @Test
+    fun horizontalSwipeSeekMapsAndClampsAcrossWidth() {
+        org.junit.Assert.assertEquals(
+            75_000L,
+            VideoScrubPolicy.resolveHorizontalSeekMs(
+                startPosMs = 30_000L,
+                deltaX = 500f,
+                widthPx = 1_000f,
+                durationMs = 120_000L
+            )
+        )
+        org.junit.Assert.assertEquals(
+            0L,
+            VideoScrubPolicy.resolveHorizontalSeekMs(
+                startPosMs = 10_000L,
+                deltaX = -900f,
+                widthPx = 1_000f,
+                durationMs = 120_000L
+            )
+        )
+        org.junit.Assert.assertEquals(
+            120_000L,
+            VideoScrubPolicy.resolveHorizontalSeekMs(
+                startPosMs = 100_000L,
+                deltaX = 900f,
+                widthPx = 1_000f,
+                durationMs = 120_000L
+            )
+        )
+        org.junit.Assert.assertEquals("+12s", VideoScrubPolicy.formatSeekDeltaLabel(12_000L))
+        org.junit.Assert.assertEquals("-1:05", VideoScrubPolicy.formatSeekDeltaLabel(-65_000L))
+    }
 }

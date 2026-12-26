@@ -38,9 +38,7 @@ data class VideoFolderQueue(
  */
 object VideoQueueRepository {
 
-    val VIDEO_EXTENSIONS: Set<String> = setOf(
-        "mp4", "mkv", "webm", "avi", "mov", "3gp", "m4v", "ts"
-    )
+    val VIDEO_EXTENSIONS: Set<String> = VideoMimePolicy.VIDEO_EXTENSIONS
 
     /**
      * Queries all device videos (`DURATION > 0`), excludes hidden and trash entries,

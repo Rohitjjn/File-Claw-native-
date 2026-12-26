@@ -31,4 +31,22 @@ object PlayerEntryPolicy {
     /** Marks [request] as consumed so subsequent recompositions become no-ops. */
     fun consume(request: PlayerEntryRequest?): PlayerEntryRequest? =
         request?.copy(consumed = true)
+
+    /**
+     * Returns true when entering the player screen after process death (no loaded track,
+     * no pending explicit open request) and [requestedPath] matches [savedLastTrackPath],
+     * so playback restores paused at its saved position instead of autoplaying from 0:00.
+     */
+    fun shouldRestoreInsteadOfOpen(
+        hasCurrentTrack: Boolean,
+        isLoadingQueue: Boolean,
+        hasPendingEntryRequest: Boolean,
+        requestedPath: String?,
+        savedLastTrackPath: String?
+    ): Boolean {
+        if (hasCurrentTrack || isLoadingQueue || hasPendingEntryRequest) return false
+        val target = requestedPath?.trim().orEmpty()
+        val saved = savedLastTrackPath?.trim().orEmpty()
+        return target.isNotEmpty() && saved.isNotEmpty() && target == saved
+    }
 }

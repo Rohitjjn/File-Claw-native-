@@ -137,7 +137,7 @@ object FileTypeIconPaletteRegistry {
                 FileTypePaletteSpec("CODE", SLATE, SLATE_DEEP, SLATE_LIGHT, badgeTag)
             "mp3", "wav", "m4a", "ogg", "flac", "aac", "opus", "wma", "amr", "mid", "midi" ->
                 FileTypePaletteSpec("AUDIO", CRIMSON, CRIMSON_DEEP, CRIMSON_LIGHT, badgeTag)
-            "mp4", "mkv", "webm", "mov", "avi", "3gp", "m4v", "flv" ->
+            in com.example.core.video.VideoMimePolicy.VIDEO_EXTENSIONS ->
                 FileTypePaletteSpec("VIDEO", COBALT, COBALT_DEEP, COBALT_LIGHT, badgeTag)
             "ttf", "otf", "woff", "woff2", "ttc" ->
                 FileTypePaletteSpec("FONT", EMERALD, EMERALD_DEEP, EMERALD_LIGHT, badgeTag)

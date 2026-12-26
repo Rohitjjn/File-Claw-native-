@@ -75,4 +75,53 @@ class PlayerEntryPolicyTest {
         assertEquals(47_500L, playingMidway.elapsedMs)
         assertTrue(playingMidway.isPlaying)
     }
+
+    @Test
+    fun shouldRestoreInsteadOfOpen_trueOnlyAfterProcessDeathMatchingSavedPath() {
+        assertTrue(
+            PlayerEntryPolicy.shouldRestoreInsteadOfOpen(
+                hasCurrentTrack = false,
+                isLoadingQueue = false,
+                hasPendingEntryRequest = false,
+                requestedPath = "/m/saved.mp3",
+                savedLastTrackPath = "/m/saved.mp3"
+            )
+        )
+        assertFalse(
+            PlayerEntryPolicy.shouldRestoreInsteadOfOpen(
+                hasCurrentTrack = false,
+                isLoadingQueue = false,
+                hasPendingEntryRequest = false,
+                requestedPath = "/m/new.mp3",
+                savedLastTrackPath = "/m/saved.mp3"
+            )
+        )
+        assertFalse(
+            PlayerEntryPolicy.shouldRestoreInsteadOfOpen(
+                hasCurrentTrack = false,
+                isLoadingQueue = false,
+                hasPendingEntryRequest = true,
+                requestedPath = "/m/saved.mp3",
+                savedLastTrackPath = "/m/saved.mp3"
+            )
+        )
+        assertFalse(
+            PlayerEntryPolicy.shouldRestoreInsteadOfOpen(
+                hasCurrentTrack = true,
+                isLoadingQueue = false,
+                hasPendingEntryRequest = false,
+                requestedPath = "/m/saved.mp3",
+                savedLastTrackPath = "/m/saved.mp3"
+            )
+        )
+        assertFalse(
+            PlayerEntryPolicy.shouldRestoreInsteadOfOpen(
+                hasCurrentTrack = false,
+                isLoadingQueue = true,
+                hasPendingEntryRequest = false,
+                requestedPath = "/m/saved.mp3",
+                savedLastTrackPath = "/m/saved.mp3"
+            )
+        )
+    }
 }

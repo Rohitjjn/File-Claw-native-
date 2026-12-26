@@ -19,6 +19,7 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.IntSize
 import com.example.core.video.VideoGesturePolicy
 import com.example.core.video.VideoMultiTapSeekPolicy
+import com.example.core.video.VideoScrubPolicy
 import com.example.core.video.VideoSeekDirection
 import com.example.core.video.VideoTouchZone
 import kotlinx.coroutines.CoroutineScope
@@ -31,6 +32,7 @@ private enum class GestureMode {
     PENDING,
     BRIGHTNESS,
     VOLUME,
+    SEEK,
     SPEED_BOOST,
     IGNORED
 }
@@ -58,6 +60,9 @@ internal fun VideoGestureLayer(
     onStopSpeedBoost: () -> Unit,
     onBrightnessChange: (Float) -> Unit,
     onVolumeChange: (Float) -> Unit,
+    onHorizontalSeekStart: () -> Unit = {},
+    onHorizontalSeekChange: (targetMs: Long, deltaMs: Long) -> Unit = { _, _ -> },
+    onHorizontalSeekFinish: (targetMs: Long) -> Unit = {},
     onDragEnded: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -74,6 +79,9 @@ internal fun VideoGestureLayer(
     val latestOnStopBoost by rememberUpdatedState(onStopSpeedBoost)
     val latestOnBrightness by rememberUpdatedState(onBrightnessChange)
     val latestOnVolume by rememberUpdatedState(onVolumeChange)
+    val latestOnSeekStart by rememberUpdatedState(onHorizontalSeekStart)
+    val latestOnSeekChange by rememberUpdatedState(onHorizontalSeekChange)
+    val latestOnSeekFinish by rememberUpdatedState(onHorizontalSeekFinish)
     val latestOnDragEnded by rememberUpdatedState(onDragEnded)
 
     val tapJobHolder = remember { arrayOfNulls<Job>(1) }
@@ -104,6 +112,8 @@ internal fun VideoGestureLayer(
                         .let { if (it < 0f) 0.5f else it }
                     var startVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
                     val maxVolume = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 1
+                    var seekStartPosMs = latestPosMs
+                    var latestSeekTargetMs = latestPosMs
 
                     while (true) {
                         val elapsed = System.currentTimeMillis() - downTime
@@ -149,12 +159,30 @@ internal fun VideoGestureLayer(
                                     startVolume = audioManager?.getStreamVolume(AudioManager.STREAM_MUSIC) ?: 0
                                     latestOnVolume(if (maxVolume > 0) startVolume.toFloat() / maxVolume else 0f)
                                 }
-                            } else if (abs(totalDx) > touchSlopPx) {
-                                gestureMode = GestureMode.IGNORED
+                            } else if (abs(totalDx) > touchSlopPx && abs(totalDx) > abs(totalDy)) {
+                                if (latestDurationMs > 0L) {
+                                    gestureMode = GestureMode.SEEK
+                                    seekStartPosMs = latestPosMs
+                                    latestSeekTargetMs = latestPosMs
+                                    latestOnSeekStart()
+                                } else {
+                                    gestureMode = GestureMode.IGNORED
+                                }
                             }
                         }
 
                         when (gestureMode) {
+                            GestureMode.SEEK -> {
+                                val target = VideoScrubPolicy.resolveHorizontalSeekMs(
+                                    startPosMs = seekStartPosMs,
+                                    deltaX = totalDx,
+                                    widthPx = surfaceSize.width.toFloat().coerceAtLeast(1f),
+                                    durationMs = latestDurationMs
+                                )
+                                latestSeekTargetMs = target
+                                latestOnSeekChange(target, target - seekStartPosMs)
+                                change.consume()
+                            }
                             GestureMode.BRIGHTNESS -> {
                                 accumulatedDragDp += with(density) { (-delta.y).toDp().value }
                                 val next = VideoGesturePolicy.nextBrightness(startBrightness, accumulatedDragDp)
@@ -183,6 +211,7 @@ internal fun VideoGestureLayer(
                     }
 
                     when (gestureMode) {
+                        GestureMode.SEEK -> latestOnSeekFinish(latestSeekTargetMs)
                         GestureMode.SPEED_BOOST -> if (boostStarted) latestOnStopBoost()
                         GestureMode.BRIGHTNESS, GestureMode.VOLUME -> latestOnDragEnded()
                         GestureMode.PENDING -> {

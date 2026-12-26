@@ -2545,7 +2545,7 @@ fun SearchFilterSheetDialog(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f))
 
                 // Date Range
-                FilterSectionHeader("Date modified")
+                FilterSectionHeader("Date")
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(7.dp),
                     verticalArrangement = Arrangement.spacedBy(7.dp)

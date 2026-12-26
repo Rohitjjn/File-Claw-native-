@@ -1517,3 +1517,42 @@ Full audit ledger and Decision Cards live in `/docs/polish/` (`qa-report.md`, `f
 - Visual check of the 13 updated `IconButton` touch targets on a 360dp screen (especially `PreviewFindBar` horizontal width), plus remaining quarantined 36 compact `IconButton`s.
 - Editable CSV toolbar icons (`Q-002`), global theme palette / WCAG AA contrast decision (`Q-001`), `strings.xml` extraction (`Q-003`), Play storage permission target (`Q-004`), and `.git` setup (`Q-005`).
 - Real device checks: MediaStore sorting, Media3 codec fallback, WebGL mascot, TalkBack focus traversal.
+
+---
+
+# Targeted Fixes — Sort Args, Player Restore, Custom Video Seek Bar, Audio Landscape Side Panels & libVLC Fallback
+
+## 1. MediaStore Sort Bug & Labels (`DONE` except instrumented test `NOT DONE`)
+- Removed `QUERY_ARG_SORT_COLUMNS`, `QUERY_ARG_SORT_DIRECTION`, and `QUERY_ARG_SORT_COLLATION` from `app/src/main/java/com/example/data/filemanager/MediaStorePagingSource.kt` (`grep` confirms `0` hits across `app/src/`).
+- `buildApi30QueryArgsBundle()` and `queryPage()` now pass ONLY `QUERY_ARG_SQL_SORT_ORDER` with an explicit direction on every column (e.g. `date_modified DESC, _id DESC`), and the `catch` block that dropped the sort order was removed.
+- Updated `app/src/main/java/com/example/ui/filemanager/FileManagerDialogs.kt` (`FilterSectionHeader("Date modified")` → `"Date"`) and `MediaStorePagingSource.kt` KDoc.
+- Verified defaults match spec (`FileSortPolicy.kt`, `FileManagerWorkspace.kt`): albums list has no sort menu (most-used order); inside album, Videos, Audio, Documents, APKs, Archives, Trash default to `Date ↓`; System apps & Internal storage root default to `Name A-Z`; subfolders default to `↓filename`.
+- Added JVM unit test `buildSqlSortClause_includesDirectionOnEveryColumn` in `app/src/test/java/com/example/data/filemanager/MediaStoreAndTransferEngineTest.kt`.
+- **Not done:** Instrumented (`androidTest/`) MediaStore row-order test could not be added/run because this environment has no emulator/ADB and container policy forbids `androidTest/` espresso tests.
+
+## 2. Player Restore After App Switch / Process Death (`DONE`)
+- **Audio:** Added `PlayerEntryPolicy.shouldRestoreInsteadOfOpen()` (`core/audio/PlayerEntryPolicy.kt`), exposed `shouldRestoreEntry()` and `markEntryHandled()` on `PlayerController.kt` & `PlayerViewModel.kt`, checked restore BEFORE `shouldOpenEntry()` in `EditorialMusicPlayerScreen.kt`, and guarded `allowZeroOverwrite` in `PlayerController.loadIntoExoPlayer()` so saved positive positions are never wiped with `0`. Added unit test in `PlayerEntryPolicyTest.kt`.
+- **Video:** Extended `VideoRestorePolicy.needsRestore()` (`core/video/VideoRestorePolicy.kt`) with `isPlayerIdle`, `hasPlayerError`, and `hasMediaItem`. Updated `VideoPlaybackController.kt` to restore paused on idle/missing-media/error, never silently return on missing file or queue error, and expose `retryCurrentVideo()`. Added **Retry** button (`testTag="video_error_retry"`) to `VideoStateOverlay` in `VideoOverlays.kt` and wired in `EditorialVideoPlayerScreen.kt`. Added unit test in `VideoRestorePolicyTest.kt`.
+
+## 3. Custom Video Seek Bar & Horizontal Swipe-to-Seek (`DONE`)
+- Added `PREVIEW_THROTTLE_MS = 100L`, `shouldEmitPreviewSeek()`, `HORIZONTAL_SEEK_FULL_WIDTH_MS = 90_000L`, `resolveHorizontalSeekMs()`, and `formatSeekDeltaLabel()` to `core/video/VideoScrubPolicy.kt` (unit tests added in `VideoScrubPolicyTest.kt`).
+- Added `scrubPreview(positionMs)` using `SeekParameters.CLOSEST_SYNC` (~100ms throttled) and kept `finishScrubbing(positionMs)` using `SeekParameters.EXACT` + restoring `SeekParameters.DEFAULT` and play/pause state in `VideoPlaybackController.kt` & `VideoPlayerViewModel.kt`.
+- Replaced Material `Slider` in `ui/video/VideoOverlays.kt` with a custom `48.dp` `Canvas` + `pointerInput` seek bar with `.systemGestureExclusion()`, tap-to-jump, smooth drag following finger, live preview, and `EXACT` release commit (`testTag="video_seek_slider"` preserved).
+- Added `GestureMode.SEEK` horizontal swipe-to-seek in `ui/video/VideoGestureLayer.kt` and `VideoHorizontalSeekPill` centered preview overlay in `VideoOverlays.kt` / `EditorialVideoPlayerScreen.kt`.
+
+## 4. Audio Landscape Right Side Panels & Scrolling Playlist Header/Search (`DONE`)
+- Updated `EditorialBottomSheetContainer` in `ui/player/PlayerSheetsAndModals.kt` to render as a full-height `360.dp` right side panel (`RoundedCornerShape(topStart = 24.dp, bottomStart = 24.dp)`, horizontal slide transition, system bar + cutout padding) in landscape while keeping portrait completely unchanged. Applies to all 4 audio sheets (`PlaylistBottomSheet`, `PlayerMenuBottomSheet`, `SongItemMenuBottomSheet`, `SleepTimerBottomSheet`).
+- Moved `PlaylistBottomSheet` header, source chip, search `OutlinedTextField`, and divider inside `LazyColumn` so they scroll with the track list.
+
+## 5. Single Shared Video Extensions + libVLC 3.6.5 Fallback + ABI Filters (`DONE`)
+- Added `VideoMimePolicy.VIDEO_EXTENSIONS` (excluding `"ts"` so TypeScript files are never treated as video while keeping `"ts" to "video/mp2ts"` inside `VIDEO_MIMES` for explicit opens). Reused across `VideoQueueRepository.kt`, `FileManagerRepository.kt`, `CategoryStatsCache.kt`, `FilePropertiesMetadataHelper.kt`, `MediaThumbnailOrIcon.kt`, and `RealisticFileIcon.kt`. (`CleanModels.kt` left untouched per scope rules.)
+- Added `org.videolan.android:libvlc-all:3.6.5` in `gradle/libs.versions.toml` and `app/build.gradle.kts`, configured `ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }`, and resolved duplicate `libc++_shared.so` (vs `pdfium-android:1.9.2`) with `packaging.jniLibs.pickFirsts.add("**/libc++_shared.so")`.
+- Added `core/video/VlcFallbackEngine.kt`, `VideoPlaybackErrorPolicy.shouldFallbackToVlc()`, and `VideoPlayerUiState.usingVlcFallback`; wired automatic ExoPlayer → libVLC fallback preserving position, play/pause, speed, queue, resume, `ON_STOP`/`ON_RESUME`, seek preview/commit, and track picking (`VLCVideoLayout` in `EditorialVideoPlayerScreen.kt`) instead of muting audio. Added unit tests in `Round31VideoMimePolicyTest.kt`.
+
+## Verification
+- `grep` for `QUERY_ARG_SORT_COLUMNS|QUERY_ARG_SORT_DIRECTION|QUERY_ARG_SORT_COLLATION` in `app/src/`: `0` hits.
+- `sha256sum app/src/main/assets/mascot3d/three.module.min.js`: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (unchanged).
+- `compile_applet`: **PASSED**.
+- `./gradlew :app:testDebugUnitTest --console=plain`: **PASSED** (`suites=117 tests=678 failures=0 errors=0 skipped=0`).
+- Debug APK ABIs verified via `unzip -l app/build/outputs/apk/debug/app-debug.apk`: `lib/arm64-v8a`, `lib/armeabi-v7a` only (`129M`).
+- **Still needs on-device verification:** real MediaStore row order on API 30+, process-death audio/video resume behavior, custom seek bar touch feel + back-gesture exclusion + horizontal swipe seeking, landscape audio right side panels, and libVLC playback of WMV/DivX/AC3/DTS files.

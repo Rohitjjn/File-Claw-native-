@@ -10,6 +10,9 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.systemGestureExclusion
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -46,8 +49,7 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -66,6 +68,8 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -272,63 +276,112 @@ fun VideoBottomControls(
             )
         }
 
+        val density = LocalDensity.current
+        val horizontalInsetPx = with(density) { 10.dp.toPx() }
+        val progressFraction = (displayedSliderMs.coerceIn(0L, safeDuration).toFloat() / safeDuration.toFloat()).coerceIn(0f, 1f)
+        val thumbActiveRadius = if (isLocalDragging || isScrubbing) 8.dp else 6.dp
+        val trackHeight = if (isLocalDragging || isScrubbing) 6.dp else 4.dp
+        val seekEnabled = durationMs > 0L
+
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(44.dp),
+                .height(48.dp)
+                .systemGestureExclusion()
+                .testTag("video_seek_slider")
+                .pointerInput(seekEnabled, horizontalInsetPx) {
+                    if (!seekEnabled) return@pointerInput
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        val widthPx = size.width.toFloat().coerceAtLeast(1f)
+                        val startMs = VideoScrubPolicy.resolveTapSeekPositionMs(
+                            tapX = down.position.x,
+                            trackWidthPx = widthPx,
+                            horizontalInsetPx = horizontalInsetPx,
+                            durationMs = latestSafeDuration
+                        )
+                        isLocalDragging = true
+                        pendingCommitMs = null
+                        latestDragRef[0] = startMs
+                        localDragMs = startMs
+                        latestOnSeekStart()
+                        latestOnSeekChange(startMs)
+                        down.consume()
+
+                        var pointerUp = false
+                        while (true) {
+                            val event = awaitPointerEvent()
+                            val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                            if (!change.pressed) {
+                                pointerUp = true
+                                change.consume()
+                                break
+                            }
+                            val movedMs = VideoScrubPolicy.resolveTapSeekPositionMs(
+                                tapX = change.position.x,
+                                trackWidthPx = widthPx,
+                                horizontalInsetPx = horizontalInsetPx,
+                                durationMs = latestSafeDuration
+                            )
+                            latestDragRef[0] = movedMs
+                            localDragMs = movedMs
+                            latestOnSeekChange(movedMs)
+                            change.consume()
+                        }
+
+                        val commitMs = VideoScrubPolicy.resolveReleaseSeekTarget(
+                            if (pointerUp) latestDragRef[0] else startMs,
+                            latestSafeDuration
+                        )
+                        pendingCommitMs = commitMs
+                        localDragMs = commitMs
+                        isLocalDragging = false
+                        latestOnSeekFinish(commitMs)
+                    }
+                },
             contentAlignment = Alignment.Center
         ) {
             Canvas(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(5.dp)
-                    .padding(horizontal = 10.dp)
+                    .height(24.dp)
             ) {
-                val trackRadius = CornerRadius(size.height / 2f, size.height / 2f)
-                drawRoundRect(color = Color.White.copy(alpha = 0.22f), cornerRadius = trackRadius)
+                val inset = horizontalInsetPx.coerceIn(0f, size.width / 2f)
+                val usableWidth = (size.width - inset * 2f).coerceAtLeast(1f)
+                val centerY = size.height / 2f
+                val tHeight = trackHeight.toPx()
+                val corner = CornerRadius(tHeight / 2f, tHeight / 2f)
+                val topY = centerY - tHeight / 2f
+
+                drawRoundRect(
+                    color = Color.White.copy(alpha = 0.24f),
+                    topLeft = Offset(inset, topY),
+                    size = Size(usableWidth, tHeight),
+                    cornerRadius = corner
+                )
                 if (bufferedFraction > 0f) {
                     drawRoundRect(
-                        color = Color.White.copy(alpha = 0.48f),
-                        topLeft = Offset.Zero,
-                        size = Size(size.width * bufferedFraction, size.height),
-                        cornerRadius = trackRadius
+                        color = Color.White.copy(alpha = 0.46f),
+                        topLeft = Offset(inset, topY),
+                        size = Size(usableWidth * bufferedFraction, tHeight),
+                        cornerRadius = corner
                     )
                 }
+                if (progressFraction > 0f) {
+                    drawRoundRect(
+                        color = if (seekEnabled) accent else accent.copy(alpha = 0.4f),
+                        topLeft = Offset(inset, topY),
+                        size = Size(usableWidth * progressFraction, tHeight),
+                        cornerRadius = corner
+                    )
+                }
+                val thumbX = inset + usableWidth * progressFraction
+                drawCircle(
+                    color = if (seekEnabled) Color.White else Color.White.copy(alpha = 0.4f),
+                    radius = thumbActiveRadius.toPx(),
+                    center = Offset(thumbX, centerY)
+                )
             }
-            Slider(
-                value = displayedSliderMs.coerceIn(0L, safeDuration).toFloat(),
-                onValueChange = { raw ->
-                    val targetMs = VideoScrubPolicy.resolveReleaseSeekTarget(raw.toLong(), latestSafeDuration)
-                    if (!isLocalDragging) {
-                        isLocalDragging = true
-                        pendingCommitMs = null
-                        latestOnSeekStart()
-                    }
-                    latestDragRef[0] = targetMs
-                    localDragMs = targetMs
-                    latestOnSeekChange(targetMs)
-                },
-                onValueChangeFinished = {
-                    val commitMs = VideoScrubPolicy.resolveReleaseSeekTarget(latestDragRef[0], latestSafeDuration)
-                    pendingCommitMs = commitMs
-                    localDragMs = commitMs
-                    isLocalDragging = false
-                    latestOnSeekFinish(commitMs)
-                },
-                enabled = durationMs > 0L,
-                valueRange = 0f..safeDuration.toFloat(),
-                colors = SliderDefaults.colors(
-                    thumbColor = Color.White,
-                    activeTrackColor = accent,
-                    inactiveTrackColor = Color.Transparent,
-                    disabledThumbColor = Color.White.copy(alpha = 0.4f),
-                    disabledActiveTrackColor = accent.copy(alpha = 0.4f),
-                    disabledInactiveTrackColor = Color.Transparent
-                ),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("video_seek_slider")
-            )
         }
 
         Spacer(modifier = Modifier.height(6.dp))
@@ -560,12 +613,49 @@ fun VideoCenterPlayFlash(
     }
 }
 
-/** Centered buffering indicator or crisp error fallback card. */
+/** Centered pill shown while horizontally swiping across the video to seek. */
+@Composable
+fun VideoHorizontalSeekPill(
+    targetPositionMs: Long,
+    deltaMs: Long,
+    modifier: Modifier = Modifier
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = VideoPillBg,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.7f)),
+        modifier = modifier.testTag("video_horizontal_seek_pill")
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(
+                text = VideoResumePolicy.formatTimestamp(targetPositionMs),
+                fontFamily = EditorialFonts.Mono,
+                fontSize = 15.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White
+            )
+            Text(
+                text = "(${VideoScrubPolicy.formatSeekDeltaLabel(deltaMs)})",
+                fontFamily = EditorialFonts.Mono,
+                fontSize = 13.sp,
+                color = VideoSlateMuted
+            )
+        }
+    }
+}
+
+/** Centered buffering indicator or crisp error fallback card with Retry + Go back. */
 @Composable
 fun VideoStateOverlay(
     isBuffering: Boolean,
     errorMessage: String?,
     onBackClick: () -> Unit,
+    onRetryClick: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val accent = MaterialTheme.colorScheme.primary
@@ -583,8 +673,21 @@ fun VideoStateOverlay(
             ) {
                 Text("Playback unavailable", fontFamily = EditorialFonts.Serif, fontSize = 18.sp, color = Color.White)
                 Text(errorMessage, fontFamily = EditorialFonts.Sans, fontSize = 13.sp, color = VideoSlateMuted, textAlign = TextAlign.Center)
-                Button(onClick = onBackClick, colors = ButtonDefaults.buttonColors(containerColor = accent)) {
-                    Text("Go back", color = Color.White)
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedButton(
+                        onClick = onBackClick,
+                        border = BorderStroke(1.dp, VideoSubtleBorder),
+                        modifier = Modifier.testTag("video_error_back")
+                    ) {
+                        Text("Go back", color = Color.White)
+                    }
+                    Button(
+                        onClick = onRetryClick,
+                        colors = ButtonDefaults.buttonColors(containerColor = accent),
+                        modifier = Modifier.testTag("video_error_retry")
+                    ) {
+                        Text("Retry", color = Color.White)
+                    }
                 }
             }
         }

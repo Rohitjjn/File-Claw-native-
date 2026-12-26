@@ -427,4 +427,24 @@ class MediaStoreAndTransferEngineTest {
         assertTrue(summary.scannedPaths.contains(File(File(dstDir, "media"), "clip.bin").absolutePath))
         assertFalse(summary.scannedPaths.contains(subFolder.absolutePath))
     }
+
+    @Test
+    fun buildSqlSortClause_includesDirectionOnEveryColumn() {
+        assertEquals(
+            "date_modified DESC, _id DESC",
+            MediaStoreQueryBuilder.buildSqlSortClause(MediaStore.MediaColumns.DATE_MODIFIED, ascending = false)
+        )
+        assertEquals(
+            "date_modified ASC, _id ASC",
+            MediaStoreQueryBuilder.buildSqlSortClause(MediaStore.MediaColumns.DATE_MODIFIED, ascending = true)
+        )
+        assertEquals(
+            "_display_name COLLATE NOCASE ASC, _id ASC",
+            MediaStoreQueryBuilder.buildSqlSortClause(MediaStore.MediaColumns.DISPLAY_NAME, ascending = true)
+        )
+        assertEquals(
+            "_id DESC",
+            MediaStoreQueryBuilder.buildSqlSortClause(MediaStore.MediaColumns._ID, ascending = false)
+        )
+    }
 }
