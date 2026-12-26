@@ -75,6 +75,7 @@ private enum class ActiveVideoSheet {
  * PiP aspect ratio is clamped via [VideoPipController] (`0.418f..2.39f`) and exiting the
  * screen always pauses playback via `videoPlayerViewModel.pauseForScreenExit()`.
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 @Composable
 fun EditorialVideoPlayerScreen(
     videoPlayerViewModel: VideoPlayerViewModel,

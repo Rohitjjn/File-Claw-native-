@@ -526,7 +526,7 @@ class MediaStoreEntriesPagingSource(
         val rows = ArrayList<MediaEntry>(spec.limit)
         var cursorRowCount = 0
         val isStrictDateModified = spec.sortColumn == MediaStore.MediaColumns.DATE_MODIFIED
-        val cursor = if (MediaStoreQueryBuilder.shouldUseApi30QueryBundle(Build.VERSION.SDK_INT)) {
+        val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             val bundle = MediaStoreQueryBuilder.buildApi30QueryArgsBundle(spec).apply {
                 if (isStrictDateModified) {
                     putString(

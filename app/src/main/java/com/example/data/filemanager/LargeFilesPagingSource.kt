@@ -123,7 +123,7 @@ class LargeFilesPagingSource(
         val rows = ArrayList<MediaEntry>(spec.limit)
         var cursorRowCount = 0
 
-        val cursor = if (MediaStoreQueryBuilder.shouldUseApi30QueryBundle(Build.VERSION.SDK_INT)) {
+        val cursor = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
             context.contentResolver.query(
                 contentUri,
                 projection,

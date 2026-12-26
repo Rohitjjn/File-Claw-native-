@@ -40,6 +40,7 @@ import java.io.File
  * Owns a dedicated Media3 [ExoPlayer] + [DefaultTrackSelector] strictly for video playback.
  * Completely independent from the audio `PlayerController` ExoPlayer instance.
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class VideoPlaybackController(appContext: Context) {
 
     private companion object {

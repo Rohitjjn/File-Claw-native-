@@ -253,7 +253,7 @@ jobs:
           - **Version Code:** `${{ env.VERSION_CODE }}`
           - **Build Type:** `${{ inputs.build_type }}`
           - **Signing Cert (SHA-256):** `${{ env.CERT_SHA256 }}`
-          - **Architectures:** Universal (`arm64-v8a`, `armeabi-v7a`, `x86_64`, `x86`)
+          - **Architectures:** `arm64-v8a`, `armeabi-v7a` (release) / Universal (debug)
           - **Commit:** `${{ github.sha }}`
           
           EOF

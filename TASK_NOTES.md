@@ -1556,3 +1556,35 @@ Full audit ledger and Decision Cards live in `/docs/polish/` (`qa-report.md`, `f
 - `./gradlew :app:testDebugUnitTest --console=plain`: **PASSED** (`suites=117 tests=678 failures=0 errors=0 skipped=0`).
 - Debug APK ABIs verified via `unzip -l app/build/outputs/apk/debug/app-debug.apk`: `lib/arm64-v8a`, `lib/armeabi-v7a` only (`129M`).
 - **Still needs on-device verification:** real MediaStore row order on API 30+, process-death audio/video resume behavior, custom seek bar touch feel + back-gesture exclusion + horizontal swipe seeking, landscape audio right side panels, and libVLC playback of WMV/DivX/AC3/DTS files.
+
+---
+
+# GitHub Actions CI Build & Lint Fix
+
+## Root Causes Found
+1. **164 Android Lint errors (`abortOnError = true`):**
+   - `95 × InvalidFragmentVersionForActivityResult` — `org.videolan.android:libvlc-all:3.6.5` pulled `androidx.legacy:legacy-support-v4:1.0.0` → `androidx.fragment:fragment:1.0.0`.
+   - `63 × UnsafeOptInUsageError` — Media3 `@UnstableApi` usages require `@androidx.annotation.OptIn` in `VideoPlaybackController.kt` (51), `EditorialVideoPlayerScreen.kt` (7), and `PlayerController.kt` (5).
+   - `4 × NewApi` — `LargeFilesPagingSource.kt`, `MediaStorePagingSource.kt` (calling helper instead of inline `Build.VERSION.SDK_INT >= Build.VERSION_CODES.R`), and `PrivateSafePinUi.kt` (`BiometricPrompt.AuthenticationCallback` anonymous class inside `runCatching`).
+   - `2 × Unused*TargetStateParameter` — `EditorialMusicPlayerScreen.kt` (`AnimatedContent` and `Crossfade` lambdas ignored target state IDs).
+2. **Debug APK missing `x86_64` for CI emulator (`docx-verify.yml`):** `ndk.abiFilters` was set globally in `defaultConfig`, stripping `x86_64` needed by `android-emulator-runner` (`arch: x86_64`).
+3. **Missing R8 ProGuard keep rules for libVLC:** `minifyReleaseWithR8` / `build-and-release.yml` needed keep/dontwarn rules for `org.videolan.**` JNI callbacks.
+
+## Files Changed
+- `app/build.gradle.kts`: Added `implementation("androidx.fragment:fragment:1.6.2")` to override transitive `fragment:1.0.0`; moved `ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }` from `defaultConfig` into `buildTypes.release` so debug APKs stay universal (`x86_64` included for CI emulator) while release APKs/AABs remain `arm64-v8a` + `armeabi-v7a`.
+- `app/proguard-rules.pro`: Added `-keep class org.videolan.** { *; }` and `-dontwarn org.videolan.**`.
+- `.github/workflows/build-and-release.yml`: Updated architecture release-note line to reflect `arm64-v8a, armeabi-v7a (release) / Universal (debug)`.
+- `app/src/main/java/com/example/data/filemanager/LargeFilesPagingSource.kt` & `MediaStorePagingSource.kt`: Replaced `MediaStoreQueryBuilder.shouldUseApi30QueryBundle(Build.VERSION.SDK_INT)` with direct `Build.VERSION.SDK_INT >= Build.VERSION_CODES.R`.
+- `app/src/main/java/com/example/core/video/VideoPlaybackController.kt`, `app/src/main/java/com/example/ui/video/EditorialVideoPlayerScreen.kt`, `app/src/main/java/com/example/core/audio/PlayerController.kt`: Added `@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)`.
+- `app/src/main/java/com/example/ui/filemanager/PrivateSafePinUi.kt`: Extracted `@RequiresApi(Build.VERSION_CODES.P)` `launchPromptApi28(...)` helper for `BiometricPrompt`.
+- `app/src/main/java/com/example/ui/player/EditorialMusicPlayerScreen.kt`: Resolved `slotTrack` and `metaTrack` from `AnimatedContent`/`Crossfade` target state IDs (no `@SuppressLint` needed).
+
+## Verification
+- `./gradlew :app:lintDebug --console=plain`: **PASSED** (`0 errors, 177 warnings`, down from 164 errors).
+- `./gradlew :app:testDebugUnitTest :app:detekt :app:assembleDebug --console=plain`: **PASSED** (`suites=117 tests=678 failures=0 errors=0 skipped=0`).
+- Debug APK ABIs (`unzip -l app/build/outputs/apk/debug/app-debug.apk`): `lib/arm64-v8a`, `lib/armeabi-v7a`, `lib/x86`, `lib/x86_64`.
+- `./gradlew :app:assembleRelease --console=plain` (includes `lintVitalRelease`, `minifyReleaseWithR8`, `shrinkReleaseRes`, `optimizeReleaseResources`): **PASSED** (`108M`).
+- Release APK ABIs (`unzip -l app/build/outputs/apk/release/app-release.apk`): `lib/arm64-v8a`, `lib/armeabi-v7a` only.
+- `sha256sum app/src/main/assets/mascot3d/three.module.min.js`: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (unchanged).
+- **Note / needs verification on GitHub Actions:** Remote Actions logs and `.git` history are unavailable in this environment; all local equivalents of `docx-verify.yml` and `build-and-release.yml` APK builds passed.
+

@@ -555,7 +555,13 @@ fun EditorialMusicPlayerScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f)
-                        ) { _ ->
+                        ) { targetTrackId ->
+                            val activeTrackId = state.currentTrack?.id ?: "none"
+                            val slotTrack = if (targetTrackId == activeTrackId) {
+                                currentTrack
+                            } else {
+                                state.queue.tracks.firstOrNull { it.id == targetTrackId }
+                            }
                             Column(
                                 horizontalAlignment = Alignment.CenterHorizontally,
                                 verticalArrangement = Arrangement.SpaceBetween,
@@ -570,7 +576,7 @@ fun EditorialMusicPlayerScreen(
                                 ) {
                                     val artMaxSize = minOf(maxWidth, maxHeight, 290.dp).coerceAtLeast(120.dp)
                                     when {
-                                        state.isLoadingQueue && currentTrack == null -> {
+                                        state.isLoadingQueue && slotTrack == null -> {
                                             CircularProgressIndicator(
                                                 color = editorialColors.terracotta,
                                                 strokeWidth = 2.5.dp,
@@ -591,7 +597,7 @@ fun EditorialMusicPlayerScreen(
                                                 editionText = AudioFilePolicy.editionLabel(state.queue.currentIndex),
                                                 artworkBitmap = currentArtwork,
                                                 isPlaying = state.queue.isPlaying,
-                                                contentDescription = currentTrack?.title ?: "Audio artwork",
+                                                contentDescription = slotTrack?.title ?: "Audio artwork",
                                                 modifier = Modifier.size(artMaxSize)
                                             )
                                         }
@@ -600,10 +606,15 @@ fun EditorialMusicPlayerScreen(
 
                                 // Title & Artist with Crossfade + decorative 4-bar indicator
                                 Crossfade(
-                                    targetState = currentTrack?.id,
+                                    targetState = slotTrack?.id,
                                     animationSpec = tween(durationMillis = 180),
                                     label = "track_meta_crossfade"
-                                ) { _ ->
+                                ) { metaTrackId ->
+                                    val metaTrack = if (metaTrackId == state.currentTrack?.id) {
+                                        currentTrack
+                                    } else {
+                                        state.queue.tracks.firstOrNull { it.id == metaTrackId }
+                                    }
                                     Column(
                                         horizontalAlignment = Alignment.CenterHorizontally,
                                         modifier = Modifier
@@ -611,7 +622,7 @@ fun EditorialMusicPlayerScreen(
                                             .padding(top = 18.dp, bottom = 14.dp, start = 4.dp, end = 4.dp)
                                     ) {
                                         Text(
-                                            text = currentTrack?.title ?: "No Tracks Available",
+                                            text = metaTrack?.title ?: "No Tracks Available",
                                             fontFamily = EditorialFonts.Serif,
                                             fontWeight = FontWeight.Medium,
                                             fontSize = 25.sp,
@@ -630,13 +641,13 @@ fun EditorialMusicPlayerScreen(
                                             modifier = Modifier.fillMaxWidth()
                                         ) {
                                             NowPlayingBars(
-                                                isPlaying = state.queue.isPlaying && currentTrack != null,
+                                                isPlaying = state.queue.isPlaying && metaTrack != null,
                                                 barColor = editorialColors.terracottaText,
                                                 withTestTag = true
                                             )
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Text(
-                                                text = currentTrack?.artist ?: "Playlist is empty",
+                                                text = metaTrack?.artist ?: "Playlist is empty",
                                                 fontFamily = EditorialFonts.Sans,
                                                 fontWeight = FontWeight.Normal,
                                                 fontSize = 13.5.sp,

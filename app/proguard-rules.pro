@@ -33,3 +33,7 @@
 -dontwarn javax.xml.stream.**
 -dontwarn org.codehaus.stax2.**
 -dontwarn com.fasterxml.aalto.**
+
+# libVLC (JNI callbacks resolved by reflection)
+-keep class org.videolan.** { *; }
+-dontwarn org.videolan.**

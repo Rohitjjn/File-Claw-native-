@@ -68,6 +68,7 @@ data class PlayerUiState(
  * optionally backs playback with [PlayerPlaybackService] (Media3 `MediaSessionService`)
  * when the user enables Background play.
  */
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class PlayerController(appContext: Context) {
 
     private companion object {

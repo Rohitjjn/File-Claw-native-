@@ -9,6 +9,7 @@ import android.hardware.biometrics.BiometricPrompt
 import android.os.Build
 import android.os.CancellationSignal
 import android.widget.Toast
+import androidx.annotation.RequiresApi
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
@@ -135,6 +136,17 @@ object BiometricVaultHelper {
             onError("Biometric unlock requires Android 9 or newer")
             return
         }
+        launchPromptApi28(context, title, subtitle, onSuccess, onError)
+    }
+
+    @RequiresApi(Build.VERSION_CODES.P)
+    private fun launchPromptApi28(
+        context: Context,
+        title: String,
+        subtitle: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
         val activity = context.findActivity() ?: context
         runCatching {
             val executor = activity.mainExecutor

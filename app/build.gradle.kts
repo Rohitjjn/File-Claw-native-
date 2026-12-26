@@ -51,9 +51,6 @@ android {
         vectorDrawables {
             useSupportLibrary = true
         }
-        ndk {
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
-        }
     }
 
     signingConfigs {
@@ -95,6 +92,9 @@ android {
                 releaseKeystore != null -> signingConfigs.getByName("release")
                 hasRepoBase64Key -> signingConfigs.getByName("debugSigning")
                 else -> throw GradleException("No signingConfig available for release build.")
+            }
+            ndk {
+                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
             }
         }
     }
@@ -170,6 +170,8 @@ dependencies {
     implementation(libs.androidx.media3.session)
     implementation(libs.androidx.media3.ui)
     implementation(libs.libvlc.all)
+    // libvlc-all transitively pulls legacy-support-v4:1.0.0 -> fragment:1.0.0, failing InvalidFragmentVersionForActivityResult lint.
+    implementation("androidx.fragment:fragment:1.6.2")
 
     // Archives and Excel (read-only). CSV/TSV is parsed by com.example.core.csv.
     implementation(libs.commons.compress)
