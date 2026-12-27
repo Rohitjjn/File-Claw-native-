@@ -4,14 +4,20 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.os.Build
+import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -49,6 +55,9 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.core.video.HiddenSystemInsets
 import com.example.core.video.ImmersivePolicy
+import com.example.core.video.VideoAspectMode
+import com.example.core.video.VideoDecoderMode
+import com.example.core.video.VideoDecoderPolicy
 import com.example.core.video.VideoGestureRailPolicy
 import com.example.core.video.VideoPipController
 import com.example.core.video.VideoQueueItem
@@ -70,6 +79,10 @@ private enum class ActiveVideoSheet {
     PLAYLIST,
     TRACKS,
     SPEED,
+    DECODER,
+    ASPECT,
+    AUDIO_DELAY,
+    SUBTITLE_SETTINGS,
     PROPERTIES
 }
 
@@ -94,6 +107,8 @@ fun EditorialVideoPlayerScreen(
     val audioManager = remember(context) { context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager }
 
     var controlsVisible by remember { mutableStateOf(true) }
+    var isScreenLocked by remember { mutableStateOf(false) }
+    var showUnlockPill by remember { mutableStateOf(false) }
     var interactionNonce by remember { mutableStateOf(0) }
     var activeSheet by remember { mutableStateOf(ActiveVideoSheet.NONE) }
     var menuExpanded by remember { mutableStateOf(false) }
@@ -107,6 +122,14 @@ fun EditorialVideoPlayerScreen(
     var isInPipMode by remember { mutableStateOf(false) }
     var videoZoom by remember { mutableFloatStateOf(VideoZoomPolicy.MIN_ZOOM) }
     var showZoomPill by remember { mutableStateOf(false) }
+
+    val subtitlePickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            videoPlayerViewModel.importExternalSubtitle(uri)
+        }
+    }
 
     var showBrightnessRail by remember { mutableStateOf(false) }
     var brightnessFraction by remember { mutableFloatStateOf(0.5f) }
@@ -137,9 +160,12 @@ fun EditorialVideoPlayerScreen(
                     activeSheet = ActiveVideoSheet.NONE
                     menuExpanded = false
                     controlsVisible = false
+                    isScreenLocked = false
+                    showUnlockPill = false
                     videoZoom = VideoZoomPolicy.MIN_ZOOM
                     showZoomPill = false
                 }
+                videoPlayerViewModel.onVlcLayoutOrPipChanged(info.isInPictureInPictureMode, reattach = true)
             }
             activity.addOnPictureInPictureModeChangedListener(pipListener)
             onDispose { activity.removeOnPictureInPictureModeChangedListener(pipListener) }
@@ -227,8 +253,25 @@ fun EditorialVideoPlayerScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(controlsVisible, state.isPlaying, activeSheet, menuExpanded, isScrubbing, interactionNonce, isInPipMode) {
-        if (controlsVisible && state.isPlaying && activeSheet == ActiveVideoSheet.NONE && !menuExpanded && !isScrubbing && !isInPipMode) {
+    LaunchedEffect(controlsVisible, isScreenLocked, isInPipMode) {
+        videoPlayerViewModel.setSubtitleDisplayContext(controlsVisible && !isScreenLocked, isInPipMode)
+    }
+
+    LaunchedEffect(state.usingVlcFallback, videoZoom) {
+        if (state.usingVlcFallback) {
+            videoPlayerViewModel.applyZoomToVlc(videoZoom)
+        }
+    }
+
+    LaunchedEffect(showUnlockPill, isScreenLocked) {
+        if (showUnlockPill && isScreenLocked) {
+            delay(3_000L)
+            showUnlockPill = false
+        }
+    }
+
+    LaunchedEffect(controlsVisible, state.isPlaying, activeSheet, menuExpanded, isScrubbing, interactionNonce, isInPipMode, isScreenLocked) {
+        if (controlsVisible && !isScreenLocked && state.isPlaying && activeSheet == ActiveVideoSheet.NONE && !menuExpanded && !isScrubbing && !isInPipMode) {
             delay(CONTROLS_AUTO_HIDE_MS)
             controlsVisible = false
         }
@@ -263,6 +306,7 @@ fun EditorialVideoPlayerScreen(
     }
     val handleBack: () -> Unit = {
         when {
+            isScreenLocked -> showUnlockPill = true
             deleteTargetItem != null -> deleteTargetItem = null
             menuExpanded -> menuExpanded = false
             activeSheet != ActiveVideoSheet.NONE -> { activeSheet = ActiveVideoSheet.NONE; propertiesItem = null }
@@ -272,20 +316,41 @@ fun EditorialVideoPlayerScreen(
     }
     BackHandler(onBack = handleBack)
 
+    val forcedRatio = state.aspectMode.toRatioOrNull()
+    val exoResizeMode = when (state.aspectMode) {
+        VideoAspectMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
+        VideoAspectMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
+        VideoAspectMode.STRETCH, VideoAspectMode.RATIO_16_9, VideoAspectMode.RATIO_4_3 ->
+            AspectRatioFrameLayout.RESIZE_MODE_FILL
+    }
+
     Box(modifier = Modifier.fillMaxSize().background(Color.Black).testTag("video_immersive_container")) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .clipToBounds()
-                .onSizeChanged { surfaceSize = it }
-                .testTag("video_player_screen")
+                .onSizeChanged {
+                    surfaceSize = it
+                    if (state.usingVlcFallback) {
+                        videoPlayerViewModel.onVlcLayoutOrPipChanged(isInPipMode, reattach = false)
+                    }
+                }
+                .testTag("video_player_screen"),
+            contentAlignment = Alignment.Center
         ) {
             Box(
                 modifier = Modifier
-                    .fillMaxSize()
+                    .let { base ->
+                        if (!state.usingVlcFallback && forcedRatio != null) {
+                            base.aspectRatio(forcedRatio, matchHeightConstraintsFirst = false)
+                        } else {
+                            base.fillMaxSize()
+                        }
+                    }
                     .graphicsLayer {
-                        scaleX = videoZoom
-                        scaleY = videoZoom
+                        val composeScale = if (state.usingVlcFallback) 1f else videoZoom
+                        scaleX = composeScale
+                        scaleY = composeScale
                     }
             ) {
                 if (state.usingVlcFallback) {
@@ -296,12 +361,14 @@ fun EditorialVideoPlayerScreen(
                     AndroidView(
                         factory = { ctx ->
                             VLCVideoLayout(ctx).apply {
+                                setBackgroundColor(android.graphics.Color.BLACK)
                                 keepScreenOn = true
                                 vlcLayoutRef = this
                                 videoPlayerViewModel.attachVlcLayout(this)
                             }
                         },
                         update = { view ->
+                            view.setBackgroundColor(android.graphics.Color.BLACK)
                             if (vlcLayoutRef !== view) {
                                 vlcLayoutRef = view
                                 videoPlayerViewModel.attachVlcLayout(view)
@@ -314,7 +381,9 @@ fun EditorialVideoPlayerScreen(
                         factory = { ctx ->
                             PlayerView(ctx).apply {
                                 useController = false
-                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                setBackgroundColor(android.graphics.Color.BLACK)
+                                subtitleView?.visibility = View.GONE
+                                resizeMode = exoResizeMode
                                 keepScreenOn = true
                                 setKeepContentOnPlayerReset(true)
                                 player = videoPlayerViewModel.getPlayer()
@@ -323,14 +392,51 @@ fun EditorialVideoPlayerScreen(
                         update = { view ->
                             val target = videoPlayerViewModel.getPlayer()
                             if (view.player !== target) view.player = target
-                            view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                            view.subtitleView?.visibility = View.GONE
+                            view.resizeMode = exoResizeMode
                         },
                         modifier = Modifier.fillMaxSize().testTag("video_surface")
                     )
                 }
             }
 
-            if (!isInPipMode && activeSheet == ActiveVideoSheet.NONE && !menuExpanded) {
+            // Custom Compose subtitle overlay kept OUTSIDE pinch-zoom graphicsLayer.
+            VideoSubtitleOverlay(
+                cues = state.activeCues,
+                settings = state.subtitleSettings,
+                controlsVisible = controlsVisible && !isScreenLocked,
+                isInPipMode = isInPipMode,
+                modifier = Modifier.align(Alignment.BottomCenter)
+            )
+
+            if (!isInPipMode && isScreenLocked) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = { showUnlockPill = !showUnlockPill }
+                        )
+                        .testTag("video_locked_overlay")
+                )
+                AnimatedVisibility(
+                    visible = showUnlockPill,
+                    enter = fadeIn(tween(150)),
+                    exit = fadeOut(tween(180)),
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    VideoUnlockPill(
+                        onUnlockClick = {
+                            isScreenLocked = false
+                            showUnlockPill = false
+                            bumpControls()
+                        }
+                    )
+                }
+            }
+
+            if (!isInPipMode && !isScreenLocked && activeSheet == ActiveVideoSheet.NONE && !menuExpanded) {
                 VideoGestureLayer(
                     surfaceSize = surfaceSize,
                     activity = activity,
@@ -417,7 +523,7 @@ fun EditorialVideoPlayerScreen(
                 )
             }
 
-            if (!isInPipMode) {
+            if (!isInPipMode && !isScreenLocked) {
                 AnimatedVisibility(
                     visible = controlsVisible,
                     enter = fadeIn(tween(160)),
@@ -430,16 +536,33 @@ fun EditorialVideoPlayerScreen(
                         onBackClick = handleBack,
                         onPlaylistClick = { bumpControls(); activeSheet = ActiveVideoSheet.PLAYLIST },
                         onMenuClick = { bumpControls(); menuExpanded = true },
+                        onLockClick = {
+                            menuExpanded = false
+                            controlsVisible = false
+                            isScreenLocked = true
+                            showUnlockPill = true
+                        },
                         overflowMenu = {
                             VideoOverflowMenuPopup(
                                 expanded = menuExpanded,
                                 userSpeed = state.userSpeed,
                                 loopMode = state.loopMode,
+                                decoderMode = state.decoderMode,
+                                aspectMode = state.aspectMode,
+                                audioDelayMs = state.audioDelayMs,
                                 isAutoPipEnabled = state.isAutoPipEnabled,
                                 onOpenEqualizer = onOpenEqualizer,
                                 onPopPlayer = enterPip,
                                 onToggleAutoPip = { videoPlayerViewModel.toggleAutoPip() },
                                 onOpenSpeedSheet = { bumpControls(); activeSheet = ActiveVideoSheet.SPEED },
+                                onOpenDecoderSheet = { bumpControls(); activeSheet = ActiveVideoSheet.DECODER },
+                                onOpenAspectSheet = { bumpControls(); activeSheet = ActiveVideoSheet.ASPECT },
+                                onOpenAudioDelaySheet = { bumpControls(); activeSheet = ActiveVideoSheet.AUDIO_DELAY },
+                                onLockScreen = {
+                                    controlsVisible = false
+                                    isScreenLocked = true
+                                    showUnlockPill = true
+                                },
                                 onCycleLoopMode = { videoPlayerViewModel.cycleLoopMode() },
                                 onShare = { state.currentItem?.let(shareItem) },
                                 onOpenProperties = {
@@ -560,6 +683,8 @@ fun EditorialVideoPlayerScreen(
                     errorMessage = state.errorMessage,
                     onBackClick = handleBack,
                     onRetryClick = { videoPlayerViewModel.retryCurrentVideo(initialVideoPath) },
+                    onTryAnotherDecoder = { videoPlayerViewModel.tryAnotherDecoder() },
+                    alternateDecoderLabel = "Try ${VideoDecoderPolicy.alternateMode(state.usingVlcFallback, state.decoderMode).label}",
                     modifier = Modifier.align(Alignment.Center)
                 )
 
@@ -592,6 +717,12 @@ fun EditorialVideoPlayerScreen(
                     subtitleOptions = state.subtitleTracks,
                     onSelectAudio = { videoPlayerViewModel.selectAudioTrack(it) },
                     onSelectSubtitle = { videoPlayerViewModel.selectSubtitleOption(it) },
+                    onAddSubtitleFile = {
+                        subtitlePickerLauncher.launch(arrayOf("*/*"))
+                    },
+                    onOpenSubtitleSettings = {
+                        activeSheet = ActiveVideoSheet.SUBTITLE_SETTINGS
+                    },
                     onRequiresCompatibilityEngine = { option ->
                         videoPlayerViewModel.switchToCompatibilityEngine(option)
                         activeSheet = ActiveVideoSheet.TRACKS
@@ -603,6 +734,54 @@ fun EditorialVideoPlayerScreen(
                     visible = activeSheet == ActiveVideoSheet.SPEED,
                     userSpeed = state.userSpeed,
                     onSelectSpeed = { videoPlayerViewModel.setPlaybackSpeed(it) },
+                    onDismiss = { activeSheet = ActiveVideoSheet.NONE }
+                )
+
+                VideoOptionPickerSheet(
+                    visible = activeSheet == ActiveVideoSheet.DECODER,
+                    title = "Decoder",
+                    subtitle = "Remembered per video",
+                    options = VideoDecoderMode.entries,
+                    selectedOption = state.decoderMode,
+                    optionLabel = { it.label },
+                    optionDetail = { mode ->
+                        when (mode) {
+                            VideoDecoderMode.AUTO -> "ExoPlayer + FFmpeg audio, auto-fallback to VLC"
+                            VideoDecoderMode.HARDWARE -> "Device hardware decoders only"
+                            VideoDecoderMode.VLC -> "libVLC compatibility engine"
+                        }
+                    },
+                    optionTestTag = { "video_decoder_option_${it.name.lowercase()}" },
+                    onSelect = { videoPlayerViewModel.setDecoderMode(it) },
+                    onDismiss = { activeSheet = ActiveVideoSheet.NONE },
+                    sheetTestTag = "video_decoder_sheet"
+                )
+
+                VideoOptionPickerSheet(
+                    visible = activeSheet == ActiveVideoSheet.ASPECT,
+                    title = "Aspect ratio",
+                    options = VideoAspectMode.entries,
+                    selectedOption = state.aspectMode,
+                    optionLabel = { it.label },
+                    optionTestTag = { "video_aspect_option_${it.name.lowercase()}" },
+                    onSelect = { videoPlayerViewModel.setAspectMode(it) },
+                    onDismiss = { activeSheet = ActiveVideoSheet.NONE },
+                    sheetTestTag = "video_aspect_sheet"
+                )
+
+                VideoAudioDelaySheet(
+                    visible = activeSheet == ActiveVideoSheet.AUDIO_DELAY,
+                    audioDelayMs = state.audioDelayMs,
+                    usingVlcFallback = state.usingVlcFallback,
+                    onChangeDelay = { videoPlayerViewModel.setAudioDelayMs(it) },
+                    onSwitchToVlc = { videoPlayerViewModel.setDecoderMode(VideoDecoderMode.VLC) },
+                    onDismiss = { activeSheet = ActiveVideoSheet.NONE }
+                )
+
+                VideoSubtitleSettingsSheet(
+                    visible = activeSheet == ActiveVideoSheet.SUBTITLE_SETTINGS,
+                    settings = state.subtitleSettings,
+                    onUpdateSettings = { videoPlayerViewModel.updateSubtitleSettings(it) },
                     onDismiss = { activeSheet = ActiveVideoSheet.NONE }
                 )
 

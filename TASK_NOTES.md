@@ -1659,4 +1659,61 @@ Full audit ledger and Decision Cards live in `/docs/polish/` (`qa-report.md`, `f
 - [ ] (f) Pinch out zooms up to `4x` with pill label; pinch in snaps back to original fit; single tap/swipe gestures unaffected; resets on video change/PiP/sheet open.
 - [ ] (g) APK size on release page <= 60 MB (`33M` verified locally).
 
+---
 
+# Round 33 — Video Player Upgrade (FFmpeg Audio, libVLC Smooth 2x & PiP, VLC-Style Subtitles, Player Controls)
+
+## Changes by Area
+### 1. ExoPlayer + FFmpeg Audio Extension & Decoder Diagnostics
+- `gradle/libs.versions.toml` & `app/build.gradle.kts`: Added `org.jellyfin.media3:media3-ffmpeg-decoder:1.3.1+2` (GPL-3.0, documented in `THIRD_PARTY_NOTICES.md`) and enabled core library desugaring (`com.android.tools:desugar_jdk_libs:2.0.4`, required by AAR metadata).
+- `app/proguard-rules.pro`: Added `-keep`/`-dontwarn` for `androidx.media3.decoder.ffmpeg.**` and `org.jellyfin.media3.decoder.ffmpeg.**`.
+- `app/src/main/java/com/example/core/video/VideoDecoderPolicy.kt`: Added `VideoDecoderMode` (`AUTO`, `HARDWARE`, `VLC`), HW/SW classification, Properties label formatter (`HW / SW / VLC + reason`), diagnostic summary builder, no-silent-playback guard, alternate mode selector, and audio sync clamp/formatter.
+- `app/src/main/java/com/example/core/video/VideoAudioDownmixPolicy.kt`: Pure ITU-R BS.775 5.1->2.0 and 7.1->2.0 matrices in Media3 `ChannelMixingMatrix` **row-major `inputChannels x outputChannels`** layout (`coefficients[input * outputCount + output]`). Fixed transposed layout prior to compilation/tests.
+- `app/src/main/java/com/example/core/video/VideoRenderersSupport.kt`: Output channel probe + `DefaultRenderersFactory` (`EXTENSION_RENDERER_MODE_PREFER` for `AUTO`/retry, `EXTENSION_RENDERER_MODE_OFF` for `HARDWARE`, `setEnableDecoderFallback(true)`, `ChannelMixingAudioProcessor` downmix when device max channels < 6).
+- `app/src/main/java/com/example/core/video/VideoPreferencesStore.kt`: Persists per-video decoder mode, per-video audio/subtitle track keys, aspect mode, audio sync delay, and subtitle settings in `video_player_prefs`.
+- `app/src/main/java/com/example/core/video/VideoPlaybackController.kt`: Added `AnalyticsListener` decoder/codec/profile logging, retry with alternate ExoPlayer FFmpeg extension mode before VLC fallback, no-playable-audio fallback to VLC, `setDecoderMode`, `tryAnotherDecoder`, and per-video track restoration (`applyRememberedTracksIfNeeded`).
+
+### 2. libVLC Playback Hardening (`VlcFallbackEngine.kt`)
+- Enabled `--audio-time-stretch`, removed `--no-drop-late-frames` and `--no-skip-frames`, preserved HW decoding when available, and ensured `setSpeed` only updates `player.rate` without re-preparing or reattaching.
+- Switched to opaque black `SurfaceView` path (`textureView = false`), added `onLayoutOrPipChanged(isInPip, reattach)` calling `updateVideoSurfaces()` and reattaching on PiP transitions, and routed pinch zoom through VLC scaling (`setScale`) instead of Compose `graphicsLayer`.
+
+### 3. Subtitles (Both Engines)
+- `app/src/main/java/com/example/core/video/SubtitleSidecarPolicy.kt`: Expanded priority list to `srt`, `vtt`, `ass`, `ssa`, `ttml`, `xml`, `tx3g`, `sup`, `idx`, `sub`.
+- `app/src/main/java/com/example/core/video/VideoSubtitleSettingsPolicy.kt` & `SubtitleEncodingHelper.kt`: Added styling/position/delay/encoding presets, complex format routing to VLC (`sup`, `sub`, `idx`, `ass`, `ssa`, `application/pgs`, `application/vobsub`, `text/x-ssa`), BOM-aware UTF-8/UTF-16/Windows-1252/ISO-8859-1/Windows-1256/Windows-1251 decoding, and zero-permission SAF `OpenDocument` import into `cacheDir/subtitles/`.
+- `app/src/main/java/com/example/ui/video/VideoSubtitleOverlay.kt`: Custom Compose renderer outside pinch-zoom transforms (supports text + bitmap cues, `FontFamily.SansSerif` for Hindi/Devanagari shaping, Outline/Shadow/Soft Box/Solid Box, safe padding clear of controls/nav bars and compact in PiP). Hid `PlayerView` native `subtitleView`.
+
+### 4. Player Controls & Sheets
+- `app/src/main/java/com/example/core/video/VideoAspectPolicy.kt`: `Fit`, `Fill`, `Stretch`, `16:9`, `4:3`.
+- `app/src/main/java/com/example/ui/video/VideoOverlays.kt`: Added screen lock button (`video_screen_lock`), `VideoUnlockPill` (`video_unlock_button`), and `"Try another decoder"` action (`video_error_try_decoder`) on error overlay.
+- `app/src/main/java/com/example/ui/video/VideoSettingsSheets.kt` & `VideoSheetsAndMenus.kt`: Added straight-corner `VideoOptionPickerSheet` (Decoder + Aspect Ratio), `VideoSubtitleSettingsSheet`, `VideoAudioDelaySheet` (`-5.0s..+5.0s`, `100ms` step), overflow menu entries, `Decoder` line in Properties dialog, and `"Add subtitle file"` / `"Subtitle settings"` buttons in track picker.
+- `app/src/main/java/com/example/ui/video/EditorialVideoPlayerScreen.kt`: Wired SAF subtitle picker, screen lock state, aspect ratio framing, VLC PiP reattach & zoom scaling, subtitle overlay outside zoom box, and all new sheets.
+
+## Assumptions & Known Limitations
+- Live audio sync delay (`-5.0s..+5.0s`) applies immediately on libVLC (`setAudioDelay(us)`); on ExoPlayer the setting is saved and the sheet offers a one-tap `"Switch to VLC"` action.
+- `org.jellyfin.media3:media3-ffmpeg-decoder:1.3.1+2` is **GPL-3.0**; documented in `THIRD_PARTY_NOTICES.md`.
+
+## Verification Outputs
+- `./gradlew :app:testDebugUnitTest --console=plain`: **PASSED** (`suites=122 tests=699 failures=0 errors=0 skipped=0`, including new `VideoDecoderAndSubtitleTest`).
+- `./gradlew :app:assembleRelease --console=plain` (`lintVitalAnalyzeRelease`, `minifyReleaseWithR8`, `stripReleaseDebugSymbols`): **PASSED** (note: HTTP exec-stream proxy timed out after 6 min during R8, Gradle daemon finished cleanly at `Dec 27 16:26`).
+- Final APK: `app/build/outputs/apk/release/app-release.apk` (**`33M`**, `versionName = "1.6.0"`, `versionCode = 29973137`, `arm64-v8a` only, contains `lib/arm64-v8a/libffmpegJNI.so` = `1.47 MB` uncompressed).
+- `unzip -tq app/build/outputs/apk/release/app-release.apk`: `No errors detected in compressed data`.
+- `sha256sum app/src/main/assets/mascot3d/three.module.min.js`: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (unchanged).
+
+## Real-Media Format Test Matrix (Honest Status)
+No Android emulator, ADB, or sample media files are available in this cloud build environment, so real playback on device was **not** executed:
+- HEVC 8-bit MKV: `NOT TESTED`
+- HEVC 10-bit MKV: `NOT TESTED`
+- 5.1 EAC3 audio: `NOT TESTED`
+- DTS audio: `NOT TESTED`
+- ASS subtitles: `NOT TESTED`
+- PGS subtitles: `NOT TESTED`
+- AVI / DivX: `NOT TESTED`
+- WMV: `NOT TESTED`
+- FLV: `NOT TESTED`
+- TS: `NOT TESTED`
+
+## Needs On-Device Verification
+- Test each format above plus HEVC + `mp4a-latm` MKV Properties diagnostic (`Decoder: HW / SW / VLC + reason`).
+- Verify VLC 2x long-press pitch preservation and zero audio gap on press/release.
+- Verify opaque black PiP window and smooth surface reattach entering/exiting PiP on libVLC.
+- Verify SAF `"Add subtitle file"`, Hindi/Devanagari rendering, subtitle positioning during pinch zoom and PiP, screen lock/unlock, aspect modes, and audio sync delay.

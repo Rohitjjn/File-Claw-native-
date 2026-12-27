@@ -31,6 +31,16 @@ class VideoPlayerViewModel(application: Application) : AndroidViewModel(applicat
     fun retryCurrentVideo(fallbackPath: String? = null) = controller.retryCurrentVideo(fallbackPath)
     fun attachVlcLayout(layout: org.videolan.libvlc.util.VLCVideoLayout) = controller.attachVlcLayout(layout)
     fun detachVlcLayout() = controller.detachVlcLayout()
+    fun onVlcLayoutOrPipChanged(isInPip: Boolean, reattach: Boolean) = controller.onVlcLayoutOrPipChanged(isInPip, reattach)
+    fun applyZoomToVlc(zoom: Float) = controller.applyZoomToVlc(zoom)
+    fun setSubtitleDisplayContext(controlsVisible: Boolean, isInPip: Boolean) =
+        controller.setSubtitleDisplayContext(controlsVisible, isInPip)
+    fun setDecoderMode(mode: com.example.core.video.VideoDecoderMode) = controller.setDecoderMode(mode)
+    fun tryAnotherDecoder() = controller.tryAnotherDecoder()
+    fun setAspectMode(mode: com.example.core.video.VideoAspectMode) = controller.setAspectMode(mode)
+    fun setAudioDelayMs(delayMs: Long) = controller.setAudioDelayMs(delayMs)
+    fun updateSubtitleSettings(settings: com.example.core.video.VideoSubtitleSettings) = controller.updateSubtitleSettings(settings)
+    fun importExternalSubtitle(uri: android.net.Uri) = controller.importExternalSubtitle(uri)
     fun playNextInQueue(itemId: String) = controller.playNextInQueue(itemId)
     fun addToQueueEnd(itemId: String) = controller.addToQueueEnd(itemId)
     fun moveVideoToTrash(item: com.example.core.video.VideoQueueItem, onCurrentDeleted: () -> Unit) =

@@ -29,7 +29,8 @@ data class VideoTrackOption(
     val displayTitle: String = label,
     val metadata: String = "",
     val badgeLabel: String = "",
-    val isSupported: Boolean = true
+    val isSupported: Boolean = true,
+    val mimeType: String? = null
 )
 
 /** Raw metadata extracted from Media3 `Tracks.Group` for pure JVM formatting/testing. */
@@ -41,7 +42,8 @@ data class RawTrackInfo(
     val channelCount: Int = 0,
     val isDefault: Boolean = false,
     val isSelected: Boolean = false,
-    val isSupported: Boolean = true
+    val isSupported: Boolean = true,
+    val mimeType: String? = null
 )
 
 /**
@@ -81,7 +83,8 @@ object TrackSelectionPolicy {
                 displayTitle = title,
                 metadata = meta,
                 badgeLabel = BADGE_EMBEDDED,
-                isSupported = info.isSupported
+                isSupported = info.isSupported,
+                mimeType = info.mimeType
             )
         }
 
@@ -194,7 +197,8 @@ object TrackSelectionPolicy {
                     displayTitle = base,
                     metadata = meta,
                     badgeLabel = formatSubtitleBadge(isOffOption = false, isSidecar = false),
-                    isSupported = info.isSupported
+                    isSupported = info.isSupported,
+                    mimeType = info.mimeType
                 )
             )
         }

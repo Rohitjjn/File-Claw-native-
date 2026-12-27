@@ -32,11 +32,16 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Equalizer
+import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.MusicOff
 import androidx.compose.material.icons.filled.PictureInPicture
 import androidx.compose.material.icons.filled.PictureInPictureAlt
@@ -44,6 +49,7 @@ import androidx.compose.material.icons.filled.Repeat
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Speed
 import androidx.compose.material.icons.filled.SubtitlesOff
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -71,6 +77,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.video.PlaybackSpeedPolicy
+import com.example.core.video.VideoAspectMode
+import com.example.core.video.VideoDecoderMode
+import com.example.core.video.VideoDecoderPolicy
 import com.example.core.video.VideoLoopMode
 import com.example.core.video.VideoPlayerUiState
 import com.example.core.video.VideoQueueItem
@@ -163,11 +172,18 @@ fun VideoOverflowMenuPopup(
     expanded: Boolean,
     userSpeed: Float,
     loopMode: VideoLoopMode,
+    decoderMode: VideoDecoderMode,
+    aspectMode: VideoAspectMode,
+    audioDelayMs: Long,
     isAutoPipEnabled: Boolean,
     onOpenEqualizer: () -> Unit,
     onPopPlayer: () -> Unit,
     onToggleAutoPip: () -> Unit,
     onOpenSpeedSheet: () -> Unit,
+    onOpenDecoderSheet: () -> Unit,
+    onOpenAspectSheet: () -> Unit,
+    onOpenAudioDelaySheet: () -> Unit,
+    onLockScreen: () -> Unit,
     onCycleLoopMode: () -> Unit,
     onShare: () -> Unit,
     onOpenProperties: () -> Unit,
@@ -288,6 +304,60 @@ fun VideoOverflowMenuPopup(
             contentPadding = PaddingValues(horizontal = 16.dp),
             modifier = Modifier.heightIn(min = 48.dp).testTag("video_speed_entry")
         )
+        DropdownMenuItem(
+            text = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Decoder", fontFamily = EditorialFonts.Sans, fontSize = 14.sp, color = SheetInk)
+                    Text(decoderMode.label, color = accent, fontFamily = EditorialFonts.Mono, fontSize = 12.sp)
+                }
+            },
+            leadingIcon = { Icon(Icons.Default.Memory, null, tint = SheetInk, modifier = Modifier.size(20.dp)) },
+            onClick = { onDismiss(); onOpenDecoderSheet() },
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            modifier = Modifier.heightIn(min = 48.dp).testTag("video_decoder_entry")
+        )
+        DropdownMenuItem(
+            text = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Aspect ratio", fontFamily = EditorialFonts.Sans, fontSize = 14.sp, color = SheetInk)
+                    Text(aspectMode.label, color = accent, fontFamily = EditorialFonts.Mono, fontSize = 12.sp)
+                }
+            },
+            leadingIcon = { Icon(Icons.Default.AspectRatio, null, tint = SheetInk, modifier = Modifier.size(20.dp)) },
+            onClick = { onDismiss(); onOpenAspectSheet() },
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            modifier = Modifier.heightIn(min = 48.dp).testTag("video_aspect_entry")
+        )
+        DropdownMenuItem(
+            text = {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("Audio delay", fontFamily = EditorialFonts.Sans, fontSize = 14.sp, color = SheetInk)
+                    Text(VideoDecoderPolicy.formatSyncDelayLabel(audioDelayMs), color = accent, fontFamily = EditorialFonts.Mono, fontSize = 12.sp)
+                }
+            },
+            leadingIcon = { Icon(Icons.Default.GraphicEq, null, tint = SheetInk, modifier = Modifier.size(20.dp)) },
+            onClick = { onDismiss(); onOpenAudioDelaySheet() },
+            contentPadding = PaddingValues(horizontal = 16.dp),
+            modifier = Modifier.heightIn(min = 48.dp).testTag("video_audio_delay_entry")
+        )
+        MenuActionItem(
+            label = "Lock screen",
+            icon = Icons.Default.Lock,
+            onClick = { onDismiss(); onLockScreen() },
+            modifier = Modifier.testTag("video_menu_lock")
+        )
         HorizontalDivider(color = SheetHairline, modifier = Modifier.padding(vertical = 4.dp))
         MenuSectionLabel("ACTIONS")
         DropdownMenuItem(
@@ -354,6 +424,8 @@ fun VideoTrackPickerSheet(
     subtitleOptions: List<VideoTrackOption>,
     onSelectAudio: (VideoTrackOption) -> Unit,
     onSelectSubtitle: (VideoTrackOption) -> Unit,
+    onAddSubtitleFile: () -> Unit = {},
+    onOpenSubtitleSettings: () -> Unit = {},
     onRequiresCompatibilityEngine: (VideoTrackOption) -> Unit = {},
     onDismiss: () -> Unit
 ) {
@@ -402,14 +474,34 @@ fun VideoTrackPickerSheet(
             }
             item { HorizontalDivider(color = SheetHairline, modifier = Modifier.padding(top = 6.dp)) }
             item {
-                Text(
-                    text = "SUBTITLES · $subtitleTrackCount",
-                    fontFamily = EditorialFonts.Mono,
-                    fontSize = 11.sp,
-                    letterSpacing = 0.7.sp,
-                    color = SheetMuted,
-                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 10.dp).testTag("video_subtitle_pick")
-                )
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Text(
+                        text = "SUBTITLES · $subtitleTrackCount",
+                        fontFamily = EditorialFonts.Mono,
+                        fontSize = 11.sp,
+                        letterSpacing = 0.7.sp,
+                        color = SheetMuted,
+                        modifier = Modifier.testTag("video_subtitle_pick")
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IconButton(
+                            onClick = onAddSubtitleFile,
+                            modifier = Modifier.testTag("video_subtitle_add")
+                        ) {
+                            Icon(Icons.Default.Add, contentDescription = "Add subtitle file", tint = accent, modifier = Modifier.size(20.dp))
+                        }
+                        IconButton(
+                            onClick = onOpenSubtitleSettings,
+                            modifier = Modifier.testTag("video_subtitle_settings")
+                        ) {
+                            Icon(Icons.Default.Tune, contentDescription = "Subtitle settings", tint = SheetInk, modifier = Modifier.size(19.dp))
+                        }
+                    }
+                }
             }
             if (subtitleOptions.isEmpty()) {
                 item {
@@ -528,6 +620,7 @@ fun VideoPropertiesDialog(
                 PropertyLine("Size", formatBytes(item.sizeBytes))
                 PropertyLine("Duration", VideoResumePolicy.formatTimestamp(durMs))
                 PropertyLine("Resolution", resolution)
+                PropertyLine("Decoder", if (isCurrent) state.decoderSummaryLabel else state.decoderMode.label)
                 PropertyLine("Speed", PlaybackSpeedPolicy.formatChipLabel(state.userSpeed))
                 PropertyLine("Path", item.path)
             }

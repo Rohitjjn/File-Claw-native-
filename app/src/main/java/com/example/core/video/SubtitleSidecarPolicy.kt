@@ -23,7 +23,13 @@ object SubtitleSidecarPolicy {
         "srt" to 0,
         "vtt" to 1,
         "ass" to 2,
-        "ssa" to 3
+        "ssa" to 3,
+        "ttml" to 4,
+        "xml" to 5,
+        "tx3g" to 6,
+        "sup" to 7,
+        "idx" to 8,
+        "sub" to 9
     )
 
     private val KNOWN_LANGUAGES: Map<String, String> = mapOf(

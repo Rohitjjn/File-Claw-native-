@@ -15,7 +15,10 @@
 ## Gradle dependencies (see `gradle/libs.versions.toml`)
 AndroidX / Jetpack Compose / Room / WorkManager / Navigation / WebKit `androidx.webkit:webkit:1.12.1` (Apache-2.0) · Coil (Apache-2.0) · telephoto (Apache-2.0) ·
 Apache Commons Compress (Apache-2.0) · XZ for Java (public domain / 0BSD) · zip4j (Apache-2.0) · fastexcel (Apache-2.0) ·
-JetBrains markdown (Apache-2.0) · AndroidPdfViewer / pdfium-android (Apache-2.0).
+JetBrains markdown (Apache-2.0) · AndroidPdfViewer / pdfium-android (Apache-2.0) ·
+Media3 ExoPlayer / Session / UI `1.3.1` (Apache-2.0) ·
+**`org.jellyfin.media3:media3-ffmpeg-decoder:1.3.1+2` (GPL-3.0 — FFmpeg audio decoder extension for AC3, EAC3, DTS, TrueHD, FLAC, Opus, Vorbis, ALAC, MP2, MP4A-LATM)** ·
+`org.videolan.android:libvlc-all:3.6.5` (LGPL-2.1-or-later / GPL components depending on bundled codecs).
 Verify each license against the resolved versions before a store release.
 
 Removed in 1.1.0: pdfbox-android, kotlin-csv, fastexcel (writer), kotlinx-serialization.

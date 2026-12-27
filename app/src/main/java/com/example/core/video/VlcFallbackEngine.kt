@@ -1,6 +1,7 @@
 package com.example.core.video
 
 import android.content.Context
+import android.graphics.Color
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -8,12 +9,17 @@ import android.util.Log
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
+import org.videolan.libvlc.interfaces.IMedia
 import org.videolan.libvlc.util.VLCVideoLayout
 import java.io.File
 
 /**
- * Lightweight libVLC 3.6.x fallback decoder used automatically when Media3 ExoPlayer
- * cannot parse or decode a container/codec (e.g. WMV, DivX, AC3/DTS).
+ * libVLC 3.6.x fallback decoder used when Media3 cannot parse/decode a format or when
+ * the user selects VLC mode / complex subtitles (PGS, VobSub, styled ASS/SSA).
+ *
+ * Uses SurfaceView (`textureView = false`) on an opaque black background so PiP pop-up
+ * windows never render transparent, and enables `--audio-time-stretch` for smooth
+ * pitch-preserving 2x long-press boost without audio gaps.
  */
 internal class VlcFallbackEngine(
     private val context: Context,
@@ -50,6 +56,12 @@ internal class VlcFallbackEngine(
     private var hasReportedError: Boolean = false
     private var isPreparedReady: Boolean = false
     private var hasVoutFired: Boolean = false
+    private var subtitleSettings: VideoSubtitleSettings = VideoSubtitleSettings()
+    private var aspectMode: VideoAspectMode = VideoAspectMode.FIT
+    private var currentZoom: Float = VideoZoomPolicy.MIN_ZOOM
+    private var currentAudioDelayMs: Long = 0L
+    private var lastControlsVisible: Boolean = false
+    private var lastInPip: Boolean = false
 
     val isPlaying: Boolean
         get() = runCatching { mediaPlayer?.isPlaying == true }.getOrDefault(false)
@@ -73,11 +85,18 @@ internal class VlcFallbackEngine(
         get() = mediaPlayer == null || !hasMediaLoaded || (!isPreparedReady && !isPlaying)
 
     fun attachLayout(layout: VLCVideoLayout) {
-        if (attachedLayout === layout) return
+        layout.setBackgroundColor(Color.BLACK)
+        if (attachedLayout === layout) {
+            runCatching { mediaPlayer?.updateVideoSurfaces() }
+            return
+        }
         detachLayout()
         attachedLayout = layout
         runCatching {
-            mediaPlayer?.attachViews(layout, /* dm = */ null, /* enableSubtitles = */ true, /* textureView = */ true)
+            // SurfaceView path (textureView = false) ensures opaque rendering in PiP windows.
+            mediaPlayer?.attachViews(layout, /* dm = */ null, /* enableSubtitles = */ true, /* textureView = */ false)
+            applyAspectAndZoomInternal()
+            mediaPlayer?.updateVideoSurfaces()
         }.onFailure { err ->
             Log.w(TAG, "Failed to attach VLCVideoLayout", err)
         }
@@ -90,13 +109,81 @@ internal class VlcFallbackEngine(
         }
     }
 
+    /** Reattaches SurfaceView when entering/leaving PiP and refreshes video surfaces on layout changes. */
+    fun onLayoutOrPipChanged(isInPip: Boolean, reattach: Boolean) {
+        lastInPip = isInPip
+        val player = mediaPlayer ?: return
+        val layout = attachedLayout ?: return
+        layout.setBackgroundColor(Color.BLACK)
+        runCatching {
+            if (reattach) {
+                player.detachViews()
+                player.attachViews(layout, null, true, false)
+            }
+            applyAspectAndZoomInternal()
+            player.updateVideoSurfaces()
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to update VLC video surfaces (pip=$isInPip, reattach=$reattach)", err)
+        }
+    }
+
+    fun applyAspectAndZoom(mode: VideoAspectMode, zoom: Float) {
+        aspectMode = mode
+        currentZoom = VideoZoomPolicy.clampZoom(zoom)
+        applyAspectAndZoomInternal()
+    }
+
+    private fun applyAspectAndZoomInternal() {
+        val player = mediaPlayer ?: return
+        runCatching {
+            val forcedRatio = aspectMode.toVlcAspectRatio()
+            player.aspectRatio = when {
+                forcedRatio != null -> forcedRatio
+                aspectMode == VideoAspectMode.STRETCH -> {
+                    val w = attachedLayout?.width ?: 0
+                    val h = attachedLayout?.height ?: 0
+                    if (w > 0 && h > 0) "$w:$h" else null
+                }
+                else -> null
+            }
+            player.scale = when {
+                currentZoom > 1.01f -> currentZoom
+                aspectMode == VideoAspectMode.FILL -> 0f
+                else -> 0f
+            }
+            player.updateVideoSurfaces()
+        }
+    }
+
+    fun applySubtitleSettings(
+        settings: VideoSubtitleSettings,
+        controlsVisible: Boolean,
+        isInPip: Boolean
+    ) {
+        subtitleSettings = VideoSubtitleSettingsPolicy.sanitize(settings)
+        lastControlsVisible = controlsVisible
+        lastInPip = isInPip
+        runCatching { mediaPlayer?.setSpuDelay(subtitleSettings.delayMs * 1_000L) }
+    }
+
+    fun setAudioDelayMs(delayMs: Long) {
+        currentAudioDelayMs = VideoDecoderPolicy.clampAudioDelayMs(delayMs)
+        runCatching { mediaPlayer?.setAudioDelay(currentAudioDelayMs * 1_000L) }
+    }
+
     fun load(
         file: File,
         startPositionMs: Long,
         autoPlay: Boolean,
         speed: Float,
-        availableSidecars: List<SubtitleSidecarCandidate> = emptyList()
+        availableSidecars: List<SubtitleSidecarCandidate> = emptyList(),
+        initialSubtitleSettings: VideoSubtitleSettings = subtitleSettings,
+        initialAudioDelayMs: Long = currentAudioDelayMs,
+        initialAspectMode: VideoAspectMode = aspectMode
     ) {
+        subtitleSettings = VideoSubtitleSettingsPolicy.sanitize(initialSubtitleSettings)
+        currentAudioDelayMs = VideoDecoderPolicy.clampAudioDelayMs(initialAudioDelayMs)
+        aspectMode = initialAspectMode
         val player = ensurePlayer()
         currentPath = file.path
         sidecars = availableSidecars
@@ -112,6 +199,8 @@ internal class VlcFallbackEngine(
 
         val media = Media(libVlc, Uri.fromFile(file)).apply {
             setHWDecoderEnabled(true, false)
+            addOption(":audio-time-stretch")
+            addOption(":subsdec-encoding=${subtitleSettings.encoding.vlcValue}")
             if (pendingStartMs > 0L) {
                 addOption(":start-time=${pendingStartMs / 1000.0}")
             }
@@ -122,10 +211,15 @@ internal class VlcFallbackEngine(
         player.media = media
         media.release()
         player.rate = speed.coerceIn(0.25f, 4.0f)
+        player.setAudioDelay(currentAudioDelayMs * 1_000L)
+        player.setSpuDelay(subtitleSettings.delayMs * 1_000L)
         attachedLayout?.let { layout ->
+            layout.setBackgroundColor(Color.BLACK)
             runCatching {
                 player.detachViews()
-                player.attachViews(layout, null, true, true)
+                player.attachViews(layout, null, true, false)
+                applyAspectAndZoomInternal()
+                player.updateVideoSurfaces()
             }
         }
         listener.onBuffering(true)
@@ -194,6 +288,7 @@ internal class VlcFallbackEngine(
         listener.onTimeChanged(clamped, dur)
     }
 
+    /** Updates playback speed in place without re-preparing or reattaching video surfaces. */
     fun setSpeed(speed: Float) {
         runCatching { mediaPlayer?.rate = speed.coerceIn(0.25f, 4.0f) }
     }
@@ -216,14 +311,18 @@ internal class VlcFallbackEngine(
             if (subFile.exists()) {
                 selectedSidecarPath = option.sidecarPath
                 runCatching {
-                    player.addSlave(org.videolan.libvlc.interfaces.IMedia.Slave.Type.Subtitle, Uri.fromFile(subFile), true)
+                    player.addSlave(IMedia.Slave.Type.Subtitle, Uri.fromFile(subFile), true)
+                    player.setSpuDelay(subtitleSettings.delayMs * 1_000L)
                 }
                 dispatchTracks()
             }
             return
         }
         selectedSidecarPath = null
-        runCatching { player.setSpuTrack(option.trackIndex) }
+        runCatching {
+            player.setSpuTrack(option.trackIndex)
+            player.setSpuDelay(subtitleSettings.delayMs * 1_000L)
+        }
         dispatchTracks()
     }
 
@@ -254,9 +353,18 @@ internal class VlcFallbackEngine(
 
     private fun ensurePlayer(): MediaPlayer {
         mediaPlayer?.let { return it }
+        val bottomMarginPx = VideoSubtitleSettingsPolicy.computeBottomPaddingDp(
+            controlsVisible = lastControlsVisible,
+            isInPip = lastInPip,
+            userBottomOffsetDp = subtitleSettings.bottomOffsetDp
+        ).toInt()
         val options = arrayListOf(
-            "--no-drop-late-frames",
-            "--no-skip-frames"
+            "--audio-time-stretch",
+            "--subsdec-encoding=${subtitleSettings.encoding.vlcValue}",
+            "--freetype-rel-fontsize=${VideoSubtitleSettingsPolicy.toVlcRelFontSize(subtitleSettings.fontSizeSp)}",
+            "--freetype-color=${subtitleSettings.colorPreset.toVlcRgbInt()}",
+            "--freetype-background-opacity=${VideoSubtitleSettingsPolicy.toVlcBackgroundOpacity(subtitleSettings.backgroundStyle)}",
+            "--sub-margin=$bottomMarginPx"
         )
         val vlc = LibVLC(context.applicationContext, options)
         libVlc = vlc
@@ -311,6 +419,7 @@ internal class VlcFallbackEngine(
             MediaPlayer.Event.Vout -> {
                 hasVoutFired = true
                 flushPendingSeekIfReady(player)
+                applyAspectAndZoomInternal()
                 emitVideoSize(player)
                 dispatchTracks()
             }
@@ -331,7 +440,7 @@ internal class VlcFallbackEngine(
                 listener.onBuffering(false)
                 requestedPlayWhenReady = false
                 listener.onPlayingChanged(false)
-                listener.onError("Unable to play this video format")
+                listener.onError("Unable to play this video format with VLC")
             }
         }
     }

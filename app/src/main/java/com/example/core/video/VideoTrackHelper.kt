@@ -5,6 +5,7 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.Tracks
+import androidx.media3.common.text.Cue
 import java.io.File
 
 /** Immutable snapshot rendered by `EditorialVideoPlayerScreen` and its overlays/sheets. */
@@ -22,6 +23,14 @@ data class VideoPlayerUiState(
     val activeSpeed: Float = PlaybackSpeedPolicy.DEFAULT_SPEED,
     val isSpeedBoosted: Boolean = false,
     val loopMode: VideoLoopMode = VideoLoopMode.OFF,
+    val aspectMode: VideoAspectMode = VideoAspectMode.FIT,
+    val decoderMode: VideoDecoderMode = VideoDecoderMode.AUTO,
+    val videoDecoderName: String? = null,
+    val audioDecoderName: String? = null,
+    val decoderReason: String? = null,
+    val audioDelayMs: Long = 0L,
+    val subtitleSettings: VideoSubtitleSettings = VideoSubtitleSettings(),
+    val activeCues: List<Cue> = emptyList(),
     val videoWidth: Int = 0,
     val videoHeight: Int = 0,
     val audioTracks: List<VideoTrackOption> = emptyList(),
@@ -46,11 +55,19 @@ data class VideoPlayerUiState(
     val hasNext: Boolean get() = queue.size > 1
 
     val aspectRatio: Float
-        get() = if (videoWidth > 0 && videoHeight > 0) {
+        get() = aspectMode.toRatioOrNull() ?: if (videoWidth > 0 && videoHeight > 0) {
             videoWidth.toFloat() / videoHeight.toFloat()
         } else {
             16f / 9f
         }
+
+    val decoderSummaryLabel: String
+        get() = VideoDecoderPolicy.formatPropertiesDecoderLabel(
+            usingVlc = usingVlcFallback,
+            videoDecoderName = videoDecoderName,
+            audioDecoderName = audioDecoderName,
+            reason = decoderReason
+        )
 }
 
 /** Extracts audio/subtitle pickers and sidecar `SubtitleConfiguration` from Media3 tracks. */
@@ -74,7 +91,8 @@ internal object VideoTrackHelper {
                     channelCount = format.channelCount.coerceAtLeast(0),
                     isDefault = (format.selectionFlags and C.SELECTION_FLAG_DEFAULT) != 0,
                     isSelected = group.isTrackSelected(tIdx),
-                    isSupported = group.isTrackSupported(tIdx)
+                    isSupported = group.isTrackSupported(tIdx),
+                    mimeType = format.sampleMimeType
                 )
                 when (group.type) {
                     C.TRACK_TYPE_AUDIO -> audioRaw.add(info)
@@ -95,6 +113,8 @@ internal object VideoTrackHelper {
         val mime = when (candidate.extension) {
             "vtt" -> MimeTypes.TEXT_VTT
             "ass", "ssa" -> MimeTypes.TEXT_SSA
+            "ttml", "xml" -> MimeTypes.APPLICATION_TTML
+            "tx3g" -> MimeTypes.APPLICATION_TX3G
             else -> MimeTypes.APPLICATION_SUBRIP
         }
         return MediaItem.SubtitleConfiguration.Builder(Uri.fromFile(File(candidate.path)))

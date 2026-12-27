@@ -37,3 +37,9 @@
 # libVLC (JNI callbacks resolved by reflection)
 -keep class org.videolan.** { *; }
 -dontwarn org.videolan.**
+
+# Jellyfin Media3 FFmpeg audio decoder (GPL-3.0, JNI native bridge)
+-keep class androidx.media3.decoder.ffmpeg.** { *; }
+-dontwarn androidx.media3.decoder.ffmpeg.**
+-keep class org.jellyfin.media3.decoder.ffmpeg.** { *; }
+-dontwarn org.jellyfin.media3.decoder.ffmpeg.**

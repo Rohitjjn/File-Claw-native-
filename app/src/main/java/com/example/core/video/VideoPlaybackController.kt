@@ -9,6 +9,7 @@ import android.os.Build
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
+import androidx.media3.common.Format
 import androidx.media3.common.MediaItem
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.PlaybackParameters
@@ -16,10 +17,12 @@ import androidx.media3.common.Player
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
 import androidx.media3.common.VideoSize
+import androidx.media3.common.text.CueGroup
+import androidx.media3.exoplayer.DecoderReuseEvaluation
 import androidx.media3.exoplayer.DefaultLoadControl
-import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.SeekParameters
+import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
 import com.example.core.audio.EqualizerEngine
 import kotlinx.coroutines.CoroutineScope
@@ -50,9 +53,12 @@ class VideoPlaybackController(appContext: Context) {
     private val context = appContext.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     private val resumeStore = VideoResumeStore(context)
+    private val prefsStore = VideoPreferencesStore(context)
     private val audioManager = context.getSystemService(Context.AUDIO_SERVICE) as? AudioManager
     private val trackSelector = DefaultTrackSelector(context)
     private var exoPlayer: ExoPlayer? = null
+    private var exoPlayerBuiltForMode: VideoDecoderMode? = null
+    private var exoPlayerForceAudioExt: Boolean = false
     private var progressJob: Job? = null
     private var loadJob: Job? = null
     private var boostReleaseJob: Job? = null
@@ -66,12 +72,24 @@ class VideoPlaybackController(appContext: Context) {
     private var usingVlcFallback: Boolean = false
     private var vlcFallbackEngine: VlcFallbackEngine? = null
     private var vlcTriedForPath: String? = null
+    private var alternateExoTriedForPath: String? = null
     private var activeExoError: Boolean = false
+    private var lastVideoCodec: String? = null
+    private var lastVideoProfile: String? = null
+    private var lastAudioCodec: String? = null
+    private var lastZoom: Float = VideoZoomPolicy.MIN_ZOOM
+    private var appliedRememberedAudioForPath: String? = null
+    private var appliedRememberedSubForPath: String? = null
+    private var controlsVisibleForSubtitles: Boolean = true
+    private var inPipForSubtitles: Boolean = false
 
     private val _uiState = MutableStateFlow(
         VideoPlayerUiState(
             isAutoPipEnabled = VideoPipController.isAutoPipEnabled(context),
-            savedPositions = resumeStore.loadAllPositions()
+            savedPositions = resumeStore.loadAllPositions(),
+            aspectMode = prefsStore.loadAspectMode(),
+            audioDelayMs = prefsStore.loadAudioDelayMs(),
+            subtitleSettings = prefsStore.loadSubtitleSettings()
         )
     )
     val uiState: StateFlow<VideoPlayerUiState> = _uiState.asStateFlow()
@@ -139,36 +157,134 @@ class VideoPlaybackController(appContext: Context) {
             }
         }
 
+        override fun onCues(cueGroup: CueGroup) {
+            if (usingVlcFallback) return
+            _uiState.update { it.copy(activeCues = if (it.subtitlesDisabled) emptyList() else cueGroup.cues) }
+        }
+
         override fun onTracksChanged(tracks: Tracks) {
             if (usingVlcFallback) return
             latestTracks = tracks
             rebuildTrackLists(tracks)
-        }
-
-        override fun onPlayerError(error: PlaybackException) {
-            if (usingVlcFallback) return
-            Log.w(TAG, "Video playback error: ${error.errorCodeName}", error)
-            activeExoError = true
-            val currentItem = _uiState.value.currentItem
-            if (currentItem != null && VideoPlaybackErrorPolicy.shouldFallbackToVlc(
-                    errorCode = error.errorCode,
-                    alreadyUsingVlc = vlcTriedForPath == currentItem.path
-                )
+            val currentItem = _uiState.value.currentItem ?: return
+            val hasAnyAudio = tracks.groups.any { it.type == C.TRACK_TYPE_AUDIO && it.length > 0 }
+            val hasSupportedAudio = tracks.groups.any { g ->
+                g.type == C.TRACK_TYPE_AUDIO && (0 until g.length).any { g.isTrackSupported(it) }
+            }
+            if (!VideoDecoderPolicy.hasPlayableAudioTrack(hasAnyAudio, hasSupportedAudio) &&
+                _uiState.value.decoderMode == VideoDecoderMode.AUTO &&
+                vlcTriedForPath != currentItem.path
             ) {
                 val resumePos = (exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L)
                     .takeIf { it > 0L } ?: _uiState.value.positionMs
                 val autoPlay = exoPlayer?.playWhenReady == true || _uiState.value.isPlaying
-                switchToVlcFallback(currentItem, resumePos, autoPlay)
+                Log.w(TAG, "No playable audio track on Media3 for ${currentItem.fileName}; switching to VLC")
+                switchToVlcFallback(currentItem, resumePos, autoPlay, reason = "No playable audio track on Media3")
                 return
+            }
+            applyRememberedTracksIfNeeded(currentItem.path, usingVlc = false)
+        }
+
+        override fun onPlayerError(error: PlaybackException) {
+            if (usingVlcFallback) return
+            activeExoError = true
+            val currentItem = _uiState.value.currentItem
+            val diagnostic = VideoDecoderPolicy.formatDiagnosticSummary(
+                errorCodeName = error.errorCodeName,
+                videoCodec = lastVideoCodec,
+                videoProfile = lastVideoProfile,
+                width = _uiState.value.videoWidth,
+                height = _uiState.value.videoHeight,
+                audioCodec = lastAudioCodec,
+                videoDecoderName = _uiState.value.videoDecoderName,
+                audioDecoderName = _uiState.value.audioDecoderName
+            )
+            Log.w(TAG, "Video playback error [$diagnostic]", error)
+            if (currentItem != null) {
+                val resumePos = (exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L)
+                    .takeIf { it > 0L } ?: _uiState.value.positionMs
+                val autoPlay = exoPlayer?.playWhenReady == true || _uiState.value.isPlaying
+                // Try alternate Media3 decoder path (FFmpeg audio extension preferred) before VLC.
+                if (_uiState.value.decoderMode != VideoDecoderMode.VLC &&
+                    alternateExoTriedForPath != currentItem.path &&
+                    VideoPlaybackErrorPolicy.isAudioDecodeFallbackCandidate(error.errorCode)
+                ) {
+                    alternateExoTriedForPath = currentItem.path
+                    activeExoError = false
+                    Log.i(TAG, "Retrying Media3 with FFmpeg audio extension preferred before VLC")
+                    rebuildExoPlayer(mode = _uiState.value.decoderMode, forceAudioExtension = true)
+                    val file = File(currentItem.path)
+                    if (file.exists() && file.canRead()) {
+                        val player = ensurePlayer()
+                        val spec = PlaybackSpeedPolicy.restoreSpec(_uiState.value.userSpeed)
+                        player.playbackParameters = PlaybackParameters(spec.speed, spec.pitch)
+                        player.setMediaItem(buildVideoMediaItem(file, currentItem.id), resumePos)
+                        player.playWhenReady = autoPlay
+                        player.prepare()
+                        _uiState.update { it.copy(decoderReason = "Retried with FFmpeg audio extension", errorMessage = null) }
+                        return
+                    }
+                }
+                if (_uiState.value.decoderMode != VideoDecoderMode.HARDWARE &&
+                    VideoPlaybackErrorPolicy.shouldFallbackToVlc(
+                        errorCode = error.errorCode,
+                        alreadyUsingVlc = vlcTriedForPath == currentItem.path
+                    )
+                ) {
+                    switchToVlcFallback(currentItem, resumePos, autoPlay, reason = diagnostic)
+                    return
+                }
             }
             _uiState.update {
                 it.copy(
                     isBuffering = false,
                     isPlaying = false,
-                    errorMessage = error.errorCodeName.takeIf { n -> n.isNotBlank() }?.let { n -> "Unable to play video ($n)" }
+                    decoderReason = diagnostic,
+                    errorMessage = error.errorCodeName.takeIf { n -> n.isNotBlank() }?.let { n -> "Unable to play video ($n)\n$diagnostic" }
                         ?: "Unable to play this video file"
                 )
             }
+        }
+    }
+
+    private val analyticsListener = object : AnalyticsListener {
+        override fun onVideoDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long
+        ) {
+            if (usingVlcFallback) return
+            Log.i(TAG, "Video decoder initialized: $decoderName (${VideoDecoderPolicy.classifyDecoderKind(decoderName)})")
+            _uiState.update { it.copy(videoDecoderName = decoderName) }
+        }
+
+        override fun onAudioDecoderInitialized(
+            eventTime: AnalyticsListener.EventTime,
+            decoderName: String,
+            initializedTimestampMs: Long,
+            initializationDurationMs: Long
+        ) {
+            if (usingVlcFallback) return
+            Log.i(TAG, "Audio decoder initialized: $decoderName (${VideoDecoderPolicy.classifyDecoderKind(decoderName)})")
+            _uiState.update { it.copy(audioDecoderName = decoderName) }
+        }
+
+        override fun onVideoInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: Format,
+            decoderReuseEvaluation: DecoderReuseEvaluation?
+        ) {
+            lastVideoCodec = format.sampleMimeType ?: format.codecs
+            lastVideoProfile = format.codecs
+        }
+
+        override fun onAudioInputFormatChanged(
+            eventTime: AnalyticsListener.EventTime,
+            format: Format,
+            decoderReuseEvaluation: DecoderReuseEvaluation?
+        ) {
+            lastAudioCodec = format.sampleMimeType ?: format.codecs
         }
     }
 
@@ -216,6 +332,7 @@ class VideoPlaybackController(appContext: Context) {
                 ) {
                     if (usingVlcFallback) {
                         _uiState.update { it.copy(audioTracks = audioTracks, subtitleTracks = subtitleTracks) }
+                        _uiState.value.currentItem?.let { applyRememberedTracksIfNeeded(it.path, usingVlc = true) }
                     }
                 }
 
@@ -232,7 +349,12 @@ class VideoPlaybackController(appContext: Context) {
         ).also { vlcFallbackEngine = it }
     }
 
-    private fun switchToVlcFallback(item: VideoQueueItem, startPosMs: Long, autoPlay: Boolean) {
+    private fun switchToVlcFallback(
+        item: VideoQueueItem,
+        startPosMs: Long,
+        autoPlay: Boolean,
+        reason: String = "Compatibility fallback"
+    ) {
         val file = File(item.path)
         if (!file.exists() || !file.canRead()) {
             _uiState.update { it.copy(isBuffering = false, isPlaying = false, errorMessage = "Video file not found on disk") }
@@ -247,6 +369,8 @@ class VideoPlaybackController(appContext: Context) {
         _uiState.update {
             it.copy(
                 usingVlcFallback = true,
+                decoderReason = reason,
+                activeCues = emptyList(),
                 isBuffering = true,
                 errorMessage = null,
                 positionMs = startPosMs,
@@ -259,17 +383,43 @@ class VideoPlaybackController(appContext: Context) {
             startPositionMs = startPosMs,
             autoPlay = autoPlay,
             speed = spec.speed,
-            availableSidecars = _uiState.value.sidecars
+            availableSidecars = _uiState.value.sidecars,
+            initialSubtitleSettings = _uiState.value.subtitleSettings,
+            initialAudioDelayMs = _uiState.value.audioDelayMs,
+            initialAspectMode = _uiState.value.aspectMode
         )
         showToast(VideoPlaybackErrorPolicy.VLC_FALLBACK_TOAST)
     }
 
     fun attachVlcLayout(layout: VLCVideoLayout) {
-        ensureVlcEngine().attachLayout(layout)
+        val vlc = ensureVlcEngine()
+        vlc.attachLayout(layout)
+        vlc.applyAspectAndZoom(_uiState.value.aspectMode, lastZoom)
     }
 
     fun detachVlcLayout() {
         vlcFallbackEngine?.detachLayout()
+    }
+
+    fun onVlcLayoutOrPipChanged(isInPip: Boolean, reattach: Boolean) {
+        inPipForSubtitles = isInPip
+        vlcFallbackEngine?.onLayoutOrPipChanged(isInPip = isInPip, reattach = reattach)
+        vlcFallbackEngine?.applySubtitleSettings(_uiState.value.subtitleSettings, controlsVisibleForSubtitles, isInPip)
+    }
+
+    fun applyZoomToVlc(zoom: Float) {
+        lastZoom = VideoZoomPolicy.clampZoom(zoom)
+        if (usingVlcFallback) {
+            vlcFallbackEngine?.applyAspectAndZoom(_uiState.value.aspectMode, lastZoom)
+        }
+    }
+
+    fun setSubtitleDisplayContext(controlsVisible: Boolean, isInPip: Boolean) {
+        controlsVisibleForSubtitles = controlsVisible
+        inPipForSubtitles = isInPip
+        if (usingVlcFallback) {
+            vlcFallbackEngine?.applySubtitleSettings(_uiState.value.subtitleSettings, controlsVisible, isInPip)
+        }
     }
 
     fun getPlayer(): ExoPlayer = ensurePlayer()
@@ -279,18 +429,44 @@ class VideoPlaybackController(appContext: Context) {
             .apply { VideoMimePolicy.resolveForPath(file.path)?.let { setMimeType(it) }; if (subtitles.isNotEmpty()) setSubtitleConfigurations(subtitles) }
             .build()
 
+    private fun rebuildExoPlayer(mode: VideoDecoderMode, forceAudioExtension: Boolean = false): ExoPlayer {
+        exoPlayer?.let { old ->
+            old.removeListener(playerListener)
+            old.removeAnalyticsListener(analyticsListener)
+            old.release()
+        }
+        exoPlayer = null
+        exoPlayerBuiltForMode = mode
+        exoPlayerForceAudioExt = forceAudioExtension
+        return ensurePlayer()
+    }
+
     private fun ensurePlayer(): ExoPlayer {
-        exoPlayer?.let { return it }
+        val targetMode = _uiState.value.decoderMode
+        exoPlayer?.let { existing ->
+            if (exoPlayerBuiltForMode == targetMode || targetMode == VideoDecoderMode.VLC) {
+                return existing
+            }
+            return rebuildExoPlayer(targetMode, forceAudioExtension = false)
+        }
         val attrs = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
         val p = DefaultLoadControlPolicy.params()
         val loadControl = DefaultLoadControl.Builder()
             .setBufferDurationsMs(p.minBufferMs, p.maxBufferMs, p.bufferForPlaybackMs, p.bufferForPlaybackAfterRebufferMs).build()
-        val renderersFactory = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
-            .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        val renderersFactory = VideoRenderersSupport.buildRenderersFactory(
+            context = context,
+            decoderMode = targetMode,
+            forceAudioExtension = exoPlayerForceAudioExt
+        )
+        exoPlayerBuiltForMode = targetMode
         return ExoPlayer.Builder(context).setRenderersFactory(renderersFactory).setTrackSelector(trackSelector)
             .setLoadControl(loadControl).setAudioAttributes(attrs, /* handleAudioFocus = */ false)
             .setSeekBackIncrementMs(10_000L).setSeekForwardIncrementMs(10_000L).build()
-            .also { it.addListener(playerListener); exoPlayer = it }
+            .also {
+                it.addListener(playerListener)
+                it.addAnalyticsListener(analyticsListener)
+                exoPlayer = it
+            }
     }
 
     fun openVideo(path: String) {
@@ -639,7 +815,116 @@ class VideoPlaybackController(appContext: Context) {
         switchToVlcFallback(currentItem, resumePos, autoPlay)
     }
 
+    fun setDecoderMode(mode: VideoDecoderMode) {
+        val currentItem = _uiState.value.currentItem ?: run {
+            _uiState.update { it.copy(decoderMode = mode) }
+            return
+        }
+        prefsStore.saveDecoderMode(currentItem.path, mode)
+        val resumePos = (if (usingVlcFallback) vlcFallbackEngine?.currentPositionMs else exoPlayer?.currentPosition)
+            ?.coerceAtLeast(0L)
+            ?.takeIf { it > 0L } ?: _uiState.value.positionMs
+        val autoPlay = isActivePlaying()
+        _uiState.update { it.copy(decoderMode = mode, errorMessage = null, decoderReason = "Switched to ${mode.label}") }
+        vlcTriedForPath = null
+        alternateExoTriedForPath = null
+        activeExoError = false
+        if (mode == VideoDecoderMode.VLC) {
+            switchToVlcFallback(currentItem, resumePos, autoPlay, reason = "Selected manually")
+            return
+        }
+        usingVlcFallback = false
+        vlcFallbackEngine?.stop()
+        val file = File(currentItem.path)
+        if (!file.exists() || !file.canRead()) {
+            _uiState.update { it.copy(isPlaying = false, errorMessage = "Video file not found on disk") }
+            return
+        }
+        val player = rebuildExoPlayer(mode, forceAudioExtension = false)
+        val spec = PlaybackSpeedPolicy.restoreSpec(_uiState.value.userSpeed)
+        player.playbackParameters = PlaybackParameters(spec.speed, spec.pitch)
+        if (autoPlay) requestAudioFocus()
+        player.setMediaItem(buildVideoMediaItem(file, currentItem.id), resumePos)
+        player.playWhenReady = autoPlay
+        player.prepare()
+        _uiState.update {
+            it.copy(
+                usingVlcFallback = false,
+                positionMs = resumePos,
+                isPlaying = autoPlay,
+                videoDecoderName = null,
+                audioDecoderName = null,
+                errorMessage = null
+            )
+        }
+        showToast("Decoder: ${mode.label}")
+    }
+
+    fun tryAnotherDecoder() {
+        val next = VideoDecoderPolicy.alternateMode(usingVlcFallback, _uiState.value.decoderMode)
+        setDecoderMode(next)
+    }
+
+    fun setAspectMode(mode: VideoAspectMode) {
+        prefsStore.saveAspectMode(mode)
+        _uiState.update { it.copy(aspectMode = mode) }
+        if (usingVlcFallback) {
+            vlcFallbackEngine?.applyAspectAndZoom(mode, lastZoom)
+        }
+        showToast("Aspect: ${mode.label}")
+    }
+
+    fun setAudioDelayMs(delayMs: Long) {
+        val clamped = VideoDecoderPolicy.clampAudioDelayMs(delayMs)
+        prefsStore.saveAudioDelayMs(clamped)
+        _uiState.update { it.copy(audioDelayMs = clamped) }
+        if (usingVlcFallback) {
+            vlcFallbackEngine?.setAudioDelayMs(clamped)
+        }
+    }
+
+    fun updateSubtitleSettings(settings: VideoSubtitleSettings) {
+        val prevEncoding = _uiState.value.subtitleSettings.encoding
+        val clean = VideoSubtitleSettingsPolicy.sanitize(settings)
+        prefsStore.saveSubtitleSettings(clean)
+        _uiState.update { it.copy(subtitleSettings = clean) }
+        if (usingVlcFallback) {
+            vlcFallbackEngine?.applySubtitleSettings(clean, controlsVisibleForSubtitles, inPipForSubtitles)
+        }
+        val selectedSidecar = _uiState.value.selectedSidecarPath
+        if (prevEncoding != clean.encoding && selectedSidecar != null) {
+            val opt = _uiState.value.subtitleTracks.firstOrNull { it.sidecarPath == selectedSidecar }
+            if (opt != null) selectSubtitleOption(opt)
+        }
+    }
+
+    fun importExternalSubtitle(uri: Uri) {
+        scope.launch {
+            val imported = SubtitleEncodingHelper.importFromUri(context, uri, _uiState.value.subtitleSettings.encoding)
+            if (imported == null) {
+                showToast("Could not load subtitle file")
+                return@launch
+            }
+            val updated = _uiState.value.sidecars.filterNot { it.path == imported.path } + imported
+            _uiState.update { it.copy(sidecars = updated) }
+            if (usingVlcFallback) vlcFallbackEngine?.updateSidecars(updated) else rebuildTrackLists(latestTracks)
+            val option = VideoTrackOption(
+                id = "sidecar_picked_${imported.fileName}",
+                groupIndex = -1,
+                trackIndex = updated.lastIndex,
+                label = imported.displayLabel,
+                isSelected = true,
+                isSidecar = true,
+                sidecarPath = imported.path,
+                displayTitle = imported.displayLabel,
+                badgeLabel = TrackSelectionPolicy.BADGE_EXTERNAL
+            )
+            selectSubtitleOption(option)
+        }
+    }
+
     fun selectAudioTrack(option: VideoTrackOption) {
+        _uiState.value.currentItem?.let { prefsStore.saveRememberedAudioTrackKey(it.path, option.displayTitle) }
         if (TrackSelectionPolicy.shouldSwitchToCompatibilityEngine(option, usingVlcFallback)) {
             switchToCompatibilityEngine(option)
             return
@@ -659,6 +944,25 @@ class VideoPlaybackController(appContext: Context) {
     }
 
     fun selectSubtitleOption(option: VideoTrackOption) {
+        val currentItem = _uiState.value.currentItem
+        if (currentItem != null) {
+            val key = when {
+                option.isOffOption -> "off"
+                option.isSidecar && option.sidecarPath != null -> "sidecar:${option.sidecarPath}"
+                else -> option.displayTitle
+            }
+            prefsStore.saveRememberedSubtitleTrackKey(currentItem.path, key)
+        }
+        val ext = option.sidecarPath?.substringAfterLast('.', missingDelimiterValue = "")
+        if (!option.isOffOption && !usingVlcFallback && currentItem != null &&
+            VideoSubtitleSettingsPolicy.shouldRouteSubtitleToVlc(option.mimeType, ext)
+        ) {
+            val resumePos = (exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L)
+                .takeIf { it > 0L } ?: _uiState.value.positionMs
+            val autoPlay = exoPlayer?.playWhenReady == true || _uiState.value.isPlaying
+            switchToVlcFallback(currentItem, resumePos, autoPlay, reason = "Complex subtitle format (${ext?.uppercase() ?: option.mimeType})")
+            return
+        }
         if (TrackSelectionPolicy.shouldSwitchToCompatibilityEngine(option, usingVlcFallback)) {
             switchToCompatibilityEngine(option)
             return
@@ -668,6 +972,7 @@ class VideoPlaybackController(appContext: Context) {
             _uiState.update {
                 it.copy(
                     subtitlesDisabled = option.isOffOption,
+                    activeCues = emptyList(),
                     selectedSidecarPath = if (option.isSidecar) option.sidecarPath else null
                 )
             }
@@ -681,7 +986,7 @@ class VideoPlaybackController(appContext: Context) {
                     .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
                     .build()
             )
-            _uiState.update { it.copy(subtitlesDisabled = true, selectedSidecarPath = null) }
+            _uiState.update { it.copy(subtitlesDisabled = true, selectedSidecarPath = null, activeCues = emptyList()) }
             rebuildTrackLists(latestTracks)
             showToast("Subtitles off")
             return
@@ -692,19 +997,26 @@ class VideoPlaybackController(appContext: Context) {
             val pos = player.currentPosition.coerceAtLeast(0L)
             val wasPlaying = player.isPlaying
             val candidate = _uiState.value.sidecars.firstOrNull { it.path == option.sidecarPath } ?: return
-            val subConfig = VideoTrackHelper.buildSubtitleConfig(candidate)
-            val item = buildVideoMediaItem(File(current.path), current.id, listOf(subConfig))
-            trackSelector.setParameters(
-                trackSelector.buildUponParameters()
-                    .clearOverridesOfType(C.TRACK_TYPE_TEXT)
-                    .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
-                    .build()
-            )
-            _uiState.update { it.copy(subtitlesDisabled = false, selectedSidecarPath = candidate.path) }
-            player.setMediaItem(item, pos)
-            player.playWhenReady = wasPlaying
-            player.prepare()
-            showToast("Subtitle: ${candidate.displayLabel}")
+            scope.launch {
+                val preparedFile = SubtitleEncodingHelper.prepareSubtitleFile(
+                    context,
+                    candidate.path,
+                    _uiState.value.subtitleSettings.encoding
+                )
+                val subConfig = VideoTrackHelper.buildSubtitleConfig(candidate.copy(path = preparedFile.absolutePath))
+                val item = buildVideoMediaItem(File(current.path), current.id, listOf(subConfig))
+                trackSelector.setParameters(
+                    trackSelector.buildUponParameters()
+                        .clearOverridesOfType(C.TRACK_TYPE_TEXT)
+                        .setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+                        .build()
+                )
+                _uiState.update { it.copy(subtitlesDisabled = false, selectedSidecarPath = candidate.path) }
+                player.setMediaItem(item, pos)
+                player.playWhenReady = wasPlaying
+                player.prepare()
+                showToast("Subtitle: ${candidate.displayLabel}")
+            }
             return
         }
         val group = latestTracks.groups.getOrNull(option.groupIndex) ?: return
@@ -792,14 +1104,21 @@ class VideoPlaybackController(appContext: Context) {
         val file = File(item.path)
         if (!file.exists() || !file.canRead()) { _uiState.update { it.copy(isPlaying = false, errorMessage = "Video file not found on disk") }; return }
         resumeStore.saveLastActivePath(item.path)
+        val savedDecoderMode = prefsStore.loadDecoderMode(item.path)
         usingVlcFallback = false
         activeExoError = false
+        vlcTriedForPath = null
+        alternateExoTriedForPath = null
+        appliedRememberedAudioForPath = null
+        appliedRememberedSubForPath = null
+        lastVideoCodec = null
+        lastVideoProfile = null
+        lastAudioCodec = null
         vlcFallbackEngine?.stop()
         val savedMs = if (checkResume) resumeStore.loadPosition(item.path) else 0L
         pendingResumeCheckPath = if (checkResume) item.path else null
         pendingResumeSavedMs = savedMs
         pendingResumeApplySeek = autoPlay
-        val player = ensurePlayer()
         val spec = PlaybackSpeedPolicy.restoreSpec(_uiState.value.userSpeed)
         _uiState.update {
             it.copy(
@@ -807,6 +1126,11 @@ class VideoPlaybackController(appContext: Context) {
                 durationMs = item.durationMs,
                 bufferedMs = 0L,
                 isPlaying = autoPlay,
+                decoderMode = savedDecoderMode,
+                videoDecoderName = null,
+                audioDecoderName = null,
+                decoderReason = null,
+                activeCues = emptyList(),
                 selectedSidecarPath = null,
                 subtitlesDisabled = true,
                 activeSpeed = spec.speed,
@@ -819,8 +1143,26 @@ class VideoPlaybackController(appContext: Context) {
         scope.launch {
             val sidecars = VideoQueueRepository.findSidecars(item.path)
             _uiState.update { it.copy(sidecars = sidecars) }
-            if (usingVlcFallback) vlcFallbackEngine?.updateSidecars(sidecars) else rebuildTrackLists(latestTracks)
+            if (usingVlcFallback) {
+                vlcFallbackEngine?.updateSidecars(sidecars)
+            } else {
+                rebuildTrackLists(latestTracks)
+                val rememberedSub = prefsStore.loadRememberedSubtitleTrackKey(item.path)
+                if (rememberedSub == null && _uiState.value.selectedSidecarPath == null) {
+                    sidecars.firstOrNull { it.isExactMatch }?.let { exact ->
+                        val exactOpt = _uiState.value.subtitleTracks.firstOrNull { it.sidecarPath == exact.path }
+                        if (exactOpt != null && !VideoSubtitleSettingsPolicy.shouldRouteSubtitleToVlc(null, exact.extension)) {
+                            selectSubtitleOption(exactOpt)
+                        }
+                    }
+                }
+            }
         }
+        if (savedDecoderMode == VideoDecoderMode.VLC) {
+            switchToVlcFallback(item, savedMs, autoPlay, reason = "Remembered VLC mode")
+            return
+        }
+        val player = ensurePlayer()
         val mediaItem = buildVideoMediaItem(file, item.id)
         trackSelector.setParameters(
             trackSelector.buildUponParameters().clearOverridesOfType(C.TRACK_TYPE_TEXT)
@@ -831,6 +1173,43 @@ class VideoPlaybackController(appContext: Context) {
         if (!autoPlay && savedMs > 0L) player.setMediaItem(mediaItem, savedMs) else player.setMediaItem(mediaItem)
         player.playWhenReady = autoPlay
         player.prepare()
+    }
+
+    private fun applyRememberedTracksIfNeeded(videoPath: String, usingVlc: Boolean) {
+        if (appliedRememberedAudioForPath != videoPath) {
+            val savedAudio = prefsStore.loadRememberedAudioTrackKey(videoPath)
+            val audioOpts = _uiState.value.audioTracks
+            if (savedAudio != null && audioOpts.isNotEmpty()) {
+                appliedRememberedAudioForPath = videoPath
+                audioOpts.firstOrNull { it.displayTitle.equals(savedAudio, ignoreCase = true) && !it.isSelected }?.let { match ->
+                    if (usingVlc) {
+                        vlcFallbackEngine?.selectAudioTrack(match)
+                    } else if (match.isSupported) {
+                        selectAudioTrack(match)
+                    }
+                    Unit
+                }
+            }
+        }
+        if (appliedRememberedSubForPath != videoPath) {
+            val savedSub = prefsStore.loadRememberedSubtitleTrackKey(videoPath)
+            val subOpts = _uiState.value.subtitleTracks
+            if (savedSub != null && subOpts.size > 1) {
+                appliedRememberedSubForPath = videoPath
+                val match = when {
+                    savedSub == "off" -> subOpts.firstOrNull { it.isOffOption }
+                    savedSub.startsWith("sidecar:") -> subOpts.firstOrNull { it.sidecarPath == savedSub.removePrefix("sidecar:") }
+                    else -> subOpts.firstOrNull { !it.isOffOption && it.displayTitle.equals(savedSub, ignoreCase = true) }
+                }
+                if (match != null && !match.isSelected) {
+                    if (usingVlc) {
+                        vlcFallbackEngine?.selectSubtitleOption(match)
+                    } else {
+                        selectSubtitleOption(match)
+                    }
+                }
+            }
+        }
     }
 
     private fun applyPendingResumeIfReady(player: ExoPlayer, durationMs: Long) {

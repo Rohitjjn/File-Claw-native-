@@ -36,6 +36,8 @@ import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.ClosedCaption
 import androidx.compose.material.icons.filled.FastForward
 import androidx.compose.material.icons.filled.FastRewind
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -103,6 +105,7 @@ fun VideoTopBar(
     onBackClick: () -> Unit,
     onPlaylistClick: () -> Unit,
     onMenuClick: () -> Unit,
+    onLockClick: (() -> Unit)? = null,
     overflowMenu: @Composable () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -146,6 +149,17 @@ fun VideoTopBar(
                     overflow = TextOverflow.Ellipsis
                 )
             }
+        }
+
+        if (onLockClick != null) {
+            VideoCircleIconButton(
+                onClick = onLockClick,
+                contentDescription = "Lock screen controls",
+                modifier = Modifier.testTag("video_screen_lock")
+            ) {
+                Icon(Icons.Default.LockOpen, contentDescription = null, tint = Color.White, modifier = Modifier.size(21.dp))
+            }
+            Spacer(modifier = Modifier.width(6.dp))
         }
 
         VideoCircleIconButton(
@@ -671,13 +685,49 @@ fun VideoHorizontalSeekPill(
     }
 }
 
-/** Centered buffering indicator or crisp error fallback card with Retry + Go back. */
+/** Floating pill shown on tap while touch controls are locked. */
+@Composable
+fun VideoUnlockPill(
+    onUnlockClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val accent = MaterialTheme.colorScheme.primary
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = VideoPillBg,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.75f)),
+        modifier = modifier
+            .clip(RoundedCornerShape(999.dp))
+            .clickable(onClick = onUnlockClick)
+            .testTag("video_unlock_button")
+    ) {
+        Row(
+            modifier = Modifier
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Icon(Icons.Default.Lock, contentDescription = null, tint = accent, modifier = Modifier.size(18.dp))
+            Text(
+                text = "Tap to unlock",
+                fontFamily = EditorialFonts.Sans,
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                color = Color.White
+            )
+        }
+    }
+}
+
+/** Centered buffering indicator or crisp error fallback card with Retry + Go back + Try another decoder. */
 @Composable
 fun VideoStateOverlay(
     isBuffering: Boolean,
     errorMessage: String?,
     onBackClick: () -> Unit,
     onRetryClick: () -> Unit = {},
+    onTryAnotherDecoder: (() -> Unit)? = null,
+    alternateDecoderLabel: String = "Try another decoder",
     modifier: Modifier = Modifier
 ) {
     val accent = MaterialTheme.colorScheme.primary
@@ -695,6 +745,15 @@ fun VideoStateOverlay(
             ) {
                 Text("Playback unavailable", fontFamily = EditorialFonts.Serif, fontSize = 18.sp, color = Color.White)
                 Text(errorMessage, fontFamily = EditorialFonts.Sans, fontSize = 13.sp, color = VideoSlateMuted, textAlign = TextAlign.Center)
+                if (onTryAnotherDecoder != null) {
+                    Button(
+                        onClick = onTryAnotherDecoder,
+                        colors = ButtonDefaults.buttonColors(containerColor = accent),
+                        modifier = Modifier.fillMaxWidth().testTag("video_error_try_decoder")
+                    ) {
+                        Text(alternateDecoderLabel, color = Color.White)
+                    }
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     OutlinedButton(
                         onClick = onBackClick,
@@ -703,12 +762,22 @@ fun VideoStateOverlay(
                     ) {
                         Text("Go back", color = Color.White)
                     }
-                    Button(
-                        onClick = onRetryClick,
-                        colors = ButtonDefaults.buttonColors(containerColor = accent),
-                        modifier = Modifier.testTag("video_error_retry")
-                    ) {
-                        Text("Retry", color = Color.White)
+                    if (onTryAnotherDecoder == null) {
+                        Button(
+                            onClick = onRetryClick,
+                            colors = ButtonDefaults.buttonColors(containerColor = accent),
+                            modifier = Modifier.testTag("video_error_retry")
+                        ) {
+                            Text("Retry", color = Color.White)
+                        }
+                    } else {
+                        OutlinedButton(
+                            onClick = onRetryClick,
+                            border = BorderStroke(1.dp, VideoSubtleBorder),
+                            modifier = Modifier.testTag("video_error_retry")
+                        ) {
+                            Text("Retry", color = Color.White)
+                        }
                     }
                 }
             }
