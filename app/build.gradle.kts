@@ -45,7 +45,9 @@ android {
         val epochMinutesVersionCode = (System.currentTimeMillis() / 60000L).toInt().coerceAtLeast(1)
         versionCode = (project.findProperty("versionCode") ?: project.findProperty("appVersionCode"))?.toString()?.toIntOrNull()
             ?: epochMinutesVersionCode
-        versionName = (project.findProperty("versionName") ?: project.findProperty("appVersionName"))?.toString() ?: "1.5.0"
+        versionName = (project.findProperty("versionName") ?: project.findProperty("appVersionName"))?.toString() ?: "1.6.0"
+
+        resourceConfigurations += listOf("en")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -94,7 +96,7 @@ android {
                 else -> throw GradleException("No signingConfig available for release build.")
             }
             ndk {
-                abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+                abiFilters += listOf("arm64-v8a")
             }
         }
     }
@@ -129,6 +131,7 @@ android {
             pickFirsts.add("**/META-INF/NOTICE.txt")
         }
         jniLibs {
+            useLegacyPackaging = true
             pickFirsts.add("**/libc++_shared.so")
         }
     }

@@ -1588,3 +1588,75 @@ Full audit ledger and Decision Cards live in `/docs/polish/` (`qa-report.md`, `f
 - `sha256sum app/src/main/assets/mascot3d/three.module.min.js`: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (unchanged).
 - **Note / needs verification on GitHub Actions:** Remote Actions logs and `.git` history are unavailable in this environment; all local equivalents of `docx-verify.yml` and `build-and-release.yml` APK builds passed.
 
+---
+
+# Round 32 — VLC-Grade Playback Polish (Scrubber Fix, Full Track Lists, Pinch Zoom, Release APK Size)
+
+## Root Causes Fixed
+1. **Scrubber regression:** `EditorialVideoPlayerScreen.kt` called `videoPlayerViewModel.scrubPreview(...)` on every drag tick (both slider and horizontal swipe), triggering real mid-drag seeks (`SeekParameters.CLOSEST_SYNC` / `player.time`) and re-introducing `VideoScrubPolicy.shouldEmitPreviewSeek` / `PREVIEW_THROTTLE_MS`.
+2. **Double-tap +10s restart on VLC:** `VlcFallbackEngine.seekTo()` set `player.time` immediately even while libVLC was still opening/buffering or before `Vout`, causing dropped/reset seeks back to 0.
+3. **Missing audio/subtitle tracks:** `TrackSelectionPolicy.buildAudioOptions()` and `buildSubtitleOptions()` filtered out `!it.isSupported` tracks; `VlcFallbackEngine` had no on-demand `refreshTracks()` or delayed post-`Playing` re-dispatch; `--avcodec-fast` could cause frame skipping/seek artifacts.
+4. **No pinch-to-zoom:** `VideoGestureLayer.kt` lacked multi-pointer pinch handling and the video surface `AndroidView`s had no zoom transform.
+5. **109 MB APK size:** `build-and-release.yml` allowed debug APK builds (universal 4 ABIs, uncompressed native libs, no R8), and `app/build.gradle.kts` packaged `arm64-v8a` + `armeabi-v7a` uncompressed without locale trimming.
+
+## Changes by Package
+### Package A — YouTube-style scrubber & VLC seek hardening
+- `app/src/main/java/com/example/core/video/VideoScrubPolicy.kt`: Removed `PREVIEW_THROTTLE_MS` and `shouldEmitPreviewSeek`. Kept `resolveTapSeekPositionMs`, `resolveHorizontalSeekMs`, `formatSeekDeltaLabel`, `resolveReleaseSeekTarget`.
+- `app/src/main/java/com/example/core/video/VlcSeekPolicy.kt` (new): Pure helpers `canApplySeekImmediately`, `clampSeekTarget`, `resolveSeekFraction`, `resolvePendingSeek`.
+- `app/src/main/java/com/example/core/video/VlcFallbackEngine.kt`: Added `hasVoutFired` + `pendingSeekMs` queue, fraction-based `player.setPosition(fraction)` when duration is known (fallback to `player.time` only when duration unknown), `refreshTracks()`, delayed `800ms` post-`Playing` track re-dispatch (cleaned up in `load`/`stop`/`release`), and removed `"--avcodec-fast"`.
+- `app/src/main/java/com/example/core/video/VideoPlaybackController.kt`: Removed `lastPreviewSeekAtMs` and `scrubPreview()`; simplified `setScrubbing()` and `finishScrubbing()` (single `EXACT` seek for ExoPlayer, single seek for VLC, preserving play/pause state).
+- `app/src/main/java/com/example/viewmodel/VideoPlayerViewModel.kt`: Removed `scrubPreview()` passthrough; added `refreshTracks()` and `switchToCompatibilityEngine(option)`.
+- `app/src/main/java/com/example/ui/video/EditorialVideoPlayerScreen.kt`: Slider `onSeekChange` and horizontal swipe `onHorizontalSeekChange` now ONLY update local UI state (`scrubPositionMs` / `horizontalSeekDeltaMs`). Verified `VideoOverlays.kt` local drag preview (`isLocalDragging`/`localDragMs`/`pendingCommitMs`/`latestDragRef`) remains intact.
+
+### Package B — VLC-grade track support
+- `app/src/main/java/com/example/core/video/TrackSelectionPolicy.kt`: Added `UNSUPPORTED_DECODER_SUFFIX = "Not supported by default decoder"`, `isSupported` field on `VideoTrackOption`, and `shouldSwitchToCompatibilityEngine(option, usingVlcFallback)`. Removed `.filter { it.isSupported }` from `buildAudioOptions()` and `buildSubtitleOptions()`.
+- `app/src/main/java/com/example/core/video/VideoPlaybackController.kt`: Added `refreshTracks()`, `switchToCompatibilityEngine(option)`, and guarded `selectAudioTrack` / `selectSubtitleOption` with `shouldSwitchToCompatibilityEngine`.
+- `app/src/main/java/com/example/ui/video/VideoSheetsAndMenus.kt`: Added `onRequiresCompatibilityEngine` callback to `VideoTrackPickerSheet` (keeps sheet open on VLC switch); updated `TrackOptionRow` to display `metadata` as a second line and muted styling for unsupported rows while remaining tappable.
+- `app/src/main/java/com/example/ui/video/EditorialVideoPlayerScreen.kt`: Calls `videoPlayerViewModel.refreshTracks()` when opening `ActiveVideoSheet.TRACKS`; routes unsupported taps through `switchToCompatibilityEngine`.
+
+### Package C — Pinch-to-zoom
+- `app/src/main/java/com/example/core/video/VideoZoomPolicy.kt` (new): `MIN_ZOOM = 1f`, `MAX_ZOOM = 4f`, `clampZoom`, `shouldSnapBackToOne`, `applyZoomDelta`, `formatZoomLabel` (drops trailing `.0`).
+- `app/src/main/java/com/example/ui/video/VideoGestureLayer.kt`: Added `GestureMode.PINCH`, two-pointer span computation inside `awaitEachGesture` (cancels pending tap/boost/seek, consumes events during pinch, preserves single-finger gestures), and `onZoomStart`/`onZoomDelta`/`onZoomEnd` callbacks.
+- `app/src/main/java/com/example/ui/video/VideoOverlays.kt`: Added `VideoZoomPill` (`testTag = "video_zoom_pill"`).
+- `app/src/main/java/com/example/ui/video/EditorialVideoPlayerScreen.kt`: Wrapped both `VLCVideoLayout` and `PlayerView` inside a `.clipToBounds()` outer box with `.graphicsLayer { scaleX = videoZoom; scaleY = videoZoom }`, wired zoom state + auto-hiding `VideoZoomPill` (`700ms`), and reset zoom to `1f` on video item change, PiP entry, and opening any sheet (preserved on play/pause).
+
+### Package D — Release-only APK & size reduction
+- `.github/workflows/build-and-release.yml`: Removed `build_type` choice / debug branch / `assembleDebug` entirely; always runs `:app:assembleRelease` (keeps optional `build_bundle` for `.aab`); logs `ls -lh` APK size and includes `APK Size` and `Architectures: arm64-v8a` in GitHub release notes.
+- `app/build.gradle.kts`: Default `versionName` bumped `"1.5.0"` → `"1.6.0"`; added `resourceConfigurations += listOf("en")`; release `ndk.abiFilters` narrowed to `listOf("arm64-v8a")` (debug remains universal for CI emulator); added `packaging.jniLibs.useLegacyPackaging = true`.
+
+## Verification Outputs
+- **Static grep assertions:**
+  - `scrubPreview` in `ui/` and `viewmodel/`: `0` hits.
+  - `CLOSEST_SYNC` in `VideoPlaybackController.kt`: `0` hits.
+  - `shouldEmitPreviewSeek` in `app/src/main/`: `0` hits (only assertion test in `Round32ScrubPolicyTest.kt`).
+  - `filter { it.isSupported }` in `TrackSelectionPolicy.kt`: `0` hits.
+  - `app/build.gradle.kts`: `versionName = "1.6.0"`, `resourceConfigurations += listOf("en")`, release `abiFilters += listOf("arm64-v8a")`, `useLegacyPackaging = true`.
+  - `assembleDebug` in `.github/workflows/build-and-release.yml`: `0` hits.
+  - `video_zoom_pill` testTag present in `VideoOverlays.kt:571`.
+  - `three.module.min.js` SHA-256: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (unchanged).
+- **Unit tests (`./gradlew :app:testDebugUnitTest --console=plain`):** Exit code `0`, **`suites=121 tests=691 failures=0 errors=0 skipped=0`** (includes new `Round32ScrubPolicyTest`, `Round32ZoomPolicyTest`, `Round32TrackListTest`, `Round32VlcSeekPolicyTest`, plus updated `VideoScrubPolicyTest` and `TrackSelectionPolicyTest`).
+- **Release build (`./gradlew :app:assembleRelease --console=plain`):** Final APK produced at `app/build/outputs/apk/release/app-release.apk` (`output-metadata.json`: `variantName = "release"`, `versionName = "1.6.0"`, `versionCode = 29972669`).
+  - `ls -lh`: **`33M`** (down from 109 MB, well below 60 MB target).
+  - ABIs: `lib/arm64-v8a` only.
+  - `unzip -tq`: `No errors detected in compressed data of app/build/outputs/apk/release/app-release.apk.`
+  - Top compressed entries: `lib/arm64-v8a/libvlc.so` (`20.3 MB`, 53% compressed from 43.1 MB), `classes.dex` (`4.3 MB`), `lib/arm64-v8a/libmodpdfium.so` (`2.4 MB`), `lib/arm64-v8a/libc++_shared.so` (`2.3 MB`).
+  - Note: Exec-stream HTTP proxy timed out at 6 min during R8, but Gradle finished writing the valid signed `app-release.apk` and R8 `mapping.txt` (`Dec 27 08:35`).
+
+## Self-Check
+- [x] No real seek happens while dragging (slider AND horizontal swipe), on either engine?
+- [x] VLC seeks apply only when output is ready, with pending queue + fraction-based positioning?
+- [x] Unsupported audio/subtitle tracks visible in lists and tappable to trigger compatibility mode?
+- [x] Pinch zoom works on both surfaces, snaps back below 1x, resets on video change/PiP/sheet open?
+- [x] Workflow produces ONLY the release APK; arm64-only + legacyPackaging + en resources; size <= 60 MB (`33M`)?
+- [x] All DO NOT TOUCH items untouched; versionName 1.6.0; all 691 tests green?
+
+## User Device Checklist
+- [ ] (a) App Info shows version `1.6.0`.
+- [ ] (b) Download the RELEASE APK from GitHub Releases (debug artifact no longer exists).
+- [ ] (c) Slider: long drag + quick flick + release anywhere on MP4 AND a WMV/MKV/VLC-fallback file — single smooth commit, no snap-back, resumes exactly at release point.
+- [ ] (d) Double-tap right edge twice = `+20s` lands accurately (no restart from 0) on both engines.
+- [ ] (e) Open Tracks on an AC3/DTS-audio file and an ASS-subtitle file — all tracks/subs listed; selecting an unsupported row switches to compatibility mode and plays it.
+- [ ] (f) Pinch out zooms up to `4x` with pill label; pinch in snaps back to original fit; single tap/swipe gestures unaffected; resets on video change/PiP/sheet open.
+- [ ] (g) APK size on release page <= 60 MB (`33M` verified locally).
+
+

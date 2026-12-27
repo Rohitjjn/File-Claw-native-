@@ -83,6 +83,7 @@ import com.example.core.video.VideoGestureRailPolicy
 import com.example.core.video.VideoResumePolicy
 import com.example.core.video.VideoScrubPolicy
 import com.example.core.video.VideoSeekDirection
+import com.example.core.video.VideoZoomPolicy
 import com.example.ui.player.EditorialFonts
 import kotlinx.coroutines.delay
 import kotlin.math.abs
@@ -556,6 +557,27 @@ fun VideoSpeedBoostPill(modifier: Modifier = Modifier) {
             Text("2x", fontFamily = EditorialFonts.Mono, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = Color.White)
             Icon(Icons.Default.FastForward, contentDescription = "2x speed active", tint = accent, modifier = Modifier.size(16.dp))
         }
+    }
+}
+
+/** Compact mono pill showing active pinch-to-zoom magnification (e.g. `2.3x`). */
+@Composable
+fun VideoZoomPill(zoom: Float, modifier: Modifier = Modifier) {
+    val accent = MaterialTheme.colorScheme.primary
+    Surface(
+        shape = RoundedCornerShape(999.dp),
+        color = VideoPillBg,
+        border = BorderStroke(1.dp, accent.copy(alpha = 0.7f)),
+        modifier = modifier.testTag("video_zoom_pill")
+    ) {
+        Text(
+            text = VideoZoomPolicy.formatZoomLabel(zoom),
+            fontFamily = EditorialFonts.Mono,
+            fontSize = 13.sp,
+            fontWeight = FontWeight.Medium,
+            color = Color.White,
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp)
+        )
     }
 }
 

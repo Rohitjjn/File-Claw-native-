@@ -354,6 +354,7 @@ fun VideoTrackPickerSheet(
     subtitleOptions: List<VideoTrackOption>,
     onSelectAudio: (VideoTrackOption) -> Unit,
     onSelectSubtitle: (VideoTrackOption) -> Unit,
+    onRequiresCompatibilityEngine: (VideoTrackOption) -> Unit = {},
     onDismiss: () -> Unit
 ) {
     val accent = MaterialTheme.colorScheme.primary
@@ -385,7 +386,18 @@ fun VideoTrackPickerSheet(
             } else {
                 items(audioOptions.size, key = { "a_${audioOptions[it].id}" }) { idx ->
                     val option = audioOptions[idx]
-                    TrackOptionRow(option = option, accent = accent, onClick = { onSelectAudio(option); onDismiss() })
+                    TrackOptionRow(
+                        option = option,
+                        accent = accent,
+                        onClick = {
+                            if (!option.isSupported && !option.isOffOption && !option.isSidecar) {
+                                onRequiresCompatibilityEngine(option)
+                            } else {
+                                onSelectAudio(option)
+                                onDismiss()
+                            }
+                        }
+                    )
                 }
             }
             item { HorizontalDivider(color = SheetHairline, modifier = Modifier.padding(top = 6.dp)) }
@@ -409,7 +421,18 @@ fun VideoTrackPickerSheet(
             } else {
                 items(subtitleOptions.size, key = { "s_${subtitleOptions[it].id}" }) { idx ->
                     val option = subtitleOptions[idx]
-                    TrackOptionRow(option = option, accent = accent, onClick = { onSelectSubtitle(option); onDismiss() })
+                    TrackOptionRow(
+                        option = option,
+                        accent = accent,
+                        onClick = {
+                            if (!option.isSupported && !option.isOffOption && !option.isSidecar) {
+                                onRequiresCompatibilityEngine(option)
+                            } else {
+                                onSelectSubtitle(option)
+                                onDismiss()
+                            }
+                        }
+                    )
                 }
             }
         }
@@ -436,6 +459,12 @@ private fun TrackEmptyState(icon: ImageVector, message: String) {
 
 @Composable
 private fun TrackOptionRow(option: VideoTrackOption, accent: Color, onClick: () -> Unit) {
+    val isUnsupported = !option.isSupported && !option.isOffOption && !option.isSidecar
+    val titleColor = when {
+        option.isSelected -> accent
+        isUnsupported -> SheetMuted
+        else -> SheetInk
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -445,16 +474,27 @@ private fun TrackOptionRow(option: VideoTrackOption, accent: Color, onClick: () 
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Text(
-            text = option.displayTitle,
-            fontFamily = EditorialFonts.Sans,
-            fontSize = 15.sp,
-            fontWeight = if (option.isSelected) FontWeight.SemiBold else FontWeight.Normal,
-            color = if (option.isSelected) accent else SheetInk,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
+        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text(
+                text = option.displayTitle,
+                fontFamily = EditorialFonts.Sans,
+                fontSize = 15.sp,
+                fontWeight = if (option.isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                color = titleColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (option.metadata.isNotBlank()) {
+                Text(
+                    text = option.metadata,
+                    fontFamily = EditorialFonts.Sans,
+                    fontSize = 12.sp,
+                    color = if (isUnsupported) SheetMuted.copy(alpha = 0.85f) else SheetMuted,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
         if (option.isSelected) {
             Icon(Icons.Default.Check, contentDescription = "Selected", tint = accent, modifier = Modifier.size(20.dp))
         }

@@ -64,7 +64,6 @@ class VideoPlaybackController(appContext: Context) {
     private var latestTracks: Tracks = Tracks.EMPTY
     private var focusRequest: AudioFocusRequest? = null
     private var usingVlcFallback: Boolean = false
-    private var lastPreviewSeekAtMs: Long = 0L
     private var vlcFallbackEngine: VlcFallbackEngine? = null
     private var vlcTriedForPath: String? = null
     private var activeExoError: Boolean = false
@@ -530,33 +529,11 @@ class VideoPlaybackController(appContext: Context) {
     }
 
     fun setScrubbing(scrubbing: Boolean) {
-        if (scrubbing) lastPreviewSeekAtMs = 0L
         _uiState.update { it.copy(isScrubbing = scrubbing) }
-    }
-
-    /** Throttled (~100ms) live preview seek using CLOSEST_SYNC while dragging the seek bar or swiping horizontally. */
-    fun scrubPreview(positionMs: Long) {
-        val now = System.currentTimeMillis()
-        if (!VideoScrubPolicy.shouldEmitPreviewSeek(lastPreviewSeekAtMs, now)) return
-        lastPreviewSeekAtMs = now
-        val duration = _uiState.value.durationMs.takeIf { it > 0L }
-            ?: (if (usingVlcFallback) vlcFallbackEngine?.durationMs else exoPlayer?.duration?.takeIf { it != C.TIME_UNSET && it > 0L })
-            ?: Long.MAX_VALUE
-        val clamped = VideoScrubPolicy.resolveReleaseSeekTarget(positionMs, duration)
-        if (usingVlcFallback) {
-            vlcFallbackEngine?.seekTo(clamped)
-            _uiState.update { it.copy(positionMs = clamped) }
-            return
-        }
-        val player = exoPlayer ?: return
-        player.setSeekParameters(SeekParameters.CLOSEST_SYNC)
-        player.seekTo(clamped)
-        _uiState.update { it.copy(positionMs = clamped) }
     }
 
     /** Exact seek used exclusively when finishing a slider drag, horizontal swipe, or track tap; restores default seek parameters and play/pause state. */
     fun finishScrubbing(positionMs: Long) {
-        lastPreviewSeekAtMs = 0L
         if (usingVlcFallback) {
             val vlc = vlcFallbackEngine ?: return
             val duration = _uiState.value.durationMs.takeIf { it > 0L }
@@ -645,7 +622,28 @@ class VideoPlaybackController(appContext: Context) {
         _uiState.update { it.copy(isLandscapeLocked = locked) }
     }
 
+    fun refreshTracks() {
+        if (usingVlcFallback) {
+            vlcFallbackEngine?.refreshTracks()
+        } else {
+            rebuildTrackLists(latestTracks)
+        }
+    }
+
+    fun switchToCompatibilityEngine(option: VideoTrackOption) {
+        if (!TrackSelectionPolicy.shouldSwitchToCompatibilityEngine(option, usingVlcFallback)) return
+        val currentItem = _uiState.value.currentItem ?: return
+        val resumePos = (exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L)
+            .takeIf { it > 0L } ?: _uiState.value.positionMs
+        val autoPlay = exoPlayer?.playWhenReady == true || _uiState.value.isPlaying
+        switchToVlcFallback(currentItem, resumePos, autoPlay)
+    }
+
     fun selectAudioTrack(option: VideoTrackOption) {
+        if (TrackSelectionPolicy.shouldSwitchToCompatibilityEngine(option, usingVlcFallback)) {
+            switchToCompatibilityEngine(option)
+            return
+        }
         if (usingVlcFallback) {
             vlcFallbackEngine?.selectAudioTrack(option)
             showToast("Audio: ${option.label}")
@@ -661,6 +659,10 @@ class VideoPlaybackController(appContext: Context) {
     }
 
     fun selectSubtitleOption(option: VideoTrackOption) {
+        if (TrackSelectionPolicy.shouldSwitchToCompatibilityEngine(option, usingVlcFallback)) {
+            switchToCompatibilityEngine(option)
+            return
+        }
         if (usingVlcFallback) {
             vlcFallbackEngine?.selectSubtitleOption(option)
             _uiState.update {

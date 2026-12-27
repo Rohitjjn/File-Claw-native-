@@ -15,7 +15,7 @@ class TrackSelectionPolicyTest {
     }
 
     @Test
-    fun buildAudioOptions_filtersUnsupportedAndFormatsLabels() {
+    fun buildAudioOptions_includesUnsupportedAndFormatsLabels() {
         val options = TrackSelectionPolicy.buildAudioOptions(
             listOf(
                 RawTrackInfo(0, 0, "en", null, channelCount = 6, isDefault = true, isSelected = true, isSupported = true),
@@ -23,10 +23,13 @@ class TrackSelectionPolicyTest {
                 RawTrackInfo(2, 0, "fr", null, channelCount = 2, isDefault = false, isSelected = false, isSupported = false)
             )
         )
-        assertEquals(2, options.size)
+        assertEquals(3, options.size)
         assertEquals("English • 5.1 • Default", options[0].label)
         assertTrue(options[0].isSelected)
+        assertTrue(options[0].isSupported)
         assertEquals("Director • Stereo", options[1].label)
+        assertFalse(options[2].isSupported)
+        assertTrue(options[2].metadata.contains(TrackSelectionPolicy.UNSUPPORTED_DECODER_SUFFIX))
     }
 
     @Test

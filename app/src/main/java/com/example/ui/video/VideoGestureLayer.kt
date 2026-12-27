@@ -27,12 +27,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlin.math.abs
+import kotlin.math.hypot
 
 private enum class GestureMode {
     PENDING,
     BRIGHTNESS,
     VOLUME,
     SEEK,
+    PINCH,
     SPEED_BOOST,
     IGNORED
 }
@@ -63,6 +65,9 @@ internal fun VideoGestureLayer(
     onHorizontalSeekStart: () -> Unit = {},
     onHorizontalSeekChange: (targetMs: Long, deltaMs: Long) -> Unit = { _, _ -> },
     onHorizontalSeekFinish: (targetMs: Long) -> Unit = {},
+    onZoomStart: () -> Unit = {},
+    onZoomDelta: (factor: Float) -> Unit = {},
+    onZoomEnd: () -> Unit = {},
     onDragEnded: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -82,6 +87,9 @@ internal fun VideoGestureLayer(
     val latestOnSeekStart by rememberUpdatedState(onHorizontalSeekStart)
     val latestOnSeekChange by rememberUpdatedState(onHorizontalSeekChange)
     val latestOnSeekFinish by rememberUpdatedState(onHorizontalSeekFinish)
+    val latestOnZoomStart by rememberUpdatedState(onZoomStart)
+    val latestOnZoomDelta by rememberUpdatedState(onZoomDelta)
+    val latestOnZoomEnd by rememberUpdatedState(onZoomEnd)
     val latestOnDragEnded by rememberUpdatedState(onDragEnded)
 
     val tapJobHolder = remember { arrayOfNulls<Job>(1) }
@@ -114,6 +122,8 @@ internal fun VideoGestureLayer(
                     val maxVolume = audioManager?.getStreamMaxVolume(AudioManager.STREAM_MUSIC) ?: 1
                     var seekStartPosMs = latestPosMs
                     var latestSeekTargetMs = latestPosMs
+                    var prevPinchSpan = 0f
+                    var pinchStarted = false
 
                     while (true) {
                         val elapsed = System.currentTimeMillis() - downTime
@@ -134,6 +144,39 @@ internal fun VideoGestureLayer(
                                     gestureMode = GestureMode.IGNORED
                                 }
                             }
+                            continue
+                        }
+
+                        val pressedChanges = event.changes.filter { it.pressed }
+                        if (pressedChanges.size >= 2) {
+                            val p0 = pressedChanges[0].position
+                            val p1 = pressedChanges[1].position
+                            val span = hypot(p1.x - p0.x, p1.y - p0.y)
+                            if (gestureMode != GestureMode.PINCH) {
+                                if (boostStarted) {
+                                    latestOnStopBoost()
+                                    boostStarted = false
+                                }
+                                if (gestureMode == GestureMode.BRIGHTNESS || gestureMode == GestureMode.VOLUME) {
+                                    latestOnDragEnded()
+                                }
+                                if (gestureMode == GestureMode.SEEK) {
+                                    latestOnSeekFinish(seekStartPosMs)
+                                }
+                                gestureMode = GestureMode.PINCH
+                                pinchStarted = true
+                                prevPinchSpan = span
+                                latestOnZoomStart()
+                            } else if (prevPinchSpan > 0f && span > 0f) {
+                                latestOnZoomDelta(span / prevPinchSpan)
+                                prevPinchSpan = span
+                            }
+                            event.changes.forEach { it.consume() }
+                            continue
+                        }
+                        if (gestureMode == GestureMode.PINCH) {
+                            event.changes.forEach { it.consume() }
+                            if (pressedChanges.isEmpty()) break
                             continue
                         }
 
@@ -211,6 +254,7 @@ internal fun VideoGestureLayer(
                     }
 
                     when (gestureMode) {
+                        GestureMode.PINCH -> if (pinchStarted) latestOnZoomEnd()
                         GestureMode.SEEK -> latestOnSeekFinish(latestSeekTargetMs)
                         GestureMode.SPEED_BOOST -> if (boostStarted) latestOnStopBoost()
                         GestureMode.BRIGHTNESS, GestureMode.VOLUME -> latestOnDragEnded()

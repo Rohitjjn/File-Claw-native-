@@ -28,7 +28,9 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -51,6 +53,7 @@ import com.example.core.video.VideoGestureRailPolicy
 import com.example.core.video.VideoPipController
 import com.example.core.video.VideoQueueItem
 import com.example.core.video.VideoSeekDirection
+import com.example.core.video.VideoZoomPolicy
 import com.example.ui.preview.viewers.shareFile
 import com.example.viewmodel.VideoPlayerViewModel
 import kotlinx.coroutines.Job
@@ -102,6 +105,8 @@ fun EditorialVideoPlayerScreen(
     var horizontalSeekDeltaMs by remember { mutableStateOf(0L) }
     var surfaceSize by remember { mutableStateOf(IntSize.Zero) }
     var isInPipMode by remember { mutableStateOf(false) }
+    var videoZoom by remember { mutableFloatStateOf(VideoZoomPolicy.MIN_ZOOM) }
+    var showZoomPill by remember { mutableStateOf(false) }
 
     var showBrightnessRail by remember { mutableStateOf(false) }
     var brightnessFraction by remember { mutableFloatStateOf(0.5f) }
@@ -115,6 +120,7 @@ fun EditorialVideoPlayerScreen(
     var seekRippleJob by remember { mutableStateOf<Job?>(null) }
     var centerFlashJob by remember { mutableStateOf<Job?>(null) }
     var railHideJob by remember { mutableStateOf<Job?>(null) }
+    var zoomHideJob by remember { mutableStateOf<Job?>(null) }
 
     val latestControlsVisible by rememberUpdatedState(controlsVisible)
     val latestInPip by rememberUpdatedState(isInPipMode)
@@ -131,6 +137,8 @@ fun EditorialVideoPlayerScreen(
                     activeSheet = ActiveVideoSheet.NONE
                     menuExpanded = false
                     controlsVisible = false
+                    videoZoom = VideoZoomPolicy.MIN_ZOOM
+                    showZoomPill = false
                 }
             }
             activity.addOnPictureInPictureModeChangedListener(pipListener)
@@ -187,6 +195,21 @@ fun EditorialVideoPlayerScreen(
     LaunchedEffect(initialVideoPath) {
         if (state.currentItem == null && !state.isLoading) {
             videoPlayerViewModel.restorePlaybackIfNeeded(isInPip = isInPipMode, fallbackPath = initialVideoPath)
+        }
+    }
+
+    LaunchedEffect(state.currentItem?.id) {
+        videoZoom = VideoZoomPolicy.MIN_ZOOM
+        showZoomPill = false
+    }
+
+    LaunchedEffect(activeSheet) {
+        if (activeSheet != ActiveVideoSheet.NONE) {
+            videoZoom = VideoZoomPolicy.MIN_ZOOM
+            showZoomPill = false
+        }
+        if (activeSheet == ActiveVideoSheet.TRACKS) {
+            videoPlayerViewModel.refreshTracks()
         }
     }
 
@@ -253,48 +276,58 @@ fun EditorialVideoPlayerScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                .clipToBounds()
                 .onSizeChanged { surfaceSize = it }
                 .testTag("video_player_screen")
         ) {
-            if (state.usingVlcFallback) {
-                var vlcLayoutRef by remember { mutableStateOf<VLCVideoLayout?>(null) }
-                DisposableEffect(videoPlayerViewModel) {
-                    onDispose { videoPlayerViewModel.detachVlcLayout() }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        scaleX = videoZoom
+                        scaleY = videoZoom
+                    }
+            ) {
+                if (state.usingVlcFallback) {
+                    var vlcLayoutRef by remember { mutableStateOf<VLCVideoLayout?>(null) }
+                    DisposableEffect(videoPlayerViewModel) {
+                        onDispose { videoPlayerViewModel.detachVlcLayout() }
+                    }
+                    AndroidView(
+                        factory = { ctx ->
+                            VLCVideoLayout(ctx).apply {
+                                keepScreenOn = true
+                                vlcLayoutRef = this
+                                videoPlayerViewModel.attachVlcLayout(this)
+                            }
+                        },
+                        update = { view ->
+                            if (vlcLayoutRef !== view) {
+                                vlcLayoutRef = view
+                                videoPlayerViewModel.attachVlcLayout(view)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize().testTag("video_surface")
+                    )
+                } else {
+                    AndroidView(
+                        factory = { ctx ->
+                            PlayerView(ctx).apply {
+                                useController = false
+                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                                keepScreenOn = true
+                                setKeepContentOnPlayerReset(true)
+                                player = videoPlayerViewModel.getPlayer()
+                            }
+                        },
+                        update = { view ->
+                            val target = videoPlayerViewModel.getPlayer()
+                            if (view.player !== target) view.player = target
+                            view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
+                        },
+                        modifier = Modifier.fillMaxSize().testTag("video_surface")
+                    )
                 }
-                AndroidView(
-                    factory = { ctx ->
-                        VLCVideoLayout(ctx).apply {
-                            keepScreenOn = true
-                            vlcLayoutRef = this
-                            videoPlayerViewModel.attachVlcLayout(this)
-                        }
-                    },
-                    update = { view ->
-                        if (vlcLayoutRef !== view) {
-                            vlcLayoutRef = view
-                            videoPlayerViewModel.attachVlcLayout(view)
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize().testTag("video_surface")
-                )
-            } else {
-                AndroidView(
-                    factory = { ctx ->
-                        PlayerView(ctx).apply {
-                            useController = false
-                            resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                            keepScreenOn = true
-                            setKeepContentOnPlayerReset(true)
-                            player = videoPlayerViewModel.getPlayer()
-                        }
-                    },
-                    update = { view ->
-                        val target = videoPlayerViewModel.getPlayer()
-                        if (view.player !== target) view.player = target
-                        view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
-                    },
-                    modifier = Modifier.fillMaxSize().testTag("video_surface")
-                )
             }
 
             if (!isInPipMode && activeSheet == ActiveVideoSheet.NONE && !menuExpanded) {
@@ -345,7 +378,6 @@ fun EditorialVideoPlayerScreen(
                     onHorizontalSeekChange = { targetMs, deltaMs ->
                         scrubPositionMs = targetMs
                         horizontalSeekDeltaMs = deltaMs
-                        videoPlayerViewModel.scrubPreview(targetMs)
                     },
                     onHorizontalSeekFinish = { targetMs ->
                         isHorizontalSeeking = false
@@ -354,6 +386,25 @@ fun EditorialVideoPlayerScreen(
                         scrubPositionMs = targetMs
                         videoPlayerViewModel.finishScrubbing(targetMs)
                         bumpControls()
+                    },
+                    onZoomStart = {
+                        zoomHideJob?.cancel()
+                        showZoomPill = true
+                    },
+                    onZoomDelta = { factor ->
+                        val next = VideoZoomPolicy.applyZoomDelta(videoZoom, factor)
+                        videoZoom = if (VideoZoomPolicy.shouldSnapBackToOne(next)) VideoZoomPolicy.MIN_ZOOM else next
+                        showZoomPill = true
+                    },
+                    onZoomEnd = {
+                        if (VideoZoomPolicy.shouldSnapBackToOne(videoZoom)) {
+                            videoZoom = VideoZoomPolicy.MIN_ZOOM
+                        }
+                        zoomHideJob?.cancel()
+                        zoomHideJob = scope.launch {
+                            delay(700L)
+                            showZoomPill = false
+                        }
                     },
                     onDragEnded = {
                         railHideJob?.cancel()
@@ -426,7 +477,6 @@ fun EditorialVideoPlayerScreen(
                         },
                         onSeekChange = { pos ->
                             scrubPositionMs = pos
-                            videoPlayerViewModel.scrubPreview(pos)
                         },
                         onSeekFinish = { pos ->
                             scrubPositionMs = pos
@@ -460,6 +510,15 @@ fun EditorialVideoPlayerScreen(
                     modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 62.dp)
                 ) {
                     VideoSpeedBoostPill()
+                }
+
+                AnimatedVisibility(
+                    visible = showZoomPill && !state.isSpeedBoosted,
+                    enter = fadeIn(tween(100)),
+                    exit = fadeOut(tween(160)),
+                    modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 62.dp)
+                ) {
+                    VideoZoomPill(zoom = videoZoom)
                 }
 
                 seekRippleDirection?.let { dir ->
@@ -533,6 +592,10 @@ fun EditorialVideoPlayerScreen(
                     subtitleOptions = state.subtitleTracks,
                     onSelectAudio = { videoPlayerViewModel.selectAudioTrack(it) },
                     onSelectSubtitle = { videoPlayerViewModel.selectSubtitleOption(it) },
+                    onRequiresCompatibilityEngine = { option ->
+                        videoPlayerViewModel.switchToCompatibilityEngine(option)
+                        activeSheet = ActiveVideoSheet.TRACKS
+                    },
                     onDismiss = { activeSheet = ActiveVideoSheet.NONE }
                 )
 

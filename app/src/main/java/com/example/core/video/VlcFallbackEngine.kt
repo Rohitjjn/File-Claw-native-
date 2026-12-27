@@ -32,9 +32,11 @@ internal class VlcFallbackEngine(
     private companion object {
         const val TAG = "VLC_FALLBACK"
         const val VLC_SUBTITLE_OFF_ID = -1
+        const val TRACK_REFRESH_DELAY_MS = 800L
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
+    private val delayedTrackRefreshRunnable = Runnable { dispatchTracks() }
     private var libVlc: LibVLC? = null
     private var mediaPlayer: MediaPlayer? = null
     private var attachedLayout: VLCVideoLayout? = null
@@ -43,9 +45,11 @@ internal class VlcFallbackEngine(
     private var selectedSidecarPath: String? = null
     private var pendingPauseAfterPrepare: Boolean = false
     private var pendingStartMs: Long = 0L
+    private var pendingSeekMs: Long? = null
     private var requestedPlayWhenReady: Boolean = false
     private var hasReportedError: Boolean = false
     private var isPreparedReady: Boolean = false
+    private var hasVoutFired: Boolean = false
 
     val isPlaying: Boolean
         get() = runCatching { mediaPlayer?.isPlaying == true }.getOrDefault(false)
@@ -97,8 +101,11 @@ internal class VlcFallbackEngine(
         currentPath = file.path
         sidecars = availableSidecars
         selectedSidecarPath = null
+        mainHandler.removeCallbacks(delayedTrackRefreshRunnable)
         hasReportedError = false
         isPreparedReady = false
+        hasVoutFired = false
+        pendingSeekMs = null
         pendingStartMs = startPositionMs.coerceAtLeast(0L)
         pendingPauseAfterPrepare = !autoPlay
         requestedPlayWhenReady = autoPlay
@@ -147,12 +154,44 @@ internal class VlcFallbackEngine(
         listener.onPlayingChanged(false)
     }
 
+    fun refreshTracks() {
+        dispatchTracks()
+    }
+
     fun seekTo(positionMs: Long) {
         val player = mediaPlayer ?: return
-        val maxDur = durationMs.takeIf { it > 0L } ?: Long.MAX_VALUE
-        val clamped = positionMs.coerceIn(0L, maxDur)
-        runCatching { player.time = clamped }
-        listener.onTimeChanged(clamped, durationMs)
+        val dur = durationMs
+        val clamped = VlcSeekPolicy.clampSeekTarget(positionMs, dur)
+        if (VlcSeekPolicy.canApplySeekImmediately(isPreparedReady, hasVoutFired)) {
+            pendingSeekMs = null
+            applySeek(player, clamped, dur)
+        } else {
+            pendingSeekMs = clamped
+        }
+        listener.onTimeChanged(clamped, dur)
+    }
+
+    private fun applySeek(player: MediaPlayer, targetMs: Long, knownDurationMs: Long) {
+        val effectiveDur = if (knownDurationMs > 0L) knownDurationMs else runCatching { player.length }.getOrDefault(0L)
+        val fraction = VlcSeekPolicy.resolveSeekFraction(targetMs, effectiveDur)
+        runCatching {
+            if (fraction != null) {
+                player.setPosition(fraction)
+            } else {
+                player.time = targetMs
+            }
+        }
+    }
+
+    private fun flushPendingSeekIfReady(player: MediaPlayer) {
+        if (!VlcSeekPolicy.canApplySeekImmediately(isPreparedReady, hasVoutFired)) return
+        val target = VlcSeekPolicy.resolvePendingSeek(pendingSeekMs, pendingStartMs) ?: return
+        pendingSeekMs = null
+        pendingStartMs = 0L
+        val dur = runCatching { player.length.coerceAtLeast(0L) }.getOrDefault(0L)
+        val clamped = VlcSeekPolicy.clampSeekTarget(target, dur)
+        applySeek(player, clamped, dur)
+        listener.onTimeChanged(clamped, dur)
     }
 
     fun setSpeed(speed: Float) {
@@ -189,12 +228,16 @@ internal class VlcFallbackEngine(
     }
 
     fun stop() {
+        mainHandler.removeCallbacks(delayedTrackRefreshRunnable)
         requestedPlayWhenReady = false
         pendingPauseAfterPrepare = false
+        hasVoutFired = false
+        pendingSeekMs = null
         runCatching { mediaPlayer?.stop() }
     }
 
     fun release() {
+        mainHandler.removeCallbacks(delayedTrackRefreshRunnable)
         detachLayout()
         runCatching { mediaPlayer?.setEventListener(null) }
         runCatching { mediaPlayer?.stop() }
@@ -204,6 +247,8 @@ internal class VlcFallbackEngine(
         libVlc = null
         currentPath = null
         isPreparedReady = false
+        hasVoutFired = false
+        pendingSeekMs = null
         hasReportedError = false
     }
 
@@ -211,8 +256,7 @@ internal class VlcFallbackEngine(
         mediaPlayer?.let { return it }
         val options = arrayListOf(
             "--no-drop-late-frames",
-            "--no-skip-frames",
-            "--avcodec-fast"
+            "--no-skip-frames"
         )
         val vlc = LibVLC(context.applicationContext, options)
         libVlc = vlc
@@ -234,11 +278,7 @@ internal class VlcFallbackEngine(
             MediaPlayer.Event.Playing -> {
                 isPreparedReady = true
                 listener.onBuffering(false)
-                if (pendingStartMs > 0L) {
-                    val target = pendingStartMs
-                    pendingStartMs = 0L
-                    runCatching { player.time = target }
-                }
+                flushPendingSeekIfReady(player)
                 if (pendingPauseAfterPrepare) {
                     pendingPauseAfterPrepare = false
                     requestedPlayWhenReady = false
@@ -250,6 +290,8 @@ internal class VlcFallbackEngine(
                 }
                 emitVideoSize(player)
                 dispatchTracks()
+                mainHandler.removeCallbacks(delayedTrackRefreshRunnable)
+                mainHandler.postDelayed(delayedTrackRefreshRunnable, TRACK_REFRESH_DELAY_MS)
             }
             MediaPlayer.Event.Paused -> {
                 listener.onBuffering(false)
@@ -266,7 +308,12 @@ internal class VlcFallbackEngine(
             MediaPlayer.Event.LengthChanged -> {
                 listener.onTimeChanged(player.time.coerceAtLeast(0L), event.lengthChanged.coerceAtLeast(0L))
             }
-            MediaPlayer.Event.Vout,
+            MediaPlayer.Event.Vout -> {
+                hasVoutFired = true
+                flushPendingSeekIfReady(player)
+                emitVideoSize(player)
+                dispatchTracks()
+            }
             MediaPlayer.Event.ESAdded,
             MediaPlayer.Event.ESDeleted,
             MediaPlayer.Event.ESSelected -> {

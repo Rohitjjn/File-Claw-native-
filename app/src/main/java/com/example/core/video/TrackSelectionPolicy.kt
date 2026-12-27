@@ -28,7 +28,8 @@ data class VideoTrackOption(
     val sidecarPath: String? = null,
     val displayTitle: String = label,
     val metadata: String = "",
-    val badgeLabel: String = ""
+    val badgeLabel: String = "",
+    val isSupported: Boolean = true
 )
 
 /** Raw metadata extracted from Media3 `Tracks.Group` for pure JVM formatting/testing. */
@@ -52,13 +53,24 @@ object TrackSelectionPolicy {
     const val BADGE_EMBEDDED = "EMBEDDED"
     const val BADGE_EXTERNAL = "EXTERNAL"
     const val BADGE_OFF = "OFF"
+    const val UNSUPPORTED_DECODER_SUFFIX = "Not supported by default decoder"
+
+    /** Returns true when tapping a track option should switch from Media3 to libVLC compatibility mode. */
+    fun shouldSwitchToCompatibilityEngine(option: VideoTrackOption, usingVlcFallback: Boolean): Boolean =
+        !usingVlcFallback && !option.isOffOption && !option.isSidecar && !option.isSupported
 
     fun buildAudioOptions(rawTracks: List<RawTrackInfo>): List<VideoTrackOption> =
-        rawTracks.filter { it.isSupported }.mapIndexed { idx, info ->
+        rawTracks.mapIndexed { idx, info ->
             val baseLabel = formatAudioLabel(info, fallbackIndex = idx + 1)
             val title = displayLanguage(info.language)
                 ?: info.label?.trim()?.takeIf { it.isNotEmpty() }
                 ?: "Track ${idx + 1}"
+            val baseMeta = formatAudioMetadata(info)
+            val meta = if (info.isSupported) {
+                baseMeta
+            } else {
+                listOf(baseMeta, UNSUPPORTED_DECODER_SUFFIX).filter { it.isNotBlank() }.joinToString(" · ")
+            }
             VideoTrackOption(
                 id = "audio_${info.groupIndex}_${info.trackIndex}",
                 groupIndex = info.groupIndex,
@@ -67,8 +79,9 @@ object TrackSelectionPolicy {
                 isSelected = info.isSelected,
                 isDefault = info.isDefault,
                 displayTitle = title,
-                metadata = formatAudioMetadata(info),
-                badgeLabel = BADGE_EMBEDDED
+                metadata = meta,
+                badgeLabel = BADGE_EMBEDDED,
+                isSupported = info.isSupported
             )
         }
 
@@ -155,10 +168,20 @@ object TrackSelectionPolicy {
             )
         )
 
-        embeddedTracks.filter { it.isSupported }.forEachIndexed { idx, info ->
+        embeddedTracks.forEachIndexed { idx, info ->
             val base = displayLanguage(info.language)
                 ?: info.label?.trim()?.takeIf { it.isNotEmpty() }
                 ?: "Subtitle ${idx + 1}"
+            val baseMeta = formatSubtitleMetadata(
+                isOffOption = false,
+                isSidecar = false,
+                isDefault = info.isDefault
+            )
+            val meta = if (info.isSupported) {
+                baseMeta
+            } else {
+                "$baseMeta · $UNSUPPORTED_DECODER_SUFFIX"
+            }
             list.add(
                 VideoTrackOption(
                     id = "text_${info.groupIndex}_${info.trackIndex}",
@@ -169,12 +192,9 @@ object TrackSelectionPolicy {
                     isDefault = info.isDefault,
                     isSidecar = false,
                     displayTitle = base,
-                    metadata = formatSubtitleMetadata(
-                        isOffOption = false,
-                        isSidecar = false,
-                        isDefault = info.isDefault
-                    ),
-                    badgeLabel = formatSubtitleBadge(isOffOption = false, isSidecar = false)
+                    metadata = meta,
+                    badgeLabel = formatSubtitleBadge(isOffOption = false, isSidecar = false),
+                    isSupported = info.isSupported
                 )
             )
         }

@@ -44,13 +44,6 @@ class VideoScrubPolicyTest {
     }
 
     @Test
-    fun previewSeekThrottlesTo100Ms() {
-        assertTrue(VideoScrubPolicy.shouldEmitPreviewSeek(lastPreviewAtMs = 0L, nowMs = 1_000L))
-        assertFalse(VideoScrubPolicy.shouldEmitPreviewSeek(lastPreviewAtMs = 1_000L, nowMs = 1_099L))
-        assertTrue(VideoScrubPolicy.shouldEmitPreviewSeek(lastPreviewAtMs = 1_000L, nowMs = 1_100L))
-    }
-
-    @Test
     fun horizontalSwipeSeekMapsAndClampsAcrossWidth() {
         org.junit.Assert.assertEquals(
             75_000L,
