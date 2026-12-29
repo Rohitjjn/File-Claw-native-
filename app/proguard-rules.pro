@@ -38,8 +38,12 @@
 -keep class org.videolan.** { *; }
 -dontwarn org.videolan.**
 
-# Jellyfin Media3 FFmpeg audio decoder (GPL-3.0, JNI native bridge)
+# NextLib Media3 FFmpeg video + audio decoders (GPL-3.0, JNI native bridge)
+-keep class io.github.anilbeesetti.nextlib.** { *; }
+-dontwarn io.github.anilbeesetti.nextlib.**
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
+-keep class androidx.media3.decoder.VideoDecoderOutputBuffer { *; }
 -keep class androidx.media3.decoder.ffmpeg.** { *; }
 -dontwarn androidx.media3.decoder.ffmpeg.**
--keep class org.jellyfin.media3.decoder.ffmpeg.** { *; }
--dontwarn org.jellyfin.media3.decoder.ffmpeg.**

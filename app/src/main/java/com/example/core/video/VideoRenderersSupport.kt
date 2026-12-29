@@ -8,10 +8,14 @@ import androidx.media3.common.audio.ChannelMixingMatrix
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.audio.DefaultAudioSink
+import io.github.anilbeesetti.nextlib.media3ext.ffdecoder.NextRenderersFactory
 
 /**
- * Builds Media3 renderers with Jellyfin FFmpeg audio decoder preference (in AUTO mode)
- * and ITU-R BS.775 5.1/7.1 -> stereo downmixing when the output device supports < 6 channels.
+ * Builds Media3 renderers backed by NextLib (`NextRenderersFactory`, GPL-3.0) with:
+ * - AUTO stage 1 (`HW_THEN_FFMPEG`): `EXTENSION_RENDERER_MODE_ON` (device HW first, NextLib FFmpeg SW fallback).
+ * - AUTO stage 2 (`FFMPEG_SW`): `EXTENSION_RENDERER_MODE_PREFER` (NextLib FFmpeg SW video + audio preferred).
+ * - HARDWARE mode: `EXTENSION_RENDERER_MODE_OFF` (device decoders only).
+ * Always keeps ITU-R BS.775 5.1/7.1 -> stereo downmixing when output device supports < 6 channels.
  */
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 internal object VideoRenderersSupport {
@@ -37,18 +41,23 @@ internal object VideoRenderersSupport {
         return maxChannels
     }
 
+    fun resolveExtensionRendererMode(
+        decoderMode: VideoDecoderMode,
+        autoStage: VideoAutoStage
+    ): Int = when {
+        decoderMode == VideoDecoderMode.HARDWARE -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
+        autoStage == VideoAutoStage.FFMPEG_SW -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
+        else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON
+    }
+
     fun buildRenderersFactory(
         context: Context,
         decoderMode: VideoDecoderMode,
-        forceAudioExtension: Boolean = false
+        autoStage: VideoAutoStage = VideoAutoStage.HW_THEN_FFMPEG
     ): DefaultRenderersFactory {
-        val extensionMode = when {
-            forceAudioExtension -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
-            decoderMode == VideoDecoderMode.HARDWARE -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF
-            else -> DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER
-        }
+        val extensionMode = resolveExtensionRendererMode(decoderMode, autoStage)
         val shouldDownmix = VideoAudioDownmixPolicy.shouldDownmixToStereo(probeMaxOutputChannels(context))
-        return object : DefaultRenderersFactory(context) {
+        return object : NextRenderersFactory(context) {
             override fun buildAudioSink(
                 ctx: Context,
                 enableFloatOutput: Boolean,

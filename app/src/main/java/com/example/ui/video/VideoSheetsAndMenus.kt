@@ -33,7 +33,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
@@ -77,7 +76,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.core.video.PlaybackSpeedPolicy
-import com.example.core.video.VideoAspectMode
 import com.example.core.video.VideoDecoderMode
 import com.example.core.video.VideoDecoderPolicy
 import com.example.core.video.VideoLoopMode
@@ -173,7 +171,6 @@ fun VideoOverflowMenuPopup(
     userSpeed: Float,
     loopMode: VideoLoopMode,
     decoderMode: VideoDecoderMode,
-    aspectMode: VideoAspectMode,
     audioDelayMs: Long,
     isAutoPipEnabled: Boolean,
     onOpenEqualizer: () -> Unit,
@@ -181,7 +178,6 @@ fun VideoOverflowMenuPopup(
     onToggleAutoPip: () -> Unit,
     onOpenSpeedSheet: () -> Unit,
     onOpenDecoderSheet: () -> Unit,
-    onOpenAspectSheet: () -> Unit,
     onOpenAudioDelaySheet: () -> Unit,
     onLockScreen: () -> Unit,
     onCycleLoopMode: () -> Unit,
@@ -319,22 +315,6 @@ fun VideoOverflowMenuPopup(
             onClick = { onDismiss(); onOpenDecoderSheet() },
             contentPadding = PaddingValues(horizontal = 16.dp),
             modifier = Modifier.heightIn(min = 48.dp).testTag("video_decoder_entry")
-        )
-        DropdownMenuItem(
-            text = {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text("Aspect ratio", fontFamily = EditorialFonts.Sans, fontSize = 14.sp, color = SheetInk)
-                    Text(aspectMode.label, color = accent, fontFamily = EditorialFonts.Mono, fontSize = 12.sp)
-                }
-            },
-            leadingIcon = { Icon(Icons.Default.AspectRatio, null, tint = SheetInk, modifier = Modifier.size(20.dp)) },
-            onClick = { onDismiss(); onOpenAspectSheet() },
-            contentPadding = PaddingValues(horizontal = 16.dp),
-            modifier = Modifier.heightIn(min = 48.dp).testTag("video_aspect_entry")
         )
         DropdownMenuItem(
             text = {

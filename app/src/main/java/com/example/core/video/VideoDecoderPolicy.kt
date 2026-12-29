@@ -20,32 +20,53 @@ enum class VideoDecoderMode(val label: String) {
     }
 }
 
+/** Ordered Auto-mode fallback stages: device hardware -> NextLib FFmpeg SW -> libVLC. */
+enum class VideoAutoStage {
+    HW_THEN_FFMPEG,
+    FFMPEG_SW,
+    VLC
+}
+
 /** Pure-Kotlin policy for decoder classification, error diagnostics, and fallback decisions. */
 object VideoDecoderPolicy {
 
     const val AUDIO_SYNC_MIN_MS = -5_000L
     const val AUDIO_SYNC_MAX_MS = 5_000L
     const val AUDIO_SYNC_STEP_MS = 100L
+    const val NO_FRAME_WATCHDOG_MS = 2_500L
 
-    /** Classifies a MediaCodec/Media3 decoder name as `"HW"` or `"SW"`. */
+    /** Returns the next Auto fallback stage, or null after libVLC (last resort). */
+    fun nextAutoStage(current: VideoAutoStage): VideoAutoStage? = when (current) {
+        VideoAutoStage.HW_THEN_FFMPEG -> VideoAutoStage.FFMPEG_SW
+        VideoAutoStage.FFMPEG_SW -> VideoAutoStage.VLC
+        VideoAutoStage.VLC -> null
+    }
+
+    /** Detects black video with audio / stuck decoder producing no video frames. */
+    fun shouldTriggerNoFrameFallback(
+        hasVideoTrack: Boolean,
+        isPlaying: Boolean,
+        hasRenderedFirstFrame: Boolean,
+        elapsedPlayingMs: Long
+    ): Boolean =
+        hasVideoTrack && isPlaying && !hasRenderedFirstFrame && elapsedPlayingMs >= NO_FRAME_WATCHDOG_MS
+
+    /** Classifies a MediaCodec/Media3/NextLib decoder name as `"HW"`, `"FFmpeg SW"`, or `"SW"`. */
     fun classifyDecoderKind(decoderName: String?): String {
         val lower = decoderName?.trim()?.lowercase(Locale.US).orEmpty()
         if (lower.isEmpty()) return "HW"
-        return if (
+        return when {
+            lower.contains("ffmpeg") || lower.startsWith("libffmpeg") -> "FFmpeg SW"
             lower.startsWith("c2.android.") ||
-            lower.startsWith("omx.google.") ||
-            lower.contains("ffmpeg") ||
-            lower.contains("software") ||
-            lower.contains(".sw.") ||
-            lower.startsWith("lib")
-        ) {
-            "SW"
-        } else {
-            "HW"
+                lower.startsWith("omx.google.") ||
+                lower.contains("software") ||
+                lower.contains(".sw.") ||
+                lower.startsWith("lib") -> "SW"
+            else -> "HW"
         }
     }
 
-    /** Formats the Properties dialog decoder line: `"Decoder: HW / SW / VLC + reason"`. */
+    /** Formats the Properties dialog decoder line: `"HW / FFmpeg SW / VLC + reason"`. */
     fun formatPropertiesDecoderLabel(
         usingVlc: Boolean,
         videoDecoderName: String?,

@@ -16,8 +16,9 @@ class VideoDecoderAndSubtitleTest {
         assertEquals("HW", VideoDecoderPolicy.classifyDecoderKind("OMX.Exynos.hevc.dec"))
         assertEquals("SW", VideoDecoderPolicy.classifyDecoderKind("c2.android.hevc.decoder"))
         assertEquals("SW", VideoDecoderPolicy.classifyDecoderKind("OMX.google.aac.decoder"))
-        assertEquals("SW", VideoDecoderPolicy.classifyDecoderKind("libffmpeg"))
-        assertEquals("SW", VideoDecoderPolicy.classifyDecoderKind("ffmpegAudioRenderer"))
+        assertEquals("FFmpeg SW", VideoDecoderPolicy.classifyDecoderKind("libffmpeg"))
+        assertEquals("FFmpeg SW", VideoDecoderPolicy.classifyDecoderKind("ffmpegAudioRenderer"))
+        assertEquals("FFmpeg SW", VideoDecoderPolicy.classifyDecoderKind("ffmpegVideoRenderer"))
     }
 
     @Test
@@ -27,12 +28,21 @@ class VideoDecoderAndSubtitleTest {
             VideoDecoderPolicy.formatPropertiesDecoderLabel(true, null, null, "HEVC fallback")
         )
         assertEquals(
-            "HW (c2.qti.hevc.decoder) · Audio: SW (ffmpeg) · Auto",
+            "HW (c2.qti.hevc.decoder) · Audio: FFmpeg SW (ffmpeg) · Auto",
             VideoDecoderPolicy.formatPropertiesDecoderLabel(
                 usingVlc = false,
                 videoDecoderName = "c2.qti.hevc.decoder",
                 audioDecoderName = "ffmpeg",
                 reason = "Auto"
+            )
+        )
+        assertEquals(
+            "FFmpeg SW (ffmpegVideoRenderer) · FFmpeg SW fallback",
+            VideoDecoderPolicy.formatPropertiesDecoderLabel(
+                usingVlc = false,
+                videoDecoderName = "ffmpegVideoRenderer",
+                audioDecoderName = null,
+                reason = "FFmpeg SW fallback"
             )
         )
         val diag = VideoDecoderPolicy.formatDiagnosticSummary(
@@ -105,13 +115,17 @@ class VideoDecoderAndSubtitleTest {
     }
 
     @Test
-    fun subtitleSettingsPolicy_routesComplexFormatsAndClampsValues() {
-        assertTrue(VideoSubtitleSettingsPolicy.shouldRouteSubtitleToVlc("application/pgs", null))
-        assertTrue(VideoSubtitleSettingsPolicy.shouldRouteSubtitleToVlc("application/vobsub", null))
-        assertTrue(VideoSubtitleSettingsPolicy.shouldRouteSubtitleToVlc("text/x-ssa", null))
-        assertTrue(VideoSubtitleSettingsPolicy.shouldRouteSubtitleToVlc(null, "ass"))
+    fun subtitleSettingsPolicy_keepsEmbeddedSubtitlesOnMedia3AndRoutesRawExternalSidecars() {
+        // Embedded ASS/SSA/PGS/VobSub are supported by Media3 1.3.1 parsers and must not force VLC.
+        assertFalse(VideoSubtitleSettingsPolicy.shouldRouteSubtitleToVlc("application/pgs", null))
+        assertFalse(VideoSubtitleSettingsPolicy.shouldRouteSubtitleToVlc("application/vobsub", null))
+        assertFalse(VideoSubtitleSettingsPolicy.shouldRouteSubtitleToVlc("text/x-ssa", null))
+        assertFalse(VideoSubtitleSettingsPolicy.shouldRouteSubtitleToVlc(null, "ass"))
+        assertFalse(VideoSubtitleSettingsPolicy.shouldRouteSubtitleToVlc(null, "ssa"))
+        // Raw external binary sidecars cannot be loaded standalone via MediaItem.SubtitleConfiguration.
         assertTrue(VideoSubtitleSettingsPolicy.shouldRouteSubtitleToVlc(null, ".sup"))
         assertTrue(VideoSubtitleSettingsPolicy.shouldRouteSubtitleToVlc(null, "idx"))
+        assertTrue(VideoSubtitleSettingsPolicy.shouldRouteSubtitleToVlc(null, "sub"))
         assertFalse(VideoSubtitleSettingsPolicy.shouldRouteSubtitleToVlc("application/x-subrip", "srt"))
         assertFalse(VideoSubtitleSettingsPolicy.shouldRouteSubtitleToVlc("text/vtt", "vtt"))
 
@@ -172,5 +186,76 @@ class VideoDecoderAndSubtitleTest {
 
         val win1252 = "Café — naïve".toByteArray(Charset.forName("windows-1252"))
         assertEquals("Café — naïve", SubtitleEncodingHelper.decodeBytes(win1252, SubtitleEncodingPreset.WINDOWS_1252))
+    }
+
+    @Test
+    fun autoDecoderOrder_advancesHwThenFfmpegThenVlcThenStops() {
+        assertEquals(VideoAutoStage.FFMPEG_SW, VideoDecoderPolicy.nextAutoStage(VideoAutoStage.HW_THEN_FFMPEG))
+        assertEquals(VideoAutoStage.VLC, VideoDecoderPolicy.nextAutoStage(VideoAutoStage.FFMPEG_SW))
+        assertNull(VideoDecoderPolicy.nextAutoStage(VideoAutoStage.VLC))
+
+        assertEquals(
+            androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON,
+            VideoRenderersSupport.resolveExtensionRendererMode(VideoDecoderMode.AUTO, VideoAutoStage.HW_THEN_FFMPEG)
+        )
+        assertEquals(
+            androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_PREFER,
+            VideoRenderersSupport.resolveExtensionRendererMode(VideoDecoderMode.AUTO, VideoAutoStage.FFMPEG_SW)
+        )
+        assertEquals(
+            androidx.media3.exoplayer.DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF,
+            VideoRenderersSupport.resolveExtensionRendererMode(VideoDecoderMode.HARDWARE, VideoAutoStage.HW_THEN_FFMPEG)
+        )
+    }
+
+    @Test
+    fun noFrameWatchdog_triggersOnlyWhenVideoPlayingWithoutFirstFrame() {
+        assertFalse(VideoDecoderPolicy.shouldTriggerNoFrameFallback(true, true, false, VideoDecoderPolicy.NO_FRAME_WATCHDOG_MS - 1))
+        assertTrue(VideoDecoderPolicy.shouldTriggerNoFrameFallback(true, true, false, VideoDecoderPolicy.NO_FRAME_WATCHDOG_MS))
+        assertFalse(VideoDecoderPolicy.shouldTriggerNoFrameFallback(false, true, false, VideoDecoderPolicy.NO_FRAME_WATCHDOG_MS + 1000))
+        assertFalse(VideoDecoderPolicy.shouldTriggerNoFrameFallback(true, false, false, VideoDecoderPolicy.NO_FRAME_WATCHDOG_MS + 1000))
+        assertFalse(VideoDecoderPolicy.shouldTriggerNoFrameFallback(true, true, true, VideoDecoderPolicy.NO_FRAME_WATCHDOG_MS + 1000))
+    }
+
+    @Test
+    fun vlcZoomMath_accountsForFitScaleSarAndRotation() {
+        // Unzoomed fit uses VLC native 0f.
+        assertEquals(0f, VideoZoomPolicy.computeVlcScale(1080, 1920, 1280, 720, zoom = 1f), 0.0001f)
+        assertEquals(0f, VideoZoomPolicy.computeVlcScale(1080, 1920, 1280, 720, zoom = 1.005f), 0.0001f)
+
+        // 1280x720 inside 1080x1920 portrait: fitScale = min(1080/1280, 1920/720) = 0.84375.
+        val portraitFit = VideoZoomPolicy.computeVlcFitScale(1080, 1920, 1280, 720)
+        assertEquals(1080f / 1280f, portraitFit, 0.0001f)
+        assertEquals(portraitFit * 2f, VideoZoomPolicy.computeVlcScale(1080, 1920, 1280, 720, zoom = 2f), 0.0001f)
+
+        // 1280x720 inside 2400x1080 landscape: fitScale = min(2400/1280, 1080/720) = 1.5.
+        val landscapeFit = VideoZoomPolicy.computeVlcFitScale(2400, 1080, 1280, 720)
+        assertEquals(1080f / 720f, landscapeFit, 0.0001f)
+        assertEquals(landscapeFit * 2f, VideoZoomPolicy.computeVlcScale(2400, 1080, 1280, 720, zoom = 2f), 0.0001f)
+
+        // 90° and 270° rotation swap effective video width and height.
+        val rot90Fit = VideoZoomPolicy.computeVlcFitScale(1080, 1920, 1280, 720, rotationDegrees = 90)
+        assertEquals(minOf(1080f / 720f, 1920f / 1280f), rot90Fit, 0.0001f)
+        val rot270Fit = VideoZoomPolicy.computeVlcFitScale(1080, 1920, 1280, 720, rotationDegrees = 270)
+        assertEquals(rot90Fit, rot270Fit, 0.0001f)
+
+        // 180° does not transpose dimensions.
+        assertEquals(portraitFit, VideoZoomPolicy.computeVlcFitScale(1080, 1920, 1280, 720, rotationDegrees = 180), 0.0001f)
+
+        // Anamorphic SAR 4:3 widens display width: effW = 720 * 4 / 3 = 960, effH = 576.
+        val anamorphicFit = VideoZoomPolicy.computeVlcFitScale(1080, 1920, 720, 576, sarNum = 4, sarDen = 3)
+        assertEquals(1080f / 960f, anamorphicFit, 0.0001f)
+        assertEquals(anamorphicFit * 1.5f, VideoZoomPolicy.computeVlcScale(1080, 1920, 720, 576, sarNum = 4, sarDen = 3, zoom = 1.5f), 0.0001f)
+
+        // Orientation mapping & invalid dimension safety.
+        assertEquals(0, VideoZoomPolicy.vlcOrientationToDegrees(0))
+        assertEquals(180, VideoZoomPolicy.vlcOrientationToDegrees(3))
+        assertEquals(90, VideoZoomPolicy.vlcOrientationToDegrees(4))
+        assertEquals(90, VideoZoomPolicy.vlcOrientationToDegrees(5))
+        assertEquals(270, VideoZoomPolicy.vlcOrientationToDegrees(6))
+        assertEquals(270, VideoZoomPolicy.vlcOrientationToDegrees(7))
+        assertEquals(0f, VideoZoomPolicy.computeVlcFitScale(0, 1920, 1280, 720), 0.0001f)
+        assertEquals(0f, VideoZoomPolicy.computeVlcFitScale(1080, 1920, 0, 720), 0.0001f)
+        assertEquals(0f, VideoZoomPolicy.computeVlcScale(1080, 1920, -10, 720, zoom = 2f), 0.0001f)
     }
 }

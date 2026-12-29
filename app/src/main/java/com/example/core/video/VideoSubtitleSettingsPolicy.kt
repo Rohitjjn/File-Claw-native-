@@ -63,14 +63,19 @@ object VideoSubtitleSettingsPolicy {
     const val MAX_DELAY_MS = 10_000L
     const val DELAY_STEP_MS = 250L
 
-    val COMPLEX_SUBTITLE_EXTENSIONS: Set<String> = setOf("sup", "sub", "idx", "ass", "ssa")
+    /** Raw external sidecar formats Media3 `SubtitleConfiguration` cannot load/pair standalone. */
+    val EXTERNAL_ONLY_VLC_SUBTITLE_EXTENSIONS: Set<String> = setOf("sup", "sub", "idx")
 
-    val COMPLEX_SUBTITLE_MIMES: Set<String> = setOf(
-        "application/pgs",
-        "application/vobsub",
-        "application/x-subrip-bitmap",
-        "text/x-ssa"
-    )
+    /** Legacy set retained for reference (embedded ASS/SSA/PGS/VobSub are supported by Media3 1.3.1 parsers). */
+    val COMPLEX_SUBTITLE_EXTENSIONS: Set<String> = EXTERNAL_ONLY_VLC_SUBTITLE_EXTENSIONS
+
+    /**
+     * Embedded subtitle MIME types that Media3 1.3.1 has NO built-in parser for.
+     * `text/x-ssa` (SsaParser), `application/pgs` (PgsParser), and `application/vobsub`
+     * (VobsubParser) ARE included in Media3 1.3.1 `DefaultSubtitleParserFactory`, so they
+     * only fall back to VLC if Media3 explicitly reports `!isSupported` on the track.
+     */
+    val UNSUPPORTED_EMBEDDED_SUBTITLE_MIMES: Set<String> = emptySet()
 
     fun sanitize(settings: VideoSubtitleSettings): VideoSubtitleSettings =
         settings.copy(
@@ -80,13 +85,14 @@ object VideoSubtitleSettingsPolicy {
         )
 
     /**
-     * Returns true for subtitle formats that Media3 cannot render faithfully (bitmap PGS/VobSub
-     * and styled ASS/SSA), signaling that libVLC should handle rendering.
+     * Returns true ONLY when a subtitle track cannot be opened by Media3 directly:
+     * raw external `.sup`/`.idx`/`.sub` sidecars or any embedded MIME missing from Media3.
      */
     fun shouldRouteSubtitleToVlc(mimeType: String?, extension: String?): Boolean {
         val cleanMime = mimeType?.trim()?.lowercase(Locale.US).orEmpty()
         val cleanExt = extension?.trim()?.trimStart('.')?.lowercase(Locale.US).orEmpty()
-        return cleanMime in COMPLEX_SUBTITLE_MIMES || cleanExt in COMPLEX_SUBTITLE_EXTENSIONS
+        return cleanMime in UNSUPPORTED_EMBEDDED_SUBTITLE_MIMES ||
+            cleanExt in EXTERNAL_ONLY_VLC_SUBTITLE_EXTENSIONS
     }
 
     /**

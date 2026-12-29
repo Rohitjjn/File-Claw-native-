@@ -57,11 +57,19 @@ class VideoPreferencesStore(context: Context) {
         prefs.edit().putString(PREFIX_SUB_TRACK + videoPath, trackKey).apply()
     }
 
-    fun loadAspectMode(): VideoAspectMode =
-        VideoAspectMode.fromNameOrFit(prefs.getString(KEY_ASPECT_MODE, null))
+    fun clearSavedAspectMode() {
+        if (prefs.contains(KEY_ASPECT_MODE)) {
+            prefs.edit().remove(KEY_ASPECT_MODE).apply()
+        }
+    }
+
+    fun loadAspectMode(): VideoAspectMode {
+        clearSavedAspectMode()
+        return VideoAspectMode.FIT
+    }
 
     fun saveAspectMode(mode: VideoAspectMode) {
-        prefs.edit().putString(KEY_ASPECT_MODE, mode.name).apply()
+        clearSavedAspectMode()
     }
 
     fun loadAudioDelayMs(): Long =

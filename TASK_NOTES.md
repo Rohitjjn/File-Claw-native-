@@ -1717,3 +1717,48 @@ No Android emulator, ADB, or sample media files are available in this cloud buil
 - Verify VLC 2x long-press pitch preservation and zero audio gap on press/release.
 - Verify opaque black PiP window and smooth surface reattach entering/exiting PiP on libVLC.
 - Verify SAF `"Add subtitle file"`, Hindi/Devanagari rendering, subtitle positioning during pinch zoom and PiP, screen lock/unlock, aspect modes, and audio sync delay.
+
+---
+
+# Round 34 — Fit-Only Video Player, NextLib FFmpeg Video Decoder, VLC Pinch Zoom & Rate-Change Diagnostics
+
+## Changes by Area
+### 1. Remove Aspect Ratio (`DONE`)
+- `app/src/main/java/com/example/ui/video/VideoSheetsAndMenus.kt`: Removed `"Aspect ratio"` `DropdownMenuItem`, `aspectMode`/`onOpenAspectSheet` parameters, and unused imports.
+- `app/src/main/java/com/example/ui/video/EditorialVideoPlayerScreen.kt`: Removed `ActiveVideoSheet.ASPECT` and its picker sheet; locked ExoPlayer to `AspectRatioFrameLayout.RESIZE_MODE_FIT` and dropped forced Compose `aspectRatio(...)` sizing.
+- `app/src/main/java/com/example/core/video/VideoPreferencesStore.kt`: Added `clearSavedAspectMode()`; `loadAspectMode()` clears any persisted `KEY_ASPECT_MODE` and always returns `VideoAspectMode.FIT`; `saveAspectMode()` clears it.
+- `app/src/main/java/com/example/core/video/VideoPlaybackController.kt` & `VlcFallbackEngine.kt`: Kept `aspectMode = VideoAspectMode.FIT` and VLC `player.aspectRatio = null` always.
+
+### 2. FFmpeg Video Decoder via NextLib (`DONE`)
+- `gradle/libs.versions.toml`, `app/build.gradle.kts`, `app/proguard-rules.pro`, `THIRD_PARTY_NOTICES.md`: Replaced `org.jellyfin.media3:media3-ffmpeg-decoder:1.3.1+2` with **`com.github.anilbeesetti.nextlib:nextlib-media3ext:0.7.1`** (**GPL-3.0**, JitPack, verified built for Media3 `1.3.1` — **no Media3 upgrade needed**).
+- `app/src/main/java/com/example/core/video/VideoRenderersSupport.kt`: Switched to `NextRenderersFactory(context)` with `EXTENSION_RENDERER_MODE_ON` (`HW_THEN_FFMPEG`), `EXTENSION_RENDERER_MODE_PREFER` (`FFMPEG_SW`), and `EXTENSION_RENDERER_MODE_OFF` (`HARDWARE`), preserving ITU-R BS.775 5.1/7.1 -> stereo downmixing.
+- `app/src/main/java/com/example/core/video/VideoDecoderPolicy.kt`: Added `VideoAutoStage` (`HW_THEN_FFMPEG -> FFMPEG_SW -> VLC`), `NO_FRAME_WATCHDOG_MS = 2_500L`, `shouldTriggerNoFrameFallback()`, and `"FFmpeg SW"` classification in `classifyDecoderKind()` / Properties label (`HW / FFmpeg SW / VLC + reason`).
+- `app/src/main/java/com/example/core/video/VideoPlaybackController.kt`: Enforced strict Auto order (`device HW -> NextLib FFmpeg SW -> libVLC` at the same position) on decode errors, no playable audio track, and the `onRenderedFirstFrame()` black-video/no-frame watchdog (`2.5s` of playing time with a video track). Container/manifest parsing errors still jump straight to VLC because NextLib replaces decoders, not extractors.
+- `app/src/main/java/com/example/core/video/VideoSubtitleSettingsPolicy.kt`: Narrowed `shouldRouteSubtitleToVlc()` to ONLY raw external binary sidecars (`.sup`, `.idx`, `.sub`). Embedded ASS/SSA (`text/x-ssa`), PGS (`application/pgs`), and VobSub (`application/vobsub`) stay on Media3 1.3.1 unless Media3 explicitly reports `!isSupported`.
+
+### 3. Pinch Zoom in VLC (`DONE`)
+- `app/src/main/java/com/example/core/video/VideoZoomPolicy.kt`: Added `isTransposedRotation()`, `vlcOrientationToDegrees()`, `computeVlcFitScale()`, and `computeVlcScale()` (`0f` at `<= 1.01f`, else `fitScale * clampedZoom` accounting for SAR and 90°/270° rotation).
+- `app/src/main/java/com/example/core/video/VlcFallbackEngine.kt`: Fixed `applyAspectAndZoomInternal()` to call `player.updateVideoSurfaces()` **first**, then set `player.scale = scale`; added `View.OnLayoutChangeListener`, post-layout re-application, and re-application on video size/rotation/PiP changes.
+- `app/src/main/java/com/example/ui/video/EditorialVideoPlayerScreen.kt`: Keyed VLC zoom `LaunchedEffect` on `usingVlcFallback`, `videoZoom`, `surfaceSize`, `videoWidth`, `videoHeight`, and `isInPipMode`.
+
+### 4. 2x Long Press in VLC (`DONE` for diagnostics & non-destructive rate updates; gap-free audio `NOT TESTED`)
+- `app/src/main/java/com/example/core/video/VlcFallbackEngine.kt`: Kept `setSpeed()` strictly in-place (never pauses, seeks, or re-prepares). Added diagnostic logging (`rateChange prev->next playing time length audioTrack audioDelay aout elapsed` plus `rateDiag+` events for `Buffering`/`Playing`/`Paused`/`TimeChanged` within `1.2s`).
+- Added optional `useOpenSlEs: Boolean = false` constructor flag (keeps default `android_audiotrack`) so `--aout=opensles` is **not** shipped blindly as default without device verification (deprecated OpenSL ES can break volume, audio delay, or 5.1 downmix).
+
+## Verification Outputs
+- `./gradlew :app:testDebugUnitTest --console=plain`: **PASSED** (`suites=122 tests=702 failures=0 errors=0 skipped=0`, including updated/added `VideoDecoderAndSubtitleTest` tests for `"FFmpeg SW"`, subtitle routing, `VideoAutoStage` order, `resolveExtensionRendererMode`, no-frame watchdog, and VLC SAR/rotation zoom math).
+- `./gradlew :app:assembleRelease --console=plain`: **BUILD SUCCESSFUL in 8m 44s**.
+- Final APK: `app/build/outputs/apk/release/app-release.apk` (**`35M`**, `versionName = "1.6.0"`, `versionCode = 29974171`, `arm64-v8a`).
+- Packaged NextLib native libs: `libmedia3ext.so` (`232 KB`), `libavcodec.so` (`4.0 MB`), `libavutil.so` (`593 KB`), `libswresample.so` (`89 KB`), `libswscale.so` (`602 KB`); Jellyfin `libffmpegJNI.so` removed cleanly; no duplicate/conflict with `libvlc.so` / `libc++_shared.so`.
+- `unzip -tq app/build/outputs/apk/release/app-release.apk`: `No errors detected in compressed data`.
+- `sha256sum app/src/main/assets/mascot3d/three.module.min.js`: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (unchanged).
+
+## Playback Verification Status (Honest)
+No Android device, emulator, ADB, audio output, or sample video files exist in this cloud container:
+- Aspect ratio removed & stuck saved value cleared (UI/runtime check): `NOT TESTED`
+- HW -> NextLib FFmpeg SW -> VLC fallback & same-position resume (incl. black-video watchdog): `NOT TESTED`
+- AC3 / EAC3 / DTS / TrueHD & 5.1->2.0 downmix on NextLib: `NOT TESTED`
+- Embedded ASS/SSA/PGS/VobSub staying on Media3 vs raw `.sup`/`.idx`/`.sub` routing to VLC: `NOT TESTED`
+- VLC pinch zoom matching ExoPlayer (SAR, 90°/270° rotation, post-PiP): `NOT TESTED`
+- VLC 2x long press gap-free audio on press/release (AudioTrack vs `--aout=opensles`): `NOT TESTED`
+

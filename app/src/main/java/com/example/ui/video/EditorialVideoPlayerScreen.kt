@@ -17,7 +17,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -55,7 +54,6 @@ import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.PlayerView
 import com.example.core.video.HiddenSystemInsets
 import com.example.core.video.ImmersivePolicy
-import com.example.core.video.VideoAspectMode
 import com.example.core.video.VideoDecoderMode
 import com.example.core.video.VideoDecoderPolicy
 import com.example.core.video.VideoGestureRailPolicy
@@ -80,7 +78,6 @@ private enum class ActiveVideoSheet {
     TRACKS,
     SPEED,
     DECODER,
-    ASPECT,
     AUDIO_DELAY,
     SUBTITLE_SETTINGS,
     PROPERTIES
@@ -257,7 +254,7 @@ fun EditorialVideoPlayerScreen(
         videoPlayerViewModel.setSubtitleDisplayContext(controlsVisible && !isScreenLocked, isInPipMode)
     }
 
-    LaunchedEffect(state.usingVlcFallback, videoZoom) {
+    LaunchedEffect(state.usingVlcFallback, videoZoom, surfaceSize, state.videoWidth, state.videoHeight, isInPipMode) {
         if (state.usingVlcFallback) {
             videoPlayerViewModel.applyZoomToVlc(videoZoom)
         }
@@ -316,14 +313,6 @@ fun EditorialVideoPlayerScreen(
     }
     BackHandler(onBack = handleBack)
 
-    val forcedRatio = state.aspectMode.toRatioOrNull()
-    val exoResizeMode = when (state.aspectMode) {
-        VideoAspectMode.FIT -> AspectRatioFrameLayout.RESIZE_MODE_FIT
-        VideoAspectMode.FILL -> AspectRatioFrameLayout.RESIZE_MODE_ZOOM
-        VideoAspectMode.STRETCH, VideoAspectMode.RATIO_16_9, VideoAspectMode.RATIO_4_3 ->
-            AspectRatioFrameLayout.RESIZE_MODE_FILL
-    }
-
     Box(modifier = Modifier.fillMaxSize().background(Color.Black).testTag("video_immersive_container")) {
         Box(
             modifier = Modifier
@@ -340,13 +329,7 @@ fun EditorialVideoPlayerScreen(
         ) {
             Box(
                 modifier = Modifier
-                    .let { base ->
-                        if (!state.usingVlcFallback && forcedRatio != null) {
-                            base.aspectRatio(forcedRatio, matchHeightConstraintsFirst = false)
-                        } else {
-                            base.fillMaxSize()
-                        }
-                    }
+                    .fillMaxSize()
                     .graphicsLayer {
                         val composeScale = if (state.usingVlcFallback) 1f else videoZoom
                         scaleX = composeScale
@@ -383,7 +366,7 @@ fun EditorialVideoPlayerScreen(
                                 useController = false
                                 setBackgroundColor(android.graphics.Color.BLACK)
                                 subtitleView?.visibility = View.GONE
-                                resizeMode = exoResizeMode
+                                resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                                 keepScreenOn = true
                                 setKeepContentOnPlayerReset(true)
                                 player = videoPlayerViewModel.getPlayer()
@@ -393,7 +376,7 @@ fun EditorialVideoPlayerScreen(
                             val target = videoPlayerViewModel.getPlayer()
                             if (view.player !== target) view.player = target
                             view.subtitleView?.visibility = View.GONE
-                            view.resizeMode = exoResizeMode
+                            view.resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
                         },
                         modifier = Modifier.fillMaxSize().testTag("video_surface")
                     )
@@ -548,7 +531,6 @@ fun EditorialVideoPlayerScreen(
                                 userSpeed = state.userSpeed,
                                 loopMode = state.loopMode,
                                 decoderMode = state.decoderMode,
-                                aspectMode = state.aspectMode,
                                 audioDelayMs = state.audioDelayMs,
                                 isAutoPipEnabled = state.isAutoPipEnabled,
                                 onOpenEqualizer = onOpenEqualizer,
@@ -556,7 +538,6 @@ fun EditorialVideoPlayerScreen(
                                 onToggleAutoPip = { videoPlayerViewModel.toggleAutoPip() },
                                 onOpenSpeedSheet = { bumpControls(); activeSheet = ActiveVideoSheet.SPEED },
                                 onOpenDecoderSheet = { bumpControls(); activeSheet = ActiveVideoSheet.DECODER },
-                                onOpenAspectSheet = { bumpControls(); activeSheet = ActiveVideoSheet.ASPECT },
                                 onOpenAudioDelaySheet = { bumpControls(); activeSheet = ActiveVideoSheet.AUDIO_DELAY },
                                 onLockScreen = {
                                     controlsVisible = false
@@ -746,7 +727,7 @@ fun EditorialVideoPlayerScreen(
                     optionLabel = { it.label },
                     optionDetail = { mode ->
                         when (mode) {
-                            VideoDecoderMode.AUTO -> "ExoPlayer + FFmpeg audio, auto-fallback to VLC"
+                            VideoDecoderMode.AUTO -> "Hardware -> FFmpeg SW (NextLib) -> VLC fallback"
                             VideoDecoderMode.HARDWARE -> "Device hardware decoders only"
                             VideoDecoderMode.VLC -> "libVLC compatibility engine"
                         }
@@ -755,18 +736,6 @@ fun EditorialVideoPlayerScreen(
                     onSelect = { videoPlayerViewModel.setDecoderMode(it) },
                     onDismiss = { activeSheet = ActiveVideoSheet.NONE },
                     sheetTestTag = "video_decoder_sheet"
-                )
-
-                VideoOptionPickerSheet(
-                    visible = activeSheet == ActiveVideoSheet.ASPECT,
-                    title = "Aspect ratio",
-                    options = VideoAspectMode.entries,
-                    selectedOption = state.aspectMode,
-                    optionLabel = { it.label },
-                    optionTestTag = { "video_aspect_option_${it.name.lowercase()}" },
-                    onSelect = { videoPlayerViewModel.setAspectMode(it) },
-                    onDismiss = { activeSheet = ActiveVideoSheet.NONE },
-                    sheetTestTag = "video_aspect_sheet"
                 )
 
                 VideoAudioDelaySheet(

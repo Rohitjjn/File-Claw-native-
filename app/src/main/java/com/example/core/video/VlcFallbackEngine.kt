@@ -5,7 +5,9 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
+import android.view.View
 import org.videolan.libvlc.LibVLC
 import org.videolan.libvlc.Media
 import org.videolan.libvlc.MediaPlayer
@@ -19,11 +21,16 @@ import java.io.File
  *
  * Uses SurfaceView (`textureView = false`) on an opaque black background so PiP pop-up
  * windows never render transparent, and enables `--audio-time-stretch` for smooth
- * pitch-preserving 2x long-press boost without audio gaps.
+ * pitch-preserving 2x long-press boost without pausing, seeking, or re-preparing.
+ *
+ * [useOpenSlEs] defaults to `false` (AudioTrack) because `--aout=opensles` is deprecated
+ * and can interfere with volume, audio delay, or multichannel downmix; keep it as an
+ * opt-in flag for device A/B testing only.
  */
 internal class VlcFallbackEngine(
     private val context: Context,
-    private val listener: Listener
+    private val listener: Listener,
+    private val useOpenSlEs: Boolean = false
 ) {
     interface Listener {
         fun onBuffering(buffering: Boolean)
@@ -39,10 +46,17 @@ internal class VlcFallbackEngine(
         const val TAG = "VLC_FALLBACK"
         const val VLC_SUBTITLE_OFF_ID = -1
         const val TRACK_REFRESH_DELAY_MS = 800L
+        const val RATE_DIAG_WINDOW_MS = 1_200L
     }
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private val delayedTrackRefreshRunnable = Runnable { dispatchTracks() }
+    private val activeAout: String = if (useOpenSlEs) "opensles" else "default(audiotrack)"
+    private val layoutChangeListener = View.OnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
+        if (r - l != or - ol || b - t != ob - ot) {
+            applyAspectAndZoomInternal()
+        }
+    }
     private var libVlc: LibVLC? = null
     private var mediaPlayer: MediaPlayer? = null
     private var attachedLayout: VLCVideoLayout? = null
@@ -57,11 +71,15 @@ internal class VlcFallbackEngine(
     private var isPreparedReady: Boolean = false
     private var hasVoutFired: Boolean = false
     private var subtitleSettings: VideoSubtitleSettings = VideoSubtitleSettings()
-    private var aspectMode: VideoAspectMode = VideoAspectMode.FIT
     private var currentZoom: Float = VideoZoomPolicy.MIN_ZOOM
     private var currentAudioDelayMs: Long = 0L
+    private var lastVideoW: Int = 0
+    private var lastVideoH: Int = 0
     private var lastControlsVisible: Boolean = false
     private var lastInPip: Boolean = false
+    private var lastRateChangeAtMs: Long = 0L
+    private var lastRateFrom: Float = 1f
+    private var lastRateTo: Float = 1f
 
     val isPlaying: Boolean
         get() = runCatching { mediaPlayer?.isPlaying == true }.getOrDefault(false)
@@ -87,29 +105,31 @@ internal class VlcFallbackEngine(
     fun attachLayout(layout: VLCVideoLayout) {
         layout.setBackgroundColor(Color.BLACK)
         if (attachedLayout === layout) {
-            runCatching { mediaPlayer?.updateVideoSurfaces() }
+            applyAspectAndZoomInternal()
             return
         }
         detachLayout()
         attachedLayout = layout
+        layout.addOnLayoutChangeListener(layoutChangeListener)
         runCatching {
             // SurfaceView path (textureView = false) ensures opaque rendering in PiP windows.
             mediaPlayer?.attachViews(layout, /* dm = */ null, /* enableSubtitles = */ true, /* textureView = */ false)
             applyAspectAndZoomInternal()
-            mediaPlayer?.updateVideoSurfaces()
+            layout.post { if (attachedLayout === layout) applyAspectAndZoomInternal() }
         }.onFailure { err ->
             Log.w(TAG, "Failed to attach VLCVideoLayout", err)
         }
     }
 
     fun detachLayout() {
-        if (attachedLayout != null) {
+        attachedLayout?.let { layout ->
+            layout.removeOnLayoutChangeListener(layoutChangeListener)
             runCatching { mediaPlayer?.detachViews() }
             attachedLayout = null
         }
     }
 
-    /** Reattaches SurfaceView when entering/leaving PiP and refreshes video surfaces on layout changes. */
+    /** Reattaches SurfaceView when entering/leaving PiP and reapplies zoom after layout changes. */
     fun onLayoutOrPipChanged(isInPip: Boolean, reattach: Boolean) {
         lastInPip = isInPip
         val player = mediaPlayer ?: return
@@ -121,37 +141,44 @@ internal class VlcFallbackEngine(
                 player.attachViews(layout, null, true, false)
             }
             applyAspectAndZoomInternal()
-            player.updateVideoSurfaces()
+            layout.post { if (attachedLayout === layout) applyAspectAndZoomInternal() }
         }.onFailure { err ->
             Log.w(TAG, "Failed to update VLC video surfaces (pip=$isInPip, reattach=$reattach)", err)
         }
     }
 
-    fun applyAspectAndZoom(mode: VideoAspectMode, zoom: Float) {
-        aspectMode = mode
+    fun applyZoom(zoom: Float) {
         currentZoom = VideoZoomPolicy.clampZoom(zoom)
         applyAspectAndZoomInternal()
     }
 
     private fun applyAspectAndZoomInternal() {
         val player = mediaPlayer ?: return
+        val layout = attachedLayout
         runCatching {
-            val forcedRatio = aspectMode.toVlcAspectRatio()
-            player.aspectRatio = when {
-                forcedRatio != null -> forcedRatio
-                aspectMode == VideoAspectMode.STRETCH -> {
-                    val w = attachedLayout?.width ?: 0
-                    val h = attachedLayout?.height ?: 0
-                    if (w > 0 && h > 0) "$w:$h" else null
-                }
-                else -> null
-            }
-            player.scale = when {
-                currentZoom > 1.01f -> currentZoom
-                aspectMode == VideoAspectMode.FILL -> 0f
-                else -> 0f
-            }
+            // Always Fit (no Stretch / Fill / forced aspect ratio).
+            player.aspectRatio = null
+            // Call updateVideoSurfaces() FIRST because VLC resets scale inside it.
             player.updateVideoSurfaces()
+            val vt = runCatching { player.currentVideoTrack }.getOrNull()
+            val videoW = vt?.width?.takeIf { it > 0 } ?: lastVideoW
+            val videoH = vt?.height?.takeIf { it > 0 } ?: lastVideoH
+            val sarNum = vt?.sarNum?.takeIf { it > 0 } ?: 1
+            val sarDen = vt?.sarDen?.takeIf { it > 0 } ?: 1
+            val rotationDegrees = VideoZoomPolicy.vlcOrientationToDegrees(vt?.orientation ?: 0)
+            val scale = VideoZoomPolicy.computeVlcScale(
+                viewW = layout?.width ?: 0,
+                viewH = layout?.height ?: 0,
+                videoW = videoW,
+                videoH = videoH,
+                sarNum = sarNum,
+                sarDen = sarDen,
+                rotationDegrees = rotationDegrees,
+                zoom = currentZoom
+            )
+            player.scale = scale
+        }.onFailure { err ->
+            Log.w(TAG, "Failed to apply VLC Fit/zoom (zoom=$currentZoom)", err)
         }
     }
 
@@ -178,16 +205,16 @@ internal class VlcFallbackEngine(
         speed: Float,
         availableSidecars: List<SubtitleSidecarCandidate> = emptyList(),
         initialSubtitleSettings: VideoSubtitleSettings = subtitleSettings,
-        initialAudioDelayMs: Long = currentAudioDelayMs,
-        initialAspectMode: VideoAspectMode = aspectMode
+        initialAudioDelayMs: Long = currentAudioDelayMs
     ) {
         subtitleSettings = VideoSubtitleSettingsPolicy.sanitize(initialSubtitleSettings)
         currentAudioDelayMs = VideoDecoderPolicy.clampAudioDelayMs(initialAudioDelayMs)
-        aspectMode = initialAspectMode
         val player = ensurePlayer()
         currentPath = file.path
         sidecars = availableSidecars
         selectedSidecarPath = null
+        lastVideoW = 0
+        lastVideoH = 0
         mainHandler.removeCallbacks(delayedTrackRefreshRunnable)
         hasReportedError = false
         isPreparedReady = false
@@ -219,7 +246,7 @@ internal class VlcFallbackEngine(
                 player.detachViews()
                 player.attachViews(layout, null, true, false)
                 applyAspectAndZoomInternal()
-                player.updateVideoSurfaces()
+                layout.post { if (attachedLayout === layout) applyAspectAndZoomInternal() }
             }
         }
         listener.onBuffering(true)
@@ -288,9 +315,27 @@ internal class VlcFallbackEngine(
         listener.onTimeChanged(clamped, dur)
     }
 
-    /** Updates playback speed in place without re-preparing or reattaching video surfaces. */
+    /** Updates playback speed in place without pausing, seeking, re-preparing, or reattaching surfaces. */
     fun setSpeed(speed: Float) {
-        runCatching { mediaPlayer?.rate = speed.coerceIn(0.25f, 4.0f) }
+        val player = mediaPlayer ?: return
+        val targetRate = speed.coerceIn(0.25f, 4.0f)
+        val startedAt = SystemClock.elapsedRealtime()
+        val prevRate = runCatching { player.rate }.getOrDefault(1f)
+        val playing = runCatching { player.isPlaying }.getOrDefault(false)
+        val timeMs = runCatching { player.time }.getOrDefault(-1L)
+        val lengthMs = runCatching { player.length }.getOrDefault(-1L)
+        val audioTrackId = runCatching { player.audioTrack }.getOrDefault(-1)
+        lastRateChangeAtMs = startedAt
+        lastRateFrom = prevRate
+        lastRateTo = targetRate
+        runCatching { player.rate = targetRate }
+            .onFailure { err -> Log.w(TAG, "Rate change failed ($prevRate -> $targetRate)", err) }
+        val elapsedMs = SystemClock.elapsedRealtime() - startedAt
+        Log.i(
+            TAG,
+            "rateChange $prevRate->$targetRate playing=$playing time=${timeMs}ms length=${lengthMs}ms " +
+                "audioTrack=$audioTrackId audioDelay=${currentAudioDelayMs}ms aout=$activeAout elapsed=${elapsedMs}ms"
+        )
     }
 
     fun selectAudioTrack(option: VideoTrackOption) {
@@ -366,6 +411,10 @@ internal class VlcFallbackEngine(
             "--freetype-background-opacity=${VideoSubtitleSettingsPolicy.toVlcBackgroundOpacity(subtitleSettings.backgroundStyle)}",
             "--sub-margin=$bottomMarginPx"
         )
+        if (useOpenSlEs) {
+            options.add("--aout=opensles")
+        }
+        Log.i(TAG, "Initializing LibVLC aout=$activeAout audioTimeStretch=true")
         val vlc = LibVLC(context.applicationContext, options)
         libVlc = vlc
         return MediaPlayer(vlc).also { player ->
@@ -378,12 +427,20 @@ internal class VlcFallbackEngine(
 
     private fun handleEvent(player: MediaPlayer, event: MediaPlayer.Event) {
         if (player !== mediaPlayer) return
+        val sinceRateMs = if (lastRateChangeAtMs > 0L) SystemClock.elapsedRealtime() - lastRateChangeAtMs else -1L
+        val inRateDiag = sinceRateMs in 0L..RATE_DIAG_WINDOW_MS
         when (event.type) {
             MediaPlayer.Event.Opening -> listener.onBuffering(true)
             MediaPlayer.Event.Buffering -> {
+                if (inRateDiag) {
+                    Log.i(TAG, "rateDiag+${sinceRateMs}ms event=Buffering pct=${event.buffering} ($lastRateFrom->$lastRateTo aout=$activeAout)")
+                }
                 listener.onBuffering(event.buffering < 100f && !isPreparedReady)
             }
             MediaPlayer.Event.Playing -> {
+                if (inRateDiag) {
+                    Log.i(TAG, "rateDiag+${sinceRateMs}ms event=Playing time=${player.time}ms ($lastRateFrom->$lastRateTo)")
+                }
                 isPreparedReady = true
                 listener.onBuffering(false)
                 flushPendingSeekIfReady(player)
@@ -402,6 +459,9 @@ internal class VlcFallbackEngine(
                 mainHandler.postDelayed(delayedTrackRefreshRunnable, TRACK_REFRESH_DELAY_MS)
             }
             MediaPlayer.Event.Paused -> {
+                if (inRateDiag) {
+                    Log.i(TAG, "rateDiag+${sinceRateMs}ms event=Paused time=${player.time}ms ($lastRateFrom->$lastRateTo)")
+                }
                 listener.onBuffering(false)
                 requestedPlayWhenReady = false
                 listener.onPlayingChanged(false)
@@ -411,6 +471,9 @@ internal class VlcFallbackEngine(
                 listener.onPlayingChanged(false)
             }
             MediaPlayer.Event.TimeChanged -> {
+                if (inRateDiag) {
+                    Log.d(TAG, "rateDiag+${sinceRateMs}ms event=TimeChanged time=${event.timeChanged}ms ($lastRateFrom->$lastRateTo)")
+                }
                 listener.onTimeChanged(event.timeChanged.coerceAtLeast(0L), player.length.coerceAtLeast(0L))
             }
             MediaPlayer.Event.LengthChanged -> {
@@ -448,6 +511,12 @@ internal class VlcFallbackEngine(
     private fun emitVideoSize(player: MediaPlayer) {
         val vt = runCatching { player.currentVideoTrack }.getOrNull() ?: return
         if (vt.width > 0 && vt.height > 0) {
+            val sizeChanged = vt.width != lastVideoW || vt.height != lastVideoH
+            lastVideoW = vt.width
+            lastVideoH = vt.height
+            if (sizeChanged && currentZoom > 1.01f) {
+                applyAspectAndZoomInternal()
+            }
             listener.onVideoSizeChanged(vt.width, vt.height)
         }
     }

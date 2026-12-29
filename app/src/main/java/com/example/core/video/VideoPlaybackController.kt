@@ -6,6 +6,7 @@ import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.net.Uri
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -58,7 +59,10 @@ class VideoPlaybackController(appContext: Context) {
     private val trackSelector = DefaultTrackSelector(context)
     private var exoPlayer: ExoPlayer? = null
     private var exoPlayerBuiltForMode: VideoDecoderMode? = null
-    private var exoPlayerForceAudioExt: Boolean = false
+    private var exoPlayerAutoStage: VideoAutoStage = VideoAutoStage.HW_THEN_FFMPEG
+    private var currentAutoStage: VideoAutoStage = VideoAutoStage.HW_THEN_FFMPEG
+    private var hasRenderedFirstFrame: Boolean = false
+    private var playingWithoutFrameStartedAtMs: Long = 0L
     private var progressJob: Job? = null
     private var loadJob: Job? = null
     private var boostReleaseJob: Job? = null
@@ -72,7 +76,6 @@ class VideoPlaybackController(appContext: Context) {
     private var usingVlcFallback: Boolean = false
     private var vlcFallbackEngine: VlcFallbackEngine? = null
     private var vlcTriedForPath: String? = null
-    private var alternateExoTriedForPath: String? = null
     private var activeExoError: Boolean = false
     private var lastVideoCodec: String? = null
     private var lastVideoProfile: String? = null
@@ -157,6 +160,12 @@ class VideoPlaybackController(appContext: Context) {
             }
         }
 
+        override fun onRenderedFirstFrame() {
+            if (usingVlcFallback) return
+            hasRenderedFirstFrame = true
+            playingWithoutFrameStartedAtMs = 0L
+        }
+
         override fun onCues(cueGroup: CueGroup) {
             if (usingVlcFallback) return
             _uiState.update { it.copy(activeCues = if (it.subtitlesDisabled) emptyList() else cueGroup.cues) }
@@ -178,9 +187,10 @@ class VideoPlaybackController(appContext: Context) {
                 val resumePos = (exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L)
                     .takeIf { it > 0L } ?: _uiState.value.positionMs
                 val autoPlay = exoPlayer?.playWhenReady == true || _uiState.value.isPlaying
-                Log.w(TAG, "No playable audio track on Media3 for ${currentItem.fileName}; switching to VLC")
-                switchToVlcFallback(currentItem, resumePos, autoPlay, reason = "No playable audio track on Media3")
-                return
+                Log.w(TAG, "No playable audio track on stage $currentAutoStage for ${currentItem.fileName}; advancing decoder")
+                if (advanceAutoDecoderStage("No playable audio track on Media3", resumePos, autoPlay)) {
+                    return
+                }
             }
             applyRememberedTracksIfNeeded(currentItem.path, usingVlc = false)
         }
@@ -199,39 +209,22 @@ class VideoPlaybackController(appContext: Context) {
                 videoDecoderName = _uiState.value.videoDecoderName,
                 audioDecoderName = _uiState.value.audioDecoderName
             )
-            Log.w(TAG, "Video playback error [$diagnostic]", error)
-            if (currentItem != null) {
+            Log.w(TAG, "Video playback error on stage $currentAutoStage [$diagnostic]", error)
+            if (currentItem != null && _uiState.value.decoderMode == VideoDecoderMode.AUTO) {
                 val resumePos = (exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L)
                     .takeIf { it > 0L } ?: _uiState.value.positionMs
                 val autoPlay = exoPlayer?.playWhenReady == true || _uiState.value.isPlaying
-                // Try alternate Media3 decoder path (FFmpeg audio extension preferred) before VLC.
-                if (_uiState.value.decoderMode != VideoDecoderMode.VLC &&
-                    alternateExoTriedForPath != currentItem.path &&
-                    VideoPlaybackErrorPolicy.isAudioDecodeFallbackCandidate(error.errorCode)
-                ) {
-                    alternateExoTriedForPath = currentItem.path
-                    activeExoError = false
-                    Log.i(TAG, "Retrying Media3 with FFmpeg audio extension preferred before VLC")
-                    rebuildExoPlayer(mode = _uiState.value.decoderMode, forceAudioExtension = true)
-                    val file = File(currentItem.path)
-                    if (file.exists() && file.canRead()) {
-                        val player = ensurePlayer()
-                        val spec = PlaybackSpeedPolicy.restoreSpec(_uiState.value.userSpeed)
-                        player.playbackParameters = PlaybackParameters(spec.speed, spec.pitch)
-                        player.setMediaItem(buildVideoMediaItem(file, currentItem.id), resumePos)
-                        player.playWhenReady = autoPlay
-                        player.prepare()
-                        _uiState.update { it.copy(decoderReason = "Retried with FFmpeg audio extension", errorMessage = null) }
-                        return
-                    }
-                }
-                if (_uiState.value.decoderMode != VideoDecoderMode.HARDWARE &&
-                    VideoPlaybackErrorPolicy.shouldFallbackToVlc(
-                        errorCode = error.errorCode,
-                        alreadyUsingVlc = vlcTriedForPath == currentItem.path
-                    )
-                ) {
+                val isContainerOrManifestError =
+                    error.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED ||
+                        error.errorCode == PlaybackException.ERROR_CODE_PARSING_MANIFEST_UNSUPPORTED
+                if (isContainerOrManifestError && vlcTriedForPath != currentItem.path) {
+                    // NextLib replaces decoders, not extractors; container errors jump straight to VLC.
                     switchToVlcFallback(currentItem, resumePos, autoPlay, reason = diagnostic)
+                    return
+                }
+                if (error.errorCode in VideoPlaybackErrorPolicy.VLC_FALLBACK_ERROR_CODES &&
+                    advanceAutoDecoderStage(diagnostic, resumePos, autoPlay)
+                ) {
                     return
                 }
             }
@@ -349,6 +342,53 @@ class VideoPlaybackController(appContext: Context) {
         ).also { vlcFallbackEngine = it }
     }
 
+    /**
+     * Advances Auto-mode decoding in strict order:
+     * HW_THEN_FFMPEG -> FFMPEG_SW (NextLib) -> VLC (last resort), always resuming at [resumePosMs].
+     */
+    private fun advanceAutoDecoderStage(reason: String, resumePosMs: Long, autoPlay: Boolean): Boolean {
+        val currentItem = _uiState.value.currentItem ?: return false
+        val nextStage = VideoDecoderPolicy.nextAutoStage(currentAutoStage) ?: return false
+        return when (nextStage) {
+            VideoAutoStage.FFMPEG_SW -> {
+                val file = File(currentItem.path)
+                if (!file.exists() || !file.canRead()) return false
+                currentAutoStage = VideoAutoStage.FFMPEG_SW
+                activeExoError = false
+                hasRenderedFirstFrame = false
+                playingWithoutFrameStartedAtMs = 0L
+                Log.i(TAG, "Auto decoder stage -> FFMPEG_SW at ${resumePosMs}ms ($reason)")
+                val player = rebuildExoPlayer(mode = VideoDecoderMode.AUTO, autoStage = VideoAutoStage.FFMPEG_SW)
+                val spec = PlaybackSpeedPolicy.restoreSpec(_uiState.value.userSpeed)
+                player.playbackParameters = PlaybackParameters(spec.speed, spec.pitch)
+                if (autoPlay) requestAudioFocus()
+                player.setMediaItem(buildVideoMediaItem(file, currentItem.id), resumePosMs)
+                player.playWhenReady = autoPlay
+                player.prepare()
+                _uiState.update {
+                    it.copy(
+                        usingVlcFallback = false,
+                        positionMs = resumePosMs,
+                        isPlaying = autoPlay,
+                        isBuffering = true,
+                        videoDecoderName = null,
+                        audioDecoderName = null,
+                        decoderReason = "FFmpeg SW fallback ($reason)",
+                        errorMessage = null
+                    )
+                }
+                true
+            }
+            VideoAutoStage.VLC -> {
+                if (vlcTriedForPath == currentItem.path) return false
+                Log.i(TAG, "Auto decoder stage -> VLC at ${resumePosMs}ms ($reason)")
+                switchToVlcFallback(currentItem, resumePosMs, autoPlay, reason = reason)
+                true
+            }
+            VideoAutoStage.HW_THEN_FFMPEG -> false
+        }
+    }
+
     private fun switchToVlcFallback(
         item: VideoQueueItem,
         startPosMs: Long,
@@ -361,8 +401,11 @@ class VideoPlaybackController(appContext: Context) {
             return
         }
         vlcTriedForPath = item.path
+        currentAutoStage = VideoAutoStage.VLC
         usingVlcFallback = true
         activeExoError = false
+        hasRenderedFirstFrame = false
+        playingWithoutFrameStartedAtMs = 0L
         exoPlayer?.stop()
         exoPlayer?.clearMediaItems()
         val spec = PlaybackSpeedPolicy.restoreSpec(_uiState.value.userSpeed)
@@ -385,8 +428,7 @@ class VideoPlaybackController(appContext: Context) {
             speed = spec.speed,
             availableSidecars = _uiState.value.sidecars,
             initialSubtitleSettings = _uiState.value.subtitleSettings,
-            initialAudioDelayMs = _uiState.value.audioDelayMs,
-            initialAspectMode = _uiState.value.aspectMode
+            initialAudioDelayMs = _uiState.value.audioDelayMs
         )
         showToast(VideoPlaybackErrorPolicy.VLC_FALLBACK_TOAST)
     }
@@ -394,7 +436,7 @@ class VideoPlaybackController(appContext: Context) {
     fun attachVlcLayout(layout: VLCVideoLayout) {
         val vlc = ensureVlcEngine()
         vlc.attachLayout(layout)
-        vlc.applyAspectAndZoom(_uiState.value.aspectMode, lastZoom)
+        vlc.applyZoom(lastZoom)
     }
 
     fun detachVlcLayout() {
@@ -410,7 +452,7 @@ class VideoPlaybackController(appContext: Context) {
     fun applyZoomToVlc(zoom: Float) {
         lastZoom = VideoZoomPolicy.clampZoom(zoom)
         if (usingVlcFallback) {
-            vlcFallbackEngine?.applyAspectAndZoom(_uiState.value.aspectMode, lastZoom)
+            vlcFallbackEngine?.applyZoom(lastZoom)
         }
     }
 
@@ -429,7 +471,10 @@ class VideoPlaybackController(appContext: Context) {
             .apply { VideoMimePolicy.resolveForPath(file.path)?.let { setMimeType(it) }; if (subtitles.isNotEmpty()) setSubtitleConfigurations(subtitles) }
             .build()
 
-    private fun rebuildExoPlayer(mode: VideoDecoderMode, forceAudioExtension: Boolean = false): ExoPlayer {
+    private fun rebuildExoPlayer(
+        mode: VideoDecoderMode,
+        autoStage: VideoAutoStage = VideoAutoStage.HW_THEN_FFMPEG
+    ): ExoPlayer {
         exoPlayer?.let { old ->
             old.removeListener(playerListener)
             old.removeAnalyticsListener(analyticsListener)
@@ -437,17 +482,22 @@ class VideoPlaybackController(appContext: Context) {
         }
         exoPlayer = null
         exoPlayerBuiltForMode = mode
-        exoPlayerForceAudioExt = forceAudioExtension
+        exoPlayerAutoStage = autoStage
+        hasRenderedFirstFrame = false
+        playingWithoutFrameStartedAtMs = 0L
         return ensurePlayer()
     }
 
     private fun ensurePlayer(): ExoPlayer {
         val targetMode = _uiState.value.decoderMode
+        val targetStage = if (targetMode == VideoDecoderMode.AUTO) currentAutoStage else VideoAutoStage.HW_THEN_FFMPEG
         exoPlayer?.let { existing ->
-            if (exoPlayerBuiltForMode == targetMode || targetMode == VideoDecoderMode.VLC) {
+            val modeMatches = exoPlayerBuiltForMode == targetMode || targetMode == VideoDecoderMode.VLC
+            val stageMatches = exoPlayerAutoStage == targetStage || targetMode == VideoDecoderMode.VLC
+            if (modeMatches && stageMatches) {
                 return existing
             }
-            return rebuildExoPlayer(targetMode, forceAudioExtension = false)
+            return rebuildExoPlayer(targetMode, autoStage = targetStage)
         }
         val attrs = AudioAttributes.Builder().setUsage(C.USAGE_MEDIA).setContentType(C.AUDIO_CONTENT_TYPE_MOVIE).build()
         val p = DefaultLoadControlPolicy.params()
@@ -456,9 +506,10 @@ class VideoPlaybackController(appContext: Context) {
         val renderersFactory = VideoRenderersSupport.buildRenderersFactory(
             context = context,
             decoderMode = targetMode,
-            forceAudioExtension = exoPlayerForceAudioExt
+            autoStage = targetStage
         )
         exoPlayerBuiltForMode = targetMode
+        exoPlayerAutoStage = targetStage
         return ExoPlayer.Builder(context).setRenderersFactory(renderersFactory).setTrackSelector(trackSelector)
             .setLoadControl(loadControl).setAudioAttributes(attrs, /* handleAudioFocus = */ false)
             .setSeekBackIncrementMs(10_000L).setSeekForwardIncrementMs(10_000L).build()
@@ -827,7 +878,9 @@ class VideoPlaybackController(appContext: Context) {
         val autoPlay = isActivePlaying()
         _uiState.update { it.copy(decoderMode = mode, errorMessage = null, decoderReason = "Switched to ${mode.label}") }
         vlcTriedForPath = null
-        alternateExoTriedForPath = null
+        currentAutoStage = VideoAutoStage.HW_THEN_FFMPEG
+        hasRenderedFirstFrame = false
+        playingWithoutFrameStartedAtMs = 0L
         activeExoError = false
         if (mode == VideoDecoderMode.VLC) {
             switchToVlcFallback(currentItem, resumePos, autoPlay, reason = "Selected manually")
@@ -840,7 +893,7 @@ class VideoPlaybackController(appContext: Context) {
             _uiState.update { it.copy(isPlaying = false, errorMessage = "Video file not found on disk") }
             return
         }
-        val player = rebuildExoPlayer(mode, forceAudioExtension = false)
+        val player = rebuildExoPlayer(mode, autoStage = VideoAutoStage.HW_THEN_FFMPEG)
         val spec = PlaybackSpeedPolicy.restoreSpec(_uiState.value.userSpeed)
         player.playbackParameters = PlaybackParameters(spec.speed, spec.pitch)
         if (autoPlay) requestAudioFocus()
@@ -866,12 +919,11 @@ class VideoPlaybackController(appContext: Context) {
     }
 
     fun setAspectMode(mode: VideoAspectMode) {
-        prefsStore.saveAspectMode(mode)
-        _uiState.update { it.copy(aspectMode = mode) }
+        prefsStore.clearSavedAspectMode()
+        _uiState.update { it.copy(aspectMode = VideoAspectMode.FIT) }
         if (usingVlcFallback) {
-            vlcFallbackEngine?.applyAspectAndZoom(mode, lastZoom)
+            vlcFallbackEngine?.applyZoom(lastZoom)
         }
-        showToast("Aspect: ${mode.label}")
     }
 
     fun setAudioDelayMs(delayMs: Long) {
@@ -954,13 +1006,14 @@ class VideoPlaybackController(appContext: Context) {
             prefsStore.saveRememberedSubtitleTrackKey(currentItem.path, key)
         }
         val ext = option.sidecarPath?.substringAfterLast('.', missingDelimiterValue = "")
-        if (!option.isOffOption && !usingVlcFallback && currentItem != null &&
-            VideoSubtitleSettingsPolicy.shouldRouteSubtitleToVlc(option.mimeType, ext)
-        ) {
+        val needsVlcForSubtitle = VideoSubtitleSettingsPolicy.shouldRouteSubtitleToVlc(option.mimeType, ext) ||
+            (!option.isSupported && !option.isSidecar)
+        if (!option.isOffOption && !usingVlcFallback && currentItem != null && needsVlcForSubtitle) {
             val resumePos = (exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: 0L)
                 .takeIf { it > 0L } ?: _uiState.value.positionMs
             val autoPlay = exoPlayer?.playWhenReady == true || _uiState.value.isPlaying
-            switchToVlcFallback(currentItem, resumePos, autoPlay, reason = "Complex subtitle format (${ext?.uppercase() ?: option.mimeType})")
+            val reasonLabel = ext?.takeIf { it.isNotBlank() }?.uppercase() ?: option.mimeType ?: "unsupported"
+            switchToVlcFallback(currentItem, resumePos, autoPlay, reason = "Subtitle not supported by Media3 ($reasonLabel)")
             return
         }
         if (TrackSelectionPolicy.shouldSwitchToCompatibilityEngine(option, usingVlcFallback)) {
@@ -1108,7 +1161,9 @@ class VideoPlaybackController(appContext: Context) {
         usingVlcFallback = false
         activeExoError = false
         vlcTriedForPath = null
-        alternateExoTriedForPath = null
+        currentAutoStage = VideoAutoStage.HW_THEN_FFMPEG
+        hasRenderedFirstFrame = false
+        playingWithoutFrameStartedAtMs = 0L
         appliedRememberedAudioForPath = null
         appliedRememberedSubForPath = null
         lastVideoCodec = null
@@ -1309,6 +1364,34 @@ class VideoPlaybackController(appContext: Context) {
                         }
                         val now = System.currentTimeMillis()
                         if (VideoResumePolicy.shouldSavePeriodic(lastSavedAtMs, now, player.isPlaying)) saveCurrentPositionNow()
+                        // Watchdog for black video with audio / stuck decoder producing no frames.
+                        val hasVideoTrack = latestTracks.groups.any { it.type == C.TRACK_TYPE_VIDEO && it.length > 0 }
+                        if (player.isPlaying && !hasRenderedFirstFrame && hasVideoTrack) {
+                            val nowElapsed = SystemClock.elapsedRealtime()
+                            if (playingWithoutFrameStartedAtMs == 0L) {
+                                playingWithoutFrameStartedAtMs = nowElapsed
+                            } else if (_uiState.value.decoderMode == VideoDecoderMode.AUTO &&
+                                !activeExoError &&
+                                VideoDecoderPolicy.shouldTriggerNoFrameFallback(
+                                    hasVideoTrack = true,
+                                    isPlaying = true,
+                                    hasRenderedFirstFrame = false,
+                                    elapsedPlayingMs = nowElapsed - playingWithoutFrameStartedAtMs
+                                )
+                            ) {
+                                val curItem = _uiState.value.currentItem
+                                if (curItem != null) {
+                                    val resumePos = pos.takeIf { it > 0L } ?: _uiState.value.positionMs
+                                    Log.w(TAG, "No video frames rendered after ${VideoDecoderPolicy.NO_FRAME_WATCHDOG_MS}ms on stage $currentAutoStage for ${curItem.fileName}; advancing decoder")
+                                    if (advanceAutoDecoderStage("No video frames rendered", resumePos, autoPlay = true)) {
+                                        delay(250L)
+                                        continue
+                                    }
+                                }
+                            }
+                        } else {
+                            playingWithoutFrameStartedAtMs = 0L
+                        }
                     }
                 }
                 delay(250L)

@@ -17,7 +17,7 @@ AndroidX / Jetpack Compose / Room / WorkManager / Navigation / WebKit `androidx.
 Apache Commons Compress (Apache-2.0) · XZ for Java (public domain / 0BSD) · zip4j (Apache-2.0) · fastexcel (Apache-2.0) ·
 JetBrains markdown (Apache-2.0) · AndroidPdfViewer / pdfium-android (Apache-2.0) ·
 Media3 ExoPlayer / Session / UI `1.3.1` (Apache-2.0) ·
-**`org.jellyfin.media3:media3-ffmpeg-decoder:1.3.1+2` (GPL-3.0 — FFmpeg audio decoder extension for AC3, EAC3, DTS, TrueHD, FLAC, Opus, Vorbis, ALAC, MP2, MP4A-LATM)** ·
+**`com.github.anilbeesetti.nextlib:nextlib-media3ext:0.7.1` (GPL-3.0 — FFmpeg audio & video decoders for Media3 1.3.1: H.264, HEVC, VP8, VP9, AC3, EAC3, DTS/DCA, TrueHD, MLP, FLAC, Opus, Vorbis, ALAC, MP3, AAC, AMR, PCM; replaced `org.jellyfin.media3:media3-ffmpeg-decoder`)** ·
 `org.videolan.android:libvlc-all:3.6.5` (LGPL-2.1-or-later / GPL components depending on bundled codecs).
 Verify each license against the resolved versions before a store release.
 
