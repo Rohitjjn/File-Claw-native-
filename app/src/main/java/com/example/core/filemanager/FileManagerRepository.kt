@@ -1165,13 +1165,17 @@ class FileManagerRepository(private val context: Context) {
     suspend fun listDirectoryItems(
         dir: File,
         sort: FileSortOption,
-        showHidden: Boolean = false
+        showHidden: Boolean = false,
+        skipFileSizes: Boolean = false
     ): DirectoryListingResult {
         val vol = volumeResolver.findVolumeForPath(dir.absolutePath)
         val safVolId = if (vol != null && vol.isRemovable) vol.id else null
         val safVolRoot = if (vol != null && vol.isRemovable) vol.rootPath else null
-        return fileBrowser.listDirectory(dir, sort, showHidden, safVolId, safVolRoot)
+        return fileBrowser.listDirectory(dir, sort, showHidden, safVolId, safVolRoot, skipFileSizes = skipFileSizes)
     }
+
+    suspend fun hydrateDirectoryItemSizes(items: List<FileItem>): List<FileItem> =
+        fileBrowser.hydrateFileSizes(items)
 
     suspend fun prepareSafPreviewEntity(item: FileItem): Result<RecentFileEntity> =
         withContext(Dispatchers.IO) {

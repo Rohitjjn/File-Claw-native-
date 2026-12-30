@@ -59,6 +59,29 @@ class VideoRestorePolicyTest {
     }
 
     @Test
+    fun needsRestore_falseWhenOpeningOrPreparing() {
+        assertFalse(
+            VideoRestorePolicy.needsRestore(
+                playerExists = true,
+                mediaIdMatches = true,
+                hasCurrentItem = true,
+                isInPip = false,
+                isPlayerIdle = true,
+                isOpeningOrPreparing = true
+            )
+        )
+        assertFalse(
+            VideoRestorePolicy.needsRestore(
+                playerExists = true,
+                mediaIdMatches = false,
+                hasCurrentItem = true,
+                isInPip = false,
+                isOpeningOrPreparing = true
+            )
+        )
+    }
+
+    @Test
     fun shouldSavePositionNow_protectsValidSavedPositionDuringIdleAndInit() {
         assertFalse(VideoRestorePolicy.shouldSavePositionNow(isPlayerIdle = true, hasPendingResumeCheck = false, positionMs = 20_000L, existingSavedMs = 15_000L, durationMs = 60_000L))
         assertFalse(VideoRestorePolicy.shouldSavePositionNow(isPlayerIdle = false, hasPendingResumeCheck = true, positionMs = 0L, existingSavedMs = 15_000L, durationMs = 60_000L))

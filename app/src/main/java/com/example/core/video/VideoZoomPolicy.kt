@@ -35,6 +35,16 @@ object VideoZoomPolicy {
         return "${trimmed}x"
     }
 
+    /** Formats zoom magnification as a percentage (e.g. `"100%"`, `"150%"`, `"230%"`). */
+    fun formatZoomPercent(zoom: Float): String {
+        val pct = kotlin.math.round(clampZoom(zoom) * 100f).toInt()
+        return "$pct%"
+    }
+
+    /** Returns true for VLC or NextLib FFmpeg SW decoders where surface resizing replaces graphicsLayer zoom. */
+    fun shouldUseResizedSurfaceZoom(usingVlc: Boolean, videoDecoderName: String?): Boolean =
+        usingVlc || VideoDecoderPolicy.classifyDecoderKind(videoDecoderName) == "FFmpeg SW"
+
     /** Returns true if a rotation angle swaps width and height (90° or 270°). */
     fun isTransposedRotation(rotationDegrees: Int): Boolean {
         val norm = ((rotationDegrees % 360) + 360) % 360

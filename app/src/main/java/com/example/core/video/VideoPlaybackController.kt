@@ -85,6 +85,7 @@ class VideoPlaybackController(appContext: Context) {
     private var appliedRememberedSubForPath: String? = null
     private var controlsVisibleForSubtitles: Boolean = true
     private var inPipForSubtitles: Boolean = false
+    private var wasBackgrounded: Boolean = false
 
     private val _uiState = MutableStateFlow(
         VideoPlayerUiState(
@@ -522,17 +523,75 @@ class VideoPlaybackController(appContext: Context) {
 
     fun openVideo(path: String) {
         if (path.isBlank()) return
+        wasBackgrounded = false
         resumeStore.saveLastActivePath(path)
         val existing = _uiState.value.currentItem
         if (existing != null && existing.path == path && !activeExoError && _uiState.value.errorMessage == null) {
-            val pos = if (usingVlcFallback) {
-                vlcFallbackEngine?.currentPositionMs ?: _uiState.value.positionMs
-            } else {
-                exoPlayer?.currentPosition?.coerceAtLeast(0L) ?: _uiState.value.positionMs
+            val savedMs = resumeStore.loadPosition(path)
+            if (usingVlcFallback) {
+                val vlc = vlcFallbackEngine
+                if (vlc == null || vlc.isErrorState || vlc.isIdleState) {
+                    loadItem(existing, checkResume = true, autoPlay = true)
+                    return
+                }
+                val pos = vlc.currentPositionMs.takeIf { it > 0L } ?: _uiState.value.positionMs
+                if (!vlc.isPlaying && !vlc.isOpeningOrPreparing) {
+                    requestAudioFocus()
+                    val resumePos = if (pos < VideoResumePolicy.MIN_RESUME_MS && savedMs > VideoResumePolicy.MIN_RESUME_MS) {
+                        vlc.seekTo(savedMs)
+                        savedMs
+                    } else {
+                        pos
+                    }
+                    vlc.play()
+                    _uiState.update {
+                        it.copy(
+                            positionMs = resumePos,
+                            isPlaying = true,
+                            resumeToastMessage = if (resumePos > VideoResumePolicy.MIN_RESUME_MS) {
+                                VideoResumePolicy.resumeToastMessage(resumePos)
+                            } else {
+                                it.resumeToastMessage
+                            },
+                            resumeToastId = if (resumePos > VideoResumePolicy.MIN_RESUME_MS) it.resumeToastId + 1L else it.resumeToastId
+                        )
+                    }
+                }
+                return
             }
-            val playing = isActivePlaying()
-            if (!playing && pos > VideoResumePolicy.MIN_RESUME_MS) {
-                _uiState.update { it.copy(positionMs = pos, resumeToastMessage = VideoResumePolicy.resumeToastMessage(pos), resumeToastId = it.resumeToastId + 1L) }
+            val player = exoPlayer
+            if (player == null || player.currentMediaItem == null || player.playbackState == Player.STATE_IDLE) {
+                loadItem(existing, checkResume = true, autoPlay = true)
+                return
+            }
+            val pos = player.currentPosition.coerceAtLeast(0L).takeIf { it > 0L } ?: _uiState.value.positionMs
+            if (!player.isPlaying) {
+                requestAudioFocus()
+                val resumePos = when {
+                    player.playbackState == Player.STATE_ENDED -> {
+                        player.seekTo(0L)
+                        0L
+                    }
+                    pos < VideoResumePolicy.MIN_RESUME_MS && savedMs > VideoResumePolicy.MIN_RESUME_MS -> {
+                        player.seekTo(savedMs)
+                        savedMs
+                    }
+                    else -> pos
+                }
+                player.playWhenReady = true
+                player.play()
+                _uiState.update {
+                    it.copy(
+                        positionMs = resumePos,
+                        isPlaying = true,
+                        resumeToastMessage = if (resumePos > VideoResumePolicy.MIN_RESUME_MS) {
+                            VideoResumePolicy.resumeToastMessage(resumePos)
+                        } else {
+                            it.resumeToastMessage
+                        },
+                        resumeToastId = if (resumePos > VideoResumePolicy.MIN_RESUME_MS) it.resumeToastId + 1L else it.resumeToastId
+                    )
+                }
             }
             return
         }
@@ -622,11 +681,15 @@ class VideoPlaybackController(appContext: Context) {
         }
     }
 
-    /** Restores a paused media item if the player lost its mediaItem, became IDLE, errored, or process restarted. */
-    fun restorePlaybackIfNeeded(isInPip: Boolean, fallbackPath: String? = null) {
+    /** Restores a paused media item only after a real background (`ON_STOP`) or cold process restart, never while opening/preparing. */
+    fun restorePlaybackIfNeeded(isInPip: Boolean, fallbackPath: String? = null, fromResume: Boolean = false) {
+        if (fromResume) {
+            if (!wasBackgrounded) return
+            wasBackgrounded = false
+        }
+        if (_uiState.value.isLoading || isInPip) return
         val current = _uiState.value.currentItem
         if (current == null) {
-            if (_uiState.value.isLoading || isInPip) return
             val path = fallbackPath?.takeIf { it.isNotBlank() } ?: resumeStore.loadLastActivePath() ?: return
             val file = File(path)
             if (!file.exists() || !file.canRead()) {
@@ -663,7 +726,8 @@ class VideoPlaybackController(appContext: Context) {
                 isInPip = isInPip,
                 isPlayerIdle = vlc?.isIdleState == true,
                 hasPlayerError = vlc?.isErrorState == true || _uiState.value.errorMessage != null,
-                hasMediaItem = vlc?.hasMediaLoaded == true
+                hasMediaItem = vlc?.hasMediaLoaded == true,
+                isOpeningOrPreparing = vlc?.isOpeningOrPreparing == true
             )
             if (!needsVlcRestore) return
             val file = File(current.path)
@@ -681,6 +745,7 @@ class VideoPlaybackController(appContext: Context) {
         val hasMedia = existingPlayer?.currentMediaItem != null
         val matches = existingPlayer?.currentMediaItem?.mediaId == current.id
         val isIdle = existingPlayer?.playbackState == Player.STATE_IDLE
+        val isBuffering = existingPlayer?.playbackState == Player.STATE_BUFFERING
         val hasError = activeExoError || existingPlayer?.playerError != null || _uiState.value.errorMessage != null
         if (!VideoRestorePolicy.needsRestore(
                 playerExists = existingPlayer != null,
@@ -689,7 +754,8 @@ class VideoPlaybackController(appContext: Context) {
                 isInPip = isInPip,
                 isPlayerIdle = isIdle,
                 hasPlayerError = hasError,
-                hasMediaItem = hasMedia
+                hasMediaItem = hasMedia,
+                isOpeningOrPreparing = isBuffering
             )
         ) return
         val file = File(current.path)
@@ -1098,6 +1164,7 @@ class VideoPlaybackController(appContext: Context) {
     }
 
     fun onAppBackgrounded() {
+        wasBackgrounded = true
         saveCurrentPositionNow()
         if (usingVlcFallback) vlcFallbackEngine?.pause() else exoPlayer?.pause()
     }

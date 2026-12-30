@@ -22,7 +22,8 @@ class FileSystemBrowser(
         sortOption: FileSortOption = FileSortOption.NAME_ASC,
         showHidden: Boolean = false,
         safVolumeId: String? = null,
-        safVolumeRoot: String? = null
+        safVolumeRoot: String? = null,
+        skipFileSizes: Boolean = false
     ): DirectoryListingResult = withContext(Dispatchers.IO) {
         val isRestricted = StoragePermissionManager.isScopedRestrictedDirectoryPath(dir.absolutePath)
 
@@ -65,6 +66,7 @@ class FileSystemBrowser(
             )
         }
 
+        val shouldSkipSize = skipFileSizes && sortOption != FileSortOption.SIZE_DESC
         val items = (rawFiles ?: emptyArray())
             .asSequence()
             .filter { showHidden || !it.name.startsWith(".") }
@@ -76,7 +78,11 @@ class FileSystemBrowser(
                     name = file.name,
                     path = file.absolutePath,
                     isDirectory = isDir,
-                    sizeBytes = if (isDir) 0L else file.length().coerceAtLeast(0L),
+                    sizeBytes = when {
+                        isDir -> 0L
+                        shouldSkipSize -> SIZE_PENDING
+                        else -> file.length().coerceAtLeast(0L)
+                    },
                     lastModifiedMs = file.lastModified().coerceAtLeast(0L),
                     extension = if (isDir) "" else file.extension.lowercase(),
                     isHidden = file.name.startsWith(".")
@@ -91,8 +97,22 @@ class FileSystemBrowser(
         )
     }
 
+    /** Hydrates real byte sizes for files emitted with [SIZE_PENDING] during fast phase-1 listing. */
+    suspend fun hydrateFileSizes(items: List<FileItem>): List<FileItem> = withContext(Dispatchers.IO) {
+        if (items.none { !it.isDirectory && it.sizeBytes < 0L }) return@withContext items
+        items.map { item ->
+            if (!item.isDirectory && item.sizeBytes < 0L) {
+                val len = File(item.path).length().coerceAtLeast(0L)
+                item.copy(sizeBytes = len)
+            } else {
+                item
+            }
+        }
+    }
+
     companion object {
         const val DEFAULT_CHUNK_SIZE = 120
+        const val SIZE_PENDING = -1L
 
         fun nextVisibleChunkLimit(
             totalCount: Int,

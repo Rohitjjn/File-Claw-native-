@@ -1762,3 +1762,43 @@ No Android device, emulator, ADB, audio output, or sample video files exist in t
 - VLC pinch zoom matching ExoPlayer (SAR, 90°/270° rotation, post-PiP): `NOT TESTED`
 - VLC 2x long press gap-free audio on press/release (AudioTrack vs `--aout=opensles`): `NOT TESTED`
 
+---
+
+# Round 35 — Video Autoplay on Click, Resized-Surface Pinch Zoom (VLC & FFmpeg SW), Top 2x Indicator, Instant File Manager Lists
+
+## Changes by Item
+### 1. Video Autoplay on Click (`DONE`)
+- `app/src/main/java/com/example/core/video/VideoRestorePolicy.kt`: Added `isOpeningOrPreparing: Boolean = false` parameter to `needsRestore()` so it returns `false` while opening/preparing.
+- `app/src/main/java/com/example/core/video/VlcFallbackEngine.kt`: Added `isOpeningOrPreparing` (`hasMediaLoaded && !isPreparedReady && !hasReportedError`) and updated `isIdleState` to return `false` while opening/preparing.
+- `app/src/main/java/com/example/core/video/VideoPlaybackController.kt`: Added `wasBackgrounded` flag set in `onAppBackgrounded()` and cleared in `openVideo()` / `restorePlaybackIfNeeded(fromResume = true)`; guarded `ON_RESUME` restore so it only runs after a real `ON_STOP` and never while loading/preparing; updated `openVideo(path)` to always start playback from the saved position even when clicking the same paused item (reloads with `autoPlay = true` if idle/errored/missing media; seeks from start or `STATE_ENDED`, requests audio focus, sets `playWhenReady = true`, calls `play()`, updates `isPlaying = true`, shows resume toast).
+- `app/src/main/java/com/example/viewmodel/VideoPlayerViewModel.kt` & `app/src/main/java/com/example/ui/video/EditorialVideoPlayerScreen.kt`: Passed `fromResume = true` on `Lifecycle.Event.ON_RESUME`.
+
+### 2. Pinch Zoom for VLC & FFmpeg SW + Zoom % Pill (`DONE`)
+- `app/src/main/java/com/example/core/video/VideoZoomPolicy.kt`: Added `formatZoomPercent()` (`"100%"`, `"150%"`, `"230%"`, etc.) and `shouldUseResizedSurfaceZoom(usingVlc, videoDecoderName)` (`true` for VLC or `FFmpeg SW`, `false` for HW).
+- `app/src/main/java/com/example/core/video/VlcFallbackEngine.kt`: Locked `player.aspectRatio = null` and `player.scale = 0f` in `applyAspectAndZoomInternal()`, called `player.updateVideoSurfaces()`, and logged `vlcFit engine=VLC view=... video=... zoom=...`. Did not modify 2x audio/rate behaviour.
+- `app/src/main/java/com/example/ui/video/EditorialVideoPlayerScreen.kt`: Applied `Modifier.requiredSize(width = targetW, height = targetH)` inside the centered `.clipToBounds()` box for VLC and NextLib `FFmpeg SW` while leaving hardware zoom as `graphicsLayer`; logged `VIDEO_ZOOM` (`engine`, `mode`, `container`, `view`, `zoom%`, `pip`).
+- `app/src/main/java/com/example/ui/video/VideoOverlays.kt`: `VideoZoomPill` now renders percentage (`VideoZoomPolicy.formatZoomPercent(zoom)`).
+
+### 3. 2x Indicator at the Very Top (`DONE`)
+- `app/src/main/java/com/example/ui/video/EditorialVideoPlayerScreen.kt`: Hid `VideoTopBar` while `state.isSpeedBoosted` and moved `VideoSpeedBoostPill` to `Alignment.TopCenter`, `8.dp` below `WindowInsets.statusBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Top)`.
+
+### 4. Instant File Manager Lists (`DONE`)
+- `app/src/main/java/com/example/ui/filemanager/LoadingSkeletonPolicy.kt`: Removed `CACHE_MISS_SKELETON_MIN_MS` (500ms) and `FileListSkeletonState`; `remainingSkeletonDelayMs()` always returns `0L`; added `LIST_PROGRESS_DELAY_MS = 300L`, `shouldShowThinProgress()`, and `DelayedThinProgressBar()`.
+- `app/src/main/java/com/example/data/filemanager/FileSystemBrowser.kt` & `app/src/main/java/com/example/core/filemanager/FileManagerRepository.kt`: Added `skipFileSizes: Boolean = false` (skipped when sorting by `SIZE_DESC`), `SIZE_PENDING = -1L`, and `hydrateFileSizes()` / `hydrateDirectoryItemSizes()` on `Dispatchers.IO`.
+- `app/src/main/java/com/example/ui/filemanager/FileManagerSession.kt` & `app/src/main/java/com/example/ui/filemanager/FileManagerWorkspace.kt`: Increased `folderListingByRoute` cache (`6 -> 16`), added `keepFolderListings` to `dropRouteCaches()` (set `true` on `popRoute()` and breadcrumb jumps; left `false` on unmounted volumes), removed artificial delays from `FolderBrowser` and `Trash`, and wired two-phase folder loading (`skipFileSizes = wasCacheMiss`, emit immediately, hydrate sizes on `Dispatchers.IO` and update only if `folderListingByRoute[routeKey] === listing`).
+- `app/src/main/java/com/example/ui/filemanager/FileManagerFolderAndMediaViews.kt`: Added `DelayedThinProgressBar(isLoading = isLoading)` below breadcrumbs in `FolderBrowserView` and below `FileManagerSubHeader` in `TrashVaultView`; replaced both `FileListSkeletonState` calls with `Spacer(modifier = Modifier.weight(1f))` so empty states do not flash while loading; guarded `sizeBytes < 0L` in row subtitles and `FileManagerGridCard` so `"-1 B"` is never rendered. `FileManagerDashboard.kt` first-scan skeletons left untouched.
+
+## Tests & Build Verification
+- Updated/added unit tests in `VideoRestorePolicyTest.kt`, `Round32ZoomPolicyTest.kt`, and `FileManagerDragAndSkeletonTest.kt` (including `FileSystemBrowser.listDirectory(..., skipFileSizes = true)` + `hydrateFileSizes()` + `SIZE_DESC` bypass).
+- `./gradlew :app:testDebugUnitTest --console=plain`: **PASSED** (`suites=122 tests=706 failures=0 errors=0 skipped=0`).
+- `./gradlew :app:assembleRelease --console=plain`: **BUILD SUCCESSFUL in 10m 18s**.
+- APK: `app/build/outputs/apk/release/app-release.apk` (`35M`, `versionName = "1.6.0"`, `versionCode = 29976933`).
+- `unzip -tq app/build/outputs/apk/release/app-release.apk`: `No errors detected in compressed data`.
+- `sha256sum app/src/main/assets/mascot3d/three.module.min.js`: `3e690ac7d180b0aadf0891bea39eec643e29e2d3e75c99b18689518665f69ba6` (unchanged).
+
+## Device Verification Status (Honest)
+No Android device, emulator, or ADB is available in this cloud environment:
+- Autoplay on click across HW, FFmpeg SW, VLC, remembered VLC, and fallback + paused-only after real `ON_STOP`: `NOT TESTED`
+- Smooth pinch zoom (no black flash/re-prepare, rotation & PiP, zoom % pill, `VIDEO_ZOOM`/`vlcFit` logs) for VLC & FFmpeg SW: `NOT TESTED`
+- 2x indicator position (`8.dp` below status bar/cutout, portrait & landscape, top bar hidden): `NOT TESTED`
+- Instant folder/Downloads/Trash lists, no empty-state flash, 300ms thin progress bar, background size hydration, cached Back navigation, dashboard first-scan skeleton: `NOT TESTED`

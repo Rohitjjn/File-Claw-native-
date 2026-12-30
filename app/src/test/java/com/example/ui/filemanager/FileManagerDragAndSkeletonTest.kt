@@ -24,7 +24,7 @@ class FileManagerDragAndSkeletonTest {
     }
 
     @Test
-    fun cacheMissSkeletonPolicy_applies500msFloorOnlyForCacheMissOnTargetRoutes() {
+    fun cacheMissSkeletonPolicy_noArtificialDelayAnd300msThinProgressBoundary() {
         assertTrue(
             CacheMissSkeletonPolicy.isDownloadsPath(
                 "/storage/emulated/0/Download",
@@ -40,7 +40,7 @@ class FileManagerDragAndSkeletonTest {
         )
 
         assertEquals(
-            380L,
+            0L,
             CacheMissSkeletonPolicy.remainingSkeletonDelayMs(
                 isTargetRoute = true,
                 wasCacheMiss = true,
@@ -71,6 +71,11 @@ class FileManagerDragAndSkeletonTest {
                 elapsedMs = 10L
             )
         )
+
+        assertFalse(CacheMissSkeletonPolicy.shouldShowThinProgress(isLoading = false, elapsedMs = 500L))
+        assertFalse(CacheMissSkeletonPolicy.shouldShowThinProgress(isLoading = true, elapsedMs = 299L))
+        assertTrue(CacheMissSkeletonPolicy.shouldShowThinProgress(isLoading = true, elapsedMs = 300L))
+        assertTrue(CacheMissSkeletonPolicy.shouldShowThinProgress(isLoading = true, elapsedMs = 800L))
     }
 
     @Test
@@ -228,5 +233,39 @@ class FileManagerDragAndSkeletonTest {
         assertEquals(3, multi.itemCount)
         assertNotNull(multi.previewFile)
         assertEquals(img.absolutePath, multi.previewFile?.absolutePath)
+    }
+
+    @Test
+    fun fileSystemBrowser_skipFileSizesAndHydrateFileSizes() = kotlinx.coroutines.runBlocking {
+        val dir = tempFolder.newFolder("instant_listing")
+        val subDir = File(dir, "Sub").apply { mkdirs() }
+        val sampleFile = File(dir, "hello.txt").apply { writeBytes(ByteArray(1234)) }
+        val browser = com.example.data.filemanager.FileSystemBrowser(
+            com.example.domain.filemanager.StoragePermissionManager(android.content.ContextWrapper(null))
+        )
+
+        val fast = browser.listDirectory(
+            dir = dir,
+            sortOption = FileSortOption.NAME_ASC,
+            showHidden = false,
+            skipFileSizes = true
+        )
+        val fastDir = fast.items.first { it.path == subDir.absolutePath }
+        val fastFile = fast.items.first { it.path == sampleFile.absolutePath }
+        assertEquals(0L, fastDir.sizeBytes)
+        assertEquals(com.example.data.filemanager.FileSystemBrowser.SIZE_PENDING, fastFile.sizeBytes)
+
+        val hydrated = browser.hydrateFileSizes(fast.items)
+        val hydratedFile = hydrated.first { it.path == sampleFile.absolutePath }
+        assertEquals(1234L, hydratedFile.sizeBytes)
+
+        // When sorting by SIZE_DESC, skipFileSizes must be ignored so ordering uses real lengths.
+        val bySize = browser.listDirectory(
+            dir = dir,
+            sortOption = FileSortOption.SIZE_DESC,
+            showHidden = false,
+            skipFileSizes = true
+        )
+        assertEquals(1234L, bySize.items.first { it.path == sampleFile.absolutePath }.sizeBytes)
     }
 }

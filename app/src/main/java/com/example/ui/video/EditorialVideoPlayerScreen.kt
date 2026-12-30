@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.pm.ActivityInfo
 import android.media.AudioManager
 import android.os.Build
+import android.util.Log
 import android.view.View
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
@@ -17,9 +18,17 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
+import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.union
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -38,6 +47,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.unit.IntSize
@@ -242,7 +252,11 @@ fun EditorialVideoPlayerScreen(
             val currentlyPip = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O && activity?.isInPictureInPictureMode == true
             when (event) {
                 Lifecycle.Event.ON_STOP -> if (!currentlyPip) videoPlayerViewModel.onAppBackgrounded()
-                Lifecycle.Event.ON_RESUME -> videoPlayerViewModel.restorePlaybackIfNeeded(currentlyPip, initialVideoPath)
+                Lifecycle.Event.ON_RESUME -> videoPlayerViewModel.restorePlaybackIfNeeded(
+                    isInPip = currentlyPip,
+                    fallbackPath = initialVideoPath,
+                    fromResume = true
+                )
                 else -> Unit
             }
         }
@@ -313,6 +327,28 @@ fun EditorialVideoPlayerScreen(
     }
     BackHandler(onBack = handleBack)
 
+    val density = LocalDensity.current
+    val useResizedSurfaceZoom = VideoZoomPolicy.shouldUseResizedSurfaceZoom(
+        usingVlc = state.usingVlcFallback,
+        videoDecoderName = state.videoDecoderName
+    )
+    val activeZoomEngine = when {
+        state.usingVlcFallback -> "VLC"
+        VideoDecoderPolicy.classifyDecoderKind(state.videoDecoderName) == "FFmpeg SW" -> "FFmpegSW"
+        else -> "HW"
+    }
+    LaunchedEffect(activeZoomEngine, useResizedSurfaceZoom, surfaceSize, isInPipMode, showZoomPill, (videoZoom * 10f).toInt()) {
+        if (surfaceSize.width > 0 && surfaceSize.height > 0 && (showZoomPill || videoZoom > 1.01f)) {
+            Log.i(
+                "VIDEO_ZOOM",
+                "engine=$activeZoomEngine mode=${if (useResizedSurfaceZoom) "requiredSize" else "graphicsLayer"} " +
+                    "container=${surfaceSize.width}x${surfaceSize.height} " +
+                    "view=${(surfaceSize.width * videoZoom).toInt()}x${(surfaceSize.height * videoZoom).toInt()} " +
+                    "zoom=${VideoZoomPolicy.formatZoomPercent(videoZoom)} pip=$isInPipMode"
+            )
+        }
+    }
+
     Box(modifier = Modifier.fillMaxSize().background(Color.Black).testTag("video_immersive_container")) {
         Box(
             modifier = Modifier
@@ -327,15 +363,20 @@ fun EditorialVideoPlayerScreen(
                 .testTag("video_player_screen"),
             contentAlignment = Alignment.Center
         ) {
-            Box(
-                modifier = Modifier
+            val zoomedViewModifier = if (useResizedSurfaceZoom && surfaceSize.width > 0 && surfaceSize.height > 0) {
+                val targetW = with(density) { (surfaceSize.width * videoZoom).toDp() }
+                val targetH = with(density) { (surfaceSize.height * videoZoom).toDp() }
+                Modifier.requiredSize(width = targetW, height = targetH)
+            } else {
+                Modifier
                     .fillMaxSize()
                     .graphicsLayer {
-                        val composeScale = if (state.usingVlcFallback) 1f else videoZoom
+                        val composeScale = if (useResizedSurfaceZoom) 1f else videoZoom
                         scaleX = composeScale
                         scaleY = composeScale
                     }
-            ) {
+            }
+            Box(modifier = zoomedViewModifier) {
                 if (state.usingVlcFallback) {
                     var vlcLayoutRef by remember { mutableStateOf<VLCVideoLayout?>(null) }
                     DisposableEffect(videoPlayerViewModel) {
@@ -508,7 +549,7 @@ fun EditorialVideoPlayerScreen(
 
             if (!isInPipMode && !isScreenLocked) {
                 AnimatedVisibility(
-                    visible = controlsVisible,
+                    visible = controlsVisible && !state.isSpeedBoosted,
                     enter = fadeIn(tween(160)),
                     exit = fadeOut(tween(180)),
                     modifier = Modifier.align(Alignment.TopCenter)
@@ -611,7 +652,14 @@ fun EditorialVideoPlayerScreen(
                     visible = state.isSpeedBoosted,
                     enter = fadeIn(tween(100)),
                     exit = fadeOut(tween(120)),
-                    modifier = Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = 62.dp)
+                    modifier = Modifier
+                        .align(Alignment.TopCenter)
+                        .windowInsetsPadding(
+                            WindowInsets.statusBars
+                                .union(WindowInsets.displayCutout)
+                                .only(WindowInsetsSides.Top)
+                        )
+                        .padding(top = 8.dp)
                 ) {
                     VideoSpeedBoostPill()
                 }

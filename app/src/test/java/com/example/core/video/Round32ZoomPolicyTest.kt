@@ -42,4 +42,21 @@ class Round32ZoomPolicyTest {
         assertEquals("2.3x", VideoZoomPolicy.formatZoomLabel(2.3f))
         assertEquals("4x", VideoZoomPolicy.formatZoomLabel(5f))
     }
+
+    @Test
+    fun formatZoomPercentRoundsToWholePercentAndClamps() {
+        assertEquals("100%", VideoZoomPolicy.formatZoomPercent(1f))
+        assertEquals("150%", VideoZoomPolicy.formatZoomPercent(1.5f))
+        assertEquals("230%", VideoZoomPolicy.formatZoomPercent(2.3f))
+        assertEquals("400%", VideoZoomPolicy.formatZoomPercent(5f))
+        assertEquals("100%", VideoZoomPolicy.formatZoomPercent(0.5f))
+    }
+
+    @Test
+    fun shouldUseResizedSurfaceZoomOnlyForVlcOrFfmpegSoftware() {
+        assertTrue(VideoZoomPolicy.shouldUseResizedSurfaceZoom(usingVlc = true, videoDecoderName = null))
+        assertTrue(VideoZoomPolicy.shouldUseResizedSurfaceZoom(usingVlc = false, videoDecoderName = "ffmpeg.hevc.decoder"))
+        assertFalse(VideoZoomPolicy.shouldUseResizedSurfaceZoom(usingVlc = false, videoDecoderName = "c2.qti.avc.decoder"))
+        assertFalse(VideoZoomPolicy.shouldUseResizedSurfaceZoom(usingVlc = false, videoDecoderName = null))
+    }
 }

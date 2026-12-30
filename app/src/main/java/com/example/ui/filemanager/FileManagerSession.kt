@@ -116,7 +116,7 @@ class FileManagerWorkspaceSession(appContext: Context) {
     val pagingFlowCache = ManagedPagingFlowCache(maxEntries = 8, parentScope = sessionScope)
     val pagingLastMutationTick = HashMap<String, Int>()
     val scrollCache = RouteScrollCache()
-    val folderListingByRoute = LruSnapshotStateCache<DirectoryListingResult>(maxEntries = 6)
+    val folderListingByRoute = LruSnapshotStateCache<DirectoryListingResult>(maxEntries = 16)
     val taggedFilesByRoute = LruSnapshotStateCache<List<File>>(maxEntries = 6)
 
     var hasHydratedInitialState by mutableStateOf(false)
@@ -299,10 +299,12 @@ class FileManagerWorkspaceSession(appContext: Context) {
         hasHydratedInitialState = true
     }
 
-    fun dropRouteCaches(droppedRoutes: List<FileManagerRoute>) {
+    fun dropRouteCaches(droppedRoutes: List<FileManagerRoute>, keepFolderListings: Boolean = false) {
         droppedRoutes.forEach { dropped ->
             val key = dropped.stateKey()
-            folderListingByRoute.remove(key)
+            if (!keepFolderListings) {
+                folderListingByRoute.remove(key)
+            }
             taggedFilesByRoute.remove(key)
             pagingFlowCache.removeByRoutePrefix(key)
             val prefix = "$key|"

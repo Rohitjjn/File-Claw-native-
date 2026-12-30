@@ -270,8 +270,8 @@ fun FileManagerWorkspace(
         }
     }
 
-    fun dropRouteCaches(droppedRoutes: List<FileManagerRoute>) {
-        activeSession.dropRouteCaches(droppedRoutes)
+    fun dropRouteCaches(droppedRoutes: List<FileManagerRoute>, keepFolderListings: Boolean = false) {
+        activeSession.dropRouteCaches(droppedRoutes, keepFolderListings = keepFolderListings)
     }
 
     fun triggerDataRefresh(invalidateDashboard: Boolean = false) {
@@ -321,7 +321,7 @@ fun FileManagerWorkspace(
             repository.clearVaultTempPreviews()
         }
         if (routeStack.size > 1) {
-            dropRouteCaches(listOf(currentRoute))
+            dropRouteCaches(listOf(currentRoute), keepFolderListings = true)
             onRouteStackChange(routeStack.dropLast(1))
         }
     }
@@ -721,12 +721,7 @@ fun FileManagerWorkspace(
                 }
                 folderListingByRoute.touch(routeKey)
                 val wasCacheMiss = folderListingByRoute[routeKey] == null
-                val isDownloadsTarget = CacheMissSkeletonPolicy.isDownloadsPath(
-                    route.path,
-                    activeSession.resolvedDownloadsPath
-                )
                 isSubLoading = wasCacheMiss
-                val startMs = System.currentTimeMillis()
                 try {
                     val listing = withContext(Dispatchers.IO) {
                         val dir = File(route.path)
@@ -745,16 +740,25 @@ fun FileManagerWorkspace(
                                 ) ->
                                 DirectoryListingResult(emptyList())
                             else ->
-                                repository.listDirectoryItems(dir, activeFolderSort, effectiveShowHidden)
+                                repository.listDirectoryItems(
+                                    dir = dir,
+                                    sort = activeFolderSort,
+                                    showHidden = effectiveShowHidden,
+                                    skipFileSizes = wasCacheMiss
+                                )
                         }
                     }
-                    val remDelay = CacheMissSkeletonPolicy.remainingSkeletonDelayMs(
-                        isTargetRoute = isDownloadsTarget,
-                        wasCacheMiss = wasCacheMiss,
-                        elapsedMs = System.currentTimeMillis() - startMs
-                    )
-                    if (remDelay > 0L) delay(remDelay)
                     folderListingByRoute[routeKey] = listing
+                    if (listing.activeSafUri == null && listing.items.any { !it.isDirectory && it.sizeBytes < 0L }) {
+                        activeSession.sessionScope.launch {
+                            val hydrated = withContext(Dispatchers.IO) {
+                                repository.hydrateDirectoryItemSizes(listing.items)
+                            }
+                            if (folderListingByRoute[routeKey] === listing) {
+                                folderListingByRoute[routeKey] = listing.copy(items = hydrated)
+                            }
+                        }
+                    }
                 } finally {
                     isSubLoading = false
                 }
@@ -798,15 +802,8 @@ fun FileManagerWorkspace(
             is FileManagerRoute.Trash -> {
                 val wasCacheMiss = !activeSession.trashHasLoadedOnce
                 isSubLoading = wasCacheMiss && activeSession.trashEntries.isEmpty()
-                val startMs = System.currentTimeMillis()
                 try {
                     val loaded = repository.listTrashEntries(activeSession.trashSortOption)
-                    val remDelay = CacheMissSkeletonPolicy.remainingSkeletonDelayMs(
-                        isTargetRoute = true,
-                        wasCacheMiss = wasCacheMiss,
-                        elapsedMs = System.currentTimeMillis() - startMs
-                    )
-                    if (remDelay > 0L) delay(remDelay)
                     activeSession.trashEntries = loaded
                     activeSession.trashHasLoadedOnce = true
                 } finally {
@@ -1836,7 +1833,7 @@ fun FileManagerWorkspace(
                                 targetTitle = dir.name
                             )
                             val nextKeys = nextStack.map { it.stateKey() }.toSet()
-                            dropRouteCaches(routeStack.filter { it.stateKey() !in nextKeys })
+                            dropRouteCaches(routeStack.filter { it.stateKey() !in nextKeys }, keepFolderListings = true)
                             onRouteStackChange(nextStack)
                         },
                         allowedSortOptions = when (route.inheritedCategory) {

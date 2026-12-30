@@ -574,7 +574,7 @@ fun VideoSpeedBoostPill(modifier: Modifier = Modifier) {
     }
 }
 
-/** Compact mono pill showing active pinch-to-zoom magnification (e.g. `2.3x`). */
+/** Compact mono pill showing active pinch-to-zoom percentage (e.g. `150%`). */
 @Composable
 fun VideoZoomPill(zoom: Float, modifier: Modifier = Modifier) {
     val accent = MaterialTheme.colorScheme.primary
@@ -585,7 +585,7 @@ fun VideoZoomPill(zoom: Float, modifier: Modifier = Modifier) {
         modifier = modifier.testTag("video_zoom_pill")
     ) {
         Text(
-            text = VideoZoomPolicy.formatZoomLabel(zoom),
+            text = VideoZoomPolicy.formatZoomPercent(zoom),
             fontFamily = EditorialFonts.Mono,
             fontSize = 13.sp,
             fontWeight = FontWeight.Medium,

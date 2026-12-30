@@ -1470,9 +1470,11 @@ fun FolderBrowserView(
             }
         }
 
+        DelayedThinProgressBar(isLoading = isLoading)
+
         when {
             isLoading && items.isEmpty() && safItems.isEmpty() && !requiresSafAuthorization ->
-                FileListSkeletonState(isMaximized = isMaximized)
+                Spacer(modifier = Modifier.weight(1f))
             requiresSafAuthorization -> Box(
                 modifier = Modifier
                     .fillMaxSize()
@@ -1812,10 +1814,10 @@ fun FolderBrowserView(
                         } else {
                             Modifier
                         }
-                        val subtitle = if (item.isDirectory) {
-                            "Folder · ${formatShortDate(item.lastModifiedMs)}"
-                        } else {
-                            "${formatFileSize(item.sizeBytes)} · ${formatShortDate(item.lastModifiedMs)}"
+                        val subtitle = when {
+                            item.isDirectory -> "Folder · ${formatShortDate(item.lastModifiedMs)}"
+                            item.sizeBytes < 0L -> formatShortDate(item.lastModifiedMs)
+                            else -> "${formatFileSize(item.sizeBytes)} · ${formatShortDate(item.lastModifiedMs)}"
                         }
                         FileManagerFileRow(
                             file = file,
@@ -1897,8 +1899,10 @@ fun TrashVaultView(
             allowedTrashSortOptions = com.example.core.filemanager.FileSortPolicy.allowedSortOptionsForTrash()
         )
 
+        DelayedThinProgressBar(isLoading = isLoading)
+
         when {
-            isLoading && files.isEmpty() -> FileListSkeletonState(isMaximized = isMaximized)
+            isLoading && files.isEmpty() -> Spacer(modifier = Modifier.weight(1f))
             files.isEmpty() -> EmptyFileManagerState(
                 icon = Icons.Outlined.RestoreFromTrash,
                 title = "Trash is empty",
@@ -3628,7 +3632,11 @@ private fun FileManagerGridCard(
                     textAlign = TextAlign.Center
                 )
                 Spacer(modifier = Modifier.height(2.dp))
-                val metaText = if (isDirectory) "Folder" else formatFileSize(sizeBytes)
+                val metaText = when {
+                    isDirectory -> "Folder"
+                    sizeBytes < 0L -> formatShortDate(lastModifiedMs)
+                    else -> formatFileSize(sizeBytes)
+                }
                 Text(
                     text = metaText,
                     fontSize = 10.5.sp,

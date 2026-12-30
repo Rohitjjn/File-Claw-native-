@@ -99,8 +99,11 @@ internal class VlcFallbackEngine(
     val isErrorState: Boolean
         get() = hasReportedError
 
+    val isOpeningOrPreparing: Boolean
+        get() = hasMediaLoaded && !isPreparedReady && !hasReportedError
+
     val isIdleState: Boolean
-        get() = mediaPlayer == null || !hasMediaLoaded || (!isPreparedReady && !isPlaying)
+        get() = mediaPlayer == null || !hasMediaLoaded || (!isPreparedReady && !isPlaying && !isOpeningOrPreparing)
 
     fun attachLayout(layout: VLCVideoLayout) {
         layout.setBackgroundColor(Color.BLACK)
@@ -156,29 +159,17 @@ internal class VlcFallbackEngine(
         val player = mediaPlayer ?: return
         val layout = attachedLayout
         runCatching {
-            // Always Fit (no Stretch / Fill / forced aspect ratio).
+            // Always Fit and keep VLC scale = 0f; zoom is handled by resizing VLCVideoLayout itself.
             player.aspectRatio = null
-            // Call updateVideoSurfaces() FIRST because VLC resets scale inside it.
+            player.scale = 0f
             player.updateVideoSurfaces()
-            val vt = runCatching { player.currentVideoTrack }.getOrNull()
-            val videoW = vt?.width?.takeIf { it > 0 } ?: lastVideoW
-            val videoH = vt?.height?.takeIf { it > 0 } ?: lastVideoH
-            val sarNum = vt?.sarNum?.takeIf { it > 0 } ?: 1
-            val sarDen = vt?.sarDen?.takeIf { it > 0 } ?: 1
-            val rotationDegrees = VideoZoomPolicy.vlcOrientationToDegrees(vt?.orientation ?: 0)
-            val scale = VideoZoomPolicy.computeVlcScale(
-                viewW = layout?.width ?: 0,
-                viewH = layout?.height ?: 0,
-                videoW = videoW,
-                videoH = videoH,
-                sarNum = sarNum,
-                sarDen = sarDen,
-                rotationDegrees = rotationDegrees,
-                zoom = currentZoom
+            Log.d(
+                TAG,
+                "vlcFit engine=VLC view=${layout?.width ?: 0}x${layout?.height ?: 0} " +
+                    "video=${lastVideoW}x${lastVideoH} zoom=${VideoZoomPolicy.formatZoomPercent(currentZoom)}"
             )
-            player.scale = scale
         }.onFailure { err ->
-            Log.w(TAG, "Failed to apply VLC Fit/zoom (zoom=$currentZoom)", err)
+            Log.w(TAG, "Failed to update VLC Fit surface (zoom=$currentZoom)", err)
         }
     }
 

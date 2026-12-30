@@ -9,9 +9,10 @@ object VideoRestorePolicy {
         isInPip: Boolean,
         isPlayerIdle: Boolean = false,
         hasPlayerError: Boolean = false,
-        hasMediaItem: Boolean = mediaIdMatches
+        hasMediaItem: Boolean = mediaIdMatches,
+        isOpeningOrPreparing: Boolean = false
     ): Boolean {
-        if (!hasCurrentItem || isInPip) return false
+        if (!hasCurrentItem || isInPip || isOpeningOrPreparing) return false
         return !playerExists || !hasMediaItem || !mediaIdMatches || isPlayerIdle || hasPlayerError
     }
 
